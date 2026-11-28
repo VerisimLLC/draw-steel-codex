@@ -141,4 +141,106 @@ calls, slept = {}, 0
 check(old:FocusCameraOnActor(tok("far", 60, 5)) == true, "off: an actor off screen")
 check(calls[1] == "center:far" and calls[2] == "sync" and slept == 1, "off: centre, sync and wait, as before")
 
+--=== Framing each beat (dev:aicamera) ===
+cameraOn = true
+
+--Every move that builds a preview builds it for the camera too.
+local _, guards = aiSource:gsub("self%.BeatPreviewsOn%(%)", "")
+check(guards == 7, "all seven preview builders use BeatPreviewsOn (" .. guards .. ")")
+local await = section(aiSource, "function MonsterAI:AwaitPlanPreview", "if preview == nil or not MonsterAI.PlanPreviewsOn()")
+check(await:find("self:FrameBeat(preview)", 1, true) and await:find("MonsterAI.CameraFixesOn()", 1, true),
+    "the preview wait frames the beat first, only with the setting on")
+
+local previewsOn = false
+AI.PlanPreviewsOn = function() return previewsOn end
+local logged = {}
+function AI:LogDecision(event, info) logged[#logged+1] = {event = event, info = info} end
+local hiddenIds = {}
+stub("HiddenFromPlayers", function(token) return hiddenIds[token.charid] == true end)
+dmhubStub.CenterOnLoc = function(args) calls[#calls+1] = string.format("pan:%d,%d", args.x, args.y) end
+dmhubStub.FrameMapArea = function(args)
+    calls[#calls+1] = string.format("zoom:%d,%d,%d,%d", args.x1, args.y1, args.x2, args.y2)
+end
+local beat = section(aiSource, "--dev:aicamera frames each beat", "--- Show `preview` to the table")
+---@diagnostic disable-next-line: deprecated -- loadstring keeps the test running on Lua 5.1 too
+assert((loadstring or load)(beat))()
+
+--Map tokens whose squares are their world positions less a half (size 1).
+local function loc(x, y) return {x = x, y = y} end
+local function mapTok(charid, x, y)
+    local t = tok(charid, x + 0.5, y + 0.5)
+    t.loc = loc(x, y)
+    t.locsOccupying = {t.loc}
+    function t:LocsOccupyingWhenAt(l) return {l} end
+    function t:PosAtLoc(l) return {x = l.x + 0.5, y = l.y + 0.5} end
+    return t
+end
+
+--Shots, from squares and the shared frame (0..17.8 x 0..10 here).
+local shotFrame = {x1 = 0, y1 = 0, x2 = 16, y2 = 9}
+local s = AI.BeatShot({x1 = 4, y1 = 3, x2 = 8, y2 = 5}, {x1 = 4, y1 = 3, x2 = 8, y2 = 5}, shotFrame)
+check(s.kind == "hold" and s.hold == 0.5, "a beat already in frame: hold, short wait")
+s = AI.BeatShot({x1 = 20, y1 = 3, x2 = 26, y2 = 6}, {x1 = 20, y1 = 3, x2 = 26, y2 = 6}, shotFrame)
+check(s.kind == "pan" and s.x == 23 and s.y == 4, "a beat out of frame that fits: pan to its middle square")
+check(s.hold > 1.5 and s.hold <= 3, "pan: the wait grows with the travel")
+local nearPan = AI.BeatShot({x1 = 10, y1 = 3, x2 = 17, y2 = 5}, {x1 = 10, y1 = 3, x2 = 17, y2 = 5}, shotFrame)
+check(nearPan.kind == "pan" and nearPan.hold < s.hold, "a shorter trip waits less")
+s = AI.BeatShot({x1 = 0, y1 = 0, x2 = 30, y2 = 4}, {x1 = 0, y1 = 0, x2 = 30, y2 = 4}, shotFrame)
+check(s.kind == "zoom", "a beat wider than the frame: zoom")
+local w, h = s.rect.x2 - s.rect.x1, s.rect.y2 - s.rect.y1
+check(s.rect.x1 <= -1 and s.rect.x2 >= 31 and math.abs(w/h - 16/9) < 0.2, "zoom: a 16:9 block round it with margin")
+check(s.hold >= 2, "zoom: at least 2 s")
+s = AI.BeatShot({x1 = 0, y1 = 0, x2 = 4, y2 = 20}, {x1 = 0, y1 = 0, x2 = 4, y2 = 20}, shotFrame)
+check(s.kind == "zoom" and (s.rect.x2 - s.rect.x1) > (s.rect.y2 - s.rect.y1), "a tall beat still gets a wide 16:9 block")
+check(AI.BeatShot({x1 = 0, y1 = 0, x2 = 1, y2 = 1}, {x1 = 0, y1 = 0, x2 = 1, y2 = 1}, nil) == nil, "no frame, no shot")
+
+--Squares: the actor, where it moves, its targets and its area.
+local beatAI = setmetatable({}, AI)
+local goblin = mapTok("goblin", 30, 4)
+local jennet = mapTok("jennet", 20, 5)
+local tiles, world = beatAI:BeatSquares({
+    actor = goblin, actors = {goblin},
+    moves = {{token = goblin, to = loc(22, 4)}},
+    targets = {jennet},
+})
+check(tiles.x1 == 20 and tiles.x2 == 31 and tiles.y1 == 4 and tiles.y2 == 6, "squares: actor, destination and target")
+check(world.x1 == 20 and world.x2 == 31, "world box matches")
+local areaPreview = {actor = goblin, actors = {goblin}, area = {locations = {loc(40, 8), loc(41, 9)}}}
+tiles = beatAI:BeatSquares(areaPreview)
+check(tiles.x2 == 42 and tiles.y2 == 10, "squares: the area's squares count")
+--Hidden creatures never steer the camera.
+hiddenIds.goblin = true
+tiles = beatAI:BeatSquares({actor = goblin, actors = {goblin}, moves = {{token = goblin, to = loc(22, 4)}}, targets = {jennet}})
+check(tiles.x1 == 20 and tiles.x2 == 21, "a hidden actor and its move are left out")
+check(beatAI:BeatSquares({actor = goblin, actors = {goblin}}) == nil, "nothing visible: no squares")
+hiddenIds.goblin = nil
+--A squad: every member and each attack's target.
+local g2 = mapTok("g2", 34, 7)
+tiles = beatAI:BeatSquares({actor = goblin, actors = {goblin, g2}, moves = {}, attacks = {{target = jennet}}})
+check(tiles.x1 == 20 and tiles.x2 == 35 and tiles.y2 == 8, "squad: all members and attack targets")
+
+--FrameBeat: the Director's usable view is 40 x 10 (shared frame 11.1..28.9).
+calls, slept, logged = {}, 0, {}
+local farGoblin = mapTok("farGoblin", 50, 4)
+check(beatAI:FrameBeat({actor = farGoblin, actors = {farGoblin}, moves = {{token = farGoblin, to = loc(46, 4)}}}) == true, "far beat framed")
+check(calls[1] == "pan:48,4" and calls[2] == "sync", "far beat: pan, then sync")
+check(slept >= 1.5 and logged[#logged].event == "CAMERA", "far beat: waits and logs")
+calls, slept = {}, 0
+local nearGoblin = mapTok("nearGoblin", 18, 4)
+beatAI:FrameBeat({actor = nearGoblin, actors = {nearGoblin}, targets = {jennet}})
+check(#calls == 1 and calls[1] == "sync" and slept == 0.5, "beat in frame: sync only, short wait")
+calls, slept = {}, 0
+beatAI:FrameBeat({actor = goblin, actors = {goblin}, targets = {mapTok("west", -20, 4)}})
+check(calls[1]:sub(1, 5) == "zoom:" and calls[2] == "sync", "beat too wide: zoom, then sync")
+--With plan previews on, the Proceed card is the wait.
+previewsOn = true
+calls, slept = {}, 0
+beatAI:FrameBeat({actor = farGoblin, actors = {farGoblin}})
+check(slept == 0.5, "previews on: only a moment's wait")
+previewsOn = false
+--Nothing visible, or a broken preview: no shot, no error.
+calls = {}
+check(beatAI:FrameBeat({}) == false and #calls == 0, "empty preview: no shot")
+check(beatAI:FrameBeat({actor = {valid = true}, actors = {{charid = "x", valid = true}}}) == false, "a malformed preview does not throw")
+
 print(string.format("ai_camera_focus_test: %d checks passed", checks))

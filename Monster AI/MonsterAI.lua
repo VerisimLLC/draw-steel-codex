@@ -5378,7 +5378,7 @@ function MonsterAI:HandleMaliceAbilityStartOfTurnInternal(initiativeid, actingTo
     })
     self:FocusCameraOnActor(caster)
     self:SetupCombatants(caster, queue)
-    if self.PlanPreviewsOn() and not self:AwaitPlanPreview(
+    if self.BeatPreviewsOn() and not self:AwaitPlanPreview(
         self:BuildMalicePreview(caster, bestCandidate.ability, bestCandidate.scoringInfo)) then
         self:LogDecision("MALICE FINISHED", {
             ability = bestCandidate.ability.name,
@@ -6601,7 +6601,7 @@ function MonsterAI:ExecuteSquadStrike(ability)
 
         --The whole squad's plan is shown before anyone moves; members planned
         --again in round 2 (after the squad moved) go without another pause.
-        if round == 1 and (#plans > 0 or #advancers > 0) and self.PlanPreviewsOn() then
+        if round == 1 and (#plans > 0 or #advancers > 0) and self.BeatPreviewsOn() then
             if not self:AwaitPlanPreview(self:BuildSquadPreview(plans, advancers, ability)) then
                 return false
             end
@@ -8147,7 +8147,7 @@ function MonsterAI:ExecuteAdvanceFallback(token, previewed)
     end
     if plan == nil then return false end
 
-    if not previewed and self.PlanPreviewsOn() then
+    if not previewed and self.BeatPreviewsOn() then
         --an advance attacks no one, whatever Use Move Action's targeting says.
         local preview = self:BuildPlanPreview(token, {advance}, {loc = plan.loc}, function() return {} end)
         preview.title = string.format("%s advances toward %s", PreviewName(token), PreviewName(plan.enemy))
@@ -8334,7 +8334,7 @@ function MonsterAI:ExecuteLeaveAvoidZone(token)
     end
     if best == nil then return false end
 
-    if self.PlanPreviewsOn() then
+    if self.BeatPreviewsOn() then
         local preview = self:BuildPlanPreview(token, {}, {loc = best.loc}, function() return {} end)
         preview.title = string.format("%s moves out of a zone it avoids", PreviewName(token))
         preview.moveOnly = true
@@ -8621,7 +8621,7 @@ function MonsterAI:ExecuteReturnToHoldZone(token)
         return false
     end
 
-    if self.PlanPreviewsOn() then
+    if self.BeatPreviewsOn() then
         local preview = self:BuildPlanPreview(token, plan.ability ~= nil and {plan.ability} or {},
             {loc = plan.loc}, function() return {} end)
         preview.title = string.format("%s returns to the zone it holds", PreviewName(token))
@@ -9444,6 +9444,206 @@ function MonsterAI:PlanAreaDocument(area, center, ability)
     }
 end
 
+--dev:aicamera frames each beat of a monster turn from its preview: before a
+--move runs, the camera fits where its actors stand, where they will move,
+--whom they target and the area they hit. A previewed move is the one about
+--to execute, so the AI already knows all of this before anything happens.
+
+--- The squares a previewed move involves, as a tile rectangle (x2/y2
+--- exclusive) and a world rectangle around the same things, for checking
+--- what is already in view. Hidden creatures are left out so the camera
+--- never gives one away. Returns nil when nothing the players can see is
+--- involved.
+--- @param preview table see BuildPlanPreview
+--- @return nil|{x1: number, y1: number, x2: number, y2: number} tiles
+--- @return nil|{x1: number, y1: number, x2: number, y2: number} world
+function MonsterAI:BeatSquares(preview)
+    local tiles, world = nil, nil
+    local function addTile(loc)
+        if loc == nil then
+            return
+        end
+        if tiles == nil then
+            tiles = {x1 = loc.x, y1 = loc.y, x2 = loc.x + 1, y2 = loc.y + 1}
+        else
+            tiles.x1 = math.min(tiles.x1, loc.x)
+            tiles.y1 = math.min(tiles.y1, loc.y)
+            tiles.x2 = math.max(tiles.x2, loc.x + 1)
+            tiles.y2 = math.max(tiles.y2, loc.y + 1)
+        end
+    end
+    local function addWorld(pos, half)
+        if pos == nil then
+            return
+        end
+        if world == nil then
+            world = {x1 = pos.x - half, y1 = pos.y - half, x2 = pos.x + half, y2 = pos.y + half}
+        else
+            world.x1 = math.min(world.x1, pos.x - half)
+            world.y1 = math.min(world.y1, pos.y - half)
+            world.x2 = math.max(world.x2, pos.x + half)
+            world.y2 = math.max(world.y2, pos.y + half)
+        end
+    end
+    --a creature where it stands now.
+    local function addToken(token)
+        if not self.TokenIsLiveCombatant(token) or HiddenFromPlayers(token) then
+            return
+        end
+        local locs = token.locsOccupying
+        if locs == nil or #locs == 0 then
+            locs = {token.loc}
+        end
+        for _,loc in ipairs(locs) do
+            addTile(loc)
+        end
+        addWorld(token.pos, (token.tileSize or 1)*0.5)
+    end
+    --a creature where a move will put it.
+    local function addTokenAt(token, loc)
+        if loc == nil or token == nil or not token.valid or HiddenFromPlayers(token) then
+            return
+        end
+        for _,occupied in ipairs(token:LocsOccupyingWhenAt(loc) or {loc}) do
+            addTile(occupied)
+        end
+        addWorld(token:PosAtLoc(loc), (token.tileSize or 1)*0.5)
+    end
+
+    local actors = preview.actors
+    if actors == nil or #actors == 0 then
+        actors = {preview.actor}
+    end
+    for _,actor in ipairs(actors) do
+        addToken(actor)
+    end
+    for _,move in ipairs(preview.moves or {}) do
+        addTokenAt(move.token, move.via)
+        addTokenAt(move.token, move.to)
+    end
+    for _,target in ipairs(preview.targets or {}) do
+        addToken(target)
+    end
+    for _,attack in ipairs(preview.attacks or {}) do
+        addToken(attack.target)
+    end
+    local area = preview.area
+    local caster = preview.actor
+    if area ~= nil and caster ~= nil and caster.valid then
+        local ok, locs = pcall(function() return area.locations end)
+        if ok and type(locs) == "table" then
+            for _,loc in ipairs(locs) do
+                addTile(loc)
+                addWorld(caster:PosAtLoc(loc), 0.5)
+            end
+        end
+    end
+    if tiles == nil or world == nil then
+        return nil
+    end
+    return tiles, world
+end
+
+--- The shot for one beat, from the squares it involves (BeatSquares) and the
+--- shared frame (SharedCameraFrame). One square of margin goes round them.
+---   hold: everything is already in the frame, so the camera stays and only
+---         the players are brought to it.
+---   pan:  it fits at this zoom, so the camera glides to the square x, y.
+---   zoom: it is too big, so the camera fits rect, a 16:9 block of squares.
+--- hold is how long to wait for the camera: 0.5 s when it stays, else 1.5 s
+--- plus up to 1.5 s more for a camera that travels a frame's width or more.
+--- @param tiles {x1: number, y1: number, x2: number, y2: number}
+--- @param world {x1: number, y1: number, x2: number, y2: number}
+--- @param frame nil|{x1: number, y1: number, x2: number, y2: number}
+--- @return nil|{kind: string, x: nil|number, y: nil|number, rect: nil|table, hold: number}
+function MonsterAI.BeatShot(tiles, world, frame)
+    if frame == nil then
+        return nil
+    end
+    local margin = 1
+    local wx1, wy1 = world.x1 - margin, world.y1 - margin
+    local wx2, wy2 = world.x2 + margin, world.y2 + margin
+    if wx1 >= frame.x1 and wx2 <= frame.x2 and wy1 >= frame.y1 and wy2 <= frame.y2 then
+        return {kind = "hold", hold = 0.5}
+    end
+
+    local frameWidth, frameHeight = frame.x2 - frame.x1, frame.y2 - frame.y1
+    local dx = (wx1 + wx2)*0.5 - (frame.x1 + frame.x2)*0.5
+    local dy = (wy1 + wy2)*0.5 - (frame.y1 + frame.y2)*0.5
+    local travel = math.sqrt(dx*dx + dy*dy)
+    local hold = 1.5 + 1.5*math.min(1, travel/frameWidth)
+
+    if wx2 - wx1 <= frameWidth and wy2 - wy1 <= frameHeight then
+        return {
+            kind = "pan",
+            x = math.floor((tiles.x1 + tiles.x2 - 1)*0.5 + 0.5),
+            y = math.floor((tiles.y1 + tiles.y2 - 1)*0.5 + 0.5),
+            hold = hold,
+        }
+    end
+
+    local x1, y1 = tiles.x1 - margin, tiles.y1 - margin
+    local x2, y2 = tiles.x2 + margin, tiles.y2 + margin
+    local width, height = x2 - x1, y2 - y1
+    if width*9 < height*16 then
+        width = height*16/9
+    else
+        height = width*9/16
+    end
+    local cx, cy = (x1 + x2)*0.5, (y1 + y2)*0.5
+    return {
+        kind = "zoom",
+        rect = {
+            x1 = math.floor(cx - width*0.5), y1 = math.floor(cy - height*0.5),
+            x2 = math.ceil(cx + width*0.5), y2 = math.ceil(cy + height*0.5),
+        },
+        hold = math.max(hold, 2),
+    }
+end
+
+--- dev:aicamera: frame a previewed move before it runs, bring every player's
+--- view to it, and wait for the camera. With plan previews on, the card's
+--- Proceed is the wait, so only a moment is spent here. Never throws.
+--- @param preview table see BuildPlanPreview
+--- @return boolean true when a shot was taken
+function MonsterAI:FrameBeat(preview)
+    local ok, shot = pcall(function()
+        local tiles, world = self:BeatSquares(preview)
+        if tiles == nil or world == nil then
+            return nil
+        end
+        return self.BeatShot(tiles, world, self.SharedCameraFrame(dmhub.cameraUsableBounds))
+    end)
+    if not ok or shot == nil then
+        return false
+    end
+    if shot.kind == "pan" then
+        dmhub.CenterOnLoc{x = shot.x, y = shot.y, smooth = true}
+    elseif shot.kind == "zoom" then
+        dmhub.FrameMapArea{x1 = shot.rect.x1, y1 = shot.rect.y1, x2 = shot.rect.x2, y2 = shot.rect.y2}
+    end
+    dmhub.SyncCamera{
+        speed = 1,
+    }
+    self:LogDecision("CAMERA", {
+        shot = shot.kind,
+        hold = shot.hold,
+    })
+    local hold = shot.hold
+    if MonsterAI.PlanPreviewsOn() then
+        hold = math.min(hold, 0.5)
+    end
+    self.Sleep(hold)
+    return true
+end
+
+--- Whether a move should build its preview: to show it (PlanPreviewsOn) or
+--- to frame it (dev:aicamera).
+--- @return boolean
+function MonsterAI.BeatPreviewsOn()
+    return MonsterAI.PlanPreviewsOn() or MonsterAI.CameraFixesOn()
+end
+
 --- Show `preview` to the table and wait until someone presses Proceed.
 --- Returns true to go ahead, which is immediate when previews are off
 --- (PlanPreviewsOn) or nothing the players can see would be shown.
@@ -9452,6 +9652,9 @@ end
 --- @param preview nil|table see BuildPlanPreview
 --- @return boolean
 function MonsterAI:AwaitPlanPreview(preview)
+    if preview ~= nil and MonsterAI.CameraFixesOn() then
+        self:FrameBeat(preview)
+    end
     if preview == nil or not MonsterAI.PlanPreviewsOn() then
         return true
     end
@@ -9927,7 +10130,7 @@ function MonsterAI:FindAndExecuteMove()
         })
         local executed = false
         ProfEnd(chooseProf)
-        if self.PlanPreviewsOn() then
+        if self.BeatPreviewsOn() then
             local synthesizedPreview = self:BuildPlanPreview(token, {synthesizedMove.ability}, synthesizedMove,
                 function(actor, ability, loc)
                     if synthesizedMove.profile.targetType ~= "target" then
@@ -10002,7 +10205,7 @@ function MonsterAI:FindAndExecuteMove()
         })
         local executeResult
         ProfEnd(chooseProf)
-        if self.PlanPreviewsOn()
+        if self.BeatPreviewsOn()
             and not self:AwaitPlanPreview(self:BuildPlanPreview(token, bestScore.usingAbilities, bestScore)) then
             return g_moveResultNone
         end

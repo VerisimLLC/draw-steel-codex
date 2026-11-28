@@ -1,11 +1,13 @@
 local mod = dmhub.GetModLoading()
 
 --[[
-    BESidePanel: the right column. The checks (the host's checks(model): a
-    coloured dot and a sentence each) over the book-style card (the host's
-    card(model)), both redrawn after every change.
+    BESidePanel: the right column. The ability as the game shows it (the
+    Codex's own tooltip, drawn from the copy the editor would save) over the
+    checks (the host's checks(model): a coloured dot and a sentence each),
+    both redrawn after every change.
 
-    The card keeps the printed book's layout on fixed paper and ink, as the
+    The book-style card (the host's card(model)) is the fallback for a record
+    the tooltip cannot draw, such as the demo with nothing to save into. It keeps the printed book's layout on fixed paper and ink, as the
     block colours are fixed: the ruled header with diamond marks, keywords and
     action on one line, distance and target with icons, the tier marks
     (DrawSteelGlyphs "!", "@", "#") and the characteristic as a dark chip.
@@ -15,6 +17,9 @@ local T = UIText.T
 
 --- @class BESidePanel
 BESidePanel = {}
+
+--The Codex tooltip's width in the side column (the column less its padding).
+local SIDE_CARD_WIDTH = BEStyles.SIZES.EDITOR_SIDE_WIDTH - 24
 
 local CARD = {
     FONT = "Book",
@@ -282,6 +287,45 @@ function BESidePanel.Create(host)
             end
             local record = state.sources[model.id]
             local children = {}
+            --the preview first: the Codex tooltip when it can draw the saved copy.
+            local tooltip = nil
+            if record ~= nil and rawget(_G, "CreateAbilityTooltip") ~= nil then
+                local ok, result = pcall(function()
+                    local saved = BERecordCache.Save(model, record, host)
+                    return CreateAbilityTooltip(saved, { width = SIDE_CARD_WIDTH, halign = "left", valign = "top" })
+                end)
+                if ok then
+                    tooltip = result
+                else
+                    dmhub.Error("BlockEditor: the ability tooltip failed: " .. tostring(result))
+                end
+            end
+            if tooltip ~= nil then
+                children[#children + 1] = gui.Panel{
+                    width = "100%",
+                    height = "auto",
+                    valign = "top",
+                    bmargin = 12,
+                    tooltip,
+                }
+            elseif host.card ~= nil then
+                local ok, card = pcall(host.card, model, record)
+                if ok and type(card) == "table" then
+                    children[#children + 1] = gui.Panel{
+                        width = "100%",
+                        height = "auto",
+                        valign = "top",
+                        BESidePanel.Card(card),
+                    }
+                    children[#children + 1] = gui.Label{
+                        classes = {"beCardHint"},
+                        text = T("blockeditor.card_hint"),
+                        interactable = false,
+                    }
+                elseif not ok then
+                    dmhub.Error("BlockEditor: the host's card failed: " .. tostring(card))
+                end
+            end
             if host.checks ~= nil then
                 local ok, checks = pcall(host.checks, model, record)
                 checks = ok and checks or {}
@@ -293,7 +337,9 @@ function BESidePanel.Create(host)
                     title = T("blockeditor.side.checks"),
                     count = tostring(#checks),
                 }
-                header.selfStyle.tmargin = 0
+                if #children == 0 then
+                    header.selfStyle.tmargin = 0
+                end
                 children[#children + 1] = header
                 children[#children + 1] = rule
                 --one sentence first: ready, or how many things stop it saving well.
@@ -316,25 +362,6 @@ function BESidePanel.Create(host)
                 }
                 for _, check in ipairs(checks) do
                     children[#children + 1] = _issue(check)
-                end
-            end
-            if host.card ~= nil then
-                local ok, card = pcall(host.card, model, record)
-                if ok and type(card) == "table" then
-                    children[#children + 1] = gui.Panel{
-                        width = "100%",
-                        height = "auto",
-                        valign = "top",
-                        tmargin = 12,
-                        BESidePanel.Card(card),
-                    }
-                    children[#children + 1] = gui.Label{
-                        classes = {"beCardHint"},
-                        text = T("blockeditor.card_hint"),
-                        interactable = false,
-                    }
-                elseif not ok then
-                    dmhub.Error("BlockEditor: the host's card failed: " .. tostring(card))
                 end
             end
             element.children = children

@@ -343,7 +343,28 @@ function BEBlockPanel.Create(instance)
     for _, body in ipairs(decl.bodies or {}) do
         local ref = { field = "blocks", owner = uid, body = body.id }
         if body.label ~= nil then
-            local stack = BEStack.Create{ ref = ref, fits = body.fits, max = body.max, classes = {"beInner", "beTierInner"}, addRow = true }
+            --a tier with steps adds from a small "+ add result" under its label, as the
+            --prototype has no add row inside a tier; an empty tier keeps its add row.
+            --- @type Label
+            local addLink
+            addLink = gui.Label{
+                classes = {"beTierAdd", "collapsed"},
+                text = "+ " .. BEStack.AddText(body.fits),
+                press = function(element)
+                    BEStack.AddPressed(element, ref, body.fits)
+                end,
+            }
+            local stack = BEStack.Create{
+                ref = ref,
+                fits = body.fits,
+                max = body.max,
+                classes = {"beInner", "beTierInner"},
+                addRow = "empty",
+                onRefresh = function(list)
+                    local full = body.max ~= nil and #list >= body.max
+                    addLink:SetClass("collapsed", #list == 0 or full)
+                end,
+            }
             bodyStacks[body.id] = stack
             children[#children + 1] = gui.Panel{
                 classes = {"beTierRow"},
@@ -361,6 +382,7 @@ function BEBlockPanel.Create(instance)
                     end,
                     gui.Label{ classes = {"beTierName"}, text = body.label, interactable = false },
                     gui.Label{ classes = {"beTierSub"}, text = body.sublabel or "", interactable = false },
+                    addLink,
                 },
                 stack,
             }

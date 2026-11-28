@@ -136,12 +136,14 @@ local function _addRequirementRow(text)
 end
 
 --- The "+ add step" row under a stack: a menu of the blocks that fit it.
+--- An optional section's row is the small dashed one, as in the prototype.
 --- @param text string
 --- @param fits string
+--- @param dashed? boolean
 --- @return Panel
-local function _addStepRow(text, fits)
+local function _addStepRow(text, fits, dashed)
     return gui.Panel{
-        classes = {"beAddRow"},
+        classes = {dashed and "beAddReq" or "beAddRow"},
         press = function(element)
             local entries = {}
             for _, decl in ipairs(Block.All("block")) do
@@ -176,7 +178,7 @@ local function _addStepRow(text, fits)
             }
         end,
         gui.Panel{ classes = {"beAddIcon"}, interactable = false },
-        gui.Label{ classes = {"beAddText"}, text = text, interactable = false },
+        gui.Label{ classes = {"beAddText", dashed and "beAddReqText" or nil}, text = text, interactable = false },
     }
 end
 
@@ -220,7 +222,7 @@ local function _section(section)
             stack,
         }
         if section.stackAddText ~= nil then
-            body[#body + 1] = _addStepRow(section.stackAddText, section.fits or "step")
+            body[#body + 1] = _addStepRow(section.stackAddText, section.fits or "step", section.optional)
         end
     end
 

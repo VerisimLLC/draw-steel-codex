@@ -3945,6 +3945,28 @@ function ActivatedAbilityModifiersBehavior:EditorItems(parentPanel)
 end
 
 
+--Where the themed Edit Ability window was last left this session, so the next
+--one opens at the same place and size. gui.WindowResizePanel reads and writes
+--_tmp_location here, and the title bar's move writes it too.
+local g_abilityWindowPlacement = {
+	try_get = function(self, key)
+		return rawget(self, key)
+	end,
+}
+
+--The themed Edit Ability window: its size when first opened, the smallest it
+--can be resized to, and its size while minimized to just its title bar.
+local ABILITY_WINDOW = {
+	WIDTH = 1600,
+	HEIGHT = 1000,
+	MIN_WIDTH = 900,
+	MIN_HEIGHT = 560,
+	MARGIN = 16,
+	TITLE_HEIGHT = 44,
+	MINIMIZED_WIDTH = 420,
+	MINIMIZED_HEIGHT = 64,
+}
+
 function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	options = options or {}
 
@@ -3964,6 +3986,29 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	-- editor keeps its original compact dialog dimensions.
 	local dialogWidth = themed and "100%" or 1200
 	local dialogHeight = themed and "100%" or 980
+
+	--The sectioned editor is a window you can move, resize and minimize: it
+	--opens where the last one was left, kept inside the screen.
+	local dialogX, dialogY = nil, nil
+	local areaWidth, areaHeight = 1920, 1080
+	if themed then
+		local root = gamehud ~= nil and gamehud.parentPanel or nil
+		if root ~= nil and root.valid then
+			areaWidth, areaHeight = root.renderedWidth, root.renderedHeight
+		end
+		local loc = g_abilityWindowPlacement:try_get("_tmp_location")
+		local maxWidth = math.max(ABILITY_WINDOW.MIN_WIDTH, areaWidth - 2 * ABILITY_WINDOW.MARGIN)
+		local maxHeight = math.max(ABILITY_WINDOW.MIN_HEIGHT, areaHeight - 2 * ABILITY_WINDOW.MARGIN)
+		dialogWidth = math.floor(clamp(loc ~= nil and loc.width or ABILITY_WINDOW.WIDTH, ABILITY_WINDOW.MIN_WIDTH, maxWidth))
+		dialogHeight = math.floor(clamp(loc ~= nil and loc.height or ABILITY_WINDOW.HEIGHT, ABILITY_WINDOW.MIN_HEIGHT, maxHeight))
+		if loc ~= nil and loc.x ~= nil and loc.y ~= nil then
+			dialogX = math.floor(clamp(loc.x, 0, math.max(0, areaWidth - dialogWidth)))
+			dialogY = math.floor(clamp(loc.y, 0, math.max(0, areaHeight - dialogHeight)))
+		else
+			dialogX = math.floor((areaWidth - dialogWidth) / 2)
+			dialogY = math.floor((areaHeight - dialogHeight) / 2)
+		end
+	end
 
 	-- mainFormPanel hosts the editor body (classic or sectioned). When the
 	-- sectioned editor is active it fills the full-screen dialog minus
@@ -4143,7 +4188,151 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		color = (not themed) and 'white' or nil,
 		fontFace = themed and "Berling" or nil,
 		fontSize = 28,
+		interactable = false,
 	}
+
+	--Themed mode: the title sits in a bar that moves the window when dragged,
+	--with a button that minimizes the window to the bar and restores it.
+	--- @type Panel|nil
+	local resizeOverlay = nil
+	--- @type {x: number, y: number, width: number, height: number}|nil the place to restore to, while minimized
+	local restoreRect = nil
+	--- @type {x: number, y: number, px: number, py: number}|nil the window and pointer when a move began
+	local moveStart = nil
+
+	--- The window's size: the one set on it, or as drawn (a size given
+	--- through style = {...} does not read back from selfStyle).
+	--- @return number width, number height
+	local function WindowSize()
+		local w, h = resultPanel.selfStyle.width, resultPanel.selfStyle.height
+		if type(w) ~= "number" then
+			w = resultPanel.renderedWidth
+		end
+		if type(h) ~= "number" then
+			h = resultPanel.renderedHeight
+		end
+		return w, h
+	end
+
+	local function SavePlacement()
+		if restoreRect ~= nil then
+			return
+		end
+		local w, h = WindowSize()
+		g_abilityWindowPlacement._tmp_location = {
+			x = resultPanel.x,
+			y = resultPanel.y,
+			width = w,
+			height = h,
+			moved = true,
+		}
+	end
+
+	--- @type Panel|nil
+	local minimizeButton = nil
+	--- @param on boolean
+	local function SetMinimized(on)
+		if on == (restoreRect ~= nil) or resultPanel == nil or not resultPanel.valid then
+			return
+		end
+		if on then
+			local w, h = WindowSize()
+			restoreRect = { x = resultPanel.x, y = resultPanel.y, width = w, height = h }
+			resultPanel.selfStyle.width = ABILITY_WINDOW.MINIMIZED_WIDTH
+			resultPanel.selfStyle.height = ABILITY_WINDOW.MINIMIZED_HEIGHT
+			--parked at the bottom left, out of the way of the map.
+			resultPanel.x = ABILITY_WINDOW.MARGIN
+			resultPanel.y = math.max(0, areaHeight - ABILITY_WINDOW.MINIMIZED_HEIGHT - ABILITY_WINDOW.MARGIN)
+		else
+			local rect = restoreRect --[[@as {x: number, y: number, width: number, height: number}]]
+			restoreRect = nil
+			resultPanel.selfStyle.width = rect.width
+			resultPanel.selfStyle.height = rect.height
+			resultPanel.x = rect.x
+			resultPanel.y = rect.y
+		end
+		mainFormPanel:SetClass("collapsed", on)
+		closePanel:SetClass("collapsed", on)
+		if resizeOverlay ~= nil then
+			resizeOverlay:SetClass("collapsed", on)
+		end
+		if minimizeButton ~= nil then
+			minimizeButton.bgimage = on and "phosphor/frame-corners.png" or "phosphor/minus-bold.png"
+		end
+	end
+
+	--- Where the pointer is, in the panel's screen units (y up). A bar that is
+	--- not moved by the engine (dragMove = false) gets no drag distance, so
+	--- the move is worked out from the pointer instead.
+	--- @param element Panel
+	--- @return number, number
+	local function PointerAt(element)
+		local pos = element.positionInScreenSpace
+		local mouse = element.mousePoint
+		return pos.x - element.renderedWidth / 2 + mouse.x * element.renderedWidth,
+			pos.y - element.renderedHeight / 2 + mouse.y * element.renderedHeight
+	end
+
+	--- Moves the window by how far the pointer has gone since the move began.
+	--- @param element Panel the title bar
+	local function MoveWithPointer(element)
+		if moveStart == nil then
+			return
+		end
+		local px, py = PointerAt(element)
+		local w = WindowSize()
+		--some of the title bar always stays on screen, so the window can be grabbed back.
+		local keep = 120
+		resultPanel.x = math.floor(clamp(moveStart.x + (px - moveStart.px), keep - w, areaWidth - keep))
+		--screen y runs up, the window's y runs down.
+		resultPanel.y = math.floor(clamp(moveStart.y - (py - moveStart.py), 0, areaHeight - ABILITY_WINDOW.TITLE_HEIGHT))
+	end
+
+	local titleBar = titleLabel
+	if themed then
+		minimizeButton = gui.Panel{
+			classes = {"abilityWindowButton"},
+			bgimage = "phosphor/minus-bold.png",
+			bgcolor = ThemeEngine.ResolveTokens("@fg"),
+			width = 20,
+			height = 20,
+			halign = "right",
+			valign = "center",
+			rmargin = 8,
+			press = function(element)
+				SetMinimized(restoreRect == nil)
+			end,
+			linger = function(element)
+				gui.Tooltip(restoreRect ~= nil and "Restore" or "Minimize")(element)
+			end,
+		}
+		titleBar = gui.Panel{
+			width = "100%",
+			height = ABILITY_WINDOW.TITLE_HEIGHT,
+			valign = "top",
+			flow = "none",
+			bgimage = true,
+			bgcolor = "clear",
+			--drag the title to move the window; the bar itself stays put.
+			draggable = true,
+			dragMove = false,
+			beginDrag = function(element)
+				local px, py = PointerAt(element)
+				moveStart = { x = resultPanel.x, y = resultPanel.y, px = px, py = py }
+				resultPanel:SetAsLastSibling()
+			end,
+			dragging = function(element)
+				MoveWithPointer(element)
+			end,
+			drag = function(element)
+				MoveWithPointer(element)
+				moveStart = nil
+				SavePlacement()
+			end,
+			titleLabel,
+			minimizeButton,
+		}
+	end
 
 	-- Themed overrides that beat the base Styles.Panel and prettyButton
 	-- defaults. Applied only when the sectioned editor is active.
@@ -4190,9 +4379,13 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			bgcolor = (not themed) and 'white' or nil,
 			width = dialogWidth,
 			height = dialogHeight,
-			halign = 'center',
-			valign = 'center',
+			--a themed window is placed by x/y from the top left, as
+			--gui.WindowResizePanel needs.
+			halign = themed and 'left' or 'center',
+			valign = themed and 'top' or 'center',
 		},
+		x = dialogX,
+		y = dialogY,
 
 		classes = {"framedPanel"},
 		styles = themeStyles,
@@ -4218,6 +4411,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				mainFormPanel.children = {
 					editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext}),
 				}
+				SetMinimized(false)
 
 			end,
 			close = function()
@@ -4240,7 +4434,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					},
 				},
 				children = {
-					titleLabel,
+					titleBar,
 					mainFormPanel,
 					closePanel,
 
@@ -4248,6 +4442,15 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			},
 		},
 	}
+
+	--resize handles on every edge; last, so they sit above the content.
+	if themed then
+		resizeOverlay = gui.WindowResizePanel(g_abilityWindowPlacement, dialogWidth, dialogHeight, {
+			minWidth = ABILITY_WINDOW.MIN_WIDTH,
+			minHeight = ABILITY_WINDOW.MIN_HEIGHT,
+		})
+		args.children[#args.children + 1] = resizeOverlay
+	end
 
 	for k,option in pairs(options) do
 		args[k] = option

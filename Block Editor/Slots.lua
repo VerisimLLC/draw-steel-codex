@@ -87,7 +87,8 @@ function BESlots.CancelEdit()
     return true
 end
 
---a value longer than this is typed in a box the width of the sentence, wrapping.
+--a value longer than this, whose words wrap over lines, is typed in a box the
+--width of the sentence, wrapping.
 local LONG_TEXT = 40
 --roughly how wide one character is, to size a box to the word it replaces.
 local CHAR_WIDTH = 9
@@ -155,10 +156,22 @@ local function _editInPlace(word, value, commit, start)
         end
         Restore()
     end
-    local long = #shown > LONG_TEXT
+    --the box takes the room its words took: when they sit on one line it is
+    --their width (plus room to type), so it stays where they were.
+    local oneLine = #hidden > 0
+    local wordsWidth = 0
+    for _, child in ipairs(hidden) do
+        oneLine = oneLine and child.positionInScreenSpace.y == hidden[1].positionInScreenSpace.y
+        wordsWidth = wordsWidth + child.renderedWidth
+    end
+    local long = #shown > LONG_TEXT and not oneLine
+    local width = long and "100%" or math.max(60, (#shown + 3) * CHAR_WIDTH)
+    if oneLine and wordsWidth > 0 and start == nil then
+        width = math.max(60, wordsWidth + 12)
+    end
     input = gui.Input{
         classes = {"beWordInput", formula and "beWordInputFormula" or nil},
-        width = long and "100%" or math.max(60, (#shown + 3) * CHAR_WIDTH),
+        width = width,
         height = "auto",
         minHeight = 24,
         lmargin = first > 1 and BEStyles.SIZES.WORD_GAP or 0,
@@ -894,7 +907,7 @@ local function _chips(row, decl, slotId, slot, value, onChange, gap)
     local add
     add = gui.Label{
         classes = {"beWord"},
-        text = "<u>" .. T("blockeditor.add_keyword") .. "</u>",
+        text = T("blockeditor.add_keyword"),
         lmargin = (#chosen > 0 or gap) and BEStyles.SIZES.WORD_GAP or 0,
         hpad = 4,
         data = { slot = slotId },
@@ -1010,7 +1023,9 @@ function BESlots.SentenceRow(args)
                     onChange(slotId, newValue, T("blockeditor.change.set", { what = shown }), source)
                 end
                 local wordClasses = {"beWord"}
-                if slot.style == "formula" then
+                --a formula slot shows in Courier, but a plain number or an empty
+                --slot reads in the sentence's own face ("Melee 1", "+ test").
+                if slot.style == "formula" and not empty and tonumber(tostring(value)) == nil then
                     wordClasses[#wordClasses + 1] = "beWordFormula"
                 end
                 if empty then
@@ -1047,10 +1062,10 @@ function BESlots.SentenceRow(args)
                             end
                             children[#children + 1] = gui.Label{
                                 classes = pieceClasses,
-                                text = (piece.edit == "slot" or piece.edit == "formula") and ("<u>" .. _escape(piece.text) .. "</u>") or _escape(piece.text),
+                                text = _escape(piece.text),
                                 lmargin = (#children > 0 and (i > 1 or gap)) and BEStyles.SIZES.WORD_GAP or 0,
-                                lpad = 4,
-                                rpad = 4,
+                                lpad = 2,
+                                rpad = 2,
                                 data = { slot = pieceId },
                                 hover = function(element)
                                     _lightSlot(element.parent, pieceId)
@@ -1094,10 +1109,10 @@ function BESlots.SentenceRow(args)
                             local pieceId = slotId .. "#" .. i
                             children[#children + 1] = gui.Label{
                                 classes = wordClasses,
-                                text = "<u>" .. _escape(piece.text) .. "</u>",
+                                text = _escape(piece.text),
                                 lmargin = pieceGap and BEStyles.SIZES.WORD_GAP or 0,
-                                lpad = 4,
-                                rpad = 4,
+                                lpad = 2,
+                                rpad = 2,
                                 data = { slot = pieceId },
                                 hover = function(element)
                                     _lightSlot(element.parent, pieceId)
@@ -1114,18 +1129,25 @@ function BESlots.SentenceRow(args)
                     words = {}
                 end
                 for i, entry in ipairs(words) do
-                    local shown = "<u>" .. _escape(entry.word) .. "</u>"
+                    local shown = _escape(entry.word)
                     if args.italic then
                         shown = "<i>" .. shown .. "</i>"
                     end
+                    --a slot of several words is outlined as one piece under the pointer:
+                    --the inner sides of its words draw no edge.
+                    local classes = wordClasses
+                    if #words > 1 then
+                        classes = { table.unpack(wordClasses) }
+                        classes[#classes + 1] = (i == 1 and "beWordFirst") or (i == #words and "beWordLast") or "beWordMid"
+                    end
                     children[#children + 1] = gui.Label{
-                        classes = wordClasses,
+                        classes = classes,
                         text = shown,
                         lmargin = (i == 1 and gap) and BEStyles.SIZES.WORD_GAP or 0,
                         --the space between two words of one slot is padding inside
                         --the fill (a label trims a trailing space), so the slot reads as one piece.
-                        lpad = i == 1 and 4 or 0,
-                        rpad = i == #words and 4 or BEStyles.SIZES.WORD_GAP,
+                        lpad = i == 1 and 2 or 0,
+                        rpad = i == #words and 2 or BEStyles.SIZES.WORD_GAP,
                         data = { slot = slotId },
                         hover = function(element)
                             _lightSlot(element.parent, slotId)

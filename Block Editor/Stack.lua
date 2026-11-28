@@ -203,8 +203,38 @@ function BEStack.AppendTo(element, blockId, ref)
     end
 end
 
---- The "+ add ..." row at the end of a list inside a block: a menu of the
---- blocks that fit it, or the block itself when only one does.
+--- Adds to the end of a list from an "+ add ..." control: a menu of the blocks
+--- that fit it, or the block itself when only one does.
+--- @param element Panel the control pressed (the menu opens from it)
+--- @param ref BEListRef
+--- @param kind string
+function BEStack.AddPressed(element, ref, kind)
+    local decls = _fittingBlocks(kind)
+    if #decls == 1 then
+        BEStack.AppendTo(element, decls[1].id, ref)
+        return
+    end
+    local entries = {}
+    for _, decl in ipairs(decls) do
+        entries[#entries + 1] = {
+            text = decl.label,
+            click = function()
+                element.popup = nil
+                BEStack.AppendTo(element, decl.id, ref)
+            end,
+        }
+    end
+    element.popupsInheritStyles = true
+    element.popupPositioning = "mouse"
+    element.popup = gui.ContextMenu{
+        entries = entries,
+        click = function()
+            element.popup = nil
+        end,
+    }
+end
+
+--- The "+ add ..." row at the end of a list inside a block.
 --- @param ref BEListRef
 --- @param kind string
 --- @return Panel
@@ -212,29 +242,7 @@ local function _addRow(ref, kind)
     return gui.Panel{
         classes = {"beAddRow", "beAddRowInner"},
         press = function(element)
-            local decls = _fittingBlocks(kind)
-            if #decls == 1 then
-                BEStack.AppendTo(element, decls[1].id, ref)
-                return
-            end
-            local entries = {}
-            for _, decl in ipairs(decls) do
-                entries[#entries + 1] = {
-                    text = decl.label,
-                    click = function()
-                        element.popup = nil
-                        BEStack.AppendTo(element, decl.id, ref)
-                    end,
-                }
-            end
-            element.popupsInheritStyles = true
-            element.popupPositioning = "mouse"
-            element.popup = gui.ContextMenu{
-                entries = entries,
-                click = function()
-                    element.popup = nil
-                end,
-            }
+            BEStack.AddPressed(element, ref, kind)
         end,
         gui.Panel{ classes = {"beAddIcon"}, interactable = false },
         gui.Label{ classes = {"beAddText"}, text = T("blockeditor.add_here"), interactable = false },
@@ -254,9 +262,12 @@ local function _addText(kind)
     local texts = g_addTexts
     return texts ~= nil and texts[kind] or T("blockeditor.add_here")
 end
+BEStack.AddText = _addText
 
 --- Builds a stack. The caller sends it "refreshStack" with its list.
---- @param args {ref: BEListRef, fits: string, max?: integer, classes?: string[], width?: string|number, addRow?: boolean}
+--- args.addRow: true ends the list with "+ add ...", "empty" only while the list is empty.
+--- args.onRefresh is told the list each time the stack is redrawn.
+--- @param args {ref: BEListRef, fits: string, max?: integer, classes?: string[], width?: string|number, addRow?: boolean|"empty", onRefresh?: fun(list: BlockInstance[])}
 --- @return Panel
 function BEStack.Create(args)
     local ref = args.ref
@@ -328,12 +339,15 @@ function BEStack.Create(args)
                     addRow = _addRow(ref, kind)
                     element.data.addRow = addRow
                 end
-                addRow:SetClass("collapsed", full)
+                addRow:SetClass("collapsed", full or (args.addRow == "empty" and #(list or {}) > 0))
                 --the host is only reachable once the list is inside the editor.
                 addRow.children[2].text = _addText(kind)
                 children[#children + 1] = addRow
             end
             element.children = children
+            if args.onRefresh ~= nil then
+                args.onRefresh(list or {})
+            end
         end,
     }
 end

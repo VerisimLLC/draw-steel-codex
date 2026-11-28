@@ -124,6 +124,16 @@ local TARGET_TYPE_FOR = {
 local function _readDistance(record)
     local targetType = Block.FieldValue(record, "targetType") or "self"
     if targetType == "target" then
+        --the Melee / Ranged keyword decides, as the game's own card does
+        --("Melee 2" is a melee ability with reach); the range only when neither is set.
+        local keywords = Block.FieldValue(record, "keywords")
+        if type(keywords) == "table" then
+            if keywords["Ranged"] and not keywords["Melee"] then
+                return "ranged"
+            elseif keywords["Melee"] and not keywords["Ranged"] then
+                return "melee"
+            end
+        end
         return tonumber(Block.FieldValue(record, "range")) == 1 and "melee" or "ranged"
     elseif targetType == "all" then
         return "burst"
@@ -269,10 +279,23 @@ local FIELDS = {
         end,
         changed = function(values, previous)
             local range = tonumber(values.range)
-            if values.distance == "melee" then
+            if values.distance == "melee" and previous ~= "melee" then
                 values.range = 1
             elseif values.distance == "ranged" and (range == nil or range <= 1) then
                 values.range = RANGED_DEFAULT
+            end
+            --switching melee and ranged swaps that keyword too, so the card agrees.
+            local swaps = { melee = "Ranged", ranged = "Melee" }
+            local from = swaps[values.distance]
+            if from ~= nil and type(values.keywords) == "table" then
+                local keywords = {}
+                for _, keyword in ipairs(values.keywords) do
+                    if keyword == from then
+                        keyword = values.distance == "melee" and "Melee" or "Ranged"
+                    end
+                    keywords[#keywords + 1] = keyword
+                end
+                values.keywords = keywords
             end
         end,
     },

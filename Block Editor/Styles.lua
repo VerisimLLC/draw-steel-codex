@@ -58,8 +58,8 @@ BEStyles.SIZES = {
     -- The editor window, laid out as docs/block-editor/lua-preview/ability.html
     EDITOR_WIDTH = 1480,
     EDITOR_HEIGHT = 900,
-    EDITOR_SHELF_WIDTH = 250,
-    EDITOR_SIDE_WIDTH = 330,
+    EDITOR_SHELF_WIDTH = 330,  -- wider than the prototype's 250, so long block names fit and the page is narrower
+    EDITOR_SIDE_WIDTH = 380,   -- room for the Codex ability tooltip, which crowds below about 350
     WORD_FONT = 16,          -- a block's sentence
     WORD_GAP = 4,            -- the space between two words
     GRIP = 16,
@@ -88,11 +88,18 @@ BEStyles.FIXED = {
     WORD_REST = "#00000055",
     WORD_HOVER = "#ffffff70",
     CHIP = "#14141438",
-    -- A clickable word in the editor: a dark inset of the block's own colour,
-    -- white with dark text under the pointer or while its menu is open.
+    -- A changeable word in the editor, as Body Banks draws one: a dotted line
+    -- under it, and a light outlined fill under the pointer or while its menu is open.
+    WORD_EDGE = "#ffffff99",
+    WORD_FILL_HOT = "#ffffff2e",
+    WORD_EDGE_HOT = "#ffffffb3",
+    -- A dark inset of the block's own colour (keyword chips).
     WORD_FILL = "#0000004d",
-    WORD_FILL_HOT = "#ffffff",
-    WORD_TEXT_HOT = "#111111",
+    -- A word being typed over: a dark inset with white text, as the app's own
+    -- inputs are (the engine's dark selection highlight is unreadable on white).
+    INPUT_FILL = "#00000080",
+    INPUT_TEXT = "#ffffff",
+    INPUT_EDGE = "#ffffffcc",
     ASIDE_TEXT = "#ffffffc7",
     CHIP_EDGE = "#ffffff59",
     TAG_EDGE = "#ffffff8c",
@@ -643,11 +650,15 @@ local function _editorChromeStyles()
             selectors = {"beAddRow", "hover"},
             bgcolor = "@bgAlt",
         },
-        -- The add row at the end of a list inside a block: shorter, and quiet until hovered.
+        -- The add row at the end of a list inside a block: short, and quiet until hovered.
         {
             selectors = {"beAddRow", "beAddRowInner"},
-            height = 24,
+            height = 22,
             opacity = 0.7,
+        },
+        {
+            selectors = {"label", "beAddText", "parent:beAddRowInner"},
+            fontSize = 13,
         },
         {
             selectors = {"beAddRow", "beAddRowInner", "hover"},
@@ -736,7 +747,7 @@ local function _editorChromeStyles()
             width = "100%",
             height = SIZES.SLIVER_REST,
             valign = "top",
-            vmargin = 3,
+            vmargin = 2,
             bgimage = true,
             bgcolor = "clear",
             cornerRadius = 4,
@@ -1152,8 +1163,11 @@ local function _editorBlockStyles()
             color = Fixed(FIXED.BLOCK_TEXT),
             vmargin = 1,
             bgimage = true,
-            bgcolor = Fixed(FIXED.WORD_FILL),
-            cornerRadius = 3,
+            bgcolor = "clear",
+            border = {x1 = 0, x2 = 0, y1 = 1, y2 = 0},
+            borderStyle = "dotted",
+            borderColor = Fixed(FIXED.WORD_EDGE),
+            cornerRadius = 0,
             priority = 10,
         },
         {
@@ -1162,10 +1176,10 @@ local function _editorBlockStyles()
             fontSize = 14,
             priority = 11,
         },
-        -- A test's own words and its joining words: clickable, but no underline or fill.
+        -- A test's own words and its joining words: clickable, but no line under them.
         {
             selectors = {"label", "beWordTest"},
-            bgcolor = "clear",
+            border = 0,
             priority = 11,
         },
         -- A group title in the test picker.
@@ -1186,6 +1200,7 @@ local function _editorBlockStyles()
             selectors = {"label", "beWordFx"},
             fontSize = 12,
             opacity = 0.75,
+            border = 0,
             priority = 11,
         },
         {
@@ -1196,11 +1211,33 @@ local function _editorBlockStyles()
         {
             selectors = {"label", "beWord", "beWordHot"},
             bgcolor = Fixed(FIXED.WORD_FILL_HOT),
-            color = Fixed(FIXED.WORD_TEXT_HOT),
+            border = 1,
+            borderStyle = "solid",
+            borderColor = Fixed(FIXED.WORD_EDGE_HOT),
+            cornerRadius = 4,
+            opacity = 1,
             priority = 12,
         },
-        -- A word being typed over where it sits: the hot word's colours, so the
-        -- box reads as the word itself turned editable.
+        -- The words of one slot under the pointer: one outline around them all.
+        {
+            selectors = {"label", "beWord", "beWordHot", "beWordFirst"},
+            border = {x1 = 1, x2 = 0, y1 = 1, y2 = 1},
+            cornerRadius = 0,
+            priority = 13,
+        },
+        {
+            selectors = {"label", "beWord", "beWordHot", "beWordMid"},
+            border = {x1 = 0, x2 = 0, y1 = 1, y2 = 1},
+            cornerRadius = 0,
+            priority = 13,
+        },
+        {
+            selectors = {"label", "beWord", "beWordHot", "beWordLast"},
+            border = {x1 = 0, x2 = 1, y1 = 1, y2 = 1},
+            cornerRadius = 0,
+            priority = 13,
+        },
+        -- A word being typed over where it sits: a dark outlined box in the word's place.
         {
             selectors = {"input", "beWordInput"},
             halign = "left",
@@ -1208,9 +1245,11 @@ local function _editorBlockStyles()
             --the words' own face (labels use @label, inputs default to @input).
             fontFace = "@label",
             fontSize = SIZES.WORD_FONT,
-            color = Fixed(FIXED.WORD_TEXT_HOT),
+            color = Fixed(FIXED.INPUT_TEXT),
             bgimage = true,
-            bgcolor = Fixed(FIXED.WORD_FILL_HOT),
+            bgcolor = Fixed(FIXED.INPUT_FILL),
+            border = 1,
+            borderColor = Fixed(FIXED.INPUT_EDGE),
             cornerRadius = 3,
             vmargin = 1,
             hpad = 4,
@@ -1315,6 +1354,25 @@ local function _editorBlockStyles()
             fontFace = "@input",
             fontSize = 11,
             color = Fixed(FIXED.ASIDE_TEXT),
+            priority = 10,
+        },
+        -- "+ add result" under a tier's label: quiet until hovered.
+        {
+            selectors = {"label", "beTierAdd"},
+            halign = "left",
+            width = "auto",
+            height = "auto",
+            tmargin = 4,
+            fontFace = "@input",
+            fontSize = 11,
+            color = Fixed(FIXED.ASIDE_TEXT),
+            opacity = 0.7,
+            priority = 10,
+        },
+        {
+            selectors = {"label", "beTierAdd", "hover"},
+            opacity = 1,
+            underline = true,
             priority = 10,
         },
         {

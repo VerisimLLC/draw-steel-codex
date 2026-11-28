@@ -7008,7 +7008,7 @@ function creature.TakeDamage(self, amount, note, info)
     end
 
     if self.minion then
-        --What the hit dealt before the squad rules below cut it down, for play observers.
+        --The damage before the squad rules below reduce it. History must not count those reductions as immunity.
         local minionDamageBeforeSquadRules = amount
         if info ~= nil and info.cast ~= nil and info.keywords ~= nil and info.keywords:Has("Strike")
             and (self:CalculateNamedCustomAttribute("Minion Multi Target") or 0) > 0 then
@@ -7104,9 +7104,8 @@ function creature.TakeDamage(self, amount, note, info)
 
         self.minionDamageTime = ServerTimestamp()
 
-        --Same report as the regular path below (History reads it). raw minus landed reads
-        --as immunity, so the squad rules' cuts (Strikes with Multiple Targets, the area
-        --cap) are taken off raw: they are not immunity.
+        --Tell History about the hit, as the regular path below does. History shows any gap
+        --between raw and landed as immunity, so the squad rules' reductions come off raw too.
         GameSystem.NotifyPlayObservers("damage", self, {
             landed = amount,
             lost = amount,

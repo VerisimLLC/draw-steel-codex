@@ -1433,15 +1433,16 @@ function ActivatedAbilityRelocateCreatureBehavior:EditorItems(parentPanel)
 end
 
 --Block Editor block (DMHub Utils/BlockBehaviors.lua): the user of the ability
---moves to the space it targets. A relocate that also targets the creatures it
---passes opens as an Advanced block; the movement-cost options are kept as saved.
+--moves to the space it targets, and may then target the creatures it passed or
+--came near (how near, and which creatures, are kept as saved). The
+--movement-cost options are kept as saved too.
 Block.RegisterBehaviorBlock{
     id = "ability.relocate",
     family = "step",
     group = "movement",
     label = "Move to the chosen space",
     desc = "You teleport, move, shift or jump to the space the ability targets.",
-    sentence = { "You ", { slot = "how" }, " ", { slot = "where" } },
+    sentence = { "You ", { slot = "how" }, " ", { slot = "where" }, " ", { slot = "then" } },
     slots = {
         how = {
             kind = "choice",
@@ -1462,6 +1463,17 @@ Block.RegisterBehaviorBlock{
                 { id = "swap", text = "to the chosen space, swapping places with a creature there" },
             },
         },
+        --what the later steps hit: the ability's own targets, or creatures on the way.
+        ["then"] = {
+            kind = "choice",
+            default = "none",
+            empty = "+ then target creatures on the way",
+            options = {
+                { id = "none", text = "" },
+                { id = "passed", text = "and target each creature you pass" },
+                { id = "vicinity", text = "and target creatures near your path" },
+            },
+        },
     },
     fits = { "step" },
     order = 40,
@@ -1469,7 +1481,7 @@ Block.RegisterBehaviorBlock{
     accept = function(behavior)
         local known = { teleport = true, move = true, shift = true, jump = true, relocate = true }
         return known[Block.FieldValue(behavior, "movementType") or "teleport"] == true
-            and not Block.FieldValue(behavior, "targetMoveVicinity") and not Block.FieldValue(behavior, "targetPassedSquares")
+            and not (Block.FieldValue(behavior, "targetMoveVicinity") and Block.FieldValue(behavior, "targetPassedSquares"))
     end,
     fields = {
         how = { field = "movementType", default = "teleport" },
@@ -1479,6 +1491,20 @@ Block.RegisterBehaviorBlock{
             end,
             write = function(behavior, value)
                 behavior.swapCreatures = value == "swap"
+            end,
+        },
+        ["then"] = {
+            read = function(behavior)
+                if Block.FieldValue(behavior, "targetPassedSquares") then
+                    return "passed"
+                elseif Block.FieldValue(behavior, "targetMoveVicinity") then
+                    return "vicinity"
+                end
+                return "none"
+            end,
+            write = function(behavior, value)
+                behavior.targetPassedSquares = value == "passed"
+                behavior.targetMoveVicinity = value == "vicinity"
             end,
         },
     },

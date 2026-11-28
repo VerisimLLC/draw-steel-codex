@@ -506,3 +506,12 @@ target differently / variations, design 4n); add a requirement; drop-slot precis
   whole modifier (needs the modifier blocks planned for the class editor); Summon that replaces
   the caster or duplicates (11); relocates that target the creatures they pass (25); Custom Trigger
   (19), Add New Targets (18), Delay with a wait condition, 2d6 power rolls (16), Script (13).
+- **Smaller wins (same day):** the relocate block gains an optional ending, "and target each
+  creature you pass" / "and target creatures near your path" (`targetPassedSquares`,
+  `targetMoveVicinity`; how near and which creatures kept as saved). New blocks: **Fire a custom
+  trigger** (name, who, value, wait for it) and **Choose more targets** (also / instead, shape,
+  count, distance, from whom; fields of the targeting ability inside). 2,534 of 2,819 open fully
+  as blocks; both save checks 2,819 / 2,819.
+- **Content fix, not editor work:** 15 monster abilities roll `2d6 + ...` where Draw Steel rolls
+  2d10 (Fire Giant Chief x3, Scyza, Harpy x2, Hobgoblin Incendiarist, Shieldscale Dragonlin,
+  Uraxxinoth x4, Angulotl Seer, Kobold Venator x2). They stay Advanced so the mistake stays visible.

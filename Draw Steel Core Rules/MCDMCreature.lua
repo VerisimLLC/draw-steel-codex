@@ -7008,6 +7008,8 @@ function creature.TakeDamage(self, amount, note, info)
     end
 
     if self.minion then
+        --What the hit dealt before the squad rules below cut it down, for play observers.
+        local minionDamageBeforeSquadRules = amount
         if info ~= nil and info.cast ~= nil and info.keywords ~= nil and info.keywords:Has("Strike")
             and (self:CalculateNamedCustomAttribute("Minion Multi Target") or 0) > 0 then
             --"Strikes with Multiple Targets" rule: when a single Strike damages multiple minions in this squad,
@@ -7101,6 +7103,19 @@ function creature.TakeDamage(self, amount, note, info)
         self:SetCurrentHitpoints(self:CurrentHitpoints() - amount, note)
 
         self.minionDamageTime = ServerTimestamp()
+
+        --Same report as the regular path below (History reads it). raw minus landed reads
+        --as immunity, so the squad rules' cuts (Strikes with Multiple Targets, the area
+        --cap) are taken off raw: they are not immunity.
+        GameSystem.NotifyPlayObservers("damage", self, {
+            landed = amount,
+            lost = amount,
+            raw = (info.rawdamage or minionDamageBeforeSquadRules) - (minionDamageBeforeSquadRules - amount),
+            damagetype = info.damagetype or "untyped",
+            source = info.sourcedescription or note,
+            cast = info.cast,
+            startofturn = info.startofturn,
+        })
 
         local eventArg = shallow_copy_table(info)
         if eventArg.attacker == self then

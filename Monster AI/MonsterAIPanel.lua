@@ -732,25 +732,44 @@ local function MonsterAIThread(process)
                     lastPlayedTurnKey = nil
                 end
 
-                --center back on a player.
-                local centerOn = nil
-                local entriesUnmoved = queue:EntriesUnmoved()
-                for k,_ in pairs(entriesUnmoved) do
-                    if queue:IsEntryPlayer(k) then
-                        local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
-                        for i,tok in ipairs(tokens) do
-                            if centerOn == nil or not tok.properties.minion then
-                                centerOn = tok
+                if MonsterAI.CameraFixesOn() then
+                    --dev:aicamera: show the players the heroes still to act.
+                    --They choose who goes next, so the camera frames them
+                    --all, not just one.
+                    local yetToAct = {}
+                    local entriesUnmoved = queue:EntriesUnmoved()
+                    for k,_ in pairs(entriesUnmoved) do
+                        if queue:IsEntryPlayer(k) then
+                            local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
+                            for _,tok in ipairs(tokens) do
+                                if MonsterAI.TokenIsLiveCombatant(tok) then
+                                    yetToAct[#yetToAct+1] = tok
+                                end
                             end
                         end
                     end
-                end
+                    MonsterAI.ShowHeroesYetToAct(yetToAct)
+                else
+                    --center back on a player.
+                    local centerOn = nil
+                    local entriesUnmoved = queue:EntriesUnmoved()
+                    for k,_ in pairs(entriesUnmoved) do
+                        if queue:IsEntryPlayer(k) then
+                            local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
+                            for i,tok in ipairs(tokens) do
+                                if centerOn == nil or not tok.properties.minion then
+                                    centerOn = tok
+                                end
+                            end
+                        end
+                    end
 
-                if centerOn ~= nil then
-                    dmhub.CenterOnToken(centerOn.charid, {smooth = true})
-                    dmhub.SyncCamera{
-                        speed = 1,
-                    }
+                    if centerOn ~= nil then
+                        dmhub.CenterOnToken(centerOn.charid, {smooth = true})
+                        dmhub.SyncCamera{
+                            speed = 1,
+                        }
+                    end
                 end
             end
         end

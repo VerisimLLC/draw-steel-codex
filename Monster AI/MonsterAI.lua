@@ -2120,8 +2120,68 @@ function MonsterAI.Sleep(seconds)
     end
 end
 
---Shared initiatives can contain monsters on opposite sides of the map. Focus
---a new actor unless its whole token is already inside the usable map view.
+--Dev gate for the monster-turn camera fixes below (2026-11-28): sync every
+--new actor, sync villain actions, show every hero yet to act at the end of
+--a monster turn. Off, the camera behaves as it did before them. No editor
+--entry, so it never shows in the settings UI; toggle from chat on the
+--machine that runs the AI with /toggle dev:aicamera.
+local g_cameraSetting = setting{
+    id = "dev:aicamera",
+    default = false,
+    storage = "preference",
+}
+
+--- Whether the monster-turn camera fixes are on here (dev:aicamera).
+--- @return boolean
+function MonsterAI.CameraFixesOn()
+    return g_cameraSetting:Get() == true
+end
+
+--The part of the Director's view the players can be trusted to share: the
+--largest 16:9 frame centred in the usable map view (world units). The
+--Director's own screen is often wider, so a token at its edge can be out of
+--a player's or a stream's view. nil without a usable view.
+---@param bounds nil|{x1: number, y1: number, x2: number, y2: number}
+---@return nil|{x1: number, y1: number, x2: number, y2: number}
+function MonsterAI.SharedCameraFrame(bounds)
+    if bounds == nil then
+        return nil
+    end
+    local width = bounds.x2 - bounds.x1
+    local height = bounds.y2 - bounds.y1
+    if width <= 0 or height <= 0 then
+        return nil
+    end
+    local frameHeight = math.min(height, width*9/16)
+    local frameWidth = frameHeight*16/9
+    local cx = (bounds.x1 + bounds.x2)*0.5
+    local cy = (bounds.y1 + bounds.y2)*0.5
+    return {
+        x1 = cx - frameWidth*0.5, y1 = cy - frameHeight*0.5,
+        x2 = cx + frameWidth*0.5, y2 = cy + frameHeight*0.5,
+    }
+end
+
+--True when the whole token is inside the frame.
+---@param frame nil|{x1: number, y1: number, x2: number, y2: number}
+---@param token CharacterToken
+---@return boolean
+function MonsterAI.FrameHoldsToken(frame, token)
+    local pos = token.pos
+    if frame == nil or pos == nil or not token.hasTokenOnThisMap then
+        return false
+    end
+    local halfSize = (token.tileSize or 1)*0.5
+    return pos.x - halfSize >= frame.x1 and pos.x + halfSize <= frame.x2
+        and pos.y - halfSize >= frame.y1 and pos.y + halfSize <= frame.y2
+end
+
+--Brings every player's view to a new actor. Shared initiatives can contain
+--monsters on opposite sides of the map, so each distinct actor is focused.
+--With dev:aicamera on, the camera only glides when the actor is outside the
+--shared 16:9 frame, but the players are synced either way: what the
+--Director can see says nothing about where a player or a stream camera is
+--looking. Off, an actor anywhere in the Director's usable view is left alone.
 function MonsterAI:FocusCameraOnActor(token)
     if not self.TokenIsLiveCombatant(token)
         or self:try_get("_tmp_focusedActorId") == token.charid then
@@ -2129,12 +2189,15 @@ function MonsterAI:FocusCameraOnActor(token)
     end
 
     self._tmp_focusedActorId = token.charid
-    local bounds = dmhub.cameraUsableBounds
-    local pos = token.pos
-    local halfSize = (token.tileSize or 1)*0.5
-    if token.hasTokenOnThisMap and bounds ~= nil and pos ~= nil
-        and pos.x - halfSize >= bounds.x1 and pos.x + halfSize <= bounds.x2
-        and pos.y - halfSize >= bounds.y1 and pos.y + halfSize <= bounds.y2 then
+    if not self.CameraFixesOn() then
+        if self.FrameHoldsToken(dmhub.cameraUsableBounds, token) then
+            return false
+        end
+    elseif self.FrameHoldsToken(self.SharedCameraFrame(dmhub.cameraUsableBounds), token) then
+        dmhub.SyncCamera{
+            speed = 1,
+        }
+        self.Sleep(0.5)
         return false
     end
 
@@ -2147,6 +2210,66 @@ function MonsterAI:FocusCameraOnActor(token)
         speed = 1,
     }
     self.Sleep(1)
+    return true
+end
+
+--Of the tokens on this map, the one nearest the middle of them all, so a
+--camera centred on it shows as many of them as it can. nil when none are.
+---@param tokens CharacterToken[]
+---@return nil|CharacterToken
+function MonsterAI.TokenNearestMiddle(tokens)
+    local onMap = {}
+    local sx, sy = 0, 0
+    for _, token in ipairs(tokens) do
+        if token.hasTokenOnThisMap and token.pos ~= nil then
+            onMap[#onMap+1] = token
+            sx = sx + token.pos.x
+            sy = sy + token.pos.y
+        end
+    end
+    if #onMap == 0 then
+        return nil
+    end
+    local mx, my = sx/#onMap, sy/#onMap
+    local best, bestDist = nil, nil
+    for _, token in ipairs(onMap) do
+        local dx, dy = token.pos.x - mx, token.pos.y - my
+        local dist = dx*dx + dy*dy
+        if bestDist == nil or dist < bestDist then
+            best, bestDist = token, dist
+        end
+    end
+    return best
+end
+
+--After a monster turn, shows the players the heroes who have yet to act:
+--they choose who goes next, so no one hero is the right one to jump to. The
+--camera stays put when all of them are already in the shared frame, and
+--centres on the hero nearest their middle otherwise. Players are synced
+--either way. Returns false when no hero is left to act this round.
+---@param tokens CharacterToken[] the live tokens of hero entries yet to act
+---@return boolean
+function MonsterAI.ShowHeroesYetToAct(tokens)
+    if #tokens == 0 then
+        return false
+    end
+    local frame = MonsterAI.SharedCameraFrame(dmhub.cameraUsableBounds)
+    local allInView = true
+    for _, token in ipairs(tokens) do
+        if not MonsterAI.FrameHoldsToken(frame, token) then
+            allInView = false
+            break
+        end
+    end
+    if not allInView then
+        local middle = MonsterAI.TokenNearestMiddle(tokens)
+        if middle == nil or not dmhub.CenterOnToken(middle.charid, {smooth = true}) then
+            return false
+        end
+    end
+    dmhub.SyncCamera{
+        speed = 1,
+    }
     return true
 end
 
@@ -5333,7 +5456,14 @@ function MonsterAI:ExecuteVillainActionCandidate(candidate)
         slot = candidate.slot,
     })
 
+    --The banner plays on every screen, so with dev:aicamera on every
+    --player's view comes too.
     dmhub.CenterOnToken(token.charid, {smooth = true})
+    if MonsterAI.CameraFixesOn() then
+        dmhub.SyncCamera{
+            speed = 1,
+        }
+    end
     local subtitle = string.gsub(candidate.slot, "3", "III")
     subtitle = string.gsub(subtitle, "2", "II")
     subtitle = string.gsub(subtitle, "1", "I")

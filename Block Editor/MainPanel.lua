@@ -152,6 +152,58 @@ local function _emptyModel(record)
     }
 end
 
+--The editor window on its own (the developer command): its size when first
+--opened, the smallest it can be resized to, and its size while minimized.
+local WINDOW = {
+    MIN_WIDTH = 1000,
+    MIN_HEIGHT = 600,
+    MARGIN = 16,
+    MINIMIZED_WIDTH = 460,
+    MINIMIZED_HEIGHT = 64,
+}
+
+--Where the window was last left this session, so the next opens there.
+--gui.WindowResizePanel reads and writes _tmp_location here.
+local g_windowPlacement = {
+    try_get = function(self, key)
+        return rawget(self, key)
+    end,
+}
+
+--- Remembers where the window was moved to (not while it is minimized).
+--- @param window Panel
+function BlockEditor._saveWindowPlacement(window)
+    local w, h = gui.WindowSize(window)
+    if h < WINDOW.MIN_HEIGHT then
+        return
+    end
+    g_windowPlacement._tmp_location = { x = window.x, y = window.y, width = w, height = h, moved = true }
+end
+
+--- Where a new window opens: the last one's place and size, kept on screen,
+--- or centred at the editor's own size.
+--- @return {x: number, y: number, width: number, height: number}
+local function _windowRect()
+    local SIZES = BEStyles.SIZES
+    local root = gamehud ~= nil and gamehud.parentPanel or nil
+    local areaWidth, areaHeight = 1920, 1080
+    if root ~= nil and root.valid then
+        areaWidth, areaHeight = root.renderedWidth, root.renderedHeight
+    end
+    local loc = g_windowPlacement:try_get("_tmp_location")
+    local width = math.floor(clamp(loc ~= nil and loc.width or SIZES.EDITOR_WIDTH, WINDOW.MIN_WIDTH, math.max(WINDOW.MIN_WIDTH, areaWidth - 2 * WINDOW.MARGIN)))
+    local height = math.floor(clamp(loc ~= nil and loc.height or SIZES.EDITOR_HEIGHT, WINDOW.MIN_HEIGHT, math.max(WINDOW.MIN_HEIGHT, areaHeight - 2 * WINDOW.MARGIN)))
+    if loc ~= nil and loc.x ~= nil and loc.y ~= nil then
+        return {
+            x = math.floor(clamp(loc.x, 0, math.max(0, areaWidth - width))),
+            y = math.floor(clamp(loc.y, 0, math.max(0, areaHeight - height))),
+            width = width,
+            height = height,
+        }
+    end
+    return { x = math.floor((areaWidth - width) / 2), y = math.floor((areaHeight - height) / 2), width = width, height = height }
+end
+
 --- The title bar: the title, the Simple / Advanced editor tabs, then on the
 --- right the host's dropdown, Paste text, Undo, Redo and Close.
 --- @param decl BlockHost
@@ -258,6 +310,15 @@ local function _titleBar(decl, embedded)
         end,
     }
     if not embedded then
+        tools[#tools + 1] = gui.Panel{
+            classes = {"beMinimize"},
+            press = function(element)
+                _fireControllerEvent(element, "editorMinimize")
+            end,
+            linger = function(element)
+                gui.Tooltip(T(element:HasClass("beMinimized") and "blockeditor.restore" or "blockeditor.minimize"))(element)
+            end,
+        }
         tools[#tools + 1] = gui.Button{
             classes = {"closeButton", "sizeS"},
             valign = "center",
@@ -281,8 +342,13 @@ local function _titleBar(decl, embedded)
         }
     end
 
-    return gui.Panel{
+    --the window on its own moves by dragging its title bar (the bar's parent is the window).
+    --- @type Panel
+    local bar
+    local barArgs = {
         classes = {"beEditorTitleBar"},
+        draggable = true,
+        dragMove = false,
         gui.Label{
             classes = {"beEditorTitle"},
             text = decl.title or T("blockeditor.title", { name = "" }),
@@ -316,6 +382,11 @@ local function _titleBar(decl, embedded)
             children = tools,
         },
     }
+    for name, handler in pairs(gui.WindowMoveEvents(function() return bar ~= nil and bar.parent or nil end, { onMoved = BlockEditor._saveWindowPlacement })) do
+        barArgs[name] = handler
+    end
+    bar = gui.Panel(barArgs)
+    return bar
 end
 
 --- The line under the title bar that says when someone else changed the
@@ -558,15 +629,75 @@ function BlockEditor.CreatePanel(record, options)
 
     --- @type Panel
     local controller
+
+    --The window on its own floats over the game, where it can be moved,
+    --resized and minimized; it opens where the last one was left.
+    local window = nil
+    if not embedded then
+        window = _windowRect()
+    end
+    local minimizer = nil
+    --- @type Panel[] the panels minimizing hid, shown again on restore
+    local hiddenByMinimize = {}
+    if not embedded then
+        minimizer = gui.WindowMinimizer(function() return controller end, {
+            width = WINDOW.MINIMIZED_WIDTH,
+            height = WINDOW.MINIMIZED_HEIGHT,
+            --everything but the title, its minimize and close buttons hides;
+            --restoring shows only what minimizing hid (the notice bar stays as it was).
+            onChange = function(on)
+                --minimized, the title names the ability, so several minimized windows can be told apart.
+                local titleLabel = controller.children[1].children[1]
+                local model = state:Model()
+                --the name as typed in the editor, else as it was opened.
+                local name = model ~= nil and tostring((model.values or {}).name or model.name or "") or ""
+                titleLabel.text = (on and name ~= "") and name or (decl.title or T("blockeditor.title", { name = "" }))
+                if not on then
+                    for _, panel in ipairs(hiddenByMinimize) do
+                        if panel.valid then
+                            panel:SetClass("collapsed", false)
+                        end
+                    end
+                    hiddenByMinimize = {}
+                end
+                local function Hide(panel)
+                    if on and not panel:HasClass("collapsed") then
+                        panel:SetClass("collapsed", true)
+                        hiddenByMinimize[#hiddenByMinimize + 1] = panel
+                    end
+                end
+                for i, child in ipairs(controller.children) do
+                    if i > 1 then
+                        Hide(child)
+                    end
+                end
+                for _, child in ipairs(controller.children[1].children) do
+                    if child:HasClass("tabBar") then
+                        Hide(child)
+                    end
+                    for _, tool in ipairs(child.children) do
+                        if tool:HasClass("beMinimize") then
+                            tool:SetClass("beMinimized", on)
+                        elseif not tool:HasClass("closeButton") then
+                            Hide(tool)
+                        end
+                    end
+                end
+            end,
+        })
+    end
+
     controller = gui.Panel{
         classes = {cond(embedded, "beEmbedded", "beWindow"), BlockEditor.CONTROLLER_CLASS},
         styles = ThemeEngine.MergeStyles(BEStyles.GetStyles()),
-        width = embedded and "100%" or SIZES.EDITOR_WIDTH,
-        height = embedded and "100%" or SIZES.EDITOR_HEIGHT,
-        maxWidth = (not embedded) and SIZES.WINDOW_MAX_WIDTH or nil,
-        maxHeight = (not embedded) and SIZES.WINDOW_MAX_HEIGHT or nil,
-        halign = "center",
-        valign = "center",
+        width = window ~= nil and window.width or "100%",
+        height = window ~= nil and window.height or "100%",
+        --a window is placed by x/y from the top left, as gui.WindowResizePanel needs.
+        halign = window ~= nil and "left" or "center",
+        valign = window ~= nil and "top" or "center",
+        x = window ~= nil and window.x or nil,
+        y = window ~= nil and window.y or nil,
+        floating = window ~= nil or nil,
 
         data = {
             state = state,
@@ -695,7 +826,14 @@ function BlockEditor.CreatePanel(record, options)
                 element:FireEventTree("editorNotice", "closing", held, model ~= nil and model.name or "")
                 return
             end
-            gui.CloseModal()
+            element:DestroySelf()
+        end,
+
+        --- The title bar's minimize button: shrinks the window to its title, or restores it.
+        editorMinimize = function(element)
+            if minimizer ~= nil then
+                minimizer.Toggle()
+            end
         end,
 
         --- Shows the next record still waiting on a choice, or hides the bar.
@@ -786,6 +924,13 @@ function BlockEditor.CreatePanel(record, options)
             BESidePanel.Create(decl),
         },
     }
+    --resize handles on every edge; last, so they sit above the content.
+    if window ~= nil then
+        controller:AddChild(gui.WindowResizePanel(g_windowPlacement, window.width, window.height, {
+            minWidth = WINDOW.MIN_WIDTH,
+            minHeight = WINDOW.MIN_HEIGHT,
+        }))
+    end
 
     return controller
 end
@@ -797,7 +942,7 @@ end
 function BlockEditor.Open(record)
     local controller = BlockEditor.CreatePanel(record)
     if controller ~= nil then
-        gui.ShowModal(controller)
+        gamehud.parentPanel:AddChild(controller)
     end
     return controller
 end

@@ -40,3 +40,18 @@ function ActivatedAbilityDestroyBehavior:EditorItems(parentPanel)
 	self:FilterEditor(parentPanel, result)
 	return result
 end
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua).
+Block.RegisterBehaviorBlock{
+    id = "ability.destroy",
+    family = "step",
+    group = "harm",
+    label = "Destroy",
+    desc = "Destroys creatures outright, with no damage roll.",
+    sentence = { "Destroy ", { slot = "who" } },
+    slots = { who = Block.WhoSlot() },
+    fits = { "step" },
+    order = 70,
+    claims = { "ActivatedAbilityDestroyBehavior" },
+    fields = { who = Block.WhoField() },
+}

@@ -4013,3 +4013,76 @@ Aura.laneInternal = {
         return state
     end,
 }
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua): an aura placed on the
+--ability's area. Its name, who it affects and how long it lasts show on the
+--block; what it does inside (modifiers, triggers, terrain) is kept as saved and
+--edited in the Advanced editor.
+Block.RegisterBehaviorBlock{
+    id = "ability.aura",
+    family = "step",
+    group = "areas",
+    label = "Create an aura",
+    desc = "Places an aura on the ability's area. What it does inside is edited in the Advanced editor.",
+    sentence = { "Create the ", { slot = "name" }, " aura, affecting ", { slot = "applyto" }, ", ", { slot = "duration" } },
+    slots = {
+        name = { kind = "text", default = "Aura" },
+        applyto = {
+            kind = "choice",
+            default = "all",
+            options = {
+                { id = "all", text = "all creatures" },
+                { id = "allother", text = "all other creatures" },
+                { id = "selfandfriends", text = "you and your allies" },
+                { id = "friends", text = "your allies" },
+                { id = "enemies", text = "enemies" },
+                { id = "sametype", text = "creatures of the same type" },
+                { id = "othertype", text = "creatures of another type" },
+            },
+        },
+        duration = {
+            kind = "choice",
+            default = "none",
+            options = {
+                { id = "none", text = "with no end" },
+                { id = "endcast", text = "until the ability ends" },
+                { id = "endturn", text = "until the end of the turn" },
+                { id = "nextturn", text = "until the start of your next turn" },
+                { id = "endnextturn", text = "until the end of your next turn" },
+                { id = "endround", text = "until the end of the round" },
+                { id = "endnextround", text = "until the end of the next round" },
+                { id = "eoe", text = "until the end of the encounter" },
+                { id = "persistence", text = "while you persist it" },
+            },
+        },
+    },
+    fits = { "step" },
+    order = 60,
+    claims = { "ActivatedAbilityAuraBehavior" },
+    --only an aura that has its definition; a new step gets one.
+    accept = function(behavior)
+        return type(Block.FieldValue(behavior, "aura")) == "table"
+    end,
+    new = function()
+        return ActivatedAbilityAuraBehavior.new{ aura = Aura.Create{ name = "Aura" } }
+    end,
+    fields = {
+        name = {
+            read = function(behavior)
+                return Block.FieldValue(behavior.aura, "name")
+            end,
+            write = function(behavior, value)
+                behavior.aura.name = value
+            end,
+        },
+        applyto = {
+            read = function(behavior)
+                return Block.FieldValue(behavior.aura, "applyto")
+            end,
+            write = function(behavior, value)
+                behavior.aura.applyto = value
+            end,
+        },
+        duration = { field = "duration", default = "none" },
+    },
+}

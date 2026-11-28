@@ -1431,3 +1431,55 @@ function ActivatedAbilityRelocateCreatureBehavior:EditorItems(parentPanel)
 
 	return result
 end
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua): the user of the ability
+--moves to the space it targets. A relocate that also targets the creatures it
+--passes opens as an Advanced block; the movement-cost options are kept as saved.
+Block.RegisterBehaviorBlock{
+    id = "ability.relocate",
+    family = "step",
+    group = "movement",
+    label = "Move to the chosen space",
+    desc = "You teleport, move, shift or jump to the space the ability targets.",
+    sentence = { "You ", { slot = "how" }, " ", { slot = "where" } },
+    slots = {
+        how = {
+            kind = "choice",
+            default = "teleport",
+            options = {
+                { id = "teleport", text = "teleport" },
+                { id = "move", text = "move" },
+                { id = "shift", text = "shift" },
+                { id = "jump", text = "jump" },
+                { id = "relocate", text = "are moved" },
+            },
+        },
+        where = {
+            kind = "choice",
+            default = "space",
+            options = {
+                { id = "space", text = "to the chosen space" },
+                { id = "swap", text = "to the chosen space, swapping places with a creature there" },
+            },
+        },
+    },
+    fits = { "step" },
+    order = 40,
+    claims = { "ActivatedAbilityRelocateCreatureBehavior" },
+    accept = function(behavior)
+        local known = { teleport = true, move = true, shift = true, jump = true, relocate = true }
+        return known[Block.FieldValue(behavior, "movementType") or "teleport"] == true
+            and not Block.FieldValue(behavior, "targetMoveVicinity") and not Block.FieldValue(behavior, "targetPassedSquares")
+    end,
+    fields = {
+        how = { field = "movementType", default = "teleport" },
+        where = {
+            read = function(behavior)
+                return Block.FieldValue(behavior, "swapCreatures") and "swap" or "space"
+            end,
+            write = function(behavior, value)
+                behavior.swapCreatures = value == "swap"
+            end,
+        },
+    },
+}

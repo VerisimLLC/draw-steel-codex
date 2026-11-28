@@ -4195,30 +4195,42 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--with a button that minimizes the window to the bar and restores it.
 	--- @type Panel|nil
 	local resizeOverlay = nil
-	--- @type {x: number, y: number, width: number, height: number}|nil the place to restore to, while minimized
-	local restoreRect = nil
-	--- @type {x: number, y: number, px: number, py: number}|nil the window and pointer when a move began
-	local moveStart = nil
+	--- @type Panel|nil
+	local minimizeButton = nil
+	local function GetWindow()
+		return resultPanel
+	end
 
-	--- The window's size: the one set on it, or as drawn (a size given
-	--- through style = {...} does not read back from selfStyle).
-	--- @return number width, number height
-	local function WindowSize()
-		local w, h = resultPanel.selfStyle.width, resultPanel.selfStyle.height
-		if type(w) ~= "number" then
-			w = resultPanel.renderedWidth
-		end
-		if type(h) ~= "number" then
-			h = resultPanel.renderedHeight
-		end
-		return w, h
+	local minimizer = gui.WindowMinimizer(GetWindow, {
+		width = ABILITY_WINDOW.MINIMIZED_WIDTH,
+		height = ABILITY_WINDOW.MINIMIZED_HEIGHT,
+		margin = ABILITY_WINDOW.MARGIN,
+		onChange = function(on)
+			--minimized, the bar names the ability, so several minimized windows can be told apart.
+			local name = nil
+			pcall(function() name = activatedAbility.name end)
+			titleLabel.text = (on and type(name) == "string" and name ~= "") and name or title
+			mainFormPanel:SetClass("collapsed", on)
+			closePanel:SetClass("collapsed", on)
+			if resizeOverlay ~= nil then
+				resizeOverlay:SetClass("collapsed", on)
+			end
+			if minimizeButton ~= nil then
+				minimizeButton.bgimage = on and "phosphor/frame-corners.png" or "phosphor/minus-bold.png"
+			end
+		end,
+	})
+
+	--- @param on boolean
+	local function SetMinimized(on)
+		minimizer.Set(on)
 	end
 
 	local function SavePlacement()
-		if restoreRect ~= nil then
+		if minimizer.IsMinimized() then
 			return
 		end
-		local w, h = WindowSize()
+		local w, h = gui.WindowSize(resultPanel)
 		g_abilityWindowPlacement._tmp_location = {
 			x = resultPanel.x,
 			y = resultPanel.y,
@@ -4226,66 +4238,6 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			height = h,
 			moved = true,
 		}
-	end
-
-	--- @type Panel|nil
-	local minimizeButton = nil
-	--- @param on boolean
-	local function SetMinimized(on)
-		if on == (restoreRect ~= nil) or resultPanel == nil or not resultPanel.valid then
-			return
-		end
-		if on then
-			local w, h = WindowSize()
-			restoreRect = { x = resultPanel.x, y = resultPanel.y, width = w, height = h }
-			resultPanel.selfStyle.width = ABILITY_WINDOW.MINIMIZED_WIDTH
-			resultPanel.selfStyle.height = ABILITY_WINDOW.MINIMIZED_HEIGHT
-			--parked at the bottom left, out of the way of the map.
-			resultPanel.x = ABILITY_WINDOW.MARGIN
-			resultPanel.y = math.max(0, areaHeight - ABILITY_WINDOW.MINIMIZED_HEIGHT - ABILITY_WINDOW.MARGIN)
-		else
-			local rect = restoreRect --[[@as {x: number, y: number, width: number, height: number}]]
-			restoreRect = nil
-			resultPanel.selfStyle.width = rect.width
-			resultPanel.selfStyle.height = rect.height
-			resultPanel.x = rect.x
-			resultPanel.y = rect.y
-		end
-		mainFormPanel:SetClass("collapsed", on)
-		closePanel:SetClass("collapsed", on)
-		if resizeOverlay ~= nil then
-			resizeOverlay:SetClass("collapsed", on)
-		end
-		if minimizeButton ~= nil then
-			minimizeButton.bgimage = on and "phosphor/frame-corners.png" or "phosphor/minus-bold.png"
-		end
-	end
-
-	--- Where the pointer is, in the panel's screen units (y up). A bar that is
-	--- not moved by the engine (dragMove = false) gets no drag distance, so
-	--- the move is worked out from the pointer instead.
-	--- @param element Panel
-	--- @return number, number
-	local function PointerAt(element)
-		local pos = element.positionInScreenSpace
-		local mouse = element.mousePoint
-		return pos.x - element.renderedWidth / 2 + mouse.x * element.renderedWidth,
-			pos.y - element.renderedHeight / 2 + mouse.y * element.renderedHeight
-	end
-
-	--- Moves the window by how far the pointer has gone since the move began.
-	--- @param element Panel the title bar
-	local function MoveWithPointer(element)
-		if moveStart == nil then
-			return
-		end
-		local px, py = PointerAt(element)
-		local w = WindowSize()
-		--some of the title bar always stays on screen, so the window can be grabbed back.
-		local keep = 120
-		resultPanel.x = math.floor(clamp(moveStart.x + (px - moveStart.px), keep - w, areaWidth - keep))
-		--screen y runs up, the window's y runs down.
-		resultPanel.y = math.floor(clamp(moveStart.y - (py - moveStart.py), 0, areaHeight - ABILITY_WINDOW.TITLE_HEIGHT))
 	end
 
 	local titleBar = titleLabel
@@ -4300,13 +4252,13 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			valign = "center",
 			rmargin = 8,
 			press = function(element)
-				SetMinimized(restoreRect == nil)
+				minimizer.Toggle()
 			end,
 			linger = function(element)
-				gui.Tooltip(restoreRect ~= nil and "Restore" or "Minimize")(element)
+				gui.Tooltip(minimizer.IsMinimized() and "Restore" or "Minimize")(element)
 			end,
 		}
-		titleBar = gui.Panel{
+		local barArgs = {
 			width = "100%",
 			height = ABILITY_WINDOW.TITLE_HEIGHT,
 			valign = "top",
@@ -4316,22 +4268,13 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			--drag the title to move the window; the bar itself stays put.
 			draggable = true,
 			dragMove = false,
-			beginDrag = function(element)
-				local px, py = PointerAt(element)
-				moveStart = { x = resultPanel.x, y = resultPanel.y, px = px, py = py }
-				resultPanel:SetAsLastSibling()
-			end,
-			dragging = function(element)
-				MoveWithPointer(element)
-			end,
-			drag = function(element)
-				MoveWithPointer(element)
-				moveStart = nil
-				SavePlacement()
-			end,
 			titleLabel,
 			minimizeButton,
 		}
+		for name, handler in pairs(gui.WindowMoveEvents(GetWindow, { barHeight = ABILITY_WINDOW.TITLE_HEIGHT, onMoved = SavePlacement })) do
+			barArgs[name] = handler
+		end
+		titleBar = gui.Panel(barArgs)
 	end
 
 	-- Themed overrides that beat the base Styles.Panel and prettyButton

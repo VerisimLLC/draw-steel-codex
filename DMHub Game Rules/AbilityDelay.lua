@@ -99,3 +99,35 @@ function ActivatedAbilityDelayBehavior:EditorItems(parentPanel)
 
     return result
 end
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua): a pause between steps, so
+--an animation or another cast can finish. Its wait-until condition is kept as saved.
+Block.RegisterBehaviorBlock{
+    id = "ability.delay",
+    family = "step",
+    group = "display",
+    label = "Wait",
+    desc = "Pauses before the next step, in seconds.",
+    sentence = { "Wait ", { slot = "delay" }, " seconds" },
+    slots = { delay = { kind = "formula", style = "formula", default = "1", options = {} } },
+    fits = { "step" },
+    order = 90,
+    claims = { "ActivatedAbilityDelayBehavior" },
+    --a wait until something happens is not just seconds.
+    accept = function(behavior)
+        local proceed = Block.FieldValue(behavior, "proceedCondition")
+        local delay = Block.FieldValue(behavior, "delay")
+        return (proceed == nil or proceed == "") and (type(delay) == "number" or type(delay) == "string")
+    end,
+    fields = {
+        delay = {
+            read = function(behavior)
+                local delay = Block.FieldValue(behavior, "delay")
+                return delay ~= nil and tostring(delay) or "1"
+            end,
+            write = function(behavior, value)
+                behavior.delay = tonumber(value) or value
+            end,
+        },
+    },
+}

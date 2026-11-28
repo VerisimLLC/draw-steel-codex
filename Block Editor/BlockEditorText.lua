@@ -38,6 +38,10 @@ text("blockeditor.tab.advanced", [[Advanced editor]])
 text("blockeditor.tab.advanced_tooltip", [[Opens today's editor on the same record. Not connected yet.]])
 --The Undo button. Short: a button.
 text("blockeditor.undo", [[Undo]])
+text("blockeditor.minimize", [[Minimize]])
+text("blockeditor.search.placeholder", [[Search...]])
+text("blockeditor.search.more", [[{count} more: type to narrow the list]])
+text("blockeditor.restore", [[Restore]])
 --Its tooltips. {change} is what the step did, e.g. "Add Deal damage".
 text("blockeditor.undo_tooltip", [[Undo: {change}]])
 text("blockeditor.undo_nothing", [[Nothing to undo.]])

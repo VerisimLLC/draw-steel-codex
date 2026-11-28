@@ -476,3 +476,33 @@ target differently / variations, design 4n); add a requirement; drop-slot precis
   replaces one part only; "and" to "or" and undo.
 - **Later (phase 2):** remembered values, From <parent> in follow-ups, trigger-event tests, the
   GoblinScript reference link, nicer undo wording than the raw formula.
+
+## 23. Visuals, windows and block coverage (2026-11-28, run in DMHub)
+
+- **Look:** changeable words use Body Banks' dotted underline (`beWord`; a multi-word slot is
+  outlined as one piece under the pointer); the in-place box is a dark inset with white text; it
+  keeps the words' width when they sit on one line. A tier with steps adds from "+ add result"
+  under its label (an empty one keeps its add row). Shelf 330 wide, side column 380.
+- **Side panel:** the Codex's own `CreateAbilityTooltip`, drawn from `BERecordCache.Save`'s copy,
+  above the checks; the book card is only the fallback (the demo).
+- **Windows:** the Edit Ability dialog and the `/blockeditor` window move by their title bar,
+  resize from any edge and minimize to a bar named after the ability. Shared helpers in
+  `DMHub Core UI/DialogResize.lua`: `gui.WindowSize`, `gui.WindowMoveEvents`,
+  `gui.WindowMinimizer`. `/blockeditor` is no longer modal.
+- **Distance** reads the Melee / Ranged keyword first (the game's card does); switching melee and
+  ranged swaps the keyword.
+- **Power roll:** Highest Characteristic (default), "Might or Agility" lists (`mgt|agl`; slot
+  options can now depend on the value, `Block.SlotOptions(slot, value)`, with `group` dividers),
+  and any typed bonus ("2d10 + 2"). Only 2d6 rolls still open as Advanced.
+- **New blocks:** Move to the chosen space (relocate), Create an aura (name, who, duration; its
+  insides kept as saved), Destroy, End an effect, Wait.
+- **Summon:** "Summon {count} {creature}", the creature from a searchable picker (slot field
+  `search = true`, `_openSearchPicker` in `Slots.lua`: a search box and a scrolling list of up to
+  60 rows). The bestiary filter, placement, squads and initiative are kept as saved; summons that
+  replace the caster or duplicate a creature stay Advanced.
+- **Measured:** 2,483 of 2,819 open fully as blocks (was 2,135 at the start of this pass); both
+  save checks 2,819 / 2,819.
+- **Still Advanced, largest first:** Modify Power Roll (100) and Augmented Ability (41) hold a
+  whole modifier (needs the modifier blocks planned for the class editor); Summon that replaces
+  the caster or duplicates (11); relocates that target the creatures they pass (25); Custom Trigger
+  (19), Add New Targets (18), Delay with a wait condition, 2d6 power rolls (16), Script (13).

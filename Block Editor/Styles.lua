@@ -377,6 +377,24 @@ local function _editorChromeStyles()
             borderBox = true,
         },
         --a later rule, so its padding wins over the title bar's.
+        -- The window's minimize button, beside its close button.
+        {
+            selectors = {"beMinimize"},
+            width = 18,
+            height = 18,
+            valign = "center",
+            rmargin = 12,
+            bgimage = "phosphor/minus-bold.png",
+            bgcolor = "@fg",
+        },
+        {
+            selectors = {"beMinimize", "hover"},
+            bgcolor = "@fgStrong",
+        },
+        {
+            selectors = {"beMinimize", "beMinimized"},
+            bgimage = "phosphor/frame-corners.png",
+        },
         {
             selectors = {"beEditorTitleBar", "beEmbeddedBar"},
             tpad = 4,
@@ -1023,6 +1041,15 @@ local function _editorChromeStyles()
             bgimage = true,
             bgcolor = "clear",
             cornerRadius = 4,
+        },
+        -- The searchable picker's list scrolls inside a fixed height.
+        {
+            selectors = {"beAmountList", "beSearchList"},
+            height = 360,
+        },
+        {
+            selectors = {"beAmountRow", "selected"},
+            bgcolor = "@bgAlt",
         },
         {
             selectors = {"beAmountRow", "hover"},

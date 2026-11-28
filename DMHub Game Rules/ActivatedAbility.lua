@@ -7690,6 +7690,31 @@ Block.RegisterBehaviorBlock{
 }
 
 Block.RegisterBehaviorBlock{
+    id = "ability.removeeffect",
+    family = "step",
+    group = "effects",
+    label = "End an effect",
+    desc = "Ends one ongoing effect on creatures.",
+    sentence = { "End ", { slot = "effect" }, " on ", { slot = "who" } },
+    slots = {
+        effect = { kind = "choice", default = "", options = Block.TableOptions("characterOngoingEffects") },
+        who = Block.WhoSlot(),
+    },
+    fits = { "step" },
+    order = 61,
+    claims = { "ActivatedAbilityRemoveOngoingEffectBehavior" },
+    --one that asks for a saving throw first opens as an Advanced block.
+    accept = function(behavior)
+        local dc = Block.FieldValue(behavior, "dc")
+        return dc == nil or dc == "none"
+    end,
+    fields = {
+        effect = { field = "ongoingEffectid", default = "" },
+        who = Block.WhoField(),
+    },
+}
+
+Block.RegisterBehaviorBlock{
     id = "ability.heal",
     family = "step",
     group = "help",

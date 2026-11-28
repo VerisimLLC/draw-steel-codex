@@ -42,11 +42,18 @@ end
 --- The entries of a slot's picker: {text, value} pairs, "-" for a divider, and
 --- {text, action} for an entry that opens a box to type in.
 --- @param slot BlockSlot
+--- @param value any the slot's value, for options that build on it
 --- @return table[]
-local function _choices(slot)
+local function _choices(slot, value)
     local result = {}
     if slot.kind == "choice" or slot.kind == "formula" then
-        for _, option in ipairs(Block.SlotOptions(slot)) do
+        local group = nil
+        for _, option in ipairs(Block.SlotOptions(slot, value)) do
+            --options in groups get a line between the groups.
+            if group ~= nil and option.group ~= nil and option.group ~= group then
+                result[#result + 1] = "-"
+            end
+            group = option.group or group
             result[#result + 1] = { text = option.text, value = option.id }
         end
         if slot.kind == "formula" then
@@ -235,7 +242,7 @@ end
 local function _openPicker(word, slot, value, commit)
     local entries = {}
     local group = 1
-    for _, choice in ipairs(_choices(slot)) do
+    for _, choice in ipairs(_choices(slot, value)) do
         if choice == "-" then
             group = group + 1
         else
@@ -262,6 +269,65 @@ local function _openPicker(word, slot, value, commit)
         click = function()
             word.popup = nil
         end,
+    }
+end
+
+--how many rows the searchable picker draws at once; typing narrows the rest.
+local SEARCH_ROWS = 60
+
+--- A choice slot with too many options for a menu (slot.search, e.g. every
+--- monster): a box at the pointer with a search and a scrolling list.
+--- @param word Panel the clicked word
+--- @param slot BlockSlot
+--- @param value any
+--- @param commit fun(value: any)
+local function _openSearchPicker(word, slot, value, commit)
+    local options = Block.SlotOptions(slot, value)
+    --- @type Panel
+    local list
+    local function Fill(query)
+        local rows = {}
+        local shown, more = 0, 0
+        for _, option in ipairs(options) do
+            if query == "" or string.find(string.lower(option.text), query, 1, true) ~= nil then
+                if shown < SEARCH_ROWS then
+                    shown = shown + 1
+                    rows[#rows + 1] = gui.Panel{
+                        classes = {"beAmountRow", option.id == value and "selected" or nil},
+                        press = function(element)
+                            word.popup = nil
+                            if option.id ~= value then
+                                commit(option.id)
+                            end
+                        end,
+                        gui.Label{ classes = {"beAmountName"}, text = _escape(option.text), interactable = false },
+                    }
+                else
+                    more = more + 1
+                end
+            end
+        end
+        if more > 0 then
+            rows[#rows + 1] = gui.Label{ classes = {"beTestGroup"}, text = T("blockeditor.search.more", { count = more }), interactable = false }
+        end
+        list.children = rows
+    end
+    list = gui.Panel{ classes = {"beAmountList", "beSearchList"}, vscroll = true }
+    Fill("")
+    word.popupsInheritStyles = true
+    word.popupPositioning = "mouse"
+    word.popup = gui.Panel{
+        classes = {"framedPanel", "beAmountPicker"},
+        interactable = true,
+        swallowPress = true,
+        gui.SearchInput{
+            classes = {"searchInput", "beAmountSearch"},
+            placeholderText = T("blockeditor.search.placeholder"),
+            search = function(element, text)
+                Fill(string.lower(trim(text or "")))
+            end,
+        },
+        list,
     }
 end
 
@@ -1180,7 +1246,11 @@ function BESlots.SentenceRow(args)
                             elseif slot.amount or slot.kinds ~= nil then
                                 _openAmountPicker(element, slot, value, Done)
                             else
-                                _openPicker(element, slot, value, Done)
+                                if slot.search then
+                                    _openSearchPicker(element, slot, value, Done)
+                                else
+                                    _openPicker(element, slot, value, Done)
+                                end
                             end
                         end,
                     }

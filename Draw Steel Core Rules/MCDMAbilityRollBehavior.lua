@@ -4631,15 +4631,18 @@ local function _characteristics()
     return result
 end
 
---- The stat id a power roll uses ("2d10 + Might" -> "mgt"), read from the
---- roll's syntax tree; nil when it is not 2d10 plus one characteristic.
---- @param roll any
+--The power roll's default: the hero rolls with whichever characteristic is
+--highest. It is saved as this name, as most abilities in the compendium are.
+local HIGHEST = { id = "highest", words = "Highest Characteristic" }
+
+--A roll on any of several characteristics ("2d10 + Might or Agility", the
+--hero's best of them) keeps its stat ids in one value, joined by this.
+local LIST_SEPARATOR = "|"
+
+--- The stat id of a characteristic's name ("Might" -> "mgt"), or nil.
+--- @param name string
 --- @return string|nil
-local function _rollStat(roll)
-    local dice, _, name = Block.SplitRoll(roll)
-    if dice ~= "2d10" or name == nil then
-        return nil
-    end
+local function _statId(name)
     for _, stat in ipairs(_characteristics()) do
         if string.lower(stat.words) == string.lower(name) then
             return stat.id
@@ -4648,12 +4651,81 @@ local function _rollStat(roll)
     return nil
 end
 
---- A characteristic's name for a stat id ("mgt" -> "Might").
+--- The stat ids in a value, in order ("mgt|agl" -> {"mgt", "agl"}).
+--- @param value any
+--- @return string[]
+local function _statList(value)
+    local result = {}
+    if type(value) == "string" and value ~= HIGHEST.id then
+        for id in string.gmatch(value, "[^" .. LIST_SEPARATOR .. "]+") do
+            result[#result + 1] = id
+        end
+    end
+    return result
+end
+
+--- What a power roll adds to 2d10, read from the roll's syntax tree: "2d10 +
+--- Might" -> "mgt", "2d10 + Highest Characteristic" -> "highest", "2d10 +
+--- Might or Agility" -> "mgt|agl"; anything else as written ("2d10 + 2" ->
+--- "2", a monster's flat bonus). Nil when it is not 2d10 plus something.
+--- @param roll any
+--- @return string|nil
+local function _rollStat(roll)
+    local dice, added, name = Block.SplitRoll(roll)
+    if dice ~= "2d10" or added == nil then
+        return nil
+    end
+    if name ~= nil then
+        if Block.NormName(name) == Block.NormName(HIGHEST.words) then
+            return HIGHEST.id
+        end
+        return _statId(name) or added
+    end
+    --"Might or Agility (or ...)": an "or" of characteristic names, each once.
+    local ids = {}
+    local seen = {}
+    local function Walk(node)
+        if node == nil or node.parens then
+            return false
+        end
+        if node.k == "or" then
+            return Walk(node.l) and Walk(node.r)
+        end
+        if node.k ~= "id" or node.path == nil or #node.path ~= 1 then
+            return false
+        end
+        local id = _statId(node.path[1])
+        if id == nil or seen[id] then
+            return false
+        end
+        seen[id] = true
+        ids[#ids + 1] = id
+        return true
+    end
+    local ast = Block.ParseFormula(added)
+    if ast == nil or ast.k ~= "or" or not Walk(ast) then
+        return added
+    end
+    return table.concat(ids, LIST_SEPARATOR)
+end
+
+--- How a power roll's stat reads and saves: "Might", "Highest Characteristic",
+--- "Might or Agility".
 --- @param statId any
 --- @return string|nil
 local function _statWords(statId)
-    local stat = type(statId) == "string" and Block.Get("stat", statId) or nil
-    return stat ~= nil and stat.words or nil
+    if statId == HIGHEST.id then
+        return HIGHEST.words
+    end
+    local words = {}
+    for _, id in ipairs(_statList(statId)) do
+        local stat = Block.Get("stat", id)
+        if stat == nil then
+            return nil
+        end
+        words[#words + 1] = stat.words
+    end
+    return #words > 0 and table.concat(words, " or ") or nil
 end
 
 local TIER_BODIES = { "tier1", "tier2", "tier3" }
@@ -4665,7 +4737,41 @@ Block.RegisterBehaviorBlock{
     label = "Power roll",
     desc = "Roll 2d10 plus a characteristic; each tier holds what happens on that result.",
     sentence = { { text = "Power roll", bold = true }, " + ", { slot = "stat" } },
-    slots = { stat = { kind = "stat", default = "mgt" } },
+    slots = {
+        stat = {
+            --a formula slot: the menu below, or any bonus typed in ("2", "Summoner.Might").
+            kind = "formula",
+            default = HIGHEST.id,
+            --the highest characteristic, then each characteristic, then the
+            --roll as it is with one more characteristic ("Might or Agility").
+            options = function(value)
+                local result = { { id = HIGHEST.id, text = HIGHEST.words, group = 1 } }
+                for _, stat in ipairs(_characteristics()) do
+                    result[#result + 1] = { id = stat.id, text = stat.words, group = 2 }
+                end
+                --a typed bonus ("2") has no characteristics to add to.
+                local chosen = _statList(value)
+                if #chosen == 0 or _statWords(value) == nil then
+                    return result
+                end
+                local taken = {}
+                for _, id in ipairs(chosen) do
+                    taken[id] = true
+                end
+                --the value itself, when it is a list, so it reads and shows as chosen.
+                if #chosen > 1 and _statWords(value) ~= nil then
+                    result[#result + 1] = { id = value, text = _statWords(value), group = 3 }
+                end
+                for _, stat in ipairs(_characteristics()) do
+                    if not taken[stat.id] then
+                        local more = value .. LIST_SEPARATOR .. stat.id
+                        result[#result + 1] = { id = more, text = _statWords(more) or more, group = 3 }
+                    end
+                end
+                return result
+            end,
+        },
+    },
     bodies = {
         { id = "tier1", fits = "tier", label = "11 or lower", sublabel = "tier 1" },
         { id = "tier2", fits = "tier", label = "12 to 16", sublabel = "tier 2" },
@@ -4679,7 +4785,7 @@ Block.RegisterBehaviorBlock{
         return _rollStat(rawget(behavior, "roll")) ~= nil and type(tiers) == "table" and #tiers == 3
     end,
     new = function()
-        return ActivatedAbilityPowerRollBehavior.new{ roll = "2d10 + Might", tiers = { "", "", "" } }
+        return ActivatedAbilityPowerRollBehavior.new{ roll = "2d10 + " .. HIGHEST.words, tiers = { "", "", "" } }
     end,
     fields = {
         stat = {
@@ -4687,7 +4793,11 @@ Block.RegisterBehaviorBlock{
                 return _rollStat(rawget(behavior, "roll"))
             end,
             write = function(behavior, value)
-                behavior.roll = "2d10 + " .. (_statWords(value) or "Might")
+                local words = _statWords(value)
+                if words == nil and value ~= nil and trim(tostring(value)) ~= "" then
+                    words = trim(tostring(value))
+                end
+                behavior.roll = "2d10 + " .. (words or HIGHEST.words)
             end,
         },
     },
@@ -4728,7 +4838,8 @@ end
 --- @param instance BlockInstance a placed "ability.powerroll"
 --- @return string
 function ActivatedAbilityPowerRollBehavior.BlockRollWord(instance)
-    return _statWords((instance.values or {}).stat) or "?"
+    local value = (instance.values or {}).stat
+    return _statWords(value) or (value ~= nil and tostring(value)) or "?"
 end
 
 --Tier blocks. Their values are the tier grammar's, except damage, whose

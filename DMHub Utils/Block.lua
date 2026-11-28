@@ -33,8 +33,9 @@ local mod = dmhub.GetModLoading()
 --- @class BlockSlot
 --- @field kind string which control edits it: "number", "choice", "stat", "test", "text", "formula", "many" (a list of chips), ...
 --- @field default any the value a new block starts with; a list of option ids for "many"
---- @field options? {id: string, text: string}[]|fun(): {id: string, text: string}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time, for lists read from data tables
+--- @field options? {id: string, text: string, group?: integer}[]|fun(value?: any): {id: string, text: string, group?: integer}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time with the slot's value, for lists read from data tables or choices that build on the value. A change of group draws a line in the menu
 --- @field style? string how its word looks: "formula" draws it in the mono font
+--- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
 --- @field empty? string shown faintly when the value reads as nothing (an optional part: "+ duration")
 --- @field amount? boolean a "formula" slot that holds an amount: its picker lists the kinds of amount (a number, a stat, a stat with math, more as you level, depends on a test), and each number, stat and sign is changed on the block
 --- @field dice? boolean an amount that may be a dice roll: the picker adds "A dice roll"
@@ -737,11 +738,12 @@ end
 
 --- A slot's options, asking for them when they are a function.
 --- @param slot BlockSlot
---- @return {id: string, text: string}[]
-function Block.SlotOptions(slot)
+--- @param value? any the slot's value, for options that build on it
+--- @return {id: string, text: string, group?: integer}[]
+function Block.SlotOptions(slot, value)
     local options = slot.options
     if type(options) == "function" then
-        local ok, result = pcall(options)
+        local ok, result = pcall(options, value)
         if ok and type(result) == "table" then
             return result
         end
@@ -770,7 +772,7 @@ function Block.SlotText(decl, slotId, value)
         return table.concat(texts, ", ")
     end
     if slot.kind == "choice" or slot.kind == "many" or slot.kind == "formula" then
-        for _, option in ipairs(Block.SlotOptions(slot)) do
+        for _, option in ipairs(Block.SlotOptions(slot, value)) do
             if option.id == value then
                 return option.text
             end

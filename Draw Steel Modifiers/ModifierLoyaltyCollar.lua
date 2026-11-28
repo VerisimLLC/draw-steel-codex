@@ -109,6 +109,18 @@ function creature:HasLoyaltyCollar()
     return false
 end
 
+--True if this ability blows up its caster's collar.
+--- @param ability ActivatedAbility
+--- @return boolean
+local function ExplodesCollar(ability)
+    for _, behavior in ipairs(ability.behaviors or {}) do
+        if behavior.typeName == "ActivatedAbilityLoyaltyCollarExplosionBehavior" then
+            return true
+        end
+    end
+    return false
+end
+
 --True if abilityGuid is one of this creature's triggered abilities that explodes its collar.
 --- @param c creature
 --- @param abilityGuid false|string
@@ -119,12 +131,8 @@ local function IsCollarTrigger(c, abilityGuid)
     end
     for _, entry in ipairs(c:GetActiveModifiers()) do
         local ability = entry.mod:try_get("triggeredAbility")
-        if ability ~= nil and ability.guid == abilityGuid then
-            for _, behavior in ipairs(ability.behaviors or {}) do
-                if behavior.typeName == "ActivatedAbilityLoyaltyCollarExplosionBehavior" then
-                    return true
-                end
-            end
+        if ability ~= nil and ability.guid == abilityGuid and ExplodesCollar(ability) then
+            return true
         end
     end
     return false
@@ -556,7 +564,7 @@ end
 
 --Each dying war dog asks before its collar goes off. When several die at once, a
 --banner offers to set off every waiting collar in one press. The rolls stay manual:
---the casts start together and the sidebar shows their damage rolls one at a time.
+--the sidebar shows each collar's damage roll in turn.
 
 --True if this client answers the token's prompts and the Monster AI does not. The
 --AI accepts collars itself and rolls them automatically.
@@ -572,8 +580,10 @@ local function AnswersCollarPrompts(token)
     return rollsForCreature == nil or not rollsForCreature(token.properties)
 end
 
---True once this creature's collar is on its way: its cast is waiting to start, is
---running here (usually waiting on its damage roll), or has already exploded.
+--True once this creature's collar is on its way: something it casts is queued (almost
+--always the collar), its collar cast is running here (usually waiting on its damage
+--roll), or it has already exploded. If the queued cast is something else, the creature
+--only drops off the banner until that cast has run.
 --- @param token CharacterToken
 --- @return boolean
 local function CollarGoingOff(token)
@@ -582,12 +592,9 @@ local function CollarGoingOff(token)
     end
     for co, info in pairs(ActivatedAbility.coroutineStorage) do
         if coroutine.status(co) ~= "dead" and info.casterToken ~= nil and info.casterToken.valid
-            and info.casterToken.charid == token.charid and info.ability ~= nil then
-            for _, behavior in ipairs(info.ability.behaviors or {}) do
-                if behavior.typeName == "ActivatedAbilityLoyaltyCollarExplosionBehavior" then
-                    return true
-                end
-            end
+            and info.casterToken.charid == token.charid and info.ability ~= nil
+            and ExplodesCollar(info.ability) then
+            return true
         end
     end
     return false
@@ -624,8 +631,8 @@ local function OpenCollarPrompts()
     return result
 end
 
---Tip banner notice. Ranked just below choosing minion deaths (1100): a minion's
---collar only asks once its death is chosen.
+--Shown on the banner at the top of the screen, just below the "choose which minions
+--die" notice (priority 1100): a minion's collar only asks once its death is chosen.
 Tip = rawget(_G, "Tip") or {}
 Tip.notices = Tip.notices or {}
 Tip.notices["detonate-loyalty-collars"] = {

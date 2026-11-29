@@ -146,6 +146,7 @@ text("blockeditor.amount.change", [[Change what it is based on...]])
 text("blockeditor.check.ready", [[Ready to save. The Advanced editor can open it too.]])
 text("blockeditor.check.to_fix_one", [[1 thing to fix before saving.]])
 text("blockeditor.check.to_fix", [[{count} things to fix before saving.]])
+text("blockeditor.check.cannot_save", [[Changes here cannot be saved, and will be lost when the window closes: {reason}]])
 text("blockeditor.check.unsaveable", [[{count} added blocks cannot be saved yet and will be left out: remove them, or use the Advanced editor.]])
 --Under the card in the side column.
 text("blockeditor.card_hint", [[How the ability reads in the book. Change it with the blocks on the left.]])

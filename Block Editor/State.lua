@@ -58,6 +58,8 @@ local mod = dmhub.GetModLoading()
 --- @field held table<string, boolean> records whose uploads wait for the author to choose (BEState:Hold)
 --- @field uploads number how many uploads this editor has sent, for the debug readout
 --- @field failedUploads? integer how many uploads failed (each is retried)
+--- @field lastUploadError table<string, string> record id -> why its last upload failed
+--- @field cannotSave table<string, string> record id -> why it cannot be saved: an upload that failed the same way twice, which is not retried until the record changes again
 BEState = {}
 BEState.__index = BEState
 
@@ -74,6 +76,8 @@ function BEState.CreateNew(host)
         redoStack = {},
         dirty = {},
         held = {},
+        lastUploadError = {},
+        cannotSave = {},
         uploads = 0,
     }
     return setmetatable(state, BEState)
@@ -322,10 +326,21 @@ function BEState:UploadDirty(force)
             if ok and result ~= false then
                 self.uploads = self.uploads + 1
                 uploaded = uploaded + 1
+                self.lastUploadError[id] = nil
+                self.cannotSave[id] = nil
             else
-                self.dirty[id] = now
+                --without the "[string ...]:12: " an error carries, so it reads as a sentence.
+                local reason = string.gsub(tostring(result), "^%[string [^%]]*%]:%d+: ", "")
                 self.failedUploads = (self.failedUploads or 0) + 1
-                dmhub.Error(string.format("BlockEditor: uploading '%s' failed: %s", id, tostring(result)))
+                if self.lastUploadError[id] == reason then
+                    --the same failure twice will not fix itself (a record with no row
+                    --to save into): stop retrying and show it as a check instead.
+                    self.cannotSave[id] = reason
+                else
+                    self.dirty[id] = now
+                    self.lastUploadError[id] = reason
+                    dmhub.Error(string.format("BlockEditor: uploading '%s' failed: %s", id, reason))
+                end
             end
         end
     end

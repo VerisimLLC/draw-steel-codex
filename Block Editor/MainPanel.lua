@@ -810,11 +810,16 @@ function BlockEditor.CreatePanel(record, options)
                 return
             end
             local before = state.uploads
+            local stuckBefore = next(state.cannotSave)
             if not state:Think() then
                 element.thinkTime = nil
             end
             if state.uploads ~= before or not state:IsDirty() then
                 element:FireEventTree(STATUS_EVENT, state)
+            end
+            --a record that just turned out unsaveable shows as a check.
+            if next(state.cannotSave) ~= stuckBefore then
+                element:FireEventTree(BlockEditor.REFRESH_EVENT, state)
             end
         end,
 

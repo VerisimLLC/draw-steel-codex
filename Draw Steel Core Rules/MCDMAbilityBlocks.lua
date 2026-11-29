@@ -1881,6 +1881,18 @@ local function _uploadOwner(ability)
     end
     --the owner already holds this very ability; re-seat it in case it was copied.
     if source.path ~= nil and #source.path > 0 then
+        --the entry may have changed since the path was taken (a feature added
+        --before this one shifts the positions): writing there would overwrite a
+        --different ability. Find this one again in the same entry, or refuse.
+        local guid = rawget(ability, "guid")
+        local there = GetObjectAtPath(item, source.path)
+        if type(there) ~= "table" or rawget(there, "guid") ~= guid then
+            local path = {}
+            if not FindObjectPathByGuid(guid, item, path) or #path == 0 then
+                error(string.format("'%s' is no longer where it was in its compendium entry", tostring(rawget(ability, "name"))))
+            end
+            source.path = path
+        end
         SetObjectAtPath(item, source.path, ability)
     end
     dmhub.SetAndUploadTableItem(source.tableid, item)

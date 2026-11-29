@@ -3987,11 +3987,17 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local dialogWidth = themed and "100%" or 1200
 	local dialogHeight = themed and "100%" or 980
 
-	--The sectioned editor is a window you can move, resize and minimize: it
-	--opens where the last one was left, kept inside the screen.
+	--The sectioned editor can be a window you move, resize and minimize, opening
+	--where the last one was left. For now only with the Block Editor's developer
+	--setting (owner, 2026-11-29); everyone else keeps the full-screen dialog.
+	local blockEditor = rawget(_G, "BlockEditor")
+	local floating = false
+	if themed and blockEditor ~= nil then
+		pcall(function() floating = blockEditor._isDeveloper() == true end)
+	end
 	local dialogX, dialogY = nil, nil
 	local areaWidth, areaHeight = 1920, 1080
-	if themed then
+	if floating then
 		local root = gamehud ~= nil and gamehud.parentPanel or nil
 		if root ~= nil and root.valid then
 			areaWidth, areaHeight = root.renderedWidth, root.renderedHeight
@@ -4241,7 +4247,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	end
 
 	local titleBar = titleLabel
-	if themed then
+	if floating then
 		minimizeButton = gui.Panel{
 			classes = {"abilityWindowButton"},
 			bgimage = "phosphor/minus-bold.png",
@@ -4322,10 +4328,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			bgcolor = (not themed) and 'white' or nil,
 			width = dialogWidth,
 			height = dialogHeight,
-			--a themed window is placed by x/y from the top left, as
+			--a floating window is placed by x/y from the top left, as
 			--gui.WindowResizePanel needs.
-			halign = themed and 'left' or 'center',
-			valign = themed and 'top' or 'center',
+			halign = floating and 'left' or 'center',
+			valign = floating and 'top' or 'center',
 		},
 		x = dialogX,
 		y = dialogY,
@@ -4387,7 +4393,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	}
 
 	--resize handles on every edge; last, so they sit above the content.
-	if themed then
+	if floating then
 		resizeOverlay = gui.WindowResizePanel(g_abilityWindowPlacement, dialogWidth, dialogHeight, {
 			minWidth = ABILITY_WINDOW.MIN_WIDTH,
 			minHeight = ABILITY_WINDOW.MIN_HEIGHT,

@@ -333,6 +333,10 @@ function BESidePanel.Create(host)
                 if unsaveable > 0 then
                     table.insert(checks, 1, { severity = "danger", text = T("blockeditor.check.unsaveable", { count = unsaveable }) })
                 end
+                local cannotSave = state.cannotSave[model.id]
+                if cannotSave ~= nil then
+                    table.insert(checks, 1, { severity = "danger", text = T("blockeditor.check.cannot_save", { reason = cannotSave }) })
+                end
                 local header, rule = BEStyles.SectionHeader{
                     title = T("blockeditor.side.checks"),
                     count = tostring(#checks),

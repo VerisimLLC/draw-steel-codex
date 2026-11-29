@@ -135,6 +135,9 @@ local host = {
         if g_failUpload then
             return false
         end
+        if g_failWith ~= nil then
+            error(g_failWith, 0)
+        end
         uploads[#uploads + 1] = #model.blocks
     end,
 }
@@ -218,6 +221,18 @@ Check(state:Think() == true and state:UploadDirty(true) == 0 and #uploads == 0 a
     "a held record stays unsent through edits, undo, redo and a forced upload")
 state:Release("a")
 Check(state:UploadDirty(true) == 1 and #uploads == 1 and not state:AnyHeld(), "released, it uploads")
+
+--an upload that fails the same way twice will not fix itself (no row to save
+--into): it stops retrying and is shown once, until a later save works.
+g_failWith = "no row to save into"
+Add()
+Check(state:UploadDirty(true) == 0 and state:IsDirty() and state.cannotSave.a == nil, "a first failure is retried")
+Check(state:UploadDirty(true) == 0 and not state:IsDirty() and state.cannotSave.a == "no row to save into",
+    "the same failure twice stops retrying and says why")
+g_failWith = nil
+Add()
+Check(state:UploadDirty(true) == 1 and state.cannotSave.a == nil, "a save that works clears it")
+uploads = {}
 
 --someone else's version replaces a record: its pending change and its undo
 --steps go, while a step that also touched another record keeps that part.

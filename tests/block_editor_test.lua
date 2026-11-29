@@ -13,6 +13,7 @@ local g_failUpload = false
 rawset(_G, "dmhub", {
     GetModLoading = function() return {} end,
     Error = function(msg) g_errors[#g_errors + 1] = msg end,
+    Log = function(msg) end,
     Time = function() return g_now end,
 })
 

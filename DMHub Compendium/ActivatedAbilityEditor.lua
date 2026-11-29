@@ -3988,12 +3988,12 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local dialogHeight = themed and "100%" or 980
 
 	--The sectioned editor can be a window you move, resize and minimize, opening
-	--where the last one was left. For now only with the Block Editor's developer
-	--setting (owner, 2026-11-29); everyone else keeps the full-screen dialog.
-	local blockEditor = rawget(_G, "BlockEditor")
+	--where the last one was left. It comes with the Simple editor (the Block
+	--Editor's "Simple ability editor" setting); otherwise it fills the screen.
 	local floating = false
+	local blockEditor = rawget(_G, "BlockEditor")
 	if themed and blockEditor ~= nil then
-		pcall(function() floating = blockEditor._isDeveloper() == true end)
+		pcall(function() floating = blockEditor.SimpleEnabled() == true end)
 	end
 	local dialogX, dialogY = nil, nil
 	local areaWidth, areaHeight = 1920, 1080

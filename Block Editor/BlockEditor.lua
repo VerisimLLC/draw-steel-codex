@@ -161,6 +161,20 @@ setting{
     default = false,
 }
 
+--The player-facing switch for the Simple editor: the Simple tab beside the
+--Advanced editor, and the Edit Ability window that moves and minimizes.
+--Off by default while it is a preview; developers with the setting above get it too.
+BlockEditor.SIMPLE_SETTING_ID = "blockeditor:simple"
+setting{
+    id = BlockEditor.SIMPLE_SETTING_ID,
+    section = "General",
+    description = "Simple ability editor (preview)",
+    help = "Adds a Simple tab to Edit Ability, where an ability is edited as blocks, and makes the Edit Ability window movable, resizable and minimizable.",
+    storage = "preference",
+    editor = "check",
+    default = false,
+}
+
 --Seconds after the last change to a record before it uploads.
 BlockEditor.UPLOAD_DELAY = 2
 
@@ -249,4 +263,10 @@ end
 --- @return boolean
 function BlockEditor._isDeveloper()
     return devmode() == true and dmhub.GetSettingValue(BlockEditor.SETTING_ID) == true
+end
+
+--- Whether the Simple editor is on: its own setting, or the developer setting.
+--- @return boolean
+function BlockEditor.SimpleEnabled()
+    return dmhub.GetSettingValue(BlockEditor.SIMPLE_SETTING_ID) == true or BlockEditor._isDeveloper()
 end

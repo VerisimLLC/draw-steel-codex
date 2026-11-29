@@ -565,11 +565,11 @@ local function _reloadRecord(state, host, decl, id, current)
 end
 
 --- Whether the Block Editor can open this record as blocks: a registered
---- host reads it, and the editor is turned on (developers, for now).
+--- host reads it, and the Simple editor setting (or the developer one) is on.
 --- @param record table|nil
 --- @return boolean
 function BlockEditor.CanOpen(record)
-    if record == nil or not BlockEditor._isDeveloper() then
+    if record == nil or not BlockEditor.SimpleEnabled() then
         return false
     end
     Block.Gather()

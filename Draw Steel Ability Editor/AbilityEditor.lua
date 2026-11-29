@@ -5365,7 +5365,7 @@ end
 
 --The Simple tab: the Block Editor (its own mod, loaded after this one) inside
 --this dialog. It writes into the ability as it is edited; this dialog uploads it.
---Shown only with developer mode and the Block Editor setting (BlockEditor.CanOpen).
+--Shown only with the "Simple ability editor" setting, or the developer setting (BlockEditor.CanOpen).
 AbilityEditor.RegisterView{
     id = "blockeditor",
     label = "Simple",

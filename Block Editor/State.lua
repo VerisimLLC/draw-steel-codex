@@ -339,7 +339,8 @@ function BEState:UploadDirty(force)
                 else
                     self.dirty[id] = now
                     self.lastUploadError[id] = reason
-                    dmhub.Error(string.format("BlockEditor: uploading '%s' failed: %s", id, reason))
+                    --a log line, not an error: a failure that repeats shows as a check.
+                    dmhub.Log(string.format("BlockEditor: uploading '%s' failed, trying again: %s", id, reason))
                 end
             end
         end

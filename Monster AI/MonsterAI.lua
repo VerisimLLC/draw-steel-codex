@@ -2137,6 +2137,183 @@ function MonsterAI.CameraFixesOn()
     return g_cameraSetting:Get() == true
 end
 
+--With dev:aicamera on, the AI does not pull every player's view with
+--SyncCamera. It publishes each shot here instead, and every machine moves
+--its own camera if its player's "Follow monster turns" choice says so.
+--  seq:     bumped for each shot, so a machine acts on each one once
+--  at:      dmhub.serverTime when it was published; old shots are ignored
+--  kind:    "actor" a monster starts acting; "villain" a villain action;
+--           "beat" a move about to run; "heroes" the heroes yet to act
+--  big:     true for the big moments: turn start, villain action, Malice
+--  charids: the creature(s) for actor, villain and heroes
+--  tiles, world: for a beat, its squares (x2/y2 exclusive) and the world
+--           rectangle round the same things (see BeatSquares)
+local CAMERA_DOC = "monsterAICamera"
+CreatureCache.RegisterRulesNeutralDocument(CAMERA_DOC)
+
+--A shot older than this when a machine sees it (a reconnect, a reload) is
+--left alone rather than yanking the view to something long finished.
+local CAMERA_FOCUS_MAX_AGE = 10
+
+--Each player's own choice, read on their machine. No editor entry while the
+--camera work is a dev feature; set it from chat with /aicamera.
+local g_followSetting = setting{
+    id = "monsterai:followcamera",
+    description = "Follow monster turns",
+    storage = "preference",
+    default = "every",
+    enum = {
+        {value = "every", text = "Every beat"},
+        {value = "big", text = "Big moments"},
+        {value = "off", text = "Off"},
+    },
+}
+
+--- This player's "Follow monster turns" choice: "every", "big" or "off".
+--- @return string
+function MonsterAI.FollowChoice()
+    local value = g_followSetting:Get()
+    if value == "big" or value == "off" then
+        return value
+    end
+    return "every"
+end
+
+--- Whether a player with this choice follows this shot.
+--- @param choice string "every", "big" or "off"
+--- @param focus table a CAMERA_DOC shot
+--- @return boolean
+function MonsterAI.FollowsFocus(choice, focus)
+    if choice == "off" then
+        return false
+    elseif choice == "big" then
+        return focus.big == true
+    end
+    return true
+end
+
+Commands.RegisterMacro{
+    name = "aicamera",
+    summary = "choose when your camera follows monster turns",
+    doc = "Usage: /aicamera every | big | off\nWhen the Director has dev:aicamera on, the Monster AI points the camera at each monster's turn. every (the default) follows every beat: each monster, each move and strike, and the heroes still to act. big follows only a monster starting its turn, villain actions and Malice. off leaves your view alone. Your own choice, on this machine.",
+    command = function(str)
+        local arg = string.lower(string.gsub(str or "", "^%s*(.-)%s*$", "%1"))
+        if arg == "every" or arg == "big" or arg == "off" then
+            g_followSetting:Set(arg)
+        end
+        print(string.format("Follow monster turns: %s; usage /aicamera every|big|off", MonsterAI.FollowChoice()))
+    end,
+}
+
+--- Host: publish a shot for every machine to follow (see CAMERA_DOC).
+--- @param focus {kind: string, big: nil|boolean, charids: nil|string[], tiles: nil|table, world: nil|table}
+function MonsterAI.PublishCameraFocus(focus)
+    local doc = mod:GetDocumentSnapshot(CAMERA_DOC)
+    doc:BeginChange()
+    doc.data.seq = (tonumber(doc.data.seq) or 0) + 1
+    doc.data.at = dmhub.serverTime
+    doc.data.kind = focus.kind
+    doc.data.big = focus.big == true
+    doc.data.charids = focus.charids
+    doc.data.tiles = focus.tiles
+    doc.data.world = focus.world
+    doc:CompleteChange("Monster AI camera", {undoable = false})
+end
+
+--- Move this machine's camera for a shot, judged against this machine's own
+--- view: nothing moves when what it shows is already in frame.
+--- @param focus table a CAMERA_DOC shot
+--- @return string what the camera did: "stay", "center", "pan", "zoom" or "none"
+function MonsterAI.ApplyCameraFocus(focus)
+    local frame = MonsterAI.SharedCameraFrame(dmhub.cameraUsableBounds)
+    local kind = focus.kind
+    local charids = focus.charids or {}
+    if kind == "actor" or kind == "villain" then
+        local token = charids[1] ~= nil and dmhub.GetTokenById(charids[1]) or nil
+        if token == nil then
+            return "none"
+        end
+        --a villain action's banner always brings the camera to the villain.
+        if kind == "actor" and MonsterAI.FrameHoldsToken(frame, token) then
+            return "stay"
+        end
+        dmhub.CenterOnToken(token.charid, {smooth = true})
+        return "center"
+    elseif kind == "beat" then
+        if type(focus.tiles) ~= "table" or type(focus.world) ~= "table" then
+            return "none"
+        end
+        local shot = MonsterAI.BeatShot(focus.tiles, focus.world, frame)
+        if shot == nil or shot.kind == "hold" then
+            return shot == nil and "none" or "stay"
+        elseif shot.kind == "pan" then
+            dmhub.CenterOnLoc{x = shot.x, y = shot.y, smooth = true}
+        else
+            dmhub.FrameMapArea{x1 = shot.rect.x1, y1 = shot.rect.y1, x2 = shot.rect.x2, y2 = shot.rect.y2}
+        end
+        return shot.kind
+    elseif kind == "heroes" then
+        local tokens = {}
+        for _,charid in ipairs(charids) do
+            local token = dmhub.GetTokenById(charid)
+            if token ~= nil then
+                tokens[#tokens+1] = token
+            end
+        end
+        if #tokens == 0 then
+            return "none"
+        end
+        for _,token in ipairs(tokens) do
+            if not MonsterAI.FrameHoldsToken(frame, token) then
+                local middle = MonsterAI.TokenNearestMiddle(tokens)
+                if middle == nil then
+                    return "none"
+                end
+                dmhub.CenterOnToken(middle.charid, {smooth = true})
+                return "center"
+            end
+        end
+        return "stay"
+    end
+    return "none"
+end
+
+--- One look at CAMERA_DOC: follow a shot this machine has not seen yet, if
+--- it is recent and this player's choice follows it. The first look only
+--- notes where the sequence is, so joining a game replays nothing.
+--- @param state {seen: nil|number}
+--- @return nil|string what the camera did, nil when there was nothing new
+function MonsterAI.WatchCameraFocus(state)
+    local data = mod:GetDocumentSnapshot(CAMERA_DOC).data
+    local seq = tonumber(data.seq) or 0
+    if state.seen == nil then
+        state.seen = seq
+        return nil
+    end
+    if seq == state.seen then
+        return nil
+    end
+    state.seen = seq
+    if type(data.at) == "number" and dmhub.serverTime - data.at > CAMERA_FOCUS_MAX_AGE then
+        return nil
+    end
+    if not MonsterAI.FollowsFocus(MonsterAI.FollowChoice(), data) then
+        return "off"
+    end
+    return MonsterAI.ApplyCameraFocus(data)
+end
+
+dmhub.Coroutine(function()
+    local state = {}
+    while not mod.unloaded do
+        local ok, err = pcall(MonsterAI.WatchCameraFocus, state)
+        if not ok then
+            print("MonsterAI:: camera focus failed:", err)
+        end
+        coroutine.yield(0.1)
+    end
+end)
+
 --The part of the Director's view the players can be trusted to share: the
 --largest 16:9 frame centred in the usable map view (world units). The
 --Director's own screen is often wider, so a token at its edge can be out of
@@ -2176,12 +2353,13 @@ function MonsterAI.FrameHoldsToken(frame, token)
         and pos.y - halfSize >= frame.y1 and pos.y + halfSize <= frame.y2
 end
 
---Brings every player's view to a new actor. Shared initiatives can contain
---monsters on opposite sides of the map, so each distinct actor is focused.
---With dev:aicamera on, the camera only glides when the actor is outside the
---shared 16:9 frame, but the players are synced either way: what the
---Director can see says nothing about where a player or a stream camera is
---looking. Off, an actor anywhere in the Director's usable view is left alone.
+--Brings the camera to a new actor. Shared initiatives can contain monsters
+--on opposite sides of the map, so each distinct actor is focused.
+--With dev:aicamera on, the AI publishes the shot (a big moment) and each
+--machine follows it by its player's own choice, judged against its own view
+--(ApplyCameraFocus); the wait is longer when the Director's own shared frame
+--did not already hold the actor. Off, an actor anywhere in the Director's
+--usable view is left alone, and otherwise every player's view is synced.
 function MonsterAI:FocusCameraOnActor(token)
     if not self.TokenIsLiveCombatant(token)
         or self:try_get("_tmp_focusedActorId") == token.charid then
@@ -2189,15 +2367,17 @@ function MonsterAI:FocusCameraOnActor(token)
     end
 
     self._tmp_focusedActorId = token.charid
-    if not self.CameraFixesOn() then
-        if self.FrameHoldsToken(dmhub.cameraUsableBounds, token) then
+    if self.CameraFixesOn() then
+        self.PublishCameraFocus{kind = "actor", big = true, charids = {token.charid}}
+        if self.FrameHoldsToken(self.SharedCameraFrame(dmhub.cameraUsableBounds), token) then
+            self.Sleep(0.5)
             return false
         end
-    elseif self.FrameHoldsToken(self.SharedCameraFrame(dmhub.cameraUsableBounds), token) then
-        dmhub.SyncCamera{
-            speed = 1,
-        }
-        self.Sleep(0.5)
+        self.Sleep(1)
+        return true
+    end
+
+    if self.FrameHoldsToken(dmhub.cameraUsableBounds, token) then
         return false
     end
 
@@ -2243,33 +2423,22 @@ function MonsterAI.TokenNearestMiddle(tokens)
 end
 
 --After a monster turn, shows the players the heroes who have yet to act:
---they choose who goes next, so no one hero is the right one to jump to. The
---camera stays put when all of them are already in the shared frame, and
---centres on the hero nearest their middle otherwise. Players are synced
---either way. Returns false when no hero is left to act this round.
+--they choose who goes next, so no one hero is the right one to jump to.
+--Published for each machine to follow (every beat, not a big moment): its
+--camera stays put when all of them are already in its frame, and centres on
+--the hero nearest their middle otherwise (ApplyCameraFocus). Returns false
+--when no hero is left to act this round.
 ---@param tokens CharacterToken[] the live tokens of hero entries yet to act
 ---@return boolean
 function MonsterAI.ShowHeroesYetToAct(tokens)
     if #tokens == 0 then
         return false
     end
-    local frame = MonsterAI.SharedCameraFrame(dmhub.cameraUsableBounds)
-    local allInView = true
+    local charids = {}
     for _, token in ipairs(tokens) do
-        if not MonsterAI.FrameHoldsToken(frame, token) then
-            allInView = false
-            break
-        end
+        charids[#charids+1] = token.charid
     end
-    if not allInView then
-        local middle = MonsterAI.TokenNearestMiddle(tokens)
-        if middle == nil or not dmhub.CenterOnToken(middle.charid, {smooth = true}) then
-            return false
-        end
-    end
-    dmhub.SyncCamera{
-        speed = 1,
-    }
+    MonsterAI.PublishCameraFocus{kind = "heroes", big = false, charids = charids}
     return true
 end
 
@@ -5456,13 +5625,12 @@ function MonsterAI:ExecuteVillainActionCandidate(candidate)
         slot = candidate.slot,
     })
 
-    --The banner plays on every screen, so with dev:aicamera on every
-    --player's view comes too.
-    dmhub.CenterOnToken(token.charid, {smooth = true})
+    --The banner plays on every screen. With dev:aicamera on, it is a big
+    --moment each machine's camera follows by its player's choice.
     if MonsterAI.CameraFixesOn() then
-        dmhub.SyncCamera{
-            speed = 1,
-        }
+        MonsterAI.PublishCameraFocus{kind = "villain", big = true, charids = {token.charid}}
+    else
+        dmhub.CenterOnToken(token.charid, {smooth = true})
     end
     local subtitle = string.gsub(candidate.slot, "3", "III")
     subtitle = string.gsub(subtitle, "2", "II")
@@ -9601,30 +9769,26 @@ function MonsterAI.BeatShot(tiles, world, frame)
     }
 end
 
---- dev:aicamera: frame a previewed move before it runs, bring every player's
---- view to it, and wait for the camera. With plan previews on, the card's
+--- dev:aicamera: publish a previewed move as a shot before it runs (each
+--- machine frames it from its own view by its player's choice; a Malice
+--- move is a big moment), then wait for the cameras. The wait is judged
+--- from the Director's shared frame. With plan previews on, the card's
 --- Proceed is the wait, so only a moment is spent here. Never throws.
 --- @param preview table see BuildPlanPreview
---- @return boolean true when a shot was taken
+--- @return boolean true when a shot was published
 function MonsterAI:FrameBeat(preview)
     local ok, shot = pcall(function()
         local tiles, world = self:BeatSquares(preview)
         if tiles == nil or world == nil then
             return nil
         end
+        self.PublishCameraFocus{kind = "beat", big = preview.malice ~= nil, tiles = tiles, world = world}
         return self.BeatShot(tiles, world, self.SharedCameraFrame(dmhub.cameraUsableBounds))
+            or {kind = "hold", hold = 0.5}
     end)
     if not ok or shot == nil then
         return false
     end
-    if shot.kind == "pan" then
-        dmhub.CenterOnLoc{x = shot.x, y = shot.y, smooth = true}
-    elseif shot.kind == "zoom" then
-        dmhub.FrameMapArea{x1 = shot.rect.x1, y1 = shot.rect.y1, x2 = shot.rect.x2, y2 = shot.rect.y2}
-    end
-    dmhub.SyncCamera{
-        speed = 1,
-    }
     self:LogDecision("CAMERA", {
         shot = shot.kind,
         hold = shot.hold,

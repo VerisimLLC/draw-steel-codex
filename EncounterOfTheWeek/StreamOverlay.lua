@@ -1462,15 +1462,29 @@ local function UpdateBoxScore(raw, q)
             rowOf[monster.id] = Row(monster.group or monster.id, "foe", monster.id, monster.group)
         end
     end
-    --a foe gone from the map still counts, in the group it fought with.
+    --a foe gone from the map (killed and removed) still counts, in the group
+    --it fought with: remembered from the feed, else read off its token, which
+    --the game still has.
+    local initiative = rawget(_G, "InitiativeQueue")
     local function RowFor(who)
         local row = rowOf[who.id]
-        if row == nil and not who.hero and who.unseen == nil then
+        if row == nil and not who.hero and who.unseen == nil and type(who.id) == "string" then
             local remembered = g_monsterGroups[who.id]
-            if remembered ~= nil then
-                row = Row(remembered.group, "foe", who.id, remembered.group)
-                rowOf[who.id] = row
+            local group = remembered ~= nil and remembered.group or nil
+            if group == nil and initiative ~= nil then
+                pcall(function()
+                    local tok = dmhub.GetCharacterById(who.id)
+                    if tok ~= nil then
+                        group = initiative.GetInitiativeId(tok)
+                    end
+                end)
             end
+            if group ~= nil then
+                row = Row(group, "foe", who.id, group)
+            else
+                row = Row(who.id, "foe", who.id, nil)
+            end
+            rowOf[who.id] = row
         end
         return row
     end

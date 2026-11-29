@@ -1645,7 +1645,8 @@ function HeroBuild.Create(options)
             dmhub.ToJson(hero:try_get("culture") or {}),
             dmhub.ToJson(hero:try_get("attributeBuild") or {}),
             tostring(hero:CharacterLevel()), dmhub.ToJson(hero:try_get("extraLevelInfo") or {}),
-            --where the slow start and Level up have got to (LevelsWaiting).
+            --how far the Hero has got through the slow start and Level up,
+            --which decides the pages Level up opens.
             tostring(hero:try_get("rungSeen")), tostring(hero:try_get("levelUpSeen")),
             --not built in the Builder, but they offer choices (Titles and Other
             --choices) and make skills and languages known.

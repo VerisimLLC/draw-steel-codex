@@ -212,9 +212,9 @@ end
 --- @param token CharacterToken
 --- @return string
 local function BuildKey(token)
-    --the engine's key is shared with the Hero sheet card. The Appearance step
-    --also reads the name and portrait, and a compendium edit can change what
-    --a step offers; the card needs neither, so they are added only here.
+    --the key the Hero sheet card also uses, plus what only the Builder needs:
+    --the Appearance step shows the name and portrait, and a compendium edit
+    --can change what a step offers.
     return table.concat({
         Engine().hero.BuildKey(token.properties --[[@as character]]),
         tostring(token.name), tostring(token.portrait),

@@ -713,6 +713,10 @@ local function FooterWords(entry)
         return nil
     end
     local time = string.lower(dmhub.FormatTimestamp(entry.t, "h:mm tt"))
+    --a feature that fired by itself (Tooth and Claw) has nobody behind it, only a time.
+    if entry.ability ~= nil and entry.ability.action == "automatic" then
+        return time
+    end
     if entry.player == nil then
         return T("history.director") .. History.DOT .. time
     end

@@ -815,7 +815,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Choose one when used",
-    desc = "Options picked when the ability is used: each option has its own steps, and steps outside this block happen with every option.",
+    desc = "Options picked when the ability is used: a damage type, or \"Spend 1 more\" for an extra effect.",
     sentence = { { text = "When you use it, choose one", bold = true }, " ", { slot = "timing" }, ":" },
     slots = {
         timing = {
@@ -1194,7 +1194,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Only if",
-    desc = "The steps inside only happen for targets that pass a test.",
+    desc = "Steps inside only happen to targets that pass a test, such as \"only if the target is prone\". In a tier, use it for results like \"if already slowed, restrained instead\".",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ":" },
     slots = { test = { kind = "testFormula", style = "formula", default = "Target.Winded", empty = "+ test" } },
     bodies = { { id = "steps", fits = "step" } },
@@ -1251,7 +1251,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Requirement",
-    desc = "The ability can only be used on a target that passes this test; otherwise the player is told why. A plain name is the target's (Size), Caster.Size is yours.",
+    desc = "The ability can only be used on a target that passes this test; otherwise the player is told why.",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ", otherwise the player is told: ", { slot = "reason" } },
     slots = {
         test = { kind = "testFormula", style = "formula", default = "", empty = "+ test" },
@@ -2002,12 +2002,35 @@ Block.RegisterHost{
         option = "add option",
         optiontargets = "targets differently",
     },
-    shelfSections = {
-        { title = "Common", fits = "step" },
-        { title = "Inside a power roll tier", fits = "tier", folded = true },
-        { title = "Inside Choose one when used", fits = "option" },
-        { title = "Inside an option", fits = "optiontargets" },
-        { title = "Can only be used when", fits = "requirement" },
+    --The shelf as the design orders it (ledger 2026-11-21): the most-used blocks
+    --first, then every block by category, categories by how much the compendium
+    --uses them and blocks within each by use.
+    shelfCommon = {
+        "ability.powerroll", "tier.potency",
+        "ability.damage",
+        "ability.rule", "tier.condition", "tier.forced",
+        "ability.newability",
+        "ability.applyeffect", "ability.durationeffect",
+        "ability.onlyif", "ability.choose",
+        "ability.endeffects",
+        "ability.aura", "ability.summon",
+        "ability.resource",
+        "ability.relocate",
+    },
+    --names the shelf uses for the blocks that only go in one kind of list.
+    listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Can only be used when" },
+    shelfCategories = {
+        { title = "Power roll", group = "rolls", blocks = { "ability.powerroll", "tier.potency" } },
+        { title = "Harm", group = "harm", blocks = { "ability.damage", "tier.damage", "tier.addeddamage", "ability.destroy" } },
+        { title = "Hinder", group = "conditions", blocks = { "ability.rule", "tier.condition", "tier.forced", "ability.riders" } },
+        { title = "Abilities", group = "abilities", blocks = { "ability.newability", "ability.invokenamed", "ability.invokestandard", "ability.customtrigger" } },
+        { title = "Effects", group = "effects", blocks = { "ability.applyeffect", "tier.effect", "ability.durationeffect", "ability.removeeffect" } },
+        { title = "Logic", group = "logic", blocks = { "ability.onlyif", "ability.ontier", "ability.strained", "ability.choose", "ability.option", "ability.optiontargets", "ability.requirement", "ability.delay", "ability.addtargets", "ability.remember" } },
+        { title = "Help", group = "help", blocks = { "ability.endeffects", "ability.heal", "ability.tempstamina", "tier.surges" } },
+        { title = "Create", group = "areas", blocks = { "ability.aura", "ability.summon" } },
+        { title = "Resources", group = "resources", blocks = { "ability.resource" } },
+        { title = "Move", group = "movement", blocks = { "ability.relocate" } },
+        { title = "Display", group = "display", blocks = { "ability.floattext", "tier.note" } },
     },
     card = function(model, record)
         local values = model.values or {}

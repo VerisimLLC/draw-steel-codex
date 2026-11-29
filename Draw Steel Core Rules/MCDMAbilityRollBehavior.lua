@@ -4735,7 +4735,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "rolls",
     label = "Power roll",
-    desc = "Roll 2d10 plus a characteristic; each tier holds what happens on that result.",
+    desc = "Roll 2d10 + a characteristic; three tiers of results.",
     sentence = { { text = "Power roll", bold = true }, " + ", { slot = "stat" } },
     slots = {
         stat = {
@@ -4906,8 +4906,8 @@ Block.RegisterBlock{
     id = "tier.damage",
     family = "step",
     group = "harm",
-    label = "Damage",
-    desc = "Damage dealt on this tier.",
+    label = "Deal damage",
+    desc = "Deal damage to each target, or to you.",
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage" },
     slots = {
         amount = { kind = "formula", style = "formula", default = "2 + M", kinds = DAMAGE_KINDS_OF_AMOUNT },
@@ -4948,8 +4948,8 @@ Block.RegisterBlock{
     id = "tier.forced",
     family = "step",
     group = "conditions",
-    label = "Push, pull or slide",
-    desc = "Forced movement on this tier.",
+    label = "Forced movement",
+    desc = "Push, pull or slide the target.",
     sentence = { { slot = "movement" }, " ", { slot = "distance" } },
     slots = {
         movement = {
@@ -5005,8 +5005,8 @@ Block.RegisterBlock{
     id = "tier.condition",
     family = "step",
     group = "conditions",
-    label = "Condition",
-    desc = "A condition on this tier.",
+    label = "Apply condition",
+    desc = "Give the target a condition, such as slowed or prone, until it saves or for a set time.",
     sentence = { { slot = "condition" }, " ", { slot = "rider" }, " ", { slot = "duration" } },
     slots = {
         condition = { kind = "choice", default = "", options = _lookupOptions("conditions") },
@@ -5036,7 +5036,7 @@ Block.RegisterBlock{
     family = "step",
     group = "effects",
     label = "Ongoing effect",
-    desc = "An ongoing effect from the compendium on this tier.",
+    desc = "One of the compendium's ongoing effects: burning, hexed, a buff...",
     sentence = { { slot = "effect" }, " ", { slot = "duration" } },
     slots = {
         effect = { kind = "choice", default = "", options = _lookupOptions("effects") },
@@ -5052,7 +5052,7 @@ Block.RegisterBlock{
     family = "step",
     group = "potency",
     label = "Potency",
-    desc = "What follows only happens when the target's characteristic is below a strength.",
+    desc = "Results inside only apply if the target's characteristic is below the potency, as in M < AVERAGE on a card.",
     sentence = { "if ", { slot = "characteristic" }, " < ", { slot = "threshold" } },
     slots = {
         characteristic = {
@@ -5075,9 +5075,9 @@ Block.RegisterBlock{
 Block.RegisterBlock{
     id = "tier.surges",
     family = "step",
-    group = "rolls",
-    label = "Surges",
-    desc = "The target gains surges on this tier.",
+    group = "help",
+    label = "Gain surges",
+    desc = "The target gains surges.",
     sentence = { "the target gains ", { slot = "count" }, " surges" },
     slots = { count = { kind = "number", default = 1 } },
     fits = { "tier" },
@@ -5104,8 +5104,8 @@ Block.RegisterBlock{
     id = "tier.note",
     family = "step",
     group = "display",
-    label = "Card text",
-    desc = "Words on the card the game does not apply (saved after a #).",
+    label = "Card text only",
+    desc = "Words on the card that nothing automates, such as a narrative result.",
     sentence = { { slot = "text" } },
     slots = { text = { kind = "text", default = "" } },
     tag = "Text",

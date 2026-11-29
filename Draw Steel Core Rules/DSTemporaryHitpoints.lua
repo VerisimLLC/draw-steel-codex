@@ -274,7 +274,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "help",
     label = "Temporary Stamina",
-    desc = "Creatures gain temporary Stamina.",
+    desc = "The target, or you, gains temporary Stamina.",
     sentence = { "Give ", { slot = "who" }, " ", { slot = "amount" }, " temporary Stamina" },
     slots = {
         who = Block.WhoSlot(),

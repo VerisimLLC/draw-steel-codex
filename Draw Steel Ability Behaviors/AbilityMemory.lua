@@ -134,8 +134,8 @@ Block.RegisterBehaviorBlock{
     id = "ability.remember",
     family = "logic",
     group = "logic",
-    label = "Remember",
-    desc = "Works out a value and remembers it under a name for later steps.",
+    label = "Remember a value",
+    desc = "Note a number now, such as the damage dealt so far or the target's Stamina, to use in a later step.",
     sentence = { "Remember ", { slot = "calculation" }, " as ", { slot = "name" } },
     slots = {
         calculation = { kind = "formula", style = "formula", default = "0", amount = true },

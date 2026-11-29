@@ -619,7 +619,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "harm",
     label = "Deal damage",
-    desc = "Deals damage to creatures, outside a power roll.",
+    desc = "Deal damage to each target, or to you.",
     sentence = { "Deal ", { slot = "amount" }, " ", { slot = "damageType" }, " damage to ", { slot = "who" } },
     slots = {
         amount = { kind = "formula", style = "formula", default = "2", amount = true, dice = true },

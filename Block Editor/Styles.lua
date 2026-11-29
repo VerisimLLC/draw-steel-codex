@@ -893,6 +893,92 @@ local function _editorChromeStyles()
             borderColor = "@accent",
             priority = 12,
         },
+        -- The shelf's categories: compact rows in two columns, one opening in place.
+        {
+            selectors = {"beShelfCatGrid"},
+            width = "100%-20",
+            height = "auto",
+            halign = "center",
+            valign = "top",
+            flow = "horizontal",
+            wrap = true,
+            bmargin = 12,
+        },
+        {
+            selectors = {"beShelfCat"},
+            width = "50%-4",
+            height = 28,
+            halign = "left",
+            valign = "top",
+            flow = "horizontal",
+            margin = 2,
+            hpad = 8,
+            borderBox = true,
+            bgimage = true,
+            bgcolor = "@bgAlt",
+            border = 1,
+            borderColor = "@borderSolid",
+            cornerRadius = 4,
+        },
+        {
+            selectors = {"beShelfCat", "hover"},
+            borderColor = "@fgMuted",
+        },
+        {
+            selectors = {"beShelfCat", "selected"},
+            borderColor = "@accent",
+        },
+        {
+            selectors = {"beShelfSwatch"},
+            width = 10,
+            height = 10,
+            halign = "left",
+            valign = "center",
+            rmargin = 8,
+            bgimage = true,
+            cornerRadius = 2,
+        },
+        {
+            selectors = {"label", "beShelfCatName"},
+            width = "auto",
+            height = "auto",
+            halign = "left",
+            valign = "center",
+            fontSize = 14,
+            color = "@fg",
+        },
+        {
+            selectors = {"label", "beShelfCatCount"},
+            width = "auto",
+            height = "auto",
+            halign = "right",
+            valign = "center",
+            fontSize = 11,
+            color = "@fgMuted",
+        },
+        {
+            selectors = {"beShelfCatOpen"},
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            valign = "top",
+            vmargin = 4,
+        },
+        -- "+ Only inside other lists (3)" under Common: opens the blocks that go elsewhere.
+        {
+            selectors = {"label", "beShelfMore"},
+            width = "100%-24",
+            height = "auto",
+            halign = "center",
+            valign = "top",
+            vmargin = 4,
+            fontSize = 13,
+            color = "@fgMuted",
+        },
+        {
+            selectors = {"label", "beShelfMore", "hover"},
+            color = "@fgStrong",
+        },
         -- A shelf row that cannot go in the insertion cursor's list.
         {
             selectors = {"beShelfRow", "beNoFit"},
@@ -1662,6 +1748,11 @@ local function _blockStyles()
         }
         styles[#styles + 1] = {
             selectors = {"beShelfRow", groupClass},
+            bgcolor = Fixed(entry.color),
+            priority = 10,
+        }
+        styles[#styles + 1] = {
+            selectors = {"beShelfSwatch", groupClass},
             bgcolor = Fixed(entry.color),
             priority = 10,
         }

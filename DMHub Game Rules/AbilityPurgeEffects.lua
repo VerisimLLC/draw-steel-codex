@@ -2854,8 +2854,8 @@ Block.RegisterBehaviorBlock{
     id = "ability.endeffects",
     family = "step",
     group = "help",
-    label = "End effects",
-    desc = "Ends conditions or ongoing effects on creatures.",
+    label = "End conditions or effects",
+    desc = "Remove conditions, effects, or both.",
     sentence = { "End ", { slot = "purgeType" }, " (", { slot = "mode" }, ") on ", { slot = "who" } },
     slots = {
         purgeType = {

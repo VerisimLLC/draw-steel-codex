@@ -1440,8 +1440,8 @@ Block.RegisterBehaviorBlock{
     id = "ability.relocate",
     family = "step",
     group = "movement",
-    label = "Move to the chosen space",
-    desc = "You teleport, move, shift or jump to the space the ability targets.",
+    label = "Move a creature",
+    desc = "Shift, move, jump or teleport to the chosen space; can target the creatures it moves through.",
     sentence = { "You ", { slot = "how" }, " ", { slot = "where" }, " ", { slot = "then" } },
     slots = {
         how = {

@@ -5348,8 +5348,22 @@ end
 --- @field create fun(ability: table, options: {changed: fun(), showAdvanced: fun()}): Panel|nil builds the view; changed is called after it writes into the ability; showAdvanced switches this dialog to the Advanced editor tab
 
 AbilityEditor._views = AbilityEditor._views or {}
---the tab last chosen, so the next ability opens on it too.
-AbilityEditor._lastView = AbilityEditor._lastView or "advanced"
+--The tab chosen for each ability being edited (weak keys: an ability that is
+--no longer open is forgotten). An ability not in here opens on the first view
+--offered (the Simple tab, when its setting is on), else on this editor.
+local g_chosenView = setmetatable({}, { __mode = "k" })
+
+--- The tab an ability opens on: the one chosen for it, else the first view.
+--- @param ability table
+--- @param views AbilityEditorView[]
+--- @return string
+local function _chosenView(ability, views)
+    local chosen = g_chosenView[ability]
+    if chosen ~= nil then
+        return chosen
+    end
+    return views[1] ~= nil and views[1].id or "advanced"
+end
 
 --- Offers another view of an ability as a tab beside this editor.
 --- @param view AbilityEditorView
@@ -5431,6 +5445,10 @@ local function _viewTabs(ability, opts, views, currentId, getRoot)
         tabs[#tabs + 1] = gui.Label{
             classes = {"tab", cond(entry.id == currentId, "selected")},
             text = entry.label,
+            --as wide as its words, so "Advanced editor" stays on one line.
+            width = "auto",
+            hpad = 16,
+            textWrap = false,
             linger = entry.tooltip ~= nil and function(element)
                 gui.Tooltip(entry.tooltip)(element)
             end or nil,
@@ -5438,7 +5456,7 @@ local function _viewTabs(ability, opts, views, currentId, getRoot)
                 if entry.id == currentId then
                     return
                 end
-                AbilityEditor._lastView = entry.id
+                g_chosenView[ability] = entry.id
                 local root = getRoot()
                 if root ~= nil and root.valid then
                     _rebuildInPlace(root, ability, opts)
@@ -5470,7 +5488,7 @@ local function _viewRoot(ability, opts, views, view)
     local ok, body = pcall(view.create, ability, {
         changed = function() end,
         showAdvanced = function()
-            AbilityEditor._lastView = "advanced"
+            g_chosenView[ability] = "advanced"
             if root ~= nil and root.valid then
                 _rebuildInPlace(root, ability, opts)
             end
@@ -5502,6 +5520,11 @@ local function _viewRoot(ability, opts, views, view)
                     gui.Label{
                         classes = {"nae-title-label"},
                         text = ability.name or "(unnamed ability)",
+                    },
+                    --the same strip as the Advanced editor's, so the tabs stay put when switching.
+                    gui.Label{
+                        classes = {"nae-subtitle-label"},
+                        text = "Ability Editor",
                     },
                     _viewTabs(ability, opts, views, view.id, function() return root end),
                 },
@@ -5550,8 +5573,9 @@ function AbilityEditor.GenerateEditor(ability, opts)
 
     -- Another view chosen as the tab (the Simple tab) replaces this editor.
     local views = _availableViews(ability)
+    local chosenView = _chosenView(ability, views)
     for _, view in ipairs(views) do
-        if view.id == AbilityEditor._lastView then
+        if view.id == chosenView then
             return _viewRoot(ability, opts, views, view)
         end
     end

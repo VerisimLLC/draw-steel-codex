@@ -3412,8 +3412,8 @@ Block.RegisterBehaviorBlock{
     id = "ability.invokenamed",
     family = "step",
     group = "abilities",
-    label = "Use an ability by name",
-    desc = "Someone uses one of their abilities, found by its name.",
+    label = "Use another ability",
+    desc = "Use an existing ability as part of this one, such as a free strike.",
     sentence = { { text = "Then", bold = true }, " ", { slot = "who" }, " use ", { slot = "name" } },
     slots = {
         who = Block.WhoSlot(),
@@ -3441,7 +3441,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "abilities",
     label = "Use a standard ability",
-    desc = "Someone uses a standard ability (shift, spend a Recovery, ...).",
+    desc = "Use a standard ability as part of this one, such as Shift or Spend a Recovery.",
     sentence = { { text = "Then", bold = true }, " ", { slot = "who" }, " use ", { slot = "ability" } },
     slots = {
         who = Block.WhoSlot(),
@@ -3469,7 +3469,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "abilities",
     label = "Use a new ability",
-    desc = "Someone uses another ability, with its own steps inside.",
+    desc = "Build a second ability inside this one, such as an attack on a different creature. It can use what this one did: the damage, the targets, the tier.",
     sentence = { { text = "Then", bold = true }, " ", { slot = "who" }, " use a new ability: ", { slot = "prompt" } },
     slots = {
         who = Block.WhoSlot(),

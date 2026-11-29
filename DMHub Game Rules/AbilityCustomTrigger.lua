@@ -227,9 +227,9 @@ end
 Block.RegisterBehaviorBlock{
     id = "ability.customtrigger",
     family = "step",
-    group = "scripts",
+    group = "abilities",
     label = "Fire a custom trigger",
-    desc = "Fires a named trigger on creatures; triggered abilities listening for that name respond.",
+    desc = "Sends a named signal, with an optional number, to each target. Any triggered ability on that creature listening for the same name can respond.",
     sentence = { "Fire the ", { slot = "name" }, " trigger on ", { slot = "who" }, " ", { slot = "value" }, " ", { slot = "wait" } },
     slots = {
         name = { kind = "text", default = "" },

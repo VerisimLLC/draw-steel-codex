@@ -47,7 +47,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "harm",
     label = "Destroy",
-    desc = "Destroys creatures outright, with no damage roll.",
+    desc = "Kills the targets outright, whatever their Stamina, without setting off damage triggers.",
     sentence = { "Destroy ", { slot = "who" } },
     slots = { who = Block.WhoSlot() },
     fits = { "step" },

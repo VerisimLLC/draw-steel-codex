@@ -85,7 +85,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "display",
     label = "Float text",
-    desc = "Shows words floating over creatures on the map.",
+    desc = "Words that appear over a creature on the map, such as TAUNTED!",
     sentence = { "Show ", { slot = "text" }, " over ", { slot = "who" } },
     slots = {
         text = { kind = "text", default = "" },

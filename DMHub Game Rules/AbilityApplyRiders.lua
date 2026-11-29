@@ -165,8 +165,8 @@ Block.RegisterBehaviorBlock{
     id = "ability.riders",
     family = "step",
     group = "conditions",
-    label = "Add a condition rider",
-    desc = "Adds a rider to a condition the targets have.",
+    label = "Add to a condition",
+    desc = "Add a rider to a condition, such as prone \"and cannot stand\".",
     sentence = { "Add ", { slot = "rider" }, " to ", { slot = "condition" } },
     slots = {
         rider = { kind = "choice", default = "", options = Block.TableOptions("conditionRiders") },

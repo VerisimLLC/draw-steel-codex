@@ -245,9 +245,9 @@ end
 Block.RegisterBehaviorBlock{
     id = "ability.addtargets",
     family = "step",
-    group = "scripts",
+    group = "logic",
     label = "Choose more targets",
-    desc = "Partway through the ability, picks more targets, or new targets in place of the old ones.",
+    desc = "Asks the user to choose more targets, using this block's own targeting settings centred on each current target. The new targets are added to the list or replace it, and later blocks then affect them.",
     sentence = { { slot = "mode" }, " ", { slot = "shape" }, " (up to ", { slot = "count" }, "), distance ", { slot = "range" }, ", from ", { slot = "who" } },
     capitalize = true,
     slots = {

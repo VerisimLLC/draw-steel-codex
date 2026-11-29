@@ -105,9 +105,9 @@ end
 Block.RegisterBehaviorBlock{
     id = "ability.delay",
     family = "step",
-    group = "display",
+    group = "logic",
     label = "Wait",
-    desc = "Pauses before the next step, in seconds.",
+    desc = "Pauses the ability for a number of seconds (60 at most) before the next block.",
     sentence = { "Wait ", { slot = "delay" }, " seconds" },
     slots = { delay = { kind = "formula", style = "formula", default = "1", options = {} } },
     fits = { "step" },

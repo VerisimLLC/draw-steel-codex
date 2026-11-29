@@ -7643,7 +7643,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "effects",
     label = "Apply an effect",
-    desc = "Puts an ongoing effect on creatures.",
+    desc = "One of the compendium's ongoing effects: burning, hexed, a buff...",
     sentence = { "Apply ", { slot = "effect" }, " to ", { slot = "who" }, " ", { slot = "duration" } },
     slots = {
         effect = { kind = "choice", default = "", options = Block.TableOptions("characterOngoingEffects") },
@@ -7694,7 +7694,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "effects",
     label = "End an effect",
-    desc = "Ends one ongoing effect on creatures.",
+    desc = "Remove one ongoing effect from the targets.",
     sentence = { "End ", { slot = "effect" }, " on ", { slot = "who" } },
     slots = {
         effect = { kind = "choice", default = "", options = Block.TableOptions("characterOngoingEffects") },
@@ -7719,7 +7719,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "help",
     label = "Heal",
-    desc = "Creatures regain Stamina.",
+    desc = "The target regains Stamina.",
     sentence = { "Heal ", { slot = "who" }, " for ", { slot = "amount" }, "." },
     slots = {
         who = Block.WhoSlot(),

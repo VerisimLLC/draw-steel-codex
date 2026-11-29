@@ -4022,8 +4022,8 @@ Block.RegisterBehaviorBlock{
     id = "ability.aura",
     family = "step",
     group = "areas",
-    label = "Create an aura",
-    desc = "Places an aura on the ability's area. What it does inside is edited in the Advanced editor.",
+    label = "Create aura",
+    desc = "Place an aura: on an area, around you, or on the squares a move passed through.",
     sentence = { "Create the ", { slot = "name" }, " aura, affecting ", { slot = "applyto" }, ", ", { slot = "duration" } },
     slots = {
         name = { kind = "text", default = "Aura" },

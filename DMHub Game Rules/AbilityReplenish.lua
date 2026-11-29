@@ -952,7 +952,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "resources",
     label = "Gain or spend a resource",
-    desc = "Creatures gain or spend a resource: Heroic Resource, surges, Recoveries, ...",
+    desc = "Gain or spend Heroic Resource, Malice, surges, Recoveries...",
     sentence = { { slot = "mode" }, " ", { slot = "quantity" }, " ", { slot = "resource" }, " for ", { slot = "who" } },
     slots = {
         mode = { kind = "choice", default = "replenish", options = { { id = "replenish", text = "Gain" }, { id = "expend", text = "Spend" } } },

@@ -4270,7 +4270,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "areas",
     label = "Summon",
-    desc = "Summons creatures: a number of one monster, or creatures a bestiary filter picks.",
+    desc = "Brings new creatures onto the map, either a set monster or a choice from a filtered bestiary list.",
     sentence = { "Summon ", { slot = "count" }, " ", { slot = "creature" } },
     slots = {
         count = { kind = "formula", default = "1", options = {} },

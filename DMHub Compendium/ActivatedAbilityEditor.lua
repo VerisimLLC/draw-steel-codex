@@ -3962,9 +3962,9 @@ local ABILITY_WINDOW = {
 	MIN_WIDTH = 900,
 	MIN_HEIGHT = 560,
 	MARGIN = 16,
-	TITLE_HEIGHT = 44,
+	TITLE_HEIGHT = 30,
 	MINIMIZED_WIDTH = 420,
-	MINIMIZED_HEIGHT = 64,
+	MINIMIZED_HEIGHT = 32,
 }
 
 function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
@@ -4221,8 +4221,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			if resizeOverlay ~= nil then
 				resizeOverlay:SetClass("collapsed", on)
 			end
-			if minimizeButton ~= nil then
-				minimizeButton.bgimage = on and "phosphor/frame-corners.png" or "phosphor/minus-bold.png"
+			--the minimize cell's glyph becomes "restore" while minimized.
+			if minimizeButton ~= nil and minimizeButton.children[1] ~= nil then
+				minimizeButton.children[1].bgimage = on and "window-chrome/chrome-restore.png" or "window-chrome/chrome-minimize.png"
 			end
 		end,
 	})
@@ -4246,41 +4247,161 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		}
 	end
 
+	--Floating, the window wears the map and character windows' title bar
+	--(Tabletop.lua's titlebar and WindowControl): the title on the left, then
+	--minimize, maximize and close cells on the right. The bar drags the window;
+	--a double-click minimizes it.
 	local titleBar = titleLabel
 	if floating then
-		minimizeButton = gui.Panel{
-			classes = {"abilityWindowButton"},
-			bgimage = "phosphor/minus-bold.png",
-			bgcolor = ThemeEngine.ResolveTokens("@fg"),
-			width = 20,
-			height = 20,
-			halign = "right",
+		--the large centred title is not used here; drop it so it is not left unattached.
+		titleLabel:DestroySelf()
+		titleLabel = gui.Label{
+			classes = {"abilityWindowTitle"},
+			text = title,
+			width = "auto",
+			height = "auto",
 			valign = "center",
-			rmargin = 8,
-			press = function(element)
-				minimizer.Toggle()
-			end,
-			linger = function(element)
-				gui.Tooltip(minimizer.IsMinimized() and "Restore" or "Minimize")(element)
-			end,
+			lmargin = 12,
+			textWrap = false,
+			interactable = false,
 		}
+		--- A caption cell, as the map window's: a glyph in a full-height cell
+		--- that lights under the pointer (red for close).
+		--- @return Panel
+		local function Control(icon, tip, press, danger)
+			return gui.Panel{
+				classes = {"abilityWindowControl", danger and "abilityWindowControlDanger" or nil},
+				bgimage = true,
+				width = 36,
+				height = "100%",
+				valign = "center",
+				swallowPress = true,
+				press = press,
+				linger = function(element)
+					gui.Tooltip(type(tip) == "function" and tip() or tip)(element)
+				end,
+				gui.Panel{
+					classes = {"abilityWindowControlIcon", danger and "abilityWindowControlIconDanger" or nil},
+					bgimage = icon,
+					width = 14,
+					height = 14,
+					halign = "center",
+					valign = "center",
+					interactable = false,
+				},
+			}
+		end
+
+		--maximize fills the screen area and restores the size and place it had.
+		--- @type {x: number, y: number, width: number, height: number}|nil
+		local maximizedFrom = nil
+		local function ToggleMaximize()
+			if minimizer.IsMinimized() then
+				minimizer.Set(false)
+			end
+			local w, h = gui.WindowSize(resultPanel)
+			local rect
+			if maximizedFrom == nil then
+				maximizedFrom = { x = resultPanel.x, y = resultPanel.y, width = w, height = h }
+				rect = { x = 0, y = 0, width = areaWidth, height = areaHeight }
+			else
+				rect = maximizedFrom
+				maximizedFrom = nil
+			end
+			resultPanel.selfStyle.width = rect.width
+			resultPanel.selfStyle.height = rect.height
+			resultPanel.x = rect.x
+			resultPanel.y = rect.y
+			--the resize handles follow size changes only through this event.
+			if resizeOverlay ~= nil and resizeOverlay.valid then
+				resizeOverlay:FireEventTree("resize", nil, { deltax = rect.width - w, deltay = rect.height - h })
+			end
+		end
+
+		minimizeButton = Control("window-chrome/chrome-minimize.png", function()
+			return minimizer.IsMinimized() and "Restore" or "Minimize"
+		end, function(element)
+			minimizer.Toggle()
+		end)
+		local maximizeButton = Control("window-chrome/chrome-maximize.png", function()
+			return maximizedFrom ~= nil and "Restore" or "Maximize"
+		end, function(element)
+			ToggleMaximize()
+		end)
+		--the x closes as the bottom button does: Cancel when creating, Close otherwise.
+		local closeButton = Control("window-chrome/chrome-close.png", options.add ~= nil and "Cancel" or "Close", function(element)
+			if options.add ~= nil then
+				resultPanel:FireEvent("cancel")
+			end
+			resultPanel.data.close()
+		end, true)
 		local barArgs = {
+			classes = {"abilityWindowHeader"},
 			width = "100%",
 			height = ABILITY_WINDOW.TITLE_HEIGHT,
+			halign = "center",
 			valign = "top",
-			flow = "none",
+			flow = "horizontal",
 			bgimage = true,
-			bgcolor = "clear",
-			--drag the title to move the window; the bar itself stays put.
 			draggable = true,
 			dragMove = false,
+			doubleclick = function(element)
+				minimizer.Toggle()
+			end,
+			--the map window's title bar colours (Tabletop.lua g_titleStyles).
+			styles = ThemeEngine.MergeTokens({
+				{
+					selectors = {"abilityWindowHeader"},
+					bgcolor = "@bgAlt",
+				},
+				{
+					selectors = {"label", "abilityWindowTitle"},
+					fontSize = 14,
+					bold = true,
+					color = "@fgStrong",
+				},
+				{
+					selectors = {"abilityWindowControl"},
+					bgcolor = "clear",
+				},
+				{
+					selectors = {"abilityWindowControl", "hover"},
+					bgcolor = "#ffffff1f",
+				},
+				{
+					selectors = {"abilityWindowControl", "press"},
+					bgcolor = "#ffffff33",
+				},
+				{
+					selectors = {"abilityWindowControlDanger", "hover"},
+					bgcolor = "#c42b1c",
+				},
+				{
+					selectors = {"abilityWindowControlIcon"},
+					bgcolor = "#d4d4d4",
+				},
+				{
+					selectors = {"abilityWindowControlIconDanger", "parent:hover"},
+					bgcolor = "#ffffff",
+				},
+			}) --[[@as table[] ]],
 			titleLabel,
-			minimizeButton,
+			gui.Panel{
+				width = "auto",
+				height = "100%",
+				halign = "right",
+				flow = "horizontal",
+				minimizeButton,
+				maximizeButton,
+				closeButton,
+			},
 		}
 		for name, handler in pairs(gui.WindowMoveEvents(GetWindow, { barHeight = ABILITY_WINDOW.TITLE_HEIGHT, onMoved = SavePlacement })) do
 			barArgs[name] = handler
 		end
 		titleBar = gui.Panel(barArgs)
+		--the form fills the window under the header, less the button row.
+		mainFormPanel.selfStyle.height = "100%-64"
 	end
 
 	-- Themed overrides that beat the base Styles.Panel and prettyButton
@@ -4369,7 +4490,27 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			end,
 		},
 
-		children = {
+		--floating: the header across the top, the form under it; otherwise the
+		--title sits inside the centred content.
+		children = floating and {
+			titleBar,
+			gui.Panel{
+				id = 'content',
+				styles = {
+					{
+						halign = 'center',
+						valign = 'bottom',
+						width = '96%',
+						height = string.format("100%%-%d", ABILITY_WINDOW.TITLE_HEIGHT + 8),
+						flow = 'vertical',
+					},
+				},
+				children = {
+					mainFormPanel,
+					closePanel,
+				},
+			},
+		} or {
 
 			gui.Panel{
 				id = 'content',

@@ -152,8 +152,8 @@ Block.RegisterBehaviorBlock{
     id = "ability.durationeffect",
     family = "step",
     group = "effects",
-    label = "Effect while the ability lasts",
-    desc = "Gives creatures an effect until the ability finishes.",
+    label = "While this ability resolves",
+    desc = "A temporary effect that lasts only while this ability resolves: ignore cover, an edge on this roll...",
     sentence = { "Until the ability ends, ", { slot = "who" }, " have ", { slot = "name" } },
     slots = {
         who = Block.WhoSlot(),

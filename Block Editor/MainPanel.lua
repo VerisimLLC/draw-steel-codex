@@ -250,6 +250,8 @@ local function _titleBar(decl, embedded)
             end,
         }
     end
+    --"Paste text" opens the host's paste box (the same one "Start from" offers).
+    local paste = decl.templates ~= nil and decl.templates.paste or nil
     tools[#tools + 1] = gui.Button{
         classes = {"sizeS"},
         width = "auto",
@@ -258,8 +260,11 @@ local function _titleBar(decl, embedded)
         rmargin = 8,
         text = T("blockeditor.paste"),
         linger = function(element)
-            gui.Tooltip(T("blockeditor.not_yet"))(element)
+            gui.Tooltip(T(paste ~= nil and "blockeditor.paste.tooltip" or "blockeditor.not_yet"))(element)
         end,
+        click = paste ~= nil and function(element)
+            BEPage.OpenPasteBox(element, paste)
+        end or nil,
     }
     tools[#tools + 1] = gui.Button{
         classes = {"sizeS"},

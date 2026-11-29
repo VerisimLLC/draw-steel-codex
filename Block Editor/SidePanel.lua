@@ -272,6 +272,153 @@ local function _issue(check)
     }
 end
 
+--- Types over one line of the card where it sits: the line hides and a text
+--- box takes its place. A change saves as one undo step; Escape cancels.
+--- @param line Panel the card's label (or the "+ add" link)
+--- @param entry {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, multiline?: boolean}
+local function _editCardLine(line, entry)
+    local parent = line.parent
+    if parent == nil then
+        return
+    end
+    local done = false
+    --- @type Input
+    local input
+    local function Restore()
+        done = true
+        if line.valid then
+            line:SetClass("collapsed", false)
+        end
+        if input ~= nil and input.valid then
+            input:DestroySelf()
+        end
+    end
+    local function Finish()
+        if done then
+            return
+        end
+        done = true
+        local text = trim(input.text or "")
+        if text == trim(entry.value or "") then
+            Restore()
+            return
+        end
+        --the side panel redraws after the change, which removes the box.
+        BlockEditor._fireControllerEvent(input, "editorChange", T("blockeditor.change.set", { what = entry.what }), function(state)
+            --- @cast state BEState
+            local model = state:Model()
+            if model ~= nil then
+                model.values = model.values or {}
+                if entry.apply ~= nil then
+                    entry.apply(model, text)
+                    --blocks an edit builds (a tier's text) need ids to be drawn.
+                    BEState.AssignUids(model)
+                elseif entry.slot ~= nil then
+                    model.values[entry.slot] = text
+                end
+            end
+        end)
+    end
+    input = gui.Input{
+        classes = {"beCardInput"},
+        text = entry.value or "",
+        lineType = entry.multiline and "MultiLineNewLine" or "MultiLineSubmit",
+        selectAllOnFocus = false,
+        create = function(element)
+            element.hasInputFocus = true
+        end,
+        submit = function()
+            Finish()
+        end,
+        defocus = function()
+            Finish()
+        end,
+        deselect = function()
+            Finish()
+        end,
+        --Escape cancels the edit, not the editor window.
+        captureEscape = true,
+        escapePriority = EscapePriority.DMHUB_DROPDOWN,
+        escape = function()
+            if not done then
+                Restore()
+            end
+        end,
+    }
+    line:SetClass("collapsed", true)
+    local children = parent.children
+    for i, child in ipairs(children) do
+        if child == line then
+            table.insert(children, i + 1, input)
+            break
+        end
+    end
+    parent.children = children
+end
+
+--- Makes the card's text lines the host names editable where they are drawn:
+--- a click types over the line. Each entry finds its label by exact text
+--- (match) or by how it starts (prefix); a label is claimed once, in order, so
+--- three tiers with the same words still map to tier 1, 2 and 3. An entry with
+--- "empty" words that the card does not show gets a "+ add" link under it.
+--- @param card Panel the drawn card
+--- @param entries {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[]
+--- @return Panel[] links to add under the card
+local function _editableCard(card, entries)
+    local found = {}
+    local claimed = {}
+    local function Prepare(label, entry)
+        found[entry] = true
+        claimed[label] = true
+        label:SetClass("beCardEditable", true)
+        if trim(entry.value or "") == "" and entry.empty ~= nil then
+            label.text = "<i>" .. entry.empty .. "</i>"
+            label:SetClass("beCardEmpty", true)
+        end
+        label.events = {
+            press = function(element)
+                _editCardLine(element, entry)
+            end,
+            linger = function(element)
+                gui.Tooltip(T("blockeditor.card.edit", { what = entry.what }))(element)
+            end,
+        }
+    end
+    local function Walk(panel)
+        for _, child in ipairs(panel.children) do
+            local ok, text = pcall(function() return child.text end)
+            if ok and type(text) == "string" and text ~= "" then
+                for _, entry in ipairs(entries) do
+                    if not found[entry] and not claimed[child] then
+                        local hit = entry.prefix ~= nil and string.sub(text, 1, #entry.prefix) == entry.prefix
+                        for _, match in ipairs(entry.match or {}) do
+                            hit = hit or text == match
+                        end
+                        if hit then
+                            Prepare(child, entry)
+                        end
+                    end
+                end
+            end
+            Walk(child)
+        end
+    end
+    Walk(card)
+    local links = {}
+    for _, entry in ipairs(entries) do
+        if not found[entry] and entry.empty ~= nil then
+            links[#links + 1] = gui.Label{
+                classes = {"beCardAdd"},
+                text = entry.empty,
+                press = function(element)
+                    _editCardLine(element, entry)
+                end,
+            }
+        end
+    end
+    return links
+end
+
 --- Builds the side column for a host.
 --- @param host BlockHost
 --- @return Panel
@@ -289,9 +436,10 @@ function BESidePanel.Create(host)
             local children = {}
             --the preview first: the Codex tooltip when it can draw the saved copy.
             local tooltip = nil
+            local saved = nil
             if record ~= nil and rawget(_G, "CreateAbilityTooltip") ~= nil then
                 local ok, result = pcall(function()
-                    local saved = BERecordCache.Save(model, record, host)
+                    saved = BERecordCache.Save(model, record, host)
                     return CreateAbilityTooltip(saved, { width = SIDE_CARD_WIDTH, halign = "left", valign = "top" })
                 end)
                 if ok then
@@ -301,12 +449,28 @@ function BESidePanel.Create(host)
                 end
             end
             if tooltip ~= nil then
+                --the host's text lines (flavor, effect text) are typed over on the card itself.
+                local links = {}
+                if host.cardLines ~= nil and saved ~= nil then
+                    local ok, entries = pcall(host.cardLines, saved)
+                    if ok and type(entries) == "table" then
+                        links = _editableCard(tooltip, entries)
+                        --say so, as the prototype's card does.
+                        links[#links + 1] = gui.Label{
+                            classes = {"beCardHint"},
+                            text = T("blockeditor.card.hint_edit"),
+                            interactable = false,
+                        }
+                    end
+                end
                 children[#children + 1] = gui.Panel{
                     width = "100%",
                     height = "auto",
                     valign = "top",
+                    flow = "vertical",
                     bmargin = 12,
                     tooltip,
+                    children = links,
                 }
             elseif host.card ~= nil then
                 local ok, card = pcall(host.card, model, record)

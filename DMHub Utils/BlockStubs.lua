@@ -524,8 +524,8 @@ Block.RegisterHost{
         { title = "Inside a power roll tier", fits = "tier" },
     },
     templates = {
-        label = "Start from:",
-        items = { "Paste ability text...", "Strike", "Ranged strike", "Area attack", "Heal an ally" },
+        label = "Start from",
+        items = { { text = "Strike" }, { text = "Ranged strike" }, { text = "Area attack" }, { text = "Heal an ally" } },
     },
     card = function(model)
         local values = model.values or {}

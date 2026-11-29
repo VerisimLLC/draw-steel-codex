@@ -270,25 +270,147 @@ local function _section(section)
     return { header, rule, content }
 end
 
---- The "Start from:" pills.
---- @param templates {label: string, items: string[]}
+--- The box "Paste ability text..." opens: the text goes to the host's reader,
+--- which fills the record (one undo step); its report shows under the box.
+--- @param pill Panel the pill clicked (the box opens from it)
+--- @param paste fun(model: table, text: string): string
+local function _openPasteBox(pill, paste)
+    --- @type Input
+    local input
+    --- @type Label
+    local status
+    local box = gui.Panel{
+        classes = {"framedPanel", "bePasteBox"},
+        interactable = true,
+        swallowPress = true,
+        gui.Label{ classes = {"beAmountTitle"}, text = T("blockeditor.paste.title"), interactable = false },
+        gui.Label{ classes = {"bePasteHelp"}, text = T("blockeditor.paste.help"), interactable = false },
+        (function()
+            input = gui.Input{
+                classes = {"bePasteInput"},
+                lineType = "MultiLineNewLine",
+                placeholderText = T("blockeditor.paste.placeholder"),
+                text = "",
+            }
+            return input
+        end)(),
+        (function()
+            status = gui.Label{ classes = {"bePasteHelp"}, text = "", interactable = false }
+            return status
+        end)(),
+        gui.Panel{
+            classes = {"bePasteRow"},
+            gui.Button{
+                classes = {"sizeS"},
+                width = "auto",
+                hpad = 12,
+                halign = "left",
+                text = T("blockeditor.paste.build"),
+                click = function(element)
+                    local text = input.text or ""
+                    local report = nil
+                    BlockEditor._fireControllerEvent(pill, "editorChange", T("blockeditor.change.paste"), function(state)
+                        --- @cast state BEState
+                        local model = state:Model()
+                        if model ~= nil then
+                            local ok, result = pcall(paste, model, text)
+                            report = ok and result or T("blockeditor.paste.failed", { reason = tostring(result) })
+                            BEState.AssignUids(model)
+                        end
+                    end)
+                    status.text = report or ""
+                end,
+            },
+            gui.Button{
+                classes = {"sizeS"},
+                width = "auto",
+                hpad = 12,
+                lmargin = 8,
+                halign = "left",
+                text = T("blockeditor.paste.close"),
+                click = function(element)
+                    pill.popup = nil
+                end,
+            },
+        },
+    }
+    pill.popupsInheritStyles = true
+    pill.popupPositioning = "mouse"
+    pill.popup = box
+end
+
+--For the title bar's "Paste text" button: the same box.
+BEPage.OpenPasteBox = _openPasteBox
+
+--- "Start from", above the page while the record has no steps: a section like
+--- the others (header, rule, a hint) with ordinary buttons: "Paste ability
+--- text..." when the host reads text, then the host's starters. Each fills
+--- the record as one undo step.
+--- @param templates {label: string, items: {text: string, apply?: fun(model: table)}[], paste?: fun(model: table, text: string): string}
 --- @return Panel
 local function _templates(templates)
-    local children = {
-        gui.Label{ classes = {"beStartLabel"}, text = templates.label, interactable = false },
-    }
-    for _, item in ipairs(templates.items) do
-        children[#children + 1] = gui.Label{
-            classes = {"bePill"},
-            text = item,
-            linger = function(element)
-                gui.Tooltip(T("blockeditor.not_yet"))(element)
-            end,
+    local buttons = {}
+    --- A button in the title bar's style (Paste text, Undo).
+    local function Button(text, click, tooltip)
+        buttons[#buttons + 1] = gui.Button{
+            classes = {"sizeS"},
+            width = "auto",
+            hpad = 12,
+            rmargin = 8,
+            vmargin = 4,
+            halign = "left",
+            text = text,
+            click = click,
+            linger = tooltip ~= nil and function(element)
+                gui.Tooltip(tooltip)(element)
+            end or nil,
         }
     end
+    if templates.paste ~= nil then
+        local paste = templates.paste --[[@as fun(model: table, text: string): string]]
+        Button(T("blockeditor.paste.pill"), function(element)
+            _openPasteBox(element, paste)
+        end, T("blockeditor.paste.help"))
+    end
+    for _, item in ipairs(templates.items) do
+        local apply = item.apply
+        Button(item.text, apply ~= nil and function(element)
+            BlockEditor._fireControllerEvent(element, "editorChange", T("blockeditor.change.start", { name = item.text }), function(state)
+                --- @cast state BEState
+                local model = state:Model()
+                if model ~= nil then
+                    apply(model)
+                    BEState.AssignUids(model)
+                end
+            end)
+        end or nil, apply == nil and T("blockeditor.not_yet") or nil)
+    end
+
+    --- @type Panel the hint and buttons, which the header's caret folds away
+    local body = gui.Panel{
+        classes = {"beStartBody"},
+        gui.Label{ classes = {"beStartHint"}, text = T("blockeditor.start.hint"), interactable = false },
+        gui.Panel{ classes = {"beStartRow"}, children = buttons },
+    }
+    local header, rule = BEStyles.SectionHeader{
+        title = templates.label,
+        press = function(element)
+            local folded = not body:HasClass("collapsed")
+            body:SetClass("collapsed", folded)
+            element.children[1].selfStyle.rotate = folded and 90 or 0
+        end,
+    }
     return gui.Panel{
-        classes = {"beStartRow"},
-        children = children,
+        classes = {"beStartSection"},
+        header,
+        rule,
+        body,
+        --a first step only: it goes once the record has steps.
+        [BlockEditor.REFRESH_EVENT] = function(element, state)
+            --- @cast state BEState
+            local model = state:Model()
+            element:SetClass("collapsed", model ~= nil and #(model.blocks or {}) > 0)
+        end,
     }
 end
 
@@ -300,13 +422,14 @@ function BEPage.Create(host)
     if host.kindChoice ~= nil then
         children[#children + 1] = _kindRow(host.kindChoice)
     end
+    --"Start from:" first, so a new record reads it before anything else.
+    if host.templates ~= nil then
+        children[#children + 1] = _templates(host.templates)
+    end
     for _, section in ipairs(host.sections or {}) do
         for _, panel in ipairs(_section(section)) do
             children[#children + 1] = panel
         end
-    end
-    if host.templates ~= nil then
-        children[#children + 1] = _templates(host.templates)
     end
     return gui.Panel{
         id = BEPage.DETAIL_ID,

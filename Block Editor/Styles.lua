@@ -545,11 +545,12 @@ local function _editorChromeStyles()
         },
 
         -- Section headers: caret, small uppercase title, count, and a rule under.
-        -- Kept light (ledger 2026-11-28): a dim small title over a faint rule.
+        -- Section headers as the Lua mockup draws them (ledger 2026-11-29, readable
+        -- again after 2026-11-28 made them too light): bold capitals over a rule.
         {
             selectors = {"beSecHead"},
             width = "100%",
-            height = 24,
+            height = 30,
             flow = "horizontal",
             valign = "top",
             tmargin = 14,
@@ -563,12 +564,12 @@ local function _editorChromeStyles()
         {
             selectors = {"beCaret"},
             halign = "left",
-            width = 10,
-            height = 10,
+            width = 12,
+            height = 12,
             valign = "center",
-            rmargin = 6,
+            rmargin = 8,
             bgimage = "phosphor/caret-down-fill.png",
-            bgcolor = "@fgMuted",
+            bgcolor = "@fg",
         },
         {
             selectors = {"label", "beSecTitle"},
@@ -577,13 +578,14 @@ local function _editorChromeStyles()
             height = "auto",
             valign = "center",
             fontFace = "@input",
-            fontSize = 11,
+            fontSize = 14,
+            bold = true,
             uppercase = true,
-            color = "@fgMuted",
+            color = "@fg",
         },
         {
             selectors = {"label", "beSecTitle", "parent:hover"},
-            color = "@fg",
+            color = "@fgStrong",
         },
         {
             selectors = {"label", "beSecOptional"},
@@ -592,9 +594,9 @@ local function _editorChromeStyles()
             height = "auto",
             valign = "center",
             fontFace = "@input",
-            fontSize = 11,
+            fontSize = 12,
             color = "@fgMuted",
-            lmargin = 6,
+            lmargin = 8,
         },
         {
             selectors = {"label", "beSecCount"},
@@ -604,7 +606,7 @@ local function _editorChromeStyles()
             halign = "right",
             valign = "center",
             fontFace = "@input",
-            fontSize = 11,
+            fontSize = 12,
             color = "@fgMuted",
         },
         {
@@ -612,10 +614,10 @@ local function _editorChromeStyles()
             width = "100%",
             height = 1,
             valign = "top",
-            bmargin = 4,
+            bmargin = 6,
             bgimage = true,
             bgcolor = "@border",
-            opacity = 0.5,
+            opacity = 0.9,
         },
 
         -- The italic line under a header group, and the add rows.
@@ -715,6 +717,32 @@ local function _editorChromeStyles()
         },
 
         -- "Start from:" and its pills.
+        -- "Start from": a section above What it is, with a hint and a row of buttons.
+        {
+            selectors = {"beStartSection"},
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            valign = "top",
+        },
+        {
+            selectors = {"beStartBody"},
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            valign = "top",
+        },
+        {
+            selectors = {"label", "beStartHint"},
+            width = "100%",
+            height = "auto",
+            halign = "left",
+            valign = "top",
+            fontSize = 14,
+            color = "@fgMuted",
+            textWrap = true,
+            bmargin = 2,
+        },
         {
             selectors = {"beStartRow"},
             width = "100%",
@@ -730,7 +758,7 @@ local function _editorChromeStyles()
             width = "auto",
             height = "auto",
             valign = "center",
-            fontSize = 14,
+            fontSize = 15,
             color = "@fgMuted",
             rmargin = 6,
         },
@@ -741,7 +769,7 @@ local function _editorChromeStyles()
             height = "auto",
             valign = "center",
             fontFace = "@input",
-            fontSize = 13,
+            fontSize = 14,
             color = "@fg",
             hpad = 10,
             vpad = 3,
@@ -892,6 +920,73 @@ local function _editorChromeStyles()
             border = 1,
             borderColor = "@accent",
             priority = 12,
+        },
+        -- Text lines on the side panel's card that can be typed over: lit under the pointer.
+        {
+            selectors = {"beCardEditable"},
+            bgimage = true,
+            cornerRadius = 3,
+        },
+        {
+            selectors = {"beCardEditable", "hover"},
+            bgcolor = "#ffffff1a",
+        },
+        {
+            selectors = {"beCardEmpty"},
+            opacity = 0.6,
+        },
+        {
+            selectors = {"label", "beCardAdd"},
+            width = "auto",
+            height = "auto",
+            halign = "left",
+            tmargin = 6,
+            fontSize = 13,
+            color = "@fgMuted",
+        },
+        {
+            selectors = {"label", "beCardAdd", "hover"},
+            color = "@fgStrong",
+        },
+        {
+            selectors = {"beCardInput"},
+            width = "100%",
+            height = "auto",
+            minHeight = 28,
+            fontSize = 13,
+            vmargin = 2,
+        },
+        -- The "Paste ability text" box.
+        {
+            selectors = {"bePasteBox"},
+            width = 520,
+            height = "auto",
+            flow = "vertical",
+            pad = 12,
+            borderBox = true,
+        },
+        {
+            selectors = {"label", "bePasteHelp"},
+            width = "100%",
+            height = "auto",
+            fontSize = 13,
+            color = "@fgMuted",
+            textWrap = true,
+            vmargin = 4,
+        },
+        {
+            selectors = {"bePasteInput"},
+            width = "100%",
+            height = 220,
+            fontSize = 13,
+            vmargin = 4,
+        },
+        {
+            selectors = {"bePasteRow"},
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+            tmargin = 6,
         },
         -- The shelf's categories: compact rows in two columns, one opening in place.
         {

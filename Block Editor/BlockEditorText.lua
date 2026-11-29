@@ -41,6 +41,23 @@ text("blockeditor.undo", [[Undo]])
 text("blockeditor.minimize", [[Minimize]])
 text("blockeditor.search.placeholder", [[Search...]])
 text("blockeditor.shelf.common", [[Common]])
+text("blockeditor.paste.pill", [[Paste ability text...]])
+text("blockeditor.card.edit", [[Click to change the {what}.]])
+text("blockeditor.card.hint_edit", [[Click any text on the card to change it.]])
+text("blockeditor.start.hint", [[A quick way to begin: fill in a common shape, or build the ability from its text.]])
+text("blockeditor.paste.title", [[Paste ability text]])
+text("blockeditor.paste.help", [[Copy an ability from a book, PDF or statblock. Its name, cost, keywords, distance, target and power roll become blocks; its effect text goes on the card.]])
+text("blockeditor.paste.placeholder", [[Raise Hell 5 Insight
+You rush through your enemies, leaving a blazing trail behind.
+Magic, Melee, Weapon Main action
+Self Self
+Effect: ...]])
+text("blockeditor.paste.build", [[Build blocks]])
+text("blockeditor.paste.tooltip", [[Build this ability from its text, copied from a book, PDF or statblock. It replaces the ability's header and steps (Undo takes it back).]])
+text("blockeditor.paste.close", [[Close]])
+text("blockeditor.paste.failed", [[Could not read the text: {reason}]])
+text("blockeditor.change.paste", [[Paste ability text]])
+text("blockeditor.change.start", [[Start from {name}]])
 text("blockeditor.shelf.adding", [[Adding to {list}]])
 text("blockeditor.shelf.categories", [[All blocks by category]])
 text("blockeditor.shelf.elsewhere", [[+ Only inside other lists ({count})]])

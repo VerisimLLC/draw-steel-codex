@@ -143,8 +143,9 @@ local mod = dmhub.GetModLoading()
 --- @field listNames? table<string, string> what a kind of list is called, by kind ("tier" -> "a power roll"), for the shelf's "Only inside ..." toggle
 --- @field shelfCategories? {title: string, group: string, blocks: string[]}[] every block by category, in order: each category's blocks in order (most used first); a block not listed joins the category of its colour group
 --- @field addTexts? table<string, string> the "+ add" row's words at the end of each inner list, by the kind of list ("step" -> "add step"); "add" when absent
---- @field templates? {label: string, items: string[]} pills that start a new record from a template ("Start from:")
+--- @field templates? {label: string, items: {text: string, apply?: fun(model: table)}[], paste?: fun(model: table, text: string): string} "Start from:" above the page while the record has no steps: each item fills the model; paste reads text the author pastes and says what it read
 --- @field card? fun(model: table, record?: table): BlockCard the book-style card for the side panel; record is the one opened, when there is one
+--- @field cardLines? fun(saved: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
 --- @field checks? fun(model: table, record?: table): BlockCheck[] problems and notes about the record
 --- @field demo? table a ready-made model, opened when the editor has no record (developers)
 --- @field fields? table<string, BlockField> the record's own fields, by the header slot that shows them

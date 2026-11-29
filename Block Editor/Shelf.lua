@@ -164,6 +164,8 @@ local function _categoryShelf(host)
     --- @type BECursor|nil
     local cursor = nil
     local showElsewhere = false
+    --sections folded by their header's caret ("common", "categories"); kept across redraws.
+    local folded = {}
 
     --- @type Panel
     local list
@@ -176,11 +178,25 @@ local function _categoryShelf(host)
         return row
     end
 
-    --- A section's title and rule, as the page draws them.
-    local function Header(children, title, count)
-        local header, rule = BEStyles.SectionHeader{ title = title, count = count, shelf = true }
+    --- A section's title and rule, as the page draws them. With a key, its
+    --- caret folds the section away and opens it again.
+    --- @return boolean open whether the section's rows should be drawn
+    local function Header(children, title, count, key)
+        local header, rule = BEStyles.SectionHeader{
+            title = title,
+            count = count,
+            shelf = true,
+            press = key ~= nil and function(element)
+                folded[key] = not folded[key]
+                Rebuild()
+            end or nil,
+        }
+        if key ~= nil and folded[key] then
+            header.children[1].selfStyle.rotate = 90
+        end
         children[#children + 1] = header
         children[#children + 1] = rule
+        return key == nil or not folded[key]
     end
 
     Rebuild = function()
@@ -224,11 +240,11 @@ local function _categoryShelf(host)
                     end
                 end
             end
-            Header(children, T("blockeditor.shelf.common"), tostring(#here))
-            for _, decl in ipairs(here) do
+            local open = Header(children, T("blockeditor.shelf.common"), tostring(#here), "common")
+            for _, decl in ipairs(open and here or {}) do
                 children[#children + 1] = Row(decl, kind)
             end
-            if #elsewhere > 0 then
+            if open and #elsewhere > 0 then
                 --"Only inside a power roll" when they all go in one kind of list the host names.
                 local where = nil
                 for _, decl in ipairs(elsewhere) do
@@ -268,16 +284,16 @@ local function _categoryShelf(host)
                     end
                 end
             end
-            Header(children, T("blockeditor.shelf.adding", { list = cursor ~= nil and cursor.label or "" }), tostring(#fitting))
-            for _, decl in ipairs(fitting) do
+            local open = Header(children, T("blockeditor.shelf.adding", { list = cursor ~= nil and cursor.label or "" }), tostring(#fitting), "common")
+            for _, decl in ipairs(open and fitting or {}) do
                 children[#children + 1] = Row(decl, kind)
             end
         end
 
         --every category as one compact row; one opens at a time, in place.
-        Header(children, T("blockeditor.shelf.categories"), nil)
+        local categoriesOpen = Header(children, T("blockeditor.shelf.categories"), nil, "categories")
         local grid = {}
-        for _, category in ipairs(categories) do
+        for _, category in ipairs(categoriesOpen and categories or {}) do
             if #category.decls > 0 then
                 local open = openCategory == category.title
                 grid[#grid + 1] = gui.Panel{

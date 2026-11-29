@@ -214,17 +214,29 @@ local SLOTS = {
     limit = {
         kind = "choice",
         default = "none",
-        --the game's own periods (Draw Steel registers them in MCDMRules.lua).
+        --the game's own periods (Draw Steel registers them in MCDMRules.lua), worded
+        --for "and has no limit" / "and can only be used once per encounter".
         options = function()
+            local words = { none = "no limit", never = "until it is refreshed by hand", unbounded = "with no set period", global = "across the whole game" }
             local result = {}
             for _, option in ipairs(CharacterResource.usageLimitOptions or {}) do
-                local text = option.id == "none" and "none" or string.lower(option.text or option.id)
-                result[#result + 1] = { id = option.id, text = text }
+                result[#result + 1] = { id = option.id, text = words[option.id] or string.lower(option.text or option.id) }
             end
             return result
         end,
     },
-    charges = { kind = "formula", style = "formula", default = "1", options = {} },
+    --how many uses per period, in words ("once", "twice"); any formula can be typed.
+    charges = {
+        kind = "formula",
+        default = "1",
+        options = {
+            { id = "1", text = "once" },
+            { id = "2", text = "twice" },
+            { id = "3", text = "three times" },
+            { id = "4", text = "four times" },
+            { id = "5", text = "five times" },
+        },
+    },
     filter = { kind = "testFormula", style = "formula", default = "", empty = "+ test" },
 }
 
@@ -238,6 +250,9 @@ local FIELDS = {
     resource = _plainField("resourceCost", "none"),
     flavor = _plainField("flavor", ""),
     effect = _plainField("description", ""),
+    --the card's own wording for distance and target, typed over on the card ("" uses the generated words).
+    rangeText = _plainField("rangeTextOverride", ""),
+    targetText = _plainField("targetTextOverride", ""),
     range = _plainField("range", 1),
     count = _plainField("numTargets", 1),
     keywords = {
@@ -1927,6 +1942,423 @@ local function _locate(ability)
     return nil
 end
 
+----------------------------------------------------------------------------
+-- Start from: one click to a common shape (then adjust the numbers), or an
+-- ability's text pasted from a book or statblock, read into the header and a
+-- power roll. Shown above "What it is" while the ability has no steps.
+----------------------------------------------------------------------------
+
+--- An option's id by its words (any case), from a header slot's options.
+--- @param slotId string
+--- @param words string
+--- @return string|nil
+local function _optionByText(slotId, words)
+    local wanted = string.lower(trim(words or ""))
+    for _, option in ipairs(Block.SlotOptions(SLOTS[slotId]) or {}) do
+        if string.lower(option.text or "") == wanted or string.lower(tostring(option.id)) == wanted then
+            return option.id
+        end
+    end
+    return nil
+end
+
+--- A power roll step with a characteristic (or "2d10 + X" bonus) and three tier texts.
+--- @param added string what the roll adds to 2d10 ("Might", "Highest Characteristic")
+--- @param tiers string[]
+--- @return BlockInstance|nil
+local function _powerRollStep(added, tiers)
+    local decl = Block.GetBlock("ability.powerroll")
+    local behaviorType = rawget(_G, "ActivatedAbilityPowerRollBehavior")
+    if decl == nil or decl.read == nil or behaviorType == nil then
+        return nil
+    end
+    local behavior = behaviorType.new{ roll = "2d10 + " .. added, tiers = { tiers[1] or "", tiers[2] or "", tiers[3] or "" } }
+    --the power roll's reader needs no context (it reads only the behaviour).
+    --- @type table
+    local noContext = {}
+    local ok, values, bodies = pcall(decl.read, behavior, noContext)
+    if not ok or values == nil then
+        return nil
+    end
+    return { block = decl.id, values = values, bodies = bodies }
+end
+
+--- Sets the header values a starter or pasted text gives, keeping the rest.
+--- @param model table
+--- @param values table
+local function _setValues(model, values)
+    model.values = model.values or {}
+    for key, value in pairs(values) do
+        model.values[key] = value
+    end
+end
+
+--- The starters: each fills the header and adds a power roll.
+local ABILITY_STARTERS = {
+    {
+        text = "Melee strike",
+        apply = function(model)
+            _setValues(model, { action = _optionByText("action", "Main Action"), keywords = { "Melee", "Strike", "Weapon" }, distance = "melee", range = 1, count = 1, target = "creature" })
+            model.blocks = { _powerRollStep("Might", { "2 + M damage", "5 + M damage", "7 + M damage" }) }
+        end,
+    },
+    {
+        text = "Ranged strike",
+        apply = function(model)
+            _setValues(model, { action = _optionByText("action", "Main Action"), keywords = { "Ranged", "Strike", "Weapon" }, distance = "ranged", range = 10, count = 1, target = "creature" })
+            model.blocks = { _powerRollStep("Agility", { "2 + A damage", "5 + A damage", "7 + A damage" }) }
+        end,
+    },
+    {
+        text = "Area attack",
+        apply = function(model)
+            _setValues(model, { action = _optionByText("action", "Main Action"), keywords = { "Area", "Magic" }, distance = "burst", range = 2, target = "enemy" })
+            model.blocks = { _powerRollStep("Reason", { "2 damage", "4 damage", "6 damage" }) }
+        end,
+    },
+}
+
+--the words a pasted tier line starts with: "<=11" (or the book's less-or-equal
+--sign), "12-16" (any dash), "17+".
+local TIER_MARKS = {
+    { "^\xE2\x89\xA4%s*11%s*", "^<=%s*11%s*", "^11 or lower%s*" },
+    { "^12%s*[-\xE2\x80\x93\xE2\x80\x94]+%s*16%s*", "^12 to 16%s*" },
+    { "^17%s*%+%s*", "^17 or higher%s*" },
+}
+
+--the action words at the end of a book's keyword line ("Magic, Melee Main action").
+local ACTION_WORDS = { "free triggered action", "triggered action", "free maneuver", "main action", "maneuver", "villain action", "no action", "trigger" }
+
+local COUNT_WORDS = { one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
+
+--- Reads an ability's text (as printed in a book or statblock) into the model:
+--- the name and cost, flavor, keywords and action, distance and target, a power
+--- roll and its tiers, and the effect paragraphs for the card.
+--- @param model table
+--- @param text string
+--- @return string what was read, for the author
+local function _pasteAbility(model, text)
+    local lines = {}
+    for line in string.gmatch((text or "") .. "\n", "([^\n]*)\n") do
+        line = trim(string.gsub(line, "\r", ""))
+        if line ~= "" then
+            lines[#lines + 1] = line
+        end
+    end
+    if #lines == 0 then
+        return "There was no text to read."
+    end
+    local read = {}
+    local values = {}
+
+    --the name, with its cost after it: "Raise Hell 5 Insight" or "Raise Hell (5 Insight)".
+    local name, cost, resourceName = string.match(lines[1], "^(.-)%s+%(?(%d+)%s+(%a[%a ]*)%)?$")
+    if name ~= nil and name ~= "" then
+        values.name = name
+        values.cost = tonumber(cost)
+        values.resource = string.lower(resourceName) == "malice" and _optionByText("resource", "Malice") or _optionByText("resource", "Heroic Resource")
+        read[#read + 1] = "name and cost"
+    else
+        values.name = lines[1]
+        read[#read + 1] = "name"
+    end
+
+    --flavor lines run until the keyword line, which ends with the action.
+    local index = 2
+    local flavor = {}
+    while index <= #lines do
+        local lower = string.lower(lines[index])
+        local action = nil
+        for _, words in ipairs(ACTION_WORDS) do
+            if string.sub(lower, -#words) == words then
+                action = words
+                break
+            end
+        end
+        if action ~= nil then
+            local keywordText = trim(string.sub(lines[index], 1, #lines[index] - #action))
+            local keywords = {}
+            for word in string.gmatch(keywordText, "[^,]+") do
+                word = trim(word)
+                for known, _ in pairs(GameSystem.abilityKeywords or {}) do
+                    if string.lower(known) == string.lower(word) then
+                        keywords[#keywords + 1] = known
+                    end
+                end
+            end
+            table.sort(keywords)
+            values.keywords = keywords
+            values.action = _optionByText("action", action)
+            read[#read + 1] = "keywords and action"
+            index = index + 1
+            break
+        end
+        flavor[#flavor + 1] = lines[index]
+        index = index + 1
+    end
+    if #flavor > 0 then
+        values.flavor = table.concat(flavor, " ")
+        read[#read + 1] = "flavor"
+    end
+
+    --distance and target: "Melee 1 One creature", "Ranged 10 Two enemies", "3 burst Each enemy in the area", "Self".
+    if index <= #lines then
+        local line = lines[index]
+        local lower = string.lower(line)
+        local found = true
+        local melee = string.match(lower, "^melee (%d+)")
+        local ranged = string.match(lower, "^ranged (%d+)")
+        local burst = string.match(lower, "^(%d+) burst")
+        if melee ~= nil then
+            values.distance, values.range = "melee", tonumber(melee)
+        elseif ranged ~= nil then
+            values.distance, values.range = "ranged", tonumber(ranged)
+        elseif burst ~= nil then
+            values.distance, values.range = "burst", tonumber(burst)
+        elseif string.find(lower, "^self") ~= nil then
+            values.distance = "self"
+        else
+            found = false
+        end
+        if found then
+            local count = string.match(lower, "(%a+) %a+s?%s*$")
+            if count ~= nil and COUNT_WORDS[count] ~= nil then
+                values.count = COUNT_WORDS[count]
+            end
+            if string.find(lower, "enem") ~= nil then
+                values.target = "enemy"
+            elseif string.find(lower, "all[yi]") ~= nil then
+                values.target = "ally"
+            elseif string.find(lower, "creature") ~= nil then
+                values.target = "creature"
+            end
+            read[#read + 1] = "distance and target"
+            index = index + 1
+        end
+    end
+
+    --the rest: a power roll with its three tiers, and labelled paragraphs ("Effect:", "Strained:").
+    local rollAdded = nil
+    local tiers = {}
+    local paragraphs = {}
+    local current = nil
+    for i = index, #lines do
+        local line = lines[i]
+        local added = string.match(line, "^[Pp]ower [Rr]oll%s*%+%s*(.-)%s*:?$")
+        local tierIndex, tierText = nil, nil
+        for t, marks in ipairs(TIER_MARKS) do
+            for _, mark in ipairs(marks) do
+                local s, e = string.find(line, mark)
+                if s ~= nil then
+                    tierIndex, tierText = t, trim(string.sub(line, e + 1))
+                    break
+                end
+            end
+            if tierIndex ~= nil then
+                break
+            end
+        end
+        local label, rest = string.match(line, "^(%u[%a ]-):%s*(.*)$")
+        if added ~= nil then
+            rollAdded = added
+            current = nil
+        elseif tierIndex ~= nil and rollAdded ~= nil then
+            tiers[tierIndex] = tierText
+            current = nil
+        elseif label ~= nil and #label <= 24 then
+            --"Effect:" is the card's first paragraph without a label; others keep theirs in bold.
+            current = { label = string.lower(label) ~= "effect" and label or nil, text = rest }
+            paragraphs[#paragraphs + 1] = current
+        elseif current ~= nil then
+            --a line wrapped by the book continues its paragraph.
+            current.text = current.text .. " " .. line
+        else
+            current = { text = line }
+            paragraphs[#paragraphs + 1] = current
+        end
+    end
+
+    local blocks = {}
+    if rollAdded ~= nil then
+        local step = _powerRollStep(rollAdded, tiers)
+        if step ~= nil then
+            blocks[#blocks + 1] = step
+            read[#read + 1] = "power roll"
+        end
+    end
+    if #paragraphs > 0 then
+        local texts = {}
+        for _, paragraph in ipairs(paragraphs) do
+            texts[#texts + 1] = paragraph.label ~= nil and string.format("**%s:** %s", paragraph.label, paragraph.text) or paragraph.text
+        end
+        values.effect = table.concat(texts, "\n\n")
+        read[#read + 1] = "effect text (on the card)"
+    end
+
+    _setValues(model, values)
+    model.blocks = blocks
+    return "Read: " .. table.concat(read, ", ") .. "."
+end
+
+--- The first power roll step in the model's steps.
+--- @param model table
+--- @return BlockInstance|nil
+local function _firstPowerRoll(model)
+    for _, instance in ipairs(model.blocks or {}) do
+        if instance.block == "ability.powerroll" then
+            return instance
+        end
+    end
+    return nil
+end
+
+--- Every line of the tooltip the author can type over (as the prototype's card
+--- does), with what each changes: header values, the card's distance and target
+--- wording (the game's override fields), the power roll's characteristic and
+--- tier text, the flavor and the effect text. Lines are found by how
+--- MCDMActivatedAbility.lua's Render draws them.
+--- @param saved table the copy the tooltip was drawn from
+--- @return table[]
+local function _cardLines(saved)
+    local name = tostring(Block.FieldValue(saved, "name") or "")
+    local flavor = tostring(Block.FieldValue(saved, "flavor") or "")
+    local description = trim(tostring(Block.FieldValue(saved, "description") or ""))
+    local keywords = {}
+    for keyword, on in pairs(Block.FieldValue(saved, "keywords") or {}) do
+        if on then
+            keywords[#keywords + 1] = keyword
+        end
+    end
+    table.sort(keywords)
+    local rangeText, targetText = "", ""
+    pcall(function() rangeText = saved:DescribeRange(nil) end)
+    pcall(function() targetText = saved:DescribeTarget(nil) end)
+    local category = tostring(Block.FieldValue(saved, "categorization") or "")
+    local actionText = nil
+    for _, option in ipairs(Block.SlotOptions(SLOTS.action) or {}) do
+        if option.id == Block.FieldValue(saved, "actionResourceId") then
+            actionText = option.text
+        end
+    end
+
+    local lines = {
+        {
+            value = name,
+            what = "name",
+            prefix = "<b>" .. name .. "</b>",
+            apply = function(model, text)
+                model.values.name = text
+            end,
+        },
+        {
+            value = category,
+            what = "kind of ability",
+            match = { "<b>" .. category .. "</b>" },
+            apply = function(model, text)
+                model.values.category = _optionByText("category", text) or model.values.category
+            end,
+        },
+        { slot = "flavor", value = flavor, what = "flavor", empty = "+ flavor", match = { string.format("<i>%s</i>", flavor) } },
+        {
+            value = table.concat(keywords, ", "),
+            what = "keywords",
+            match = { table.concat(keywords, ", ") },
+            --known keywords only, as the keyword chips allow.
+            apply = function(model, text)
+                local result = {}
+                for word in string.gmatch(text, "[^,]+") do
+                    for known, _ in pairs(GameSystem.abilityKeywords or {}) do
+                        if string.lower(known) == string.lower(trim(word)) then
+                            result[#result + 1] = known
+                        end
+                    end
+                end
+                table.sort(result)
+                model.values.keywords = result
+            end,
+        },
+    }
+    if actionText ~= nil then
+        lines[#lines + 1] = {
+            value = actionText,
+            what = "action",
+            match = { actionText },
+            apply = function(model, text)
+                model.values.action = _optionByText("action", text) or model.values.action
+            end,
+        }
+    end
+    lines[#lines + 1] = {
+        value = rangeText,
+        what = "distance wording (empty goes back to the generated words)",
+        match = { rangeText },
+        apply = function(model, text)
+            model.values.rangeText = text
+        end,
+    }
+    lines[#lines + 1] = {
+        value = targetText,
+        what = "target wording (empty goes back to the generated words)",
+        match = { string.format("<b></b> <i>%s</i>", targetText) },
+        apply = function(model, text)
+            model.values.targetText = text
+        end,
+    }
+
+    --the power roll: its characteristic, then each tier's text (the rules themselves).
+    local roll = nil
+    for _, behavior in ipairs(Block.FieldValue(saved, "behaviors") or {}) do
+        if roll == nil and Block.FieldValue(behavior, "typeName") == "ActivatedAbilityPowerRollBehavior" then
+            roll = behavior
+        end
+    end
+    if roll ~= nil then
+        local added = string.match(tostring(Block.FieldValue(roll, "roll") or ""), "^2d10%s*%+%s*(.*)$")
+        if added ~= nil then
+            lines[#lines + 1] = {
+                value = added,
+                what = "power roll's characteristic",
+                prefix = "<b>Power Roll</b>",
+                apply = function(model, text)
+                    local instance = _firstPowerRoll(model)
+                    local step = _powerRollStep(text, { "", "", "" })
+                    if instance ~= nil and step ~= nil then
+                        instance.values.stat = step.values.stat
+                    end
+                end,
+            }
+        end
+        local tiers = Block.FieldValue(roll, "tiers") or {}
+        for i = 1, 3 do
+            local tierText = tostring(tiers[i] or "")
+            if tierText ~= "" then
+                lines[#lines + 1] = {
+                    value = tierText,
+                    what = "tier " .. i .. " result",
+                    match = { tierText },
+                    apply = function(model, text)
+                        local instance = _firstPowerRoll(model)
+                        if instance ~= nil then
+                            instance.bodies = instance.bodies or {}
+                            instance.bodies["tier" .. i] = Block.TierInstances(text)
+                        end
+                    end,
+                }
+            end
+        end
+    end
+
+    lines[#lines + 1] = {
+        slot = "effect",
+        value = description,
+        what = "effect text",
+        empty = "+ effect text",
+        multiline = true,
+        match = description ~= "" and { "<b>Effect: </b>" .. description, description } or nil,
+    }
+    return lines
+end
+
 Block.RegisterHost{
     id = "ability",
     upload = _uploadOwner,
@@ -1962,15 +2394,19 @@ Block.RegisterHost{
                     slots = SLOTS,
                     when = function(values) return values.resource == nil or values.resource == "none" end,
                 },
-                { id = "keywords", sentence = { "and has the keywords ", { slot = "keywords" } }, slots = SLOTS },
-                { id = "limit", sentence = { "Usage limit: ", { slot = "limit" } }, slots = SLOTS },
+                { id = "keywords", sentence = { "has the keywords ", { slot = "keywords" } }, slots = SLOTS },
                 {
-                    id = "charges",
-                    sentence = { "Uses before it refreshes: ", { slot = "charges" } },
+                    id = "nolimit",
+                    sentence = { "and has ", { slot = "limit" } },
+                    slots = SLOTS,
+                    when = function(values) return values.limit == nil or values.limit == "none" end,
+                },
+                {
+                    id = "limit",
+                    sentence = { "and can only be used ", { slot = "charges" }, " ", { slot = "limit" } },
                     slots = SLOTS,
                     when = function(values) return values.limit ~= nil and values.limit ~= "none" end,
                 },
-                { id = "flavor", sentence = { { text = "Flavor:", style = "aside" }, " ", { slot = "flavor" } }, slots = SLOTS },
             },
         },
         {
@@ -2017,6 +2453,13 @@ Block.RegisterHost{
         "ability.resource",
         "ability.relocate",
     },
+    --The flavor and effect text are typed over on the tooltip itself, where they
+    --are drawn (MCDMActivatedAbility.lua's Render: "<i>flavor</i>", "<b>Effect: </b>...").
+    cardLines = function(saved)
+        return _cardLines(saved)
+    end,
+    --"Start from" above What it is, while the ability has no steps.
+    templates = { label = "Start from", items = ABILITY_STARTERS, paste = _pasteAbility },
     --names the shelf uses for the blocks that only go in one kind of list.
     listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Can only be used when" },
     shelfCategories = {

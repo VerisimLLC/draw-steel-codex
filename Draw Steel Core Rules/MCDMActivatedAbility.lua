@@ -226,33 +226,29 @@ function ActivatedAbility:ObjectTargetingReason(casterToken, targetToken, symbol
         if attackableObject and self:ObjectGrantsTargeting(casterToken, targetToken, symbols or {}) then
             return nil
         end
-        return "Ability cannot target objects. Select an Ability with Object Targeting"
+        --a mundane object (a barrel) gets no marker at all, so a strike doesn't light up every prop.
+        if attackableObject and ActivatedAbility.IsMundaneTarget(targetToken) then
+            return nil
+        end
+        return "This ability cannot target objects"
     end
 
-    --an object-only ability has no slider, so nothing can be switched off.
-    if self.targetAllegiance == "none" then
-        return nil
-    end
-
-    local objectMode = self:GetTargetingMode()
-    if objectMode == false and not ActivatedAbility.ObjectShownWithCreatures(targetToken) then
-        return "Object Targeting is Off. Select correct Targeting in Roll Dialog."
-    end
+    --With the slider off "Objects", the action bar drops mundane objects without a marker.
     return nil
 end
 
---- True for an object flagged "Show With Creatures" on its Targetable
---- component (a scenario objective): an ability that can target objects offers
---- it under every slider position, so players need not switch to "Objects".
+--- True for an object flagged "Mundane Target" on its Targetable component (a
+--- barrel, a door). Abilities offer it only with the targeting slider on "Objects"
+--- or "All"; an object without the flag is offered alongside creatures.
 --- It changes no rules: an ability that cannot target objects still cannot.
 --- @param targetToken CharacterToken
 --- @return boolean
-function ActivatedAbility.ObjectShownWithCreatures(targetToken)
+function ActivatedAbility.IsMundaneTarget(targetToken)
     if not (targetToken.isObject and targetToken.isAttackableObject) then
         return false
     end
     local props = targetToken.properties
-    return props ~= nil and props:try_get("showWithCreatures", false) == true
+    return props ~= nil and props:try_get("mundaneTarget", false) == true
 end
 
 -- Custom rules for the spellInfo / roll-dialog panel. Plain rule tables (NOT

@@ -16152,9 +16152,9 @@ local function CalculateSpellTargetFocusing(symbols)
 
                 local canTarget = true
 
-                --An attackable object this ability can't pick (it can't target objects, or object
-                --targeting is switched off). Shown as invalid with a reason, only within range,
-                --so a strike doesn't light up every object on the map.
+                --An attackable, non-mundane object this ability can't pick because it can't target
+                --objects. Shown as invalid with a reason, only within range, so a strike doesn't
+                --light up every object on the map.
                 local objectReason = nil
                 if spell.targetType == "target" and range ~= nil
                     and targetToken:Distance(g_token) <= range + dmhub.unitsPerSquare then
@@ -16172,9 +16172,9 @@ local function CalculateSpellTargetFocusing(symbols)
                         -- "Creatures" mode: exclude creature-objects.
                         canTarget = false
                     elseif targeting == false and targetToken.isObject
-                        and (not ActivatedAbility.ObjectShownWithCreatures(targetToken))
+                        and ActivatedAbility.IsMundaneTarget(targetToken)
                         and (not g_currentAbility:ObjectGrantsTargeting(g_token, targetToken, symbols)) then
-                        -- "Creatures" mode: exclude plain objects.
+                        -- "Creatures" mode: exclude mundane objects (no marker).
                         canTarget = false
                     elseif targeting == true and (not treatAsObject) and (not targetToken.isObject) then
                         -- "Objects" mode: exclude regular creatures.

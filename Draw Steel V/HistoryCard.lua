@@ -3675,7 +3675,18 @@ function History.Why(entry, kids, nested)
 
     --how many minions the damage killed, and why that many.
     for _, kid in ipairs(kids or {}) do
-        if kid.family == "minions" and (kid.killed or 0) > 0 and kid.each ~= nil and (kid.damage or 0) > 0 then
+        --the squad's damage from this row's own targets: the deaths line counts only the hits
+        --that killed, so a first hit that killed nobody would be left out of the sum.
+        local squadDamage = 0
+        for _, who in ipairs(targets) do
+            if who.squad ~= nil and who.squad == kid.name then
+                squadDamage = squadDamage + (who.taken or 0)
+            end
+        end
+        if squadDamage <= 0 then
+            squadDamage = kid.damage or 0
+        end
+        if kid.family == "minions" and (kid.killed or 0) > 0 and kid.each ~= nil and squadDamage > 0 then
             local killed = kid.killed
             local count = killed == 1 and T("history.why.minion_number.1") or (MINION_WORDS[killed] or tostring(killed))
             local known = dmhub.isDM
@@ -3685,10 +3696,10 @@ function History.Why(entry, kids, nested)
             end
             local text
             if known then
-                text = T("history.why.minions_known", {stamina = Int(kid.each), amount = Int(kid.damage), count = count})
+                text = T("history.why.minions_known", {stamina = Int(kid.each), amount = Int(squadDamage), count = count})
             else
-                text = killed == 1 and T("history.why.minions_unknown.one", {amount = Int(kid.damage), number = count})
-                    or T("history.why.minions_unknown.other", {amount = Int(kid.damage), number = count})
+                text = killed == 1 and T("history.why.minions_unknown.one", {amount = Int(squadDamage), number = count})
+                    or T("history.why.minions_unknown.other", {amount = Int(squadDamage), number = count})
             end
             Add("minions|" .. tostring(kid.id), function()
                 return {lead = T("history.why.lead.minions"), text = text}

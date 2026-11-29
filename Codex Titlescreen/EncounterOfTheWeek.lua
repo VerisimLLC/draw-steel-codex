@@ -3117,10 +3117,12 @@ function EncounterOfTheWeek.CodexMenuItems()
             text = "New Player Window",
             icon = "phosphor/users-three.png",
             click = function()
+                --the child follows this window's server (EotwRoster.LaunchServer).
+                local server = cond(EotwRoster.UseStaging(), "--eotw-staging", "--eotw-release")
                 dmhub.DuplicateWindowInNewProcess{
                     asplayer = true,
                     connect = false,
-                    args = "--eotw",
+                    args = "--eotw " .. server,
                 }
             end,
         },

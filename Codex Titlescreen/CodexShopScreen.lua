@@ -3872,16 +3872,15 @@ local ShopEntryPanel = function(item)
 	return resultPanel
 end
 
---Opens a "try rolling" tray for a dice item: temporarily equips that item's
---dice set, then shows a modal containing a dice cage (the real DiceHarness
---preview panel). Press Roll to throw a Power Roll into the cage; once the dice
---settle you can grab and re-throw them (the dice.* API drives the embedded
---preview dice). The previously-equipped set is restored when the modal closes.
+--Opens a "try rolling" tray for a dice item: a modal containing a dice cage
+--(the real DiceHarness preview panel). Press Roll to throw a Power Roll in the
+--item's set into the cage; once the dice settle you can grab and re-throw them
+--(the dice.* API drives the embedded preview dice). The roll is local and
+--carries the set as its diceModel, so the player's own dice are untouched.
 --
---Lua-only -- reuses existing engine pieces (SheetPanel:SetAsDicePreviewPanel,
---dmhub.Roll, dice.MouseEnter/Click/DragThink/DragEnd). Requires a roll-capable
---context (i.e. opened from inside a game); the equipped-set swap is restored on
---close so the player's real selection is untouched.
+--Reuses existing engine pieces (SheetPanel:SetAsDicePreviewPanel, dmhub.Roll,
+--dice.MouseEnter/Click/DragThink/DragEnd). Requires a roll-capable context
+--(i.e. opened from inside a game).
 local function ShowDiceTryRoll(item)
 	if item == nil or item.assetid == nil or item.assetid == "" then
 		return
@@ -3899,19 +3898,6 @@ local function ShowDiceTryRoll(item)
 		cornerRadius = 16,
 		borderWidth = 2,
 		borderColor = "#f6ddb6",
-
-		--Override the roll dice with this item's set so we can roll dice the
-		--player doesn't own yet (the preview otherwise rolls whatever set is
-		--equipped). Cleared when the modal closes. pcall-guarded: the C#
-		--method ships with this change, so a Lua-only reload against an older
-		--binary just rolls the equipped set instead of erroring.
-		create = function(element)
-			pcall(function() dice.SetRollPreviewModel(item.assetid) end)
-		end,
-
-		destroy = function(element)
-			pcall(function() dice.SetRollPreviewModel(nil) end)
-		end,
 
 		gui.Label{
 			classes = {"shopTitle"},
@@ -3973,7 +3959,7 @@ local function ShowDiceTryRoll(item)
 				hmargin = 8,
 				text = "Roll Power Roll",
 				press = function(element)
-					dmhub.Roll{ roll = "2d10", ["local"] = true, silent = true, description = string.format("Trying %s", item.name) }
+					dmhub.Roll{ roll = "2d10", ["local"] = true, silent = true, diceModel = item.assetid, description = string.format("Trying %s", item.name) }
 				end,
 			},
 
@@ -4925,7 +4911,7 @@ local ShowItemDetailsInternal = function(args)
 				--thrown dice roll out to the real screen edges instead of a tight box
 				--(the C# SimUpdate opts out of the panel cage while this is set), so a
 				--click or drag both produce a normal full-screen roll. The screen-bounds
-				--flag, dice spacing and preview model are globals shared by both cages;
+				--flag and dice spacing are globals shared by both cages;
 				--setting/clearing them twice is harmless. All of it is torn down on
 				--destroy so nothing leaks into in-game rolls once the shop closes.
 				create = function(element)
@@ -4953,7 +4939,6 @@ local ShowItemDetailsInternal = function(args)
 					if cageArgs.sharedGlobals ~= false then
 						pcall(function() dice.SetPreviewRollScreenBounds(false) end)
 						pcall(function() dice.SetPreviewDiceSpacing(1.0) end)
-						pcall(function() dice.SetRollPreviewModel("") end)
 					end
 				end,
 
@@ -5011,13 +4996,14 @@ local ShowItemDetailsInternal = function(args)
 					--pick up the current item's set/material: UpdatePreview retains a
 					--same-size die and would otherwise keep the previous item's look.
 					pcall(function() element:CancelDicePreviewRoll() end)
-					--The override is global, but the seeded dice keep the set they
-					--spawned in, so bundle cages can each set their own in turn.
+					--diceModel skins only this cage's local roll in the store set
+					--(bundle cages each pass their own); other rolls keep the
+					--player's own dice.
 					local assetid = cageArgs.assetid or item.assetid
-					pcall(function() dice.SetRollPreviewModel(assetid) end)
 					dmhub.Roll{
 						preview = true, ["local"] = true, silent = true,
 						previewPanel = element,
+						diceModel = assetid,
 						numDice = cageArgs.numDice, numFaces = cageArgs.numFaces, numKeep = 0, description = "Try Dice",
 						complete = function()
 							--The seeded preview roll only executes when the user clicks
@@ -5537,22 +5523,11 @@ local ShowItemDetailsInternal = function(args)
 			halign = "center",
 			valign = "top",
 
-			--While a dice item's details are shown, override the roll model so
-			--the inline roll-the-dice button (and the dice it spawns) uses this
-			--set even if the player doesn't own it yet. Cleared when leaving the
-			--dice view, returning to the grid, or closing the shop.
+			--The try-dice cages below roll the item's set themselves (diceModel
+			--on their own local rolls), so no roll-wide override is needed here.
 			showProductDetails = function(element, item)
 				local isDice = item ~= nil and item.itemType == "Dice"
 				element:SetClass("collapsed", not isDice)
-				pcall(function() dice.SetRollPreviewModel(isDice and item.assetid or nil) end)
-			end,
-
-			showProducts = function(element)
-				pcall(function() dice.SetRollPreviewModel(nil) end)
-			end,
-
-			destroy = function(element)
-				pcall(function() dice.SetRollPreviewModel(nil) end)
 			end,
 
 			m_diceBanner,
@@ -8880,4 +8855,18 @@ function CreateShopScreen(arguments)
 	dialogPanel:PulseClass("fadein")
 
 	return dialogPanel
+end
+
+--Opens the store on one product's page (itemid: a shop item id). In a game
+--it goes on the game hud's shop panel, else on the titlescreen, as the
+--title bar's Shop does.
+--- @param itemid string
+function CodexShop.OpenItem(itemid)
+	local hud = GameHud.instance
+	local host = hud and hud.shopPanel
+	if dmhub.inGame and not dmhub.isLobbyGame and host then
+		host:AddChild(CreateShopScreen{ titlescreen = host, inventory = false, itemid = itemid })
+	elseif CodexTitlescreenRoot ~= nil and CodexTitlescreenRoot.valid then
+		CodexTitlescreenRoot:AddChild(CreateShopScreen{ titlescreen = CodexTitlescreenRoot, inventory = false, itemid = itemid })
+	end
 end

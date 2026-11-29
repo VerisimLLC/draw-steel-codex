@@ -82,8 +82,9 @@ function dice.SetPreviewDiceScale(scale) end
 --- @param dragging? boolean
 function dice.SetPreviewDragging(key, dragging) end
 
---- Overrides the dice appearance used by subsequent rolls with the given dice-set asset id, so dice the player doesn't own yet (e.g. a shop item being previewed) can still be rolled -- the equipped-dice setting rejects unowned sets, but this bypasses it. Pass nil or an empty string to clear the override and return to the player's equipped set.
---- @param assetid? string
+--- DEPRECATED: pass diceModel = <dice-set asset id> to dmhub.Roll instead, which gives that one roll a store look. This sets a process-wide store look that applies only to local rolls (dmhub.Roll{local = true}, never sent to other players) that have no diceModel of their own; every other roll always uses the roller's own dice. Kept so older Lua keeps working. Pass nil or an empty string to clear it.
+--- @param assetid string|nil  The cloud dice id (guid), or nil/'' to clear.
+--- @return nil
 function dice.SetRollPreviewModel(assetid) end
 
 --- Makes subsequent rolls use the given dice-set asset id for EVERY die instead of the equipped loadout, because a dice 'slot' activation (the diceslotsequipped setting) matched the roll being prepared -- e.g. fire-damage dice for a power roll dealing fire damage. The roll dialog sets this when it opens on a matching roll and clears it when the roll completes or is cancelled. Unlike SetRollPreviewModel this is a real networked roll: each die records the set it was skinned with, so all clients replay the same look. A shop try-dice override or an active Dice Studio set takes precedence while it is up. Pass nil or an empty string to clear.

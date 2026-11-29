@@ -111,7 +111,8 @@ end
 --- @param modContext any The active-modifier entry.
 --- @return boolean
 function DSImbuement.IsTriggerWeaponRangeMismatch(trigger, symbols, modContext)
-    if symbols == nil or not string.find(string.lower(trigger:try_get("conditionFormula", "")), "weapon", 1, true) then
+    local conditionFormula = trigger:try_get("conditionFormula", "")
+    if symbols == nil or type(conditionFormula) ~= "string" or not string.find(string.lower(conditionFormula), "weapon", 1, true) then
         return false
     end
 

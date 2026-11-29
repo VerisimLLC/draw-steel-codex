@@ -1047,7 +1047,11 @@ function EncounterScriptValidator.BuildReport(docid, partyid)
         pcall(function()
             local played, ignored = EncounterMontage.IgnoredScripts(docMap)
             if played ~= nil and #ignored > 0 then
-                problems[#problems + 1] = T("author.validator.report.two_scripts", { a = played, b = ignored[1] })
+                local others = {}
+                for _, name in ipairs(ignored) do
+                    others[#others + 1] = "'" .. name .. "'"
+                end
+                problems[#problems + 1] = T("author.validator.report.two_scripts", { a = played, others = table.concat(others, ", ") })
             end
         end)
     end

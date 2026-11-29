@@ -5494,9 +5494,10 @@ local function BystanderNames()
         if montage == nil then
             return
         end
-        --only the fight being played: another version may name others.
+        --only the fight this path reaches: a fight on another path may name
+        --other bystanders.
         local beat = EncounterOfTheWeekGame.FightBeat(montage.FindMapScript())
-        if beat ~= nil and beat.kind == "encounter" then
+        if beat ~= nil then
             for _, instruction in ipairs(beat.setup or {}) do
                 if instruction.kind == "bystanders" then
                     for _, name in ipairs(instruction.names or {}) do
@@ -5547,9 +5548,10 @@ do
             if montage == nil then
                 return
             end
-            --only the fight being played: another version may set others.
+            --only the fight this path reaches: a fight on another path may
+            --set other AI lines.
             local beat = EncounterOfTheWeekGame.FightBeat(montage.FindMapScript())
-            if beat ~= nil and beat.kind == "encounter" then
+            if beat ~= nil then
                 for _, instruction in ipairs(beat.setup or {}) do
                     if instruction.kind == "aibehavior" then
                         local names = nil
@@ -6484,8 +6486,8 @@ function EncounterOfTheWeekGame.NextBeatAfter(script, index)
 end
 
 --Host: a "Go to: Conclusion" / "Go to: Defeat" ends the part. It is noted in
---the script document (`scriptEnding`) and the beat index moves past the
---last beat, so the script stops. The ending itself plays on the next host tick.
+--the montage document and the beat index moves past the last beat, so the
+--script stops. The ending itself plays on the next host tick.
 function EncounterOfTheWeekGame.RequestScriptEnding(script, kind)
     local pastEnd = #script.parse.beats + 1
     local doc = EncounterMontage.GetDoc()
@@ -6505,6 +6507,7 @@ end
 --handled, which is what every client waits for before showing the Conclusion
 --or Defeat story. Returns nil when the script has not ended the part,
 --"waiting" while the stage is still dissolving, and "done" once it is over.
+--It is not called after a fight: there the beats after the fight end the part.
 function EncounterOfTheWeekGame.HostFinishScriptEnding(script)
     local doc = EncounterMontage.GetDoc()
     local ending = doc.data.scriptEnding
@@ -6515,13 +6518,6 @@ function EncounterOfTheWeekGame.HostFinishScriptEnding(script)
         return "done"
     end
     local victory = ending.kind == "conclusion"
-    --after a won fight the part is already decided; nothing more to do.
-    if ending.fought then
-        doc:BeginChange()
-        doc.data.scriptEnding.handled = true
-        doc:CompleteChange("Encounter of the Week: the part has ended", { undoable = false })
-        return "done"
-    end
     if not ending.decided then
         if victory then
             local ok, err = pcall(function()
@@ -6568,16 +6564,6 @@ end
 --the script on to them (stage "aftermath"), and every client holds its
 --Conclusion screen (in a test, the end of the test) until they are done. A
 --defeat skips them. Only one fight is played on any path.
-
---Has beat `index` begun (it is on the part's path)? A beat's "Only if:" is
---only checked before it begins: the beat may change what it reads.
-function EncounterOfTheWeekGame.BeatBegun(index)
-    local begun = false
-    pcall(function()
-        begun = EncounterMontage.PathHasBeat(EncounterMontage.GetDoc(), index)
-    end)
-    return begun
-end
 
 --How many "# Encounter" beats the script has (a branching script may have
 --several, one per path).
@@ -6881,8 +6867,11 @@ local function RunScriptBeat(ctx)
     end
     --a beat whose "Only if:" is false is skipped before it begins. The beat
     --before it normally skips past it already; this catches a beat play
-    --starts on (the first beat, a test, /eotwstartat).
-    if beat.playIf ~= nil and not EncounterOfTheWeekGame.BeatBegun(index) then
+    --starts on (the first beat, a test, /eotwstartat). Once the beat has
+    --begun it is not checked again: the beat may change what it reads.
+    local begun = false
+    pcall(function() begun = montage.PathHasBeat(montage.GetDoc(), index) end)
+    if beat.playIf ~= nil and not begun then
         local landed = EncounterScript.LandOnBeat(script.parse, index, montage.Story())
         if landed ~= index then
             printf("EotW: skipping beat %d (%s): its 'Only if' is false", index, EncounterScript.BeatLabel(beat))

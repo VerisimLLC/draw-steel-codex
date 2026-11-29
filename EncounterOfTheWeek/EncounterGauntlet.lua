@@ -744,7 +744,8 @@ end
 
 local function MoveOn(m, doc, beat, heroes, section, option, effects)
     local nextSection, leave = NextAfter(beat, m, section, option, effects, #heroes)
-    --where the whole beat goes once it ends; the host reads it then.
+    --the narrative leaves to another beat (or ends the part); the host
+    --reads this when the beat ends.
     if leave ~= nil then
         m.exitTarget = leave
     end
@@ -783,7 +784,7 @@ function EncounterGauntlet.UpcomingSection(beat, m)
 end
 
 --Does a fight come straight after the narrative at beatIndex? Then its end
---screen says "Draw Steel!" and waits for a click (HoldDone). Reads the beat
+--screen says "Draw Steel!" and waits for a click before the fight starts. Reads the beat
 --that will really play next (its route out, skipped beats), the same way on
 --every client, since it reads only the shared script document. While the
 --narrative is still running, pass its `beat`, the current `section` and its
@@ -795,6 +796,7 @@ function EncounterGauntlet.FightFollows(script, beatIndex, beat, section, m)
     local nextIndex = nil
     local ok = pcall(function()
         if section ~= nil then
+            --the Proceed button is the section's only option.
             local from, routeOption = RouteFrom(beat, m or {}, section, section.options[1])
             local leave = EncounterScript.GauntletLeave(beat, from, routeOption, {})
             nextIndex = EncounterScript.NextBeat(script.parse, beatIndex, leave, EncounterMontage.Story())
@@ -930,13 +932,16 @@ local function ResolveIndividual(m, doc, section, heroes)
         groups[#groups + 1] = { optionIndex = index, optionName = group.optionName, heroNames = group.heroNames, applied = applied }
     end
     g.vote.result = { groups = groups, applied = {}, at = Now() }
-    --remembered for later "a hero chose ..." conditions.
-    local picks = {}
-    for _, group in ipairs(groups) do
-        picks[group.optionName] = #group.heroNames
+    --remembered for later "a hero chose ..." conditions. A section with only
+    --the implicit "Proceed" offered no real choice.
+    if not section.implicitOption then
+        local picks = {}
+        for _, group in ipairs(groups) do
+            picks[group.optionName] = #group.heroNames
+        end
+        EncounterMontage.RememberChoice(doc, { beat = m.beatName, section = section.name, mode = "individual",
+            picks = picks, asked = #heroes })
     end
-    EncounterMontage.RememberChoice(doc, { beat = m.beatName, section = section.name, mode = "individual",
-        picks = picks, asked = #heroes })
     m.log = m.log or {}
     m.log[#m.log + 1] = {
         round = 1,

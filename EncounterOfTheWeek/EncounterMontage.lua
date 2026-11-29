@@ -301,9 +301,13 @@ function EncounterMontage.Story(doc)
         end
         result.fought = doc.data.fought == true
     end)
-    pcall(function()
-        result.heroCount = #EncounterMontage.Heroes()
-    end)
+    --counting heroes walks every token, and Story() runs on stage refreshes,
+    --so count them only when a "5 or more heroes" condition asks.
+    result.heroCount = function()
+        local count = nil
+        pcall(function() count = #EncounterMontage.Heroes() end)
+        return count
+    end
     return result
 end
 
@@ -333,17 +337,18 @@ function EncounterMontage.ChangeTrack(doc, key, delta)
 end
 
 --- what this part remembers, for branching ----------------------------------
---Branching conditions ("the party chose ...", "the party went to ...",
---""The Ambush" was a failure", "the party took the ... deal", "there was no
---fight") read these script-document fields through Story():
+--Branching conditions ('the party chose ...', 'the party went to ...',
+--'"The Ambush" was a failure', 'the party took the ... deal', 'there was no
+--fight') read these script-document fields through Story():
 --  data.path        = { { index, name }, ... } the beats begun, in order
 --  data.choices     = { { beat, section, mode, option, picks, asked }, ... }
---  data.beatResults = { [MatchKey of a beat name] = "total"|"partial"|"failure" }
+--  data.beatResults = { [beat name, lower-cased for matching] = "total"|"partial"|"failure" }
 --  data.deals       = { { beat, offer, interest }, ... }
 --  data.fought      = true once the part's fight beat began
 --  data.scriptEnding = { kind, fought, decided, handled, outcome } a "Go to:
 --                     Conclusion / Defeat" that ended the part
---All are host-written, inside an open change of `doc`, and cleared by ResetTest.
+--Only the host writes them, between doc:BeginChange and CompleteChange.
+--Resetting a test clears them.
 
 --Is beat `beatIndex` on the part's path (has it begun)?
 function EncounterMontage.PathHasBeat(doc, beatIndex)
@@ -376,16 +381,18 @@ function EncounterMontage.RememberChoice(doc, rec)
     doc.data.choices[#doc.data.choices + 1] = rec
 end
 
---A named montage beat has ended with this outcome (OutcomeFor).
+--A named montage ended with this result, for conditions like "The Ambush was
+--a failure". Other beats have no result, so they are ignored.
 function EncounterMontage.RememberBeatResult(doc, beat, outcome)
-    if beat == nil or beat.name == nil or beat.name == "" or outcome == nil then
+    if beat == nil or beat.kind ~= "montage" or beat.name == nil or beat.name == "" or outcome == nil then
         return
     end
     doc.data.beatResults = doc.data.beatResults or {}
     doc.data.beatResults[EncounterScript.MatchKey(beat.name)] = outcome
 end
 
---A negotiation ended in a deal on `offer` (an "## Offer:" of the beat).
+--A negotiation ended on `offer` (an "## Offer:" of the beat). "No, and"
+--counts too: it is an offer the party ends on, so a condition can name it.
 function EncounterMontage.RememberDeal(doc, beat, offer)
     if beat == nil or offer == nil then
         return
@@ -491,6 +498,17 @@ function EncounterMontage.TotalsFromLog(m)
     return totals
 end
 
+--A montage score: successes, less failures and unvanquished foes.
+function EncounterMontage.Score(totals)
+    return (tonumber(totals.successes) or 0) - (tonumber(totals.failures) or 0) - (tonumber(totals.unvanquished) or 0)
+end
+
+--A score shared out per hero, which is what the outcome bars measure.
+--Pass the "numheroes" setting so a montage and its part agree.
+function EncounterMontage.ScorePerHero(score, heroCount)
+    return score / math.max(1, tonumber(heroCount) or 1)
+end
+
 --Every montage of this part added up: { successes, failures, unvanquished,
 --score = successes - failures - unvanquished }.
 function EncounterMontage.PartTotals(doc)
@@ -513,7 +531,7 @@ function EncounterMontage.PartTotals(doc)
             sum.unvanquished = sum.unvanquished + t.unvanquished
         end
     end)
-    sum.score = sum.successes - sum.failures - sum.unvanquished
+    sum.score = EncounterMontage.Score(sum)
     return sum
 end
 
@@ -573,7 +591,7 @@ function EncounterMontage.DecideSeriesResult(script, victory, heroCount, rounds,
     doc:BeginChange()
     local totals = EncounterMontage.PartTotals(doc)
     local heroes = math.max(1, tonumber(heroCount) or 1)
-    local perHero = totals.score / heroes
+    local perHero = EncounterMontage.ScorePerHero(totals.score, heroes)
     local bars = (results ~= nil and results.bars) or EncounterScript.DEFAULT_OUTCOME_BARS
     local outcome = EncounterMontage.OutcomeFor(perHero, bars)
     --the monsters that escaped through a Retreat zone (LiveEncounter:RecordRetreat).
@@ -1217,7 +1235,8 @@ end
 --script and `part` picks which one plays (nil best when it has no such part;
 --documents without a part heading are then notes, never the script).
 --Returns best (nil if none), allIncluded ({docid -> true}), parts (the
---series' part scripts sorted by number then name; empty when not a series).
+--series' part scripts sorted by number then name; empty when not a series),
+--and loaded (every candidate's script, nil where it failed to load).
 local function ChooseMapScript(candidates, mapid, part)
     local loaded = {}
     local allIncluded = {}
@@ -1250,7 +1269,7 @@ local function ChooseMapScript(candidates, mapid, part)
                 break
             end
         end
-        return best, allIncluded, parts
+        return best, allIncluded, parts, loaded
     end
 
     local best = nil
@@ -1264,26 +1283,21 @@ local function ChooseMapScript(candidates, mapid, part)
             end
         end
     end
-    return best, allIncluded, parts
+    return best, allIncluded, parts, loaded
 end
 
---A map folder that is not a series plays one script: the name of the one
---played, and the names of every other playable script there, which never
---play (only one script per folder is chosen). nil, {} when there is no script or
---the map is a series (its documents are parts, not rivals).
+--A folder that is not a series plays only one script. Returns the played
+--script's name and the names of the other playable scripts there, which
+--never play; nil, {} if there is no script or the map is a series.
 function EncounterMontage.IgnoredScripts(mapid)
-    local candidates = MapScriptCandidates(mapid)
-    local best, allIncluded, parts = ChooseMapScript(candidates, mapid, nil)
+    local best, allIncluded, parts, loaded = ChooseMapScript(MapScriptCandidates(mapid), mapid, nil)
     if best == nil or #parts > 0 then
         return nil, {}
     end
     local ignored = {}
-    for _, candidate in ipairs(candidates) do
-        if candidate.docid ~= best.docid and not allIncluded[candidate.docid] then
-            local other = EncounterMontage.LoadScript(candidate.docid, mapid)
-            if other ~= nil and HasPlayableBeat(other.parse) then
-                ignored[#ignored + 1] = tostring(other.doc.description or candidate.docid)
-            end
+    for _, other in ipairs(loaded) do
+        if other.docid ~= best.docid and not allIncluded[other.docid] and HasPlayableBeat(other.parse) then
+            ignored[#ignored + 1] = tostring(other.doc.description or other.docid)
         end
     end
     return tostring(best.doc.description or best.docid), ignored
@@ -7465,8 +7479,8 @@ function EncounterMontage.HostTick(script, beat, beatIndex)
             --this montage's own result, for '"The Ambush" was a failure':
             --its score per hero against the part's outcome bars.
             local outcomeOk, outcomeErr = pcall(function()
-                local score = (tonumber(totals.successes) or 0) - (tonumber(totals.failures) or 0) - (tonumber(totals.unvanquished) or 0)
-                local perHero = score / math.max(1, #heroes)
+                local numHeroes = tonumber(dmhub.GetSettingValue("numheroes")) or 5
+                local perHero = EncounterMontage.ScorePerHero(EncounterMontage.Score(totals), numHeroes)
                 local results = script ~= nil and script.parse ~= nil and script.parse.results or nil
                 local bars = results ~= nil and results.bars or nil
                 EncounterMontage.RememberBeatResult(doc, beat, EncounterMontage.OutcomeFor(perHero, bars))
@@ -8439,7 +8453,7 @@ pcall(function()
     Commands.RegisterMacro{
         name = "eotwstartat",
         summary = "reset the Encounter of the Week test and start it at a named beat",
-        doc = "Usage: /eotwstartat <beat>; chose <option> [at <section>]; track <name> <value>; ...\nResets the test (as /eotwmontage reset), remembers each 'chose' as the party's vote and sets each track, then points the script at <beat>. In an EotW test the map script plays on from there; in the authoring game run /eotwmontage start.",
+        doc = "Usage: /eotwstartat <beat>; chose <option> [at <section>]; track <name> <value>; ...\nResets the test (as /eotwmontage reset), remembers each 'chose' as the party's vote and sets each track, then points the script at <beat>. Run it during an EotW test (Test Encounter): the map script plays on from <beat>. /eotwmontage start does not follow it; it always runs the script's first montage.",
         command = function(str)
             local parts = {}
             for piece in string.gmatch(str or "", "[^;]+") do
@@ -8475,11 +8489,15 @@ pcall(function()
                     return
                 end
             end
+            --the reset clears a series' story, but this test carries on, so
+            --keep what earlier parts left (their results and tracks).
+            local carriedStory = EncounterMontage.GetDoc().data.story
             if not EncounterMontage.ResetTest() then
                 return
             end
             local doc = EncounterMontage.GetDoc()
             doc:BeginChange()
+            doc.data.story = carriedStory
             doc.data.choices = choices
             for _, track in ipairs(tracks) do
                 EncounterMontage.ChangeTrack(doc, track.key, track.value)
@@ -8502,7 +8520,7 @@ pcall(function()
     Commands.RegisterMacro{
         name = "eotwmontage",
         summary = "inspect or reset the Encounter of the Week montage",
-        doc = "Usage: /eotwmontage start | stop | state | reset\nstart runs this map's montage right here (a dev host tick, for the authoring game); stop halts that driver; state prints the montage document; reset restarts the whole test: removes spawned allies and monsters, clears the script state, zeroes malice, heals the heroes, and in an EotW game re-arms the map script so the script plays again from the start.",
+        doc = "Usage: /eotwmontage start | stop | state | reset\nstart runs this map's first montage beat right here (a dev host tick, for the authoring game; it ignores /eotwstartat and 'Only if:'); stop halts that driver; state prints the montage document; reset restarts the whole test: removes spawned allies and monsters, clears the script state, zeroes malice, heals the heroes, and in an EotW game re-arms the map script so the script plays again from the start.",
         command = function(str)
             local arg = string.lower(string.gsub(str or "", "^%s*(.-)%s*$", "%1"))
             if arg == "start" then

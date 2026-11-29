@@ -4234,6 +4234,7 @@ local function ChoiceMatches(node, choice)
     elseif node.who == "every" then
         return asked > 0 and picked >= asked
     end
+    --"most": more than half of the heroes asked picked it (a tie is not most).
     return picked * 2 > asked
 end
 
@@ -4334,7 +4335,8 @@ end
 --  path = { beat name, ... } (the beats played, in order),
 --  beatResults = { [MatchKey of a montage beat's name] = "total"|"partial"|"failure" },
 --  deals = { { beat, offer, interest }, ... },
---  heroCount = number, fought = true once this part's fight began }.
+--  heroCount = number, or a function returning it (counted only when a
+--  condition asks), fought = true once this part's fight began }.
 --Returns nil for an atom that is not about the story.
 function EncounterScript.EvalStoryAtom(node, story)
     if not EncounterScript.IsStoryAtom(node) then
@@ -4372,7 +4374,11 @@ function EncounterScript.EvalStoryAtom(node, story)
         end
         return false
     elseif node.op == "heroes" then
-        return EncounterScript.Compare(tonumber(story.heroCount), node.comparison)
+        local heroCount = story.heroCount
+        if type(heroCount) == "function" then
+            heroCount = heroCount()
+        end
+        return EncounterScript.Compare(tonumber(heroCount), node.comparison)
     elseif node.op == "nofight" then
         return not story.fought
     end
@@ -5124,6 +5130,8 @@ function EncounterScript.ParseExpanded(expansion, rootId)
     for _, w in ipairs(expansion.warnings) do
         warnings[#warnings + 1] = w
     end
+    --every error is also listed as a warning; relabel both the same way so
+    --the validator can still tell which warnings are errors.
     local isError = {}
     for _, errorText in ipairs(parse.errors or {}) do
         isError[errorText] = true
@@ -5231,6 +5239,23 @@ function EncounterScript.Parse(text, opts)
         for lineNumber = span.first, span.last do
             if string.match(trim(lines[lineNumber] or ""), "^#%s") then
                 return true
+            end
+        end
+        return false
+    end
+    --Does this document carry on with text of its own after the journal
+    --`span` was linked, before its next "#" heading? Other linked journals in
+    --between are skipped. That text would fall into the journal's last beat.
+    local function TextFollowsLink(span)
+        local parent = JournalAt(span.first - 1)
+        for lineNumber = span.last + 1, #lines do
+            local text = trim(lines[lineNumber] or "")
+            if JournalAt(lineNumber) == parent then
+                if string.match(text, "^#%s") then
+                    return false
+                elseif text ~= "" and EncounterScript.IncludeTarget(text) == nil then
+                    return true
+                end
             end
         end
         return false
@@ -5458,6 +5483,9 @@ function EncounterScript.Parse(text, opts)
             else
                 if #rest == 0 then
                     takenFromTop = takenFromTop + 1
+                else
+                    --keep a blank line in its place so the lines below keep their numbers.
+                    rest[#rest + 1] = ""
                 end
                 local tree, problems = EncounterScript.ParseCondition(condText)
                 local journal = JournalAt(lineIndex)
@@ -6050,14 +6078,20 @@ function EncounterScript.Parse(text, opts)
         --a longer heading matches the shorter patterns too; disambiguate.
         if h3 ~= nil then h2 = nil; h1 = nil end
         if h2 ~= nil then h1 = nil end
-        --Warn when a journal with its own beats is linked inside an open
-        --section: every line after the link would fall into that journal's
-        --last beat.
+        --Warn when a journal with its own beats is linked inside a section
+        --or a beat's opening text, and this document's text carries on after
+        --the link: that text would fall into the journal's last beat. A link
+        --followed by the next beat heading (the usual layout) is fine.
         for _, span in ipairs(journalSpans) do
             if span.first == i and beat ~= nil then
-                local open = entry or section
-                if open ~= nil and open.line ~= nil and JournalAt(open.line) == JournalAt(i - 1) and JournalHasBeat(span) then
-                    Warn(i - 1, "%s", T("author.script.branch.link_in_section", { section = tostring(open.name or open.title or "?") }))
+                local open = entry or section or beat
+                if open ~= nil and open.line ~= nil and JournalAt(open.line) == JournalAt(i - 1) and JournalHasBeat(span)
+                    and TextFollowsLink(span) then
+                    if open == beat then
+                        Warn(i - 1, "%s", T("author.script.branch.link_in_beat", { beat = EncounterScript.BeatLabel(beat) }))
+                    else
+                        Warn(i - 1, "%s", T("author.script.branch.link_in_section", { section = tostring(open.name or open.title or "?") }))
+                    end
                 end
             end
         end
@@ -7476,6 +7510,18 @@ function EncounterScript.NextBeat(parse, fromIndex, exitTarget, story)
     return EncounterScript.LandOnBeat(parse, (fromIndex or 0) + 1, story)
 end
 
+--Calls fn(effect) for every "go to" in an option's effects, its test's
+--tier lines included.
+local function ForEachOptionGoto(option, fn)
+    for _, effects in ipairs(EncounterScript.OptionEffectLists(option, true, true)) do
+        for _, effect in ipairs(effects) do
+            if effect.kind == "goto" then
+                fn(effect)
+            end
+        end
+    end
+end
+
 --Where a narrative beat can leave to. Walks its sections the way
 --GauntletNext routes (a roll's "go to", the option's route, the section's
 --exit, the next section). Returns `targets` = the keys of every route that
@@ -7518,7 +7564,7 @@ local function NarrativeExits(beat)
             Push(index + 1)
         end
     end
-    --the section's own way out when an option names none
+    --where play goes from this section when nothing chosen names a route.
     local function SectionDefault(section, index)
         if section.exitId ~= nil then
             Follow(section.exitId, nil, index)
@@ -7542,17 +7588,13 @@ local function NarrativeExits(beat)
             SectionDefault(section, index)
         end
         for _, option in ipairs(options) do
-            for _, effects in ipairs(EncounterScript.OptionEffectLists(option, true, true)) do
-                for _, effect in ipairs(effects) do
-                    if effect.kind == "goto" then
-                        if effect.targetId ~= nil then
-                            Follow(effect.targetId, nil, index)
-                        elseif effect.key ~= nil then
-                            Outside(effect.key, effect.name, option.line)
-                        end
-                    end
+            ForEachOptionGoto(option, function(effect)
+                if effect.targetId ~= nil then
+                    Follow(effect.targetId, nil, index)
+                elseif effect.key ~= nil then
+                    Outside(effect.key, effect.name, option.line)
                 end
-            end
+            end)
             if section.mode ~= "individual" then
                 if option.routeId ~= nil then
                     Follow(option.routeId, nil, index)
@@ -7640,13 +7682,12 @@ EncounterScript.MAX_BEAT_PATHS = 50
 --as unknown (the beat may play or be skipped). Returns
 --  paths = { { steps = { { index, fell, from } }, ending = "conclusion"|"defeat"|"end", fights }, ... },
 --  truncated = true when there were more than `cap` (default 50),
---  loops = { { from, to } } (a "Go to:" back to a beat already played on that path),
 --  reached = { [beat index] = true } for every beat some path plays.
 --`fell` marks a beat reached by running on from beat `from`, not by a "Go to:".
 function EncounterScript.BeatPaths(parse, cap)
     cap = cap or EncounterScript.MAX_BEAT_PATHS
     local beats = parse.beats or {}
-    local paths, loops, seenLoop, reached = {}, {}, {}, {}
+    local paths, reached = {}, {}
     local truncated = false
     local Arrive
     local function Finish(steps, ending, fights)
@@ -7658,13 +7699,9 @@ function EncounterScript.BeatPaths(parse, cap)
     end
     local function Play(index, steps, fell, from, fights)
         for _, step in ipairs(steps) do
+            --a beat already played on this path: a loop, which the
+            --"goes back" error reports; stop this path here.
             if step.index == index then
-                local last = steps[#steps]
-                local loopKey = string.format("%d>%d", last and last.index or 0, index)
-                if not seenLoop[loopKey] then
-                    seenLoop[loopKey] = true
-                    loops[#loops + 1] = { from = last and last.index or 0, to = index }
-                end
                 return
             end
         end
@@ -7708,7 +7745,7 @@ function EncounterScript.BeatPaths(parse, cap)
     if #beats > 0 then
         Arrive(1, {}, false, nil, 0)
     end
-    return { paths = paths, truncated = truncated, loops = loops, reached = reached }
+    return { paths = paths, truncated = truncated, reached = reached }
 end
 
 --One path as words: "The Crossroads -> The Parley -> The Fight".
@@ -7770,11 +7807,17 @@ function EncounterScript.CheckBranches(parse, warn, err)
     local optionsByKey = {}
     for _, beat in ipairs(beats) do
         for _, section in ipairs(EncounterScript.GauntletSections(beat)) do
+            --the automatic Proceed button is never remembered, so a
+            --condition cannot name it.
             for _, option in ipairs(section.options or {}) do
+                if option.implicit then
+                    goto continue
+                end
                 local key = EncounterScript.MatchKey(option.name)
                 optionsByKey[key] = optionsByKey[key] or {}
                 table.insert(optionsByKey[key], { section = section.name, sectionKey = EncounterScript.MatchKey(section.name),
                     beatKey = EncounterScript.MatchKey(beat.name or "") })
+                ::continue::
             end
         end
     end
@@ -7791,7 +7834,9 @@ function EncounterScript.CheckBranches(parse, warn, err)
             CheckAtoms(tree.a, line)
             return
         end
-        local seenKey = string.format("%s|%s|%s|%s", tostring(line), tostring(tree.op), tostring(tree.key), tostring(tree.atKey))
+        --one problem per atom and line; a deal has no key, so its offer tells two deals apart.
+        local seenKey = string.format("%s|%s|%s|%s|%s", tostring(line), tostring(tree.op), tostring(tree.key),
+            tostring(tree.atKey), tostring(tree.offer))
         if warnedAtom[seenKey] then
             return
         end
@@ -7848,13 +7893,9 @@ function EncounterScript.CheckBranches(parse, warn, err)
                 if option.route ~= nil then
                     Note(option.route.key)
                 end
-                for _, effects in ipairs(EncounterScript.OptionEffectLists(option, true, true)) do
-                    for _, effect in ipairs(effects) do
-                        if effect.kind == "goto" then
-                            Note(effect.key)
-                        end
-                    end
-                end
+                ForEachOptionGoto(option, function(effect)
+                    Note(effect.key)
+                end)
             end
             if carriesOn and ending ~= nil then
                 warn(section.line, "%s", T("author.script.branch.end_mixed", { fork = section.name,
@@ -7868,7 +7909,9 @@ function EncounterScript.CheckBranches(parse, warn, err)
     end
 
     --several versions of one beat in a row, each with an "Only if:": play
-    --can skip them all. The fix is to leave the last one without one.
+    --may skip them all. Two beats are a sequence, not versions, when the
+    --first one's "Go to:" leads into the second, or one journal's
+    --"Only if:" covers both.
     local run = {}
     local function FlushRun()
         if #run >= 2 then
@@ -7876,13 +7919,33 @@ function EncounterScript.CheckBranches(parse, warn, err)
             for i = 1, #run - 1 do
                 names[#names + 1] = "'" .. EncounterScript.BeatLabel(run[i]) .. "'"
             end
-            warn(run[1].line, "%s", T("author.script.branch.all_skippable", {
+            local key = #run == 2 and "author.script.branch.all_skippable" or "author.script.branch.all_skippable_many"
+            warn(run[1].line, "%s", T(key, {
                 a = table.concat(names, ", "), b = "'" .. EncounterScript.BeatLabel(run[#run]) .. "'" }))
         end
         run = {}
     end
-    for _, beat in ipairs(beats) do
+    local function SharesJournalGate(beat, previous)
+        for _, part in ipairs(beat.playIfParts or {}) do
+            for _, previousPart in ipairs(previous.playIfParts or {}) do
+                if part == previousPart then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    for i, beat in ipairs(beats) do
         if BRANCHING_BEAT_KINDS[beat.kind] and beat.playIf ~= nil then
+            local sequence = #run > 0 and SharesJournalGate(beat, run[#run])
+            for _, exit in ipairs(i > 1 and EncounterScript.BeatExits(parse, i - 1).gotos or {}) do
+                if exit.target == i then
+                    sequence = true
+                end
+            end
+            if sequence then
+                FlushRun()
+            end
             run[#run + 1] = beat
         else
             FlushRun()
@@ -7924,10 +7987,12 @@ function EncounterScript.CheckBranches(parse, warn, err)
     end
     for _, path in ipairs(walk.paths) do
         local fights = {}
+        local fightSteps = {}
         for _, step in ipairs(path.steps) do
             local beat = beats[step.index]
             if beat.kind == "encounter" then
                 fights[#fights + 1] = step.index
+                fightSteps[#fightSteps + 1] = step
             end
             --a beat that ran on (no "Go to:") into a beat meant for another
             --choice of the same fork: usually a forgotten "Go to:". Running on
@@ -7947,7 +8012,11 @@ function EncounterScript.CheckBranches(parse, warn, err)
         end
         --only one fight per path is supported.
         if #fights >= 2 and Once(string.format("fights|%d|%d", fights[1], fights[2])) then
-            err(beats[fights[2]].line, T("author.script.branch.two_fights", {
+            --the first fight ran straight on into a second one with an
+            --"Only if:": usually two versions of one fight, so say how to
+            --keep them apart.
+            local ranOn = fightSteps[2].fell and fightSteps[2].from == fights[1] and beats[fights[2]].playIf ~= nil
+            err(beats[fights[2]].line, T(ranOn and "author.script.branch.two_fights_ran_on" or "author.script.branch.two_fights", {
                 a = EncounterScript.BeatLabel(beats[fights[1]]), b = EncounterScript.BeatLabel(beats[fights[2]]) }))
         end
         --after a won fight the part is decided: "Go to: Defeat" cannot undo it.

@@ -48,19 +48,10 @@ end
 --first "# Encounter"), and the script.
 function EncounterReinforcements.EncounterBeat(script)
     script = script or EncounterMontage.FindMapScript()
-    if script ~= nil and script.parse ~= nil then
-        local fight = nil
-        pcall(function() fight = EncounterOfTheWeekGame.FightBeat(script) end)
-        if fight ~= nil then
-            return fight, script
-        end
+    if script == nil or script.parse == nil then
+        return nil, script
     end
-    for _, b in ipairs((script and script.parse and script.parse.beats) or {}) do
-        if b.kind == "encounter" then
-            return b, script
-        end
-    end
-    return nil, script
+    return EncounterOfTheWeekGame.FightBeat(script), script
 end
 
 --The authored Encounter behind one reinforcement island ({tag, line}).

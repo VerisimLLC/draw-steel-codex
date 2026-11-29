@@ -3691,7 +3691,8 @@ function History.Why(entry, kids, nested)
                     end
                 end
             end
-            --no target of this row is in the squad (an older entry): use the deaths entry's own damage.
+            --deaths this row did not cause, or an older entry with no squad on its targets: use
+            --the deaths entry's own damage.
             if squadDamage <= 0 then
                 squadDamage = kid.damage or 0
             end

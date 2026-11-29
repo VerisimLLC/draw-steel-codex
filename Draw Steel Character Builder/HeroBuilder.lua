@@ -212,26 +212,12 @@ end
 --- @param token CharacterToken
 --- @return string
 local function BuildKey(token)
-    local props = token.properties
+    --the engine's key is shared with the Hero sheet card. The Appearance step
+    --also reads the name and portrait, and a compendium edit can change what
+    --a step offers; the card needs neither, so they are added only here.
     return table.concat({
-        dmhub.ToJson(props:GetLevelChoices() or {}),
-        dmhub.ToJson(props:try_get("classes", {})),
-        tostring(props:try_get("raceid")), tostring(props:try_get("subraceid")), tostring(props:try_get("backgroundid")),
-        dmhub.ToJson(props:try_get("complications", {})),
-        tostring(props:try_get(Engine().NO_COMPLICATION_FIELD)),
-        tostring(props:try_get("kitid")), tostring(props:try_get("kitid2")),
-        dmhub.ToJson(props:try_get("culture") or {}),
-        dmhub.ToJson(props:try_get("attributeBuild") or {}),
-        tostring(props:CharacterLevel()), dmhub.ToJson(props:try_get("extraLevelInfo") or {}),
+        Engine().hero.BuildKey(token.properties --[[@as character]]),
         tostring(token.name), tostring(token.portrait),
-        --not built here, but they offer choices (Titles and Other choices)
-        --and make skills and languages known: a change must show here too.
-        dmhub.ToJson(props:try_get("titles", {})), dmhub.ToJson(props:try_get("characterFeatures", {})),
-        dmhub.ToJson(props:try_get("creatureFeats", {})), dmhub.ToJson(props:try_get("creatureTemplates", {})),
-        tostring(props:try_get("chartypeid")), dmhub.ToJson(props:try_get("innateLanguages", {})),
-        --a treasure pick (Amnesia's, Secret Twin's) is stored here, not in levelChoices.
-        dmhub.ToJson(props:try_get("treasureGrants", {})),
-        --a compendium edit can change what a step offers.
         tostring(dmhub.tablesUpdateId),
     }, "|")
 end

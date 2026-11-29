@@ -978,21 +978,12 @@ end
 --- @type table<string, {key: string, choices: boolean, first: nil|HeroBuildPage}>
 local g_choicesCache = {}
 
---- The build data "Choices to make" depends on.
+--- The build data "Choices to make" depends on: the same key the Builder
+--- uses, so the card and the Builder's Review page never disagree.
 --- @param hero creature
 --- @return string
 local function ChoicesKey(hero)
-    return table.concat({
-        dmhub.ToJson(hero:GetLevelChoices() or {}),
-        dmhub.ToJson(hero:try_get("classes", {})),
-        tostring(hero:try_get("raceid")), tostring(hero:try_get("backgroundid")),
-        dmhub.ToJson(hero:try_get("complications", {})),
-        tostring(hero:try_get("kitid")), tostring(hero:try_get("kitid2")),
-        tostring(hero:try_get("culture") ~= nil and dmhub.ToJson(hero:try_get("culture")) or ""),
-        dmhub.ToJson(hero:try_get("extraLevelInfo") or {}), tostring(hero:try_get("rungSeen")),
-        --a treasure pick (Amnesia's) is stored outside levelChoices.
-        dmhub.ToJson(hero:try_get("treasureGrants", {})),
-    }, "|")
+    return HeroBuild.main.hero.BuildKey(hero --[[@as character]])
 end
 
 --- Whether any choice at or below the Hero's Level is unmade (one rule,
@@ -1054,12 +1045,14 @@ local function ChoicesToMake(token)
 end
 
 --- The first page Level up would open (HeroBuildPage), from the same cache
---- as ChoicesToMake; nil while it is worked out, or with none waiting.
+--- as ChoicesToMake; nil before it is first worked out, or with none waiting.
+--- Like ChoicesToMake, it keeps the last answer while a change is rechecked,
+--- so the rung line does not blink out for a frame.
 --- @param token CharacterToken
 --- @return nil|HeroBuildPage
 local function FirstPage(token)
     local cached = g_choicesCache[token.charid]
-    if cached == nil or cached.key ~= ChoicesKey(token.properties) then
+    if cached == nil then
         return nil
     end
     return cached.first

@@ -2043,14 +2043,39 @@ local function AddEdgeLines(rows, width, edges, banes, forTarget, sources, flat)
     AddTierSourceLines(rows, width, sources)
 end
 
---"Damage immunity 2", "Fire immunity 3", "Fire weakness 3".
+--True when this viewer may read the immunity's own value. A monster's stat block immunity
+--waits for Monster Info to reveal it; one with no Monster Info key is the Director's alone.
+--- @param immunity HistoryImmunity
+--- @return boolean
+local function RatingShown(immunity)
+    if immunity.rating == nil then
+        return false
+    end
+    if immunity.mk == nil or not MonsterKnowledge.Enabled() or MonsterKnowledge.LocalUserSeesAll() then
+        return true
+    end
+    if immunity.mk == "" then
+        return false
+    end
+    return MonsterKnowledge.IsResistanceRevealed(immunity.mk, immunity.entrytype or immunity.damagetype)
+end
+
+--"Fire immunity 6", "Damage immunity 2", "Fire weakness 3": the entry's own value, or just
+--"Fire immunity" while this viewer may not know it (and on entries from before it was kept).
+--- @param immunity HistoryImmunity
+--- @return string
 local function ResistWords(immunity)
     local typeWord = immunity.damagetype == "damage" and T("history.numbers.damage_word")
         or (string.upper(string.sub(immunity.damagetype, 1, 1)) .. string.sub(immunity.damagetype, 2))
-    if immunity.amount > 0 then
-        return T("history.numbers.immunity", {type = typeWord, amount = Int(immunity.amount)})
+    local weak = immunity.amount < 0
+    if not RatingShown(immunity) then
+        return T(weak and "history.numbers.weakness_unrated" or "history.numbers.immunity_unrated", {type = typeWord})
     end
-    return T("history.numbers.weakness", {type = typeWord, amount = Int(-immunity.amount)})
+    --the value belongs to the entry: a damage immunity that stopped fire is "Damage immunity 5".
+    if immunity.entrytype == "all" then
+        typeWord = T("history.numbers.damage_word")
+    end
+    return T(weak and "history.numbers.weakness" or "history.numbers.immunity", {type = typeWord, amount = Int(immunity.rating)})
 end
 
 --One thing besides the tier that made a target's damage: a kit, a roll dialog modifier
@@ -2340,7 +2365,10 @@ local function ReceiptKey(who, own)
         types[#types + 1] = name .. amount
     end
     table.sort(types)
-    local immunity = who.immunity ~= nil and (who.immunity.damagetype .. who.immunity.amount) or ""
+    --the receipt's label shows the immunity's own value, so targets share it only when that matches too.
+    local resist = who.immunity
+    local immunity = resist ~= nil and string.format("%s%s/%s/%s/%s", resist.damagetype, tostring(resist.amount),
+        tostring(resist.rating), resist.entrytype or "", resist.mk or "") or ""
     local roll = ""
     if who.roll ~= nil then
         local names = {}
@@ -3331,9 +3359,11 @@ local function DamageBits(who, actor)
     --immunity records what it took off; weakness is the same with a negative amount.
     local immunity = who.immunity
     if immunity ~= nil and immunity.amount ~= 0 then
-        local words = string.lower(ResistWords(immunity))
+        --the target's own immunity: "Chimera's fire immunity 6 took 2 off".
+        local words = T("history.possessive", {owner = History.ShownName(who), name = string.lower(ResistWords(immunity))})
         bits[#bits + 1] = {
-            key = string.format("immunity|%s|%d", immunity.damagetype, immunity.amount),
+            --the clause names the target, so only that target can share it.
+            key = string.format("immunity|%s|%s|%d", who.id or "", immunity.damagetype, immunity.amount),
             amount = -immunity.amount,
             order = 3,
             clause = immunity.amount > 0 and T("history.why.damage.took_off", {name = words, amount = Int(immunity.amount)})

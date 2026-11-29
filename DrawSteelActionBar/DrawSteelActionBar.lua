@@ -11887,6 +11887,11 @@ local function CreateSynthesizedSpellsPanel()
                 if g_currentSymbols ~= nil and g_currentSymbols.invoked and a:try_get("_tmp_temporaryClone", false) then
                     a._tmp_invokedChoice = true
                 end
+                --A choice picked on its own (Practical Magic's Hurl) is the action itself, so
+                --History gives it a row even when it is a Hidden ability that shows no card.
+                if not (g_currentSymbols ~= nil and g_currentSymbols.invoked) then
+                    a._tmp_pickedChoice = true
+                end
                 --A picked choice replaces the prompt as the current cast, so it must
                 --keep the prompt's Skip: Overwatch's free strike may have no legal
                 --target, and without Skip the player was stuck in it.

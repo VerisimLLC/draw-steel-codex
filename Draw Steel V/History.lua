@@ -21,6 +21,14 @@ local T = UIText.T
 --make each write slow once there are a few hundred; a string is one value, and cheap.
 --The document is not registered for checkpoints: Revert Turn must not erase it.
 
+--- What immunity or weakness did to a hit, on a target or a damage line.
+--- @class HistoryImmunity
+--- @field damagetype string The hit's type word, "damage" when untyped.
+--- @field amount number What immunity took off; negative for what weakness added.
+--- @field rating? number The immunity's (or weakness's) own value, "fire immunity 6". Missing on older entries, and when several entries changed the hit.
+--- @field entrytype? string With rating: the entry's own type, "fire", or "all" for a damage immunity. Monster Info reveals it under this type.
+--- @field mk? string A monster's stat block immunity: its Monster Info key ("" when Monster Info can't learn about it). Players see the rating only once that entry is revealed.
+
 --- One event in History. Stored as JSON, so plain data only: no game types, no tokens.
 --- @class HistoryEntry
 --- @field id string Unique id. A second write with the same id and t replaces the first.
@@ -120,6 +128,7 @@ local T = UIText.T
 --- @field healed? number On a heal line: what was regained.
 --- @field soaked? number On a damage line: how much of it temporary Stamina took.
 --- @field damagetype? string On a damage line: the type, if it has one.
+--- @field immunity? HistoryImmunity On a damage line: what immunity took off, or weakness added (negative). Taken can be 0.
 --- @field before? number On a temporary Stamina line: the pool before. On a victories, renown or wealth award line: the score before. On a staminaset line: Stamina before.
 --- @field after? number On a temporary Stamina line: the pool after. On a victories, renown or wealth award line: the score after. On a staminaset line: Stamina after.
 

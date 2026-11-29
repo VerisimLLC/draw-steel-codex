@@ -34,7 +34,7 @@ local Int = History.Int
 --- @field healed? number On a target: Stamina regained.
 --- @field soaked? number On a target: how much of the damage temporary Stamina took.
 --- @field types? table<string, number> On a target: damage by type, typed damage only.
---- @field immunity? {damagetype: string, amount: number} On a target: what immunity took off, or weakness added (negative).
+--- @field immunity? HistoryImmunity On a target: what immunity took off, or weakness added (negative).
 --- @field parts? HistoryDamagePart[] On a target: what made its damage besides the tier, in the order it applied.
 --- @field pool? {before: number, after: number} On a target: temporary Stamina that grew.
 --- @field mk? string On a target with a pool or a soak: its Monster Knowledge key for the Stamina cut (see HistoryEntry.mk).
@@ -366,7 +366,10 @@ local function CastBegan(ability, casterToken, targets, options)
     --one of the creature's own abilities used as part of an action keeps a row of its own,
     --nested under that action, even when it shows no card (the Monster AI's choices).
     local usedAs = (ability:try_get("_tmp_usedAsAbility") == true and outer ~= nil and not outer.finished) or repeatRoll
-    if (sharesCard and not repeatRoll) or (not automatic and not usedAs and not ability:ShowChatMessageOnCast()) then
+    --a Hidden ability picked from a menu on its own (Practical Magic's Hurl) shows no card, but it is
+    --the action, so it gets the row. One picked inside an invoked ability stays part of that ability's row.
+    local pickedHidden = outer == nil and ability:try_get("_tmp_pickedChoice") == true
+    if (sharesCard and not repeatRoll) or (not automatic and not usedAs and not pickedHidden and not ability:ShowChatMessageOnCast()) then
         JoinParentRow(options, ability)
         return
     end
@@ -1095,6 +1098,31 @@ local function StaminaGateKey(token)
     return MonsterKnowledge.KeyForToken(token) or ""
 end
 
+--What immunity took off a hit (or weakness added, negative), with the entry's own rating so the
+--card can say "fire immunity 6". No rating when several entries changed the hit: one entry's value
+--would not match what came off. mk: a monster's stat block immunity, which players see the rating of
+--only once Monster Info reveals it.
+--- @return HistoryImmunity
+local function ImmunityFor(creature, token, info, damagetype, changed)
+    local immunity = {damagetype = damagetype or "damage", amount = changed}
+    local ok, err = pcall(function()
+        local entry, others = creature:DamageResistanceEntry(info.damagetype or "untyped", changed > 0)
+        if entry == nil or others > 0 then
+            return
+        end
+        immunity.rating = math.abs(entry:try_get("dr", 0))
+        immunity.entrytype = string.lower(entry:try_get("damageType", "all"))
+        local source = entry:try_get("source")
+        if (source == nil or source == "") and StaminaGateKey(token) ~= nil then
+            immunity.mk = MonsterKnowledge.KeyForToken(token) or ""
+        end
+    end)
+    if not ok then
+        print("History:: immunity rating failed:", err)
+    end
+    return immunity
+end
+
 local function OnDamage(creature, info)
     if not History.Enabled() then
         return
@@ -1122,20 +1150,20 @@ local function OnDamage(creature, info)
         end
     end
     if state == nil then
-        if info.landed > 0 then
-            local cause = Cause(info.source)
-            if info.startofturn and cause ~= nil then
-                cause = T("history.cause.start_of_turn", {cause = cause})
-            end
-            WriteLine(token, "damage", NoteHand{
-                taken = info.landed,
-                soaked = soaked > 0 and soaked or nil,
-                --a monster's soak is its temporary Stamina: players see it only as they see that.
-                mk = soaked > 0 and StaminaGateKey(token) or nil,
-                damagetype = damagetype,
-                causetext = cause,
-            })
+        --a hit that immunity took in full still gets a line, so the table sees why nothing landed.
+        local cause = Cause(info.source)
+        if info.startofturn and cause ~= nil then
+            cause = T("history.cause.start_of_turn", {cause = cause})
         end
+        WriteLine(token, "damage", NoteHand{
+            taken = info.landed,
+            soaked = soaked > 0 and soaked or nil,
+            --a monster's soak is its temporary Stamina: players see it only as they see that.
+            mk = soaked > 0 and StaminaGateKey(token) or nil,
+            damagetype = damagetype,
+            immunity = changed ~= 0 and ImmunityFor(creature, token, info, damagetype, changed) or nil,
+            causetext = cause,
+        })
         return
     end
 
@@ -1174,8 +1202,11 @@ local function OnDamage(creature, info)
         target.types[damagetype] = (target.types[damagetype] or 0) + info.landed
     end
     if changed ~= 0 then
-        target.immunity = target.immunity or {damagetype = damagetype or "damage", amount = 0}
-        target.immunity.amount = target.immunity.amount + changed
+        if target.immunity == nil then
+            target.immunity = ImmunityFor(creature, token, info, damagetype, changed)
+        else
+            target.immunity.amount = target.immunity.amount + changed
+        end
     end
 end
 

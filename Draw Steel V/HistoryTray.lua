@@ -1220,6 +1220,20 @@ local function MovedWords(moved)
     return words
 end
 
+--What immunity took off ("Fire immunity -2") or weakness added, under a target or a line.
+--- @param immunity? {damagetype: string, amount: number}
+--- @return string?
+local function ResistCaption(immunity)
+    if immunity == nil or immunity.amount == 0 then
+        return nil
+    end
+    local typeWord = string.upper_first(immunity.damagetype)
+    if immunity.amount > 0 then
+        return T("history.caption.immunity", {type = typeWord, amount = Int(immunity.amount)})
+    end
+    return T("history.caption.weakness", {type = typeWord, amount = Int(-immunity.amount)})
+end
+
 --The small lines under a target. ended marks one that takes an Ended tag.
 --minions: confirmed minion deaths that belong on this cell.
 --allyHit: an area ability caught a creature on its user's side.
@@ -1266,11 +1280,9 @@ local function Captions(who, minions, allyHit)
             Add(table.concat(parts, ", "))
         end
     end
-    local immunity = who.immunity
-    if immunity ~= nil and immunity.amount > 0 then
-        Add(T("history.caption.immunity", {type = string.upper_first(immunity.damagetype), amount = Int(immunity.amount)}))
-    elseif immunity ~= nil and immunity.amount < 0 then
-        Add(T("history.caption.weakness", {type = string.upper_first(immunity.damagetype), amount = Int(-immunity.amount)}))
+    local resist = ResistCaption(who.immunity)
+    if resist ~= nil then
+        Add(resist)
     end
     if who.soaked ~= nil then
         Add(T("history.caption.soaked", {amount = Int(who.soaked)}))
@@ -2325,6 +2337,10 @@ end
 --The number at the end of a line. Nil for lines about something else.
 local function LineNumber(entry)
     if entry.family == "damage" then
+        --nothing landed (immunity took it all): no number, as on an action's target.
+        if entry.taken == 0 then
+            return nil
+        end
         return Amount(entry.taken, false, 14)
     elseif entry.family == "heal" then
         local number = Amount(entry.healed, true, 14)
@@ -2424,6 +2440,10 @@ local function BuildLine(item)
     if entry.recovered ~= nil then
         local recovered = T("history.caption.no_longer", {state = entry.recovered})
         cause = cause ~= nil and (cause .. DOT .. recovered) or recovered
+    end
+    local resist = ResistCaption(entry.immunity)
+    if resist ~= nil then
+        cause = cause ~= nil and (cause .. DOT .. resist) or resist
     end
     if entry.soaked ~= nil then
         local soaked = T("history.caption.soaked", {amount = Int(entry.soaked)})
@@ -3195,6 +3215,7 @@ local function RowText(entry, kids)
     if entry.kind == "line" then
         Add(LineWords(entry))
         Add(entry.causetext)
+        Add(ResistCaption(entry.immunity))
         Add(entry.trigger)
         if entry.trigger ~= nil then
             Add("triggered")
@@ -6231,6 +6252,11 @@ local function BubbleRows(mapid, keys)
         local args = nil
         if wanted and entry.kind == "line" then
             local words = LineWords(entry)
+            --a hit immunity took all of says why, or it reads "took 0 fire damage" alone.
+            local resist = ResistCaption(entry.immunity)
+            if words ~= nil and words ~= "" and resist ~= nil then
+                words = words .. DOT .. resist
+            end
             if words ~= nil and words ~= "" then
                 args = {rows = {{row = {who = {entry.who}, text = words}, mine = not dmhub.isDM and Mine(entry.who)}}}
             end

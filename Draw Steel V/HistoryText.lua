@@ -497,6 +497,9 @@ text("history.numbers.for_this_target", [[{label} for this target]])
 text("history.numbers.damage_word", [[Damage]])
 text("history.numbers.immunity", [[{type} immunity {amount}]])
 text("history.numbers.weakness", [[{type} weakness {amount}]])
+--The same before Monster Info has shown this player the monster's value.
+text("history.numbers.immunity_unrated", [[{type} immunity]])
+text("history.numbers.weakness_unrated", [[{type} weakness]])
 --A kit's damage bonus.
 text("history.numbers.kit", [[{name} kit]])
 --Surges spent on damage, and the characteristic each adds.

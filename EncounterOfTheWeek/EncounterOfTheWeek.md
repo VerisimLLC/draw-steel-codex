@@ -5742,7 +5742,22 @@ On every member's client, inside the arrival coroutine:
    - Vacancy across separate paste calls needs a wait: pasted characters
      reach the local mirror only on the server echo, so `WaitForPastedCharacters`
      waits for them to resolve, then `game.UpdateCharacterTokens()`.
-     `UnstackPlacedHeroes` repairs the cross-client race (two players pasting
+   - The paste fans out from the anchor with no idea the zone exists, so a
+     narrow zone (a corridor, an L) spills heroes over its edge. Before
+     returning, `PlaceMyHeroes` runs `EncounterOfTheWeekGame.SeatPastedHeroes`:
+     each of this client's heroes outside the zone moves at once to the next
+     free Start tile in distance order, then one frame's yield lets the moves
+     upload before the arrival record (which reveals the map to the others).
+     This is behind the loading screen, and it covers the encounter test's
+     placement too, which runs no unstack pass. Before 2026-11-28 only
+     `UnstackPlacedHeroes` moved them, about 1 s after the reveal, so players
+     saw heroes jump (David's logs showed it in every solo run on a narrow
+     zone). Built 2026-11-28, UNCOMMITTED. Live-tested the same day in an
+     encounter test of Goblin Ambush (12-tile strip): one of 5 pregens
+     spilled and was seated before arrival, all 5 alone in the zone at
+     ground height. A real launch from the town (behind the held loading
+     screen, several players) has not been run.
+   - `UnstackPlacedHeroes` repairs the cross-client race (two players pasting
      onto the same tile in the same instant) deterministically: sort the pile
      by charid, the lowest keeps the tile, the rest move to the Nth free Start
      tile in a shared order.

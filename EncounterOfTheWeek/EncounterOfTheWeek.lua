@@ -4983,7 +4983,8 @@ end
 --Outside the zone: the engine's paste fans out from the anchor by distance
 --alone (anchor, its neighbours, then rings), with no idea a markup zone
 --exists, so a zone narrower than a 3x3 block around the anchor -- a
---corridor, an L -- spills heroes over its edge. Every such hero (any
+--corridor, an L -- spills heroes over its edge. SeatPastedHeroes fixes this
+--client's before arrival; this is the backstop. Every such hero (any
 --client's) is ranked by charid and takes that rank's free Start-zone tile.
 --
 --Stacked: the paste's vacancy scan cannot see a paste another client sent
@@ -5069,6 +5070,53 @@ local function UnstackPlacedHeroes(charids, anchor)
             return
         end
     end
+end
+
+--Move each hero this client just pasted that landed outside the Start zone
+--onto a free Start-zone tile, nearest the anchor first. The paste fans out
+--from the anchor with no idea the zone exists, so a narrow zone spills
+--heroes over its edge. PlaceMyHeroes runs this before the arrival is
+--recorded, so no one sees the spill and then a jump; UnstackPlacedHeroes is
+--the backstop. Returns true when it moved anyone. A table field, not a
+--local: this file is at Lua's 200-local limit.
+function EncounterOfTheWeekGame.SeatPastedHeroes(charids, anchor)
+    if charids == nil or #charids == 0 or anchor == nil then
+        return false
+    end
+    local ordered = StartZoneTilesByDistance(anchor)
+    if #ordered == 0 then
+        return false
+    end
+    local startSet = {}
+    for _,loc in ipairs(ordered) do
+        startSet[LocKey(loc)] = true
+    end
+
+    --tiles are only walked forward, so a tile given to one hero is never
+    --offered again even before its move shows in the occupancy map.
+    local nextTile = 1
+    local moved = false
+    for _,charid in ipairs(charids) do
+        local token = dmhub.GetCharacterById(charid)
+        if token ~= nil and token.valid and not startSet[LocKey(token.loc)] then
+            local dest = nil
+            while dest == nil and nextTile <= #ordered do
+                local loc = ordered[nextTile]
+                nextTile = nextTile + 1
+                if game.GetTokensAtLoc(loc) == nil then
+                    dest = loc
+                end
+            end
+            if dest == nil then
+                printf("EotW: hero %s landed outside the Start zone and the zone has no free tile", charid)
+            else
+                printf("EotW: hero %s landed outside the Start zone at %s; seating it at %s before arrival", charid, tostring(token.loc), tostring(dest))
+                token:ChangeLocation(dest.withGroundAltitude)
+                moved = true
+            end
+        end
+    end
+    return moved
 end
 
 --Host, on arrival once the region is up: move every hero that cannot play
@@ -5343,6 +5391,13 @@ local function PlaceMyHeroes(heroes, clipboardIds)
                 changed = true
             end
         end
+    end
+
+    --a narrow Start zone spills the paste over its edge: seat those heroes
+    --now, behind the loading screen. The yield lets the moves upload ahead
+    --of the arrival record, which is what reveals the map to the others.
+    if EncounterOfTheWeekGame.SeatPastedHeroes(myPasted, anchor) then
+        coroutine.yield(0)
     end
 
     if changed then

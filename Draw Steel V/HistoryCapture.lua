@@ -389,6 +389,10 @@ local function CastBegan(ability, casterToken, targets, options)
         }, targets, options)
         state.automatic = true
         state.actorToken = dmhub.GetCharacterById(ActivatedAbility.GetLogActorId(casterToken, options)) or casterToken
+        --what WriteTrigger needs to tell a creature's own feature (Tooth and Claw) from a rule.
+        state.ownerToken = casterToken
+        state.ability = ability
+        state.modifier = options.modContext ~= nil and options.modContext.mod or nil
         --the Collision rule: its damage to a pushed creature is also kept with the push. A
         --creature hit by another pushed creature gets the trigger too; that is not its own push.
         state.collide = (ability.trigger == "collide" and symbols ~= nil and symbols.moverid == casterToken.charid) or nil
@@ -518,6 +522,32 @@ local function WriteTrigger(state)
     local actor = state.actorToken
     if actor ~= nil and actor.valid then
         entry.actor = History.Creature(actor)
+    end
+    --a creature's own feature firing by itself (Tooth and Claw at the end of its turn) gets a
+    --row like an action's, naming who it belongs to with its rule on the card. One set off by
+    --an action is on that action's card already, and a game rule's (Collision) stays a line.
+    local owner = state.ownerToken
+    if entry.cause == nil and entry.actor ~= nil and owner ~= nil and owner.valid then
+        --if working this out fails, the trigger is still written, as lines.
+        local ok, err = pcall(function()
+            local feature = History.TriggerFeature(owner.properties, state.modifier)
+            if feature ~= nil then
+                entry.ability.icon = state.ability:try_get("iconid")
+                --the rule as the creature's trait card words it, when the content gives it one.
+                local display = owner.properties:GetTriggeredActionInfo(state.ability.name)
+                local text = display ~= nil and display:try_get(display:try_get("type") == "passive" and "effect" or "trigger") or nil
+                if type(text) == "string" and string.find(text, "%S") ~= nil then
+                    entry.ability.triggertext = StringInterpolateGoblinScript(trim(text), owner.properties)
+                else
+                    entry.ability.triggertext = History.AutomaticTriggerText(owner.properties, state.ability, state.modifier, feature)
+                end
+                entry.ability.action = "automatic"
+                entry.kind = "action"
+            end
+        end)
+        if not ok then
+            print("History:: trigger row failed:", err)
+        end
     end
     History.AddCombatFacts(entry)
     History.Write(entry)

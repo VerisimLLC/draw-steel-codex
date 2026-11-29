@@ -34,7 +34,7 @@ local T = UIText.T
 --- @field owner? HistoryCreature Whose turn it was; nil between turns.
 --- @field actor? HistoryCreature Who acted.
 --- @field targets? HistoryCreature[] Who it was aimed at.
---- @field ability? {name: string, icon: string|nil, action: string|nil, free: boolean|nil, area: boolean|nil, villainaction: string|nil, triggertext: string|nil} What was used; triggertext is a triggered action's Trigger line; villainaction is the stat block slot, "Villain Action 1"; the tag reads only "Villain Action".
+--- @field ability? {name: string, icon: string|nil, action: string|nil, free: boolean|nil, area: boolean|nil, villainaction: string|nil, triggertext: string|nil} What was used; triggertext is a triggered action's Trigger line, or the rule of a feature that fired by itself (Tooth and Claw, action "automatic"); villainaction is the stat block slot, "Villain Action 1"; the tag reads only "Villain Action".
 --- @field player? string On an action: the player who used it. Nil means the Director.
 --- @field roll? {total: number, low: number|nil, high: number|nil, edges: number, banes: number, tier: number, natural: number|nil, characteristic: {name: string, value: number}|nil, bonus: number|nil, sources: HistoryEdgeSource[]|nil, hidden: boolean|nil, revealed: boolean|nil, overridden: {by: string|nil, dicetier: number}|nil} The power roll. overridden: someone chose the tier after the dice landed. hidden: the players could not see it; revealed: the Director has since shown it to them. natural is the dice; bonus is what the total adds past the dice, the characteristic and an edge or bane; sources are what gave it its edges and banes.
 --- @field rolltriggers? {name: string, who: HistoryCreature|nil, targets: table[]}[] On an action: triggered actions used from its roll dialog, each target with delta (damage it changed) or edges, banes and tiers.
@@ -212,6 +212,54 @@ History.NO_MAP = "game"
 --- @return string
 function History.CurrentMap()
     return game.currentMapId or History.NO_MAP
+end
+
+--- The feature of a creature's that grants a trigger (a class feature, an ancestry trait, a
+--- monster's trait), or nil for a trigger the game rules give everyone (Collision, Fall
+--- Damage, End Turn Effects).
+--- @param creature creature The trigger's owner.
+--- @param modifier table|nil The modifier that grants the trigger.
+--- @return table|nil
+function History.TriggerFeature(creature, modifier)
+    local guid = modifier ~= nil and modifier:try_get("sourceguid") or nil
+    if guid == nil then
+        return nil
+    end
+    for _, feature in ipairs(creature:GetFeatures() or {}) do
+        if feature.guid == guid then
+            return feature
+        end
+    end
+    return nil
+end
+
+--- The rules text of an automatic trigger: its own description, else the description of the
+--- feature it comes from, else its modifier's. Nil when the content has none of these.
+--- @param creature creature The trigger's owner.
+--- @param ability table The triggered ability.
+--- @param modifier table|nil The modifier that grants it.
+--- @param feature? table|nil The feature that grants it, when the caller already has it.
+--- @return string|nil
+function History.AutomaticTriggerText(creature, ability, modifier, feature)
+    local function NonBlank(value)
+        if type(value) ~= "string" or string.find(value, "%S") == nil then
+            return nil
+        end
+        return trim(value)
+    end
+    local text = NonBlank(ability:try_get("description"))
+    if text == nil and modifier ~= nil then
+        feature = feature or History.TriggerFeature(creature, modifier)
+        if feature ~= nil then
+            text = NonBlank(feature:try_get("description"))
+        end
+        text = text or NonBlank(modifier:try_get("description"))
+    end
+    if text ~= nil then
+        --StringInterpolateGoblinScript returns nil only when given nil, so text stays a string.
+        text = StringInterpolateGoblinScript(text, creature) --[[@as string]]
+    end
+    return text
 end
 
 --- The document id for a map's History.

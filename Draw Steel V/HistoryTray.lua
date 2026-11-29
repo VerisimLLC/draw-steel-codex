@@ -58,6 +58,8 @@ local ACTION_WORDS = {
     maneuver = T("history.action.maneuver"),
     freestrike = T("history.action.freestrike"),
     triggered = T("history.action.triggered"),
+    --a creature's own feature that fired by itself, not a triggered action.
+    automatic = T("history.tray.trigger.triggered"),
 }
 
 --Where the detail card goes. It sits beside the window, so it moves and zooms with it.
@@ -3204,7 +3206,7 @@ local function RowText(entry, kids)
         if entry.ability ~= nil then
             Add(entry.ability.name)
         end
-        if entry.kind == "trigger" then
+        if entry.kind == "trigger" or (entry.ability ~= nil and entry.ability.action == "automatic") then
             Add("triggered")
         end
         for _, row in ipairs(History.Story(entry, kids)) do

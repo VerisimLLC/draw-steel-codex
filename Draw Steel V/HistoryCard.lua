@@ -762,42 +762,9 @@ local function ModifierLink(text, name, hover)
     return HoverLink(text, string.format("m|%s|%s|%s", g_linkMap, hover, name), {kind = "modifier", map = g_linkMap, hover = hover, name = name})
 end
 
---- The rules text of an automatic trigger: its own description, else the description of the
---- feature it comes from, else its modifier's. Nil when the content has none of these.
---- @param creature creature The trigger's owner.
---- @param ability table The triggered ability.
---- @param modifier table|nil The modifier that grants it.
---- @return string|nil
-local function AutomaticTriggerText(creature, ability, modifier)
-    local function NonBlank(value)
-        if type(value) ~= "string" or string.find(value, "%S") == nil then
-            return nil
-        end
-        return trim(value)
-    end
-    local text = NonBlank(ability:try_get("description"))
-    if text == nil and modifier ~= nil then
-        local guid = modifier:try_get("sourceguid")
-        if guid ~= nil then
-            for _, feature in ipairs(creature:GetFeatures() or {}) do
-                if feature.guid == guid then
-                    text = NonBlank(feature:try_get("description"))
-                    break
-                end
-            end
-        end
-        text = text or NonBlank(modifier:try_get("description"))
-    end
-    if text ~= nil then
-        --StringInterpolateGoblinScript returns nil only when given nil, so text stays a string.
-        text = StringInterpolateGoblinScript(text, creature) --[[@as string]]
-    end
-    return text
-end
-
 --- The card for a creature's trigger as it is now, or nil when it can't be found. A
 --- triggered action shows the card its owner's panel shows; an automatic one, its rules text
---- (AutomaticTriggerText), or its ability card when the content has no text for it.
+--- (History.AutomaticTriggerText), or its ability card when the content has no text for it.
 --- @param ownerid string Token id.
 --- @param name string
 --- @param side nil|"left"|"right" Which side of the name the card opens on.
@@ -817,7 +784,7 @@ local function TriggerCard(ownerid, name, side)
         local ability = triggered.ability
         if ability ~= nil and ability.name == name then
             return function()
-                local text = AutomaticTriggerText(token.properties, ability, triggered.modifier)
+                local text = History.AutomaticTriggerText(token.properties, ability, triggered.modifier)
                 if text ~= nil then
                     return CreateTooltipPanel{
                         text = string.format("<b>%s</b>\n%s", ability.name, text),

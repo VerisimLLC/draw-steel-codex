@@ -214,7 +214,17 @@ function History.CurrentMap()
     return game.currentMapId or History.NO_MAP
 end
 
---- The feature of a creature's that grants a trigger (a class feature, an ancestry trait, a
+--- Content text trimmed, or nil when it is missing or only whitespace.
+--- @param value any
+--- @return string|nil
+function History.NonBlank(value)
+    if type(value) ~= "string" or string.find(value, "%S") == nil then
+        return nil
+    end
+    return trim(value)
+end
+
+--- The creature's feature that grants a trigger (a class feature, an ancestry trait, a
 --- monster's trait), or nil for a trigger the game rules give everyone (Collision, Fall
 --- Damage, End Turn Effects).
 --- @param creature creature The trigger's owner.
@@ -241,12 +251,7 @@ end
 --- @param feature? table|nil The feature that grants it, when the caller already has it.
 --- @return string|nil
 function History.AutomaticTriggerText(creature, ability, modifier, feature)
-    local function NonBlank(value)
-        if type(value) ~= "string" or string.find(value, "%S") == nil then
-            return nil
-        end
-        return trim(value)
-    end
+    local NonBlank = History.NonBlank
     local text = NonBlank(ability:try_get("description"))
     if text == nil and modifier ~= nil then
         feature = feature or History.TriggerFeature(creature, modifier)

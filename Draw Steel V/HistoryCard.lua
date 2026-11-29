@@ -3675,16 +3675,22 @@ function History.Why(entry, kids, nested)
 
     --how many minions the damage killed, and why that many.
     for _, kid in ipairs(kids or {}) do
-        --the squad's damage from this row's own targets: the deaths line counts only the hits
-        --that killed, so a first hit that killed nobody would be left out of the sum.
         local squadDamage = 0
-        for _, who in ipairs(targets) do
-            if who.squad ~= nil and who.squad == kid.name then
-                squadDamage = squadDamage + (who.taken or 0)
+        if kid.family == "minions" then
+            --add up what this row did to the squad. The deaths entry carries only the damage of
+            --hits that killed, so a first hit that killed nobody would be missing from it.
+            --Deaths a nested trigger caused (Collision) are that trigger's, not this row's.
+            if kid.cause == entry.id then
+                for _, who in ipairs(targets) do
+                    if who.squad ~= nil and who.squad == kid.name then
+                        squadDamage = squadDamage + (who.taken or 0)
+                    end
+                end
             end
-        end
-        if squadDamage <= 0 then
-            squadDamage = kid.damage or 0
+            --no target of this row is in the squad (an older entry): use the deaths entry's own damage.
+            if squadDamage <= 0 then
+                squadDamage = kid.damage or 0
+            end
         end
         if kid.family == "minions" and (kid.killed or 0) > 0 and kid.each ~= nil and squadDamage > 0 then
             local killed = kid.killed

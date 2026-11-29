@@ -7106,10 +7106,11 @@ function creature.TakeDamage(self, amount, note, info)
 
         --Tell History about the hit, as the regular path below does. History shows any gap
         --between raw and landed as immunity, so the squad rules' reductions come off raw too.
+        local squadCut = minionDamageBeforeSquadRules - amount
         GameSystem.NotifyPlayObservers("damage", self, {
             landed = amount,
             lost = amount,
-            raw = (info.rawdamage or minionDamageBeforeSquadRules) - (minionDamageBeforeSquadRules - amount),
+            raw = (info.rawdamage or minionDamageBeforeSquadRules) - squadCut,
             damagetype = info.damagetype or "untyped",
             source = info.sourcedescription or note,
             cast = info.cast,

@@ -534,10 +534,16 @@ local function WriteTrigger(state)
             if feature ~= nil then
                 entry.ability.icon = state.ability:try_get("iconid")
                 --the rule as the creature's trait card words it, when the content gives it one.
+                --A passive trait card (Tooth and Claw) keeps its rule in effect; a triggered
+                --action's card keeps it in its Trigger line.
                 local display = owner.properties:GetTriggeredActionInfo(state.ability.name)
-                local text = display ~= nil and display:try_get(display:try_get("type") == "passive" and "effect" or "trigger") or nil
-                if type(text) == "string" and string.find(text, "%S") ~= nil then
-                    entry.ability.triggertext = StringInterpolateGoblinScript(trim(text), owner.properties)
+                local text = nil
+                if display ~= nil then
+                    local field = display:try_get("type") == "passive" and "effect" or "trigger"
+                    text = History.NonBlank(display:try_get(field))
+                end
+                if text ~= nil then
+                    entry.ability.triggertext = StringInterpolateGoblinScript(text, owner.properties)
                 else
                     entry.ability.triggertext = History.AutomaticTriggerText(owner.properties, state.ability, state.modifier, feature)
                 end

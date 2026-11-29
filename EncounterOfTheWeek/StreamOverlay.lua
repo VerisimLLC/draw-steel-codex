@@ -1267,184 +1267,42 @@ local function RawMontage()
 end
 
 -- ---------------------------------------------------------------------------
--- The box score (per-round tallies for the viewer page's Box score view)
+-- The box score (per-round and per-turn tallies for the viewer page's Box score view)
 -- ---------------------------------------------------------------------------
 --
---Each publish pass during combat compares every combatant's stamina (temporary
---stamina included) and conditions with the last pass, and adds the change to
---the current round: damage taken, healing (heroes only) and conditions gained
---or ended. Sampling stamina catches every source (abilities, ongoing damage,
---edits by hand), which History does not. Minions share their squad's pool, so
---a squad is sampled once. Foes are tallied per initiative group.
+--Read from History (Draw Steel V/History.lua), which records every change at
+--its source and stamps each entry with the round, the turn and whose turn it
+--was. So the box score shows the fight exactly as the History tray does:
+--damage and healing from every source, conditions gained and ended, creatures
+--downed, and nothing a Revert Turn undid. Each entry is taken in the cut
+--players read (History.PlayerEntry); the one exception is a hand edit to a
+--monster's Stamina, which players get no line for until they know its
+--Stamina: only its size is kept, as damage taken, never the Stamina itself.
 --
---The tallies live in their own document as JSON, so a reload picks them up
---where they were; a new combat starts them over, and after the combat they
---stay as the fight's recap until the next one.
---
---Each round also keeps its turns in the order taken: a turn starts when a
---different hero or foe group becomes the one acting, and everything that
---changes until the next turn starts counts in it (triggered actions between
---turns included). A turn credits its actor with the damage dealt to, and the
---creatures downed on, the other side. Changes before a round's first turn
---count in the round only.
+--A turn credits its owner with the damage dealt to, and the creatures downed
+--on, the other side. Minions are downed by the squad's "minions" line, counted
+--in the turn of the hit that killed them. After the combat the last one stays
+--as the recap.
 
-local BOX_DOC = "streamerKitBoxScore"
 local BOX_MAX_ROUNDS = 30
 local BOX_MAX_TURNS = 20
-local g_box = nil
 
---- @return table
-local function NewBox(combatid)
-    return { combat = combatid, maxRound = 0, rows = {}, order = {}, pools = {}, conds = {}, down = {}, turns = {} }
-end
+--key -> { ref = History.Entry's table (new when the entry is rewritten), cut = players' cut or false }
+local g_boxEntries = {}
+local g_boxMap = nil
 
---- The saved tallies, or nil.
---- @return nil|table
-local function LoadBox()
-    local box = nil
-    pcall(function()
-        local text = mod:GetDocumentSnapshot(BOX_DOC).data.box
-        if type(text) == "string" then
-            box = dmhub.FromJson(text)
-        end
-    end)
-    if type(box) ~= "table" or type(box.rows) ~= "table" then
-        return nil
+--- @return string[]
+local function SortedKeys(set)
+    local list = {}
+    for k, _ in pairs(set or {}) do
+        list[#list + 1] = k
     end
-    box.order = type(box.order) == "table" and box.order or {}
-    box.pools = type(box.pools) == "table" and box.pools or {}
-    box.conds = type(box.conds) == "table" and box.conds or {}
-    box.down = type(box.down) == "table" and box.down or {}
-    box.turns = type(box.turns) == "table" and box.turns or {}
-    box.maxRound = tonumber(box.maxRound) or 0
-    return box
-end
-
---- A cell in a table of cells, made on first use.
-local function BoxCell(cells, key)
-    local cell = cells[key]
-    if type(cell) ~= "table" then
-        cell = { t = 0, h = 0, d = 0, g = {}, e = {} }
-        cells[key] = cell
-    end
-    cell.g = type(cell.g) == "table" and cell.g or {}
-    cell.e = type(cell.e) == "table" and cell.e or {}
-    return cell
-end
-
---- Where a change lands this pass: the round, the turn in play (if any), and
---- that turn's record, for crediting its actor.
---- @return table
-local function BoxAt(round, turnIndex, turn)
-    return { round = round, ti = turnIndex, turn = turn }
-end
-
---- The cells a change for this row adds to: the round's, and the turn's.
---- @return table[]
-local function BoxCells(row, at)
-    local cells = { BoxCell(row.r, "r" .. at.round) }
-    if at.ti ~= nil then
-        cells[2] = BoxCell(row.t, "r" .. at.round .. "t" .. at.ti)
-    end
-    return cells
-end
-
---- Credit the turn's actor when the change lands on the other side.
-local function BoxCredit(row, at, field, amount)
-    local turn = at.turn
-    if turn ~= nil and turn.s ~= nil and turn.s ~= row.side then
-        turn[field] = (tonumber(turn[field]) or 0) + amount
-    end
-end
-
---- The row for a key, made on first use.
-local function BoxRow(box, key, side, id, group)
-    local row = box.rows[key]
-    if type(row) ~= "table" then
-        row = { side = side, id = id, group = group, r = {}, t = {} }
-        box.rows[key] = row
-        box.order[#box.order + 1] = key
-    end
-    row.r = type(row.r) == "table" and row.r or {}
-    row.t = type(row.t) == "table" and row.t or {}
-    return row
-end
-
---- Add a stamina sample's change. Returns true if it changed.
-local function BoxStamina(box, poolKey, sample, row, at, countHealing)
-    local prev = tonumber(box.pools[poolKey])
-    box.pools[poolKey] = sample
-    if prev == nil or sample == prev then
-        return prev == nil
-    end
-    if sample < prev then
-        for _, cell in ipairs(BoxCells(row, at)) do
-            cell.t = (tonumber(cell.t) or 0) + (prev - sample)
-        end
-        BoxCredit(row, at, "dealt", prev - sample)
-    elseif countHealing then
-        for _, cell in ipairs(BoxCells(row, at)) do
-            cell.h = (tonumber(cell.h) or 0) + (sample - prev)
-        end
-    end
-    return true
-end
-
---- Count a creature going down (a foe dead, a hero dying or dead). Returns
---- true if its state changed.
-local function BoxDown(box, creatureKey, isDown, row, at)
-    local prev = box.down[creatureKey]
-    box.down[creatureKey] = isDown
-    if prev == nil or prev == isDown then
-        return prev == nil
-    end
-    if isDown then
-        for _, cell in ipairs(BoxCells(row, at)) do
-            cell.d = (tonumber(cell.d) or 0) + 1
-        end
-        BoxCredit(row, at, "downs", 1)
-    end
-    return true
-end
-
---- Note conditions gained and ended since the last pass. Returns true if any.
-local function BoxConditions(box, creatureKey, names, row, at)
-    local prev = box.conds[creatureKey]
-    box.conds[creatureKey] = names
-    if type(prev) ~= "table" then
-        return true
-    end
-    local changed = false
-    for name, _ in pairs(names) do
-        if not prev[name] then
-            for _, cell in ipairs(BoxCells(row, at)) do
-                if cell.e[name] then
-                    cell.e[name] = nil
-                else
-                    cell.g[name] = true
-                end
-            end
-            changed = true
-        end
-    end
-    for name, _ in pairs(prev) do
-        if not names[name] then
-            for _, cell in ipairs(BoxCells(row, at)) do
-                if cell.g[name] then
-                    cell.g[name] = nil
-                else
-                    cell.e[name] = true
-                end
-            end
-            changed = true
-        end
-    end
-    return changed
+    table.sort(list)
+    return list
 end
 
 --- Who is acting this pass, as a box row key and side: a hero's id, or a
---- foe's group key (else its id). A hidden foe acts as "?" so its turn still
---- starts but names nobody. Nil between turns.
+--- foe's group key (else its id). A hidden foe acts as "?". Nil between turns.
 --- @return nil|string key, nil|string side
 local function BoxActor(raw)
     if raw.turn == nil or type(raw.turn.tokenIds) ~= "table" then
@@ -1474,175 +1332,304 @@ local function BoxActor(raw)
     return best[1], best[2]
 end
 
---- @return table<string, boolean>
-local function ConditionNames(list, dropSecret)
-    local names = {}
-    for _, c in ipairs(list or {}) do
-        if type(c) == "table" and type(c.name) == "string" and not (dropSecret and c.hiddenFromEnemies) then
-            names[c.name] = true
-        end
+--- A History entry for the box score: the players' cut, re-cut only when the
+--- entry is rewritten (a revert, a reveal, more damage under the same row).
+--- On the Director's client, also the full entry, for a monster's hand edit.
+--- @return nil|table cut, nil|table full
+local function BoxEntry(history, mapid, key)
+    local ref = history.Entry(mapid, key)
+    local cached = g_boxEntries[key]
+    if cached == nil or cached.ref ~= ref then
+        cached = { ref = ref, cut = history.PlayerEntry(mapid, key) or false }
+        g_boxEntries[key] = cached
     end
-    return names
+    local full = dmhub.isDM and ref or nil
+    return cached.cut or nil, full
 end
 
---- @return string[]
-local function SortedKeys(set)
+--- What one entry did to each creature it touched.
+--- @return table[] { who, taken, healed, down, gained, ended, minionsDied }
+local function BoxEffects(entry, full)
     local list = {}
-    for k, _ in pairs(set or {}) do
-        list[#list + 1] = k
+    if entry == nil then
+        --a monster's hand-edited Stamina, cut for players: its size only.
+        if full ~= nil and full.kind == "line" and full.family == "staminaset" and not full.hiddenfromplayers
+            and type(full.who) == "table" and full.who.unseen == nil and not full.who.hero then
+            local delta = (tonumber(full.before) or 0) - (tonumber(full.after) or 0)
+            if delta > 0 then
+                list[1] = { who = full.who, taken = delta }
+            end
+        end
+        return list
     end
-    table.sort(list)
+    if entry.kind == "line" then
+        local who, f = entry.who, entry.family
+        if type(who) ~= "table" then
+            return list
+        end
+        local e = { who = who }
+        if f == "damage" then
+            e.taken = tonumber(entry.taken)
+        elseif f == "heal" then
+            e.healed = tonumber(entry.healed)
+        elseif f == "staminaset" then
+            local delta = (tonumber(entry.before) or 0) - (tonumber(entry.after) or 0)
+            if delta > 0 then e.taken = delta elseif delta < 0 then e.healed = -delta end
+        elseif f == "threshold" then
+            e.state = entry.state
+        elseif f == "condition" and type(entry.name) == "string" then
+            e.gained = { entry.name }
+        elseif f == "ended" and type(entry.names) == "table" then
+            e.ended = entry.names
+        elseif f == "minions" then
+            e.minionsDied = tonumber(entry.killed)
+        else
+            return list
+        end
+        list[1] = e
+        return list
+    end
+    for _, t in ipairs(entry.targets or {}) do
+        if type(t) == "table" then
+            local e = { who = t, taken = tonumber(t.taken), healed = tonumber(t.healed), state = t.state, ended = t.ended }
+            if type(t.conds) == "table" then
+                e.gained = {}
+                for _, c in ipairs(t.conds) do
+                    if type(c) == "table" and type(c.name) == "string" and not c.secret and not c.renewed then
+                        e.gained[#e.gained + 1] = c.name
+                    end
+                end
+            end
+            list[#list + 1] = e
+        end
+    end
     return list
 end
 
---- Update the tallies from this pass's raw heroes and monsters, and give the
---- box score block for the raw snapshot (nil before any combat was seen).
+--- The box score block for the raw snapshot, from History: this combat, or
+--- the last one once it is over. Nil with no combat in History.
 --- @param raw table
 --- @param q nil|InitiativeQueue
 --- @return nil|table
 local function UpdateBoxScore(raw, q)
-    if g_box == nil then
-        g_box = LoadBox()
-    end
-    local changed = false
-    if q ~= nil and (g_box == nil or g_box.combat ~= q.guid) then
-        g_box = NewBox(q.guid)
-        changed = true
-    end
-    if g_box == nil then
+    local history = rawget(_G, "History")
+    if history == nil or history.PlayerEntry == nil or history.Entry == nil or not history.Enabled() then
         return nil
     end
-    local box = g_box
-    local actor = nil
+    local mapid = history.CurrentMap()
+    if mapid == nil then
+        return nil
+    end
+    if mapid ~= g_boxMap then
+        g_boxEntries = {}
+        g_boxMap = mapid
+    end
+    local keys = history.Keys(mapid)
 
+    --which combat: the one running, else the last one History has.
+    local combat = q ~= nil and q.guid or nil
+    if combat == nil then
+        for i = #keys, 1, -1 do
+            local e = BoxEntry(history, mapid, keys[i])
+            if e ~= nil and e.encounter ~= nil then
+                combat = e.encounter
+                break
+            end
+        end
+    end
+    if combat == nil then
+        return nil
+    end
+
+    --each creature's row: heroes by id, foes by initiative group (else id).
+    local rowOf, rows, order = {}, {}, {}
+    local function Row(key, side, id, group)
+        local row = rows[key]
+        if row == nil then
+            row = { side = side, id = id, group = group, r = {} }
+            rows[key] = row
+            order[#order + 1] = key
+        end
+        return row
+    end
+    for _, hero in ipairs(raw.heroes) do
+        if hero.id ~= nil then
+            rowOf[hero.id] = Row(hero.id, "hero", hero.id, nil)
+        end
+    end
+    for _, monster in ipairs(raw.monsters) do
+        if monster.id ~= nil and not monster.hidden then
+            rowOf[monster.id] = Row(monster.group or monster.id, "foe", monster.id, monster.group)
+        end
+    end
+    --a foe gone from the map still counts, in the group it fought with.
+    local function RowFor(who)
+        local row = rowOf[who.id]
+        if row == nil and not who.hero and who.unseen == nil then
+            local remembered = g_monsterGroups[who.id]
+            if remembered ~= nil then
+                row = Row(remembered.group, "foe", who.id, remembered.group)
+                rowOf[who.id] = row
+            end
+        end
+        return row
+    end
+
+    local turns = {}      --round -> list of { n, a, s, dealt, downs }
+    local turnOf = {}     --"round/turn number" -> { index, turn }
+    local rowOfEntry = {} --entry id -> { round, ti, turn }, for minions lines
+    local maxRound = 0
+    local function Cell(row, key)
+        local cell = row.r[key]
+        if cell == nil then
+            cell = { t = 0, h = 0, d = 0, g = {}, e = {} }
+            row.r[key] = cell
+        end
+        return cell
+    end
+
+    for _, key in ipairs(keys) do
+        local entry, full = BoxEntry(history, mapid, key)
+        --the full entry only stands in for a hand edit players get no line for.
+        local effects = BoxEffects(entry, full)
+        local e = entry or (#effects > 0 and full or nil)
+        if e ~= nil and e.encounter == combat and e.reverted == nil then
+            local round = math.max(1, math.min(tonumber(e.round) or 1, BOX_MAX_ROUNDS))
+            maxRound = math.max(maxRound, round)
+            turns[round] = turns[round] or {}
+            local at = { round = round }
+            local owner = e.owner
+            local n = tonumber(e.turn)
+            if e.kind == "line" and e.family == "minions" and e.cause ~= nil and rowOfEntry[e.cause] ~= nil then
+                at = rowOfEntry[e.cause]
+            elseif type(owner) == "table" and n ~= nil and n > 0 then
+                local tk = round .. "/" .. n
+                local found = turnOf[tk]
+                if found == nil and #turns[round] < BOX_MAX_TURNS then
+                    local actor, side = nil, owner.hero and "hero" or "foe"
+                    if owner.unseen ~= nil then
+                        actor = "?"
+                    elseif owner.hero and owner.group == nil then
+                        actor = owner.id
+                    else
+                        actor = owner.turnid or owner.id
+                    end
+                    local turn = { n = n, a = actor, s = side, dealt = 0, downs = 0 }
+                    turns[round][#turns[round] + 1] = turn
+                    found = { index = #turns[round], turn = turn }
+                    turnOf[tk] = found
+                end
+                if found ~= nil then
+                    at = { round = round, ti = found.index, turn = found.turn }
+                end
+            end
+            if e.id ~= nil then
+                rowOfEntry[e.id] = at
+            end
+
+            for _, fx in ipairs(effects) do
+                local row = RowFor(fx.who)
+                if row ~= nil then
+                    local cells = { Cell(row, "r" .. at.round) }
+                    if at.ti ~= nil then
+                        cells[2] = Cell(row, "r" .. at.round .. "t" .. at.ti)
+                    end
+                    local taken = math.max(0, fx.taken or 0)
+                    local healed = row.side == "hero" and math.max(0, fx.healed or 0) or 0
+                    --a hero is down when dying; a foe when killed; a squad by its minions line.
+                    local down = fx.minionsDied or 0
+                    if fx.who.squad == nil and (fx.state == "killed" or (row.side == "hero" and fx.state == "dying")) then
+                        down = down + 1
+                    end
+                    for _, cell in ipairs(cells) do
+                        cell.t = cell.t + taken
+                        cell.h = cell.h + healed
+                        cell.d = cell.d + down
+                        for _, name in ipairs(fx.gained or {}) do
+                            if cell.e[name] then cell.e[name] = nil else cell.g[name] = true end
+                        end
+                        for _, name in ipairs(fx.ended or {}) do
+                            if type(name) == "string" then
+                                if cell.g[name] then cell.g[name] = nil else cell.e[name] = true end
+                            end
+                        end
+                    end
+                    local turn = at.turn
+                    if turn ~= nil and turn.s ~= row.side then
+                        turn.dealt = turn.dealt + taken
+                        turn.downs = turn.downs + down
+                    end
+                end
+            end
+        end
+    end
+    --drop cached entries that History has culled.
+    local live = {}
+    for _, key in ipairs(keys) do
+        live[key] = true
+    end
+    for key, _ in pairs(g_boxEntries) do
+        if not live[key] then
+            g_boxEntries[key] = nil
+        end
+    end
+
+    local current = nil
     if q ~= nil then
-        local round = math.max(1, math.min(tonumber(q.round) or 1, BOX_MAX_ROUNDS))
-        if round > box.maxRound then
-            box.maxRound = round
-            changed = true
-        end
-
-        --the turn in play: a new one when someone else starts acting.
-        local side
-        actor, side = BoxActor(raw)
-        local rkey = "r" .. round
-        local turns = type(box.turns[rkey]) == "table" and box.turns[rkey] or {}
-        box.turns[rkey] = turns
-        local last = turns[#turns]
-        if actor ~= nil and (last == nil or last.a ~= actor) and #turns < BOX_MAX_TURNS then
-            last = { a = actor, s = side, dealt = 0, downs = 0 }
-            turns[#turns + 1] = last
-            changed = true
-        end
-        local at = BoxAt(round, #turns > 0 and #turns or nil, last)
-
-        for _, hero in ipairs(raw.heroes) do
-            if hero.id ~= nil then
-                local row = BoxRow(box, hero.id, "hero", hero.id, nil)
-                local s = hero.stamina or {}
-                local sample = (tonumber(s.cur) or 0) + (tonumber(s.temp) or 0)
-                changed = BoxStamina(box, hero.id, sample, row, at, true) or changed
-                changed = BoxDown(box, hero.id, hero.dead == true or hero.dying == true, row, at) or changed
-                changed = BoxConditions(box, hero.id, ConditionNames(hero.conditions, false), row, at) or changed
-            end
-        end
-        local sampled = {}
-        for _, monster in ipairs(raw.monsters) do
-            if not monster.hidden and monster.id ~= nil then
-                local key = monster.group or monster.id
-                local row = BoxRow(box, key, "foe", monster.id, monster.group)
-                local pool = monster.id
-                if monster.minion and monster.squad ~= nil then
-                    pool = "squad/" .. tostring(monster.squad)
-                end
-                if not sampled[pool] then
-                    sampled[pool] = true
-                    local s = monster.stamina or {}
-                    local sample = (tonumber(s.cur) or 0) + (tonumber(s.temp) or 0)
-                    changed = BoxStamina(box, pool, sample, row, at, false) or changed
-                end
-                changed = BoxDown(box, monster.id, monster.dead == true, row, at) or changed
-                changed = BoxConditions(box, monster.id, ConditionNames(monster.conditions, true), row, at) or changed
-            end
+        current = math.max(1, math.min(tonumber(q.round) or 1, BOX_MAX_ROUNDS))
+        maxRound = math.max(maxRound, current)
+        --the turn in play, even before it has done anything.
+        turns[current] = turns[current] or {}
+        local actor, side = BoxActor(raw)
+        local list = turns[current]
+        local last = list[#list]
+        local n = tonumber(q.turnNumber)
+        if actor ~= nil and (last == nil or (n ~= nil and last.n ~= n)) and #list < BOX_MAX_TURNS then
+            list[#list + 1] = { n = n, a = actor, s = side, dealt = 0, downs = 0 }
         end
     end
 
-    if changed then
-        pcall(function()
-            local doc = mod:GetDocumentSnapshot(BOX_DOC)
-            doc:BeginChange()
-            doc.data.box = dmhub.ToJson(box)
-            doc:CompleteChange("Box score", {undoable = false})
-        end)
-    end
-
-    local current = q ~= nil and math.max(1, math.min(tonumber(q.round) or 1, BOX_MAX_ROUNDS)) or nil
-    local out = {
-        current = current,
-        rounds = box.maxRound,
-        turns = {},
-        heroes = {},
-        foes = {},
-    }
-    --each round's turns in order; the last of the round in play is "now"
-    --while its actor is still the one acting.
+    local out = { current = current, rounds = maxRound, turns = {}, heroes = {}, foes = {} }
+    local actorNow, _ = BoxActor(raw)
     local turnCounts = {}
-    for r = 1, box.maxRound do
+    for r = 1, maxRound do
         local list = {}
-        local turns = type(box.turns) == "table" and box.turns["r" .. r] or nil
-        if type(turns) == "table" then
-            for i, turn in ipairs(turns) do
-                if type(turn) == "table" then
-                    list[#list + 1] = {
-                        actor = turn.a ~= "?" and turn.a or nil,
-                        side = turn.s,
-                        dealt = tonumber(turn.dealt) or 0,
-                        downs = tonumber(turn.downs) or 0,
-                        now = r == current and i == #turns and actor ~= nil and actor == turn.a or nil,
-                    }
-                end
-            end
+        for i, turn in ipairs(turns[r] or {}) do
+            list[#list + 1] = {
+                actor = turn.a ~= "?" and turn.a or nil,
+                side = turn.s,
+                dealt = turn.dealt,
+                downs = turn.downs,
+                now = (r == current and i == #turns[r] and actorNow ~= nil and actorNow == turn.a) or nil,
+            }
         end
         out.turns[r] = list
         turnCounts[r] = #list
     end
     local function OutCell(cell)
-        return {
-            taken = tonumber(cell.t) or 0,
-            healed = tonumber(cell.h) or 0,
-            down = tonumber(cell.d) or 0,
-            gained = SortedKeys(cell.g),
-            ended = SortedKeys(cell.e),
-        }
+        return { taken = cell.t, healed = cell.h, down = cell.d, gained = SortedKeys(cell.g), ended = SortedKeys(cell.e) }
     end
-    for _, key in ipairs(box.order) do
-        local row = box.rows[key]
-        if type(row) == "table" then
-            local cells = {}
-            for r = 1, box.maxRound do
-                local cell = type(row.r) == "table" and row.r["r" .. r] or nil
-                if type(cell) == "table" then
-                    cells[r] = OutCell(cell)
-                else
-                    cells[r] = { taken = 0, healed = 0, down = 0, gained = {}, ended = {} }
+    for _, key in ipairs(order) do
+        local row = rows[key]
+        local cells = {}
+        for r = 1, maxRound do
+            local cell = row.r["r" .. r]
+            cells[r] = cell ~= nil and OutCell(cell) or { taken = 0, healed = 0, down = 0, gained = {}, ended = {} }
+            local byTurn = {}
+            for i = 1, turnCounts[r] do
+                local tc = row.r["r" .. r .. "t" .. i]
+                if tc ~= nil then
+                    local c = OutCell(tc)
+                    c.i = i
+                    byTurn[#byTurn + 1] = c
                 end
-                --only the turns where something happened to this row.
-                local byTurn = {}
-                for i = 1, turnCounts[r] do
-                    local tc = type(row.t) == "table" and row.t["r" .. r .. "t" .. i] or nil
-                    if type(tc) == "table" then
-                        local c = OutCell(tc)
-                        c.i = i
-                        byTurn[#byTurn + 1] = c
-                    end
-                end
-                cells[r].turns = byTurn
             end
-            if row.side == "hero" then
-                out.heroes[#out.heroes + 1] = { id = row.id, cells = cells }
-            elseif row.side == "foe" then
-                out.foes[#out.foes + 1] = { id = row.id, group = row.group, cells = cells }
-            end
+            cells[r].turns = byTurn
+        end
+        if row.side == "hero" then
+            out.heroes[#out.heroes + 1] = { id = row.id, cells = cells }
+        else
+            out.foes[#out.foes + 1] = { id = row.id, group = row.group, cells = cells }
         end
     end
     return out
@@ -1926,6 +1913,14 @@ end
 --- @return table
 function StreamOverlay.CurrentViewerSnapshot()
     return mod:GetDocumentSnapshot(VIEWER_DOC).data
+end
+
+--- The raw box score as the viewer feed would carry it now (before
+--- redaction), for checking from the console without going live.
+--- @return nil|table
+function StreamOverlay.BoxScorePreview()
+    local summary, q, activeTokenIds = BuildSummary()
+    return BuildViewerRaw(summary, q, activeTokenIds).boxScore
 end
 
 -- ---------------------------------------------------------------------------

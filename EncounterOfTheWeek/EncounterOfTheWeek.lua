@@ -1612,9 +1612,18 @@ setting{
     storage = "preference",
 }
 
---Same rule as EotwRoster.UseStaging, which this mod cannot rely on being loaded.
+--Same rule as EotwRoster.UseStaging, which this mod cannot rely on being loaded:
+--a --eotw-staging / --eotw-release launch flag (a debug player window
+--following its parent's server) wins over the account's own choice.
 local function EotwLobbyOptions()
     local staging = dmhub.isAdminAccount == true and dmhub.GetSettingValue("eotw:server") == "staging"
+    for _,arg in ipairs(dmhub.commandLineArguments or {}) do
+        if arg == "--eotw-staging" then
+            staging = true
+        elseif arg == "--eotw-release" then
+            staging = false
+        end
+    end
     return { staging = staging, route = "city" }
 end
 

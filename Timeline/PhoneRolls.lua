@@ -21,6 +21,11 @@ local mod = dmhub.GetModLoading()
 --                 trigger prompts ("use" or "dismiss"), applied by the
 --                 Director's (or host's) copy the way the trigger panel does,
 --                 then deleted.
+--  phoneActions   key -> { seq, userid, charid, kind, attr | skill, at,
+--                 status, reason, doneAt }: something the player starts from
+--                 the phone (kind "test": a characteristic or skill test). The
+--                 Director's (or host's) copy starts it, writes `status`
+--                 ("started" or "failed" with a `reason`), and sweeps it later.
 --Design: draw-steel-companion docs/superpowers/specs/2026-11-28-phone-rolls-and-actions-design.md
 
 PhoneRolls = {}
@@ -30,6 +35,7 @@ local DOC_PRESENCE = "phonePresence"
 local DOC_ROLLS = "phoneRolls"
 local DOC_INPUTS = "phoneInputs"
 local DOC_TRIGGER_INPUTS = "phoneTriggerInputs"
+local DOC_ACTIONS = "phoneActions"
 
 --A phone counts as present while its heartbeat (every 15s) is this fresh.
 local PRESENCE_FRESH_MS = 45000
@@ -44,6 +50,7 @@ if CreatureCache ~= nil and CreatureCache.RegisterRulesNeutralDocument ~= nil th
     CreatureCache.RegisterRulesNeutralDocument(DOC_ROLLS)
     CreatureCache.RegisterRulesNeutralDocument(DOC_INPUTS)
     CreatureCache.RegisterRulesNeutralDocument(DOC_TRIGGER_INPUTS)
+    CreatureCache.RegisterRulesNeutralDocument(DOC_ACTIONS)
 end
 
 local function NowMs()
@@ -384,7 +391,121 @@ local function ProcessTriggerInputs()
     doc:CompleteChange("Phone trigger answers", { undoable = false })
 end
 
---A hidden panel in the game HUD that applies phone trigger answers.
+--An action the phone starts is answered (status written) and kept this long
+--so the phone sees the answer.
+local ACTION_KEEP_MS = 60000
+
+--Starts one phone action; returns why it was refused, or nil.
+---@param input table
+---@return string|nil
+local function StartAction(input)
+    local at = tonumber(input.at)
+    if at == nil or math.abs(NowMs() - at) > TRIGGER_INPUT_FRESH_MS then
+        return "stale"
+    end
+    local token = type(input.charid) == "string" and dmhub.GetTokenById(input.charid) or nil
+    if token == nil or not token.valid or type(input.userid) ~= "string" then
+        return "no token"
+    end
+    if token.ownerId ~= input.userid and token.ownerId ~= "PARTY" then
+        return "not owner"
+    end
+    --the roll card must reach the phone, or the test would wait on this screen.
+    if PhoneRolls.PhonePlayerFor(token.properties) ~= input.userid then
+        return "no phone"
+    end
+    if input.kind ~= "test" then
+        return "bad kind"
+    end
+
+    if type(input.attr) == "string" then
+        if creature.attributesInfo[input.attr] == nil then
+            return "no characteristic"
+        end
+        token.properties:ShowCharacteristicRollDialog(input.attr)
+        return nil
+    end
+
+    --a skill test, as the hero card rolls one (HeroCardBack.lua RollSkillTest).
+    local skill = type(input.skill) == "string" and dmhub.GetTable(Skill.tableName)[input.skill] or nil
+    if skill == nil then
+        return "no skill"
+    end
+    local characteristics = {}
+    if skill.attribute ~= nil and creature.attributesInfo[skill.attribute] ~= nil then
+        characteristics[skill.attribute] = true
+    else
+        for id, _ in pairs(creature.attributesInfo) do
+            characteristics[id] = true
+        end
+    end
+    local title = skill.name .. " Test"
+    if rawget(_G, "UIText") ~= nil then
+        title = UIText.T("herocard.back.skill_test", { skill = skill.name })
+    end
+    token.properties:RollCustomPowerTableTest(title, characteristics, { input.skill },
+        { "Tier 1 Result", "Tier 2 Result", "Tier 3 Result" })
+    return nil
+end
+
+--keys this copy already started, so a slow status write is not run twice.
+local g_actionsSeen = {}
+
+local function ProcessActions()
+    if mod.unloaded or not dmhub.inGame or not dmhub.isDMOrPlayerHost then
+        return
+    end
+    local doc = mod:GetDocumentSnapshot(DOC_ACTIONS)
+    local now = NowMs()
+    local fresh = {}
+    local old = {}
+    for key, input in pairs(doc.data) do
+        if type(input) ~= "table" then
+            old[#old + 1] = key
+        elseif input.status ~= nil then
+            local doneAt = tonumber(input.doneAt)
+            if doneAt == nil or now - doneAt > ACTION_KEEP_MS then
+                old[#old + 1] = key
+            end
+        elseif not g_actionsSeen[key] then
+            g_actionsSeen[key] = true
+            fresh[#fresh + 1] = { key = key, input = input }
+        end
+    end
+    if #fresh == 0 and #old == 0 then
+        return
+    end
+    table.sort(fresh, function(a, b)
+        return (tonumber(a.input.seq) or 0) < (tonumber(b.input.seq) or 0)
+    end)
+    local results = {}
+    for _, entry in ipairs(fresh) do
+        local ok, refused = pcall(StartAction, entry.input)
+        if not ok then
+            print("PhoneRolls: action failed:", refused)
+            refused = "error"
+        elseif refused ~= nil then
+            print("PhoneRolls: action refused:", refused)
+        end
+        results[#results + 1] = { key = entry.key, refused = refused }
+    end
+    doc:BeginChange()
+    for _, key in ipairs(old) do
+        doc.data[key] = nil
+    end
+    for _, result in ipairs(results) do
+        local entry = doc.data[result.key]
+        if type(entry) == "table" then
+            entry.status = cond(result.refused == nil, "started", "failed")
+            entry.reason = result.refused
+            entry.doneAt = now
+        end
+    end
+    doc:CompleteChange("Phone actions", { undoable = false })
+end
+
+--A hidden panel in the game HUD that applies phone trigger answers and starts
+--phone actions.
 ---@return Panel
 function PhoneRolls.TriggerListenerPanel()
     return gui.Panel{
@@ -396,6 +517,18 @@ function PhoneRolls.TriggerListenerPanel()
         refreshGame = function(element)
             ProcessTriggerInputs()
         end,
+        children = {
+            gui.Panel{
+                floating = true,
+                width = 0,
+                height = 0,
+                interactable = false,
+                monitorGame = mod:GetDocumentPath(DOC_ACTIONS),
+                refreshGame = function(element)
+                    ProcessActions()
+                end,
+            },
+        },
     }
 end
 

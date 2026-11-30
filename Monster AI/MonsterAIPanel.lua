@@ -31,6 +31,24 @@ local g_thread = nil
 local g_terminate = false
 local g_status = nil
 
+--The id of a tip registered with holdsMonsterAI that this client still has to
+--learn, or nil. Monster turns wait for it, so the player reads what the tip
+--points at (the encounter's rules) before the monsters move. Only this client's
+--tips count: the AI runs on the host, which cannot see other players' tips.
+--- @return string|nil
+local function HeldForTip()
+    local tip = rawget(_G, "Tip")
+    if tip == nil or tip.registry == nil or tip.IsPending == nil then
+        return nil
+    end
+    for id, spec in pairs(tip.registry) do
+        if spec.holdsMonsterAI and tip.IsPending(id) then
+            return id
+        end
+    end
+    return nil
+end
+
 --Save cards disappear on acceptance, but their shared reaction markers remain
 --until the roll finishes on the accepting client. Neither state has a timer.
 local function FindPendingPlayerSave(queue)
@@ -330,6 +348,8 @@ local function MonsterAIThread(process)
     local lastPlayedTurnKey = nil
     local stuckTurnLogged = nil
     local playersGoneLogged = false
+    --the tip id the last "held for a tip" log line was for.
+    local tipHoldLogged = nil
     --The monster turn this process last began. The turn is not played until its
     --start-of-turn triggers have finished. nil for turns begun by anyone else.
     ---@type {initiativeid: string, activityId: string, pending: {count: integer}}|nil
@@ -499,6 +519,20 @@ local function MonsterAIThread(process)
                 return
             end
             playersGoneLogged = false
+
+            local heldTip = HeldForTip()
+            if heldTip ~= nil then
+                if tipHoldLogged ~= heldTip then
+                    tipHoldLogged = heldTip
+                    lifecycleAI:SetLogContext(nil, {round = queue.round})
+                    lifecycleAI:LogDecision("TURNS HELD", {
+                        reason = "the player has not done the tip " .. heldTip .. " yet",
+                        result = "not playing monster turns until they do",
+                    })
+                end
+                return
+            end
+            tipHoldLogged = nil
 
             local initiativeid = queue:CurrentInitiativeId()
             if initiativeid == nil then

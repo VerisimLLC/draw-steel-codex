@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 --The usual target score: 1 per target, 0.1 per edge, plus the slight lean
 --toward targets with more Stamina left (MonsterAI.TargetStaminaBias), so
 --monsters spread their damage instead of always striking whoever comes first.
@@ -253,7 +257,7 @@ MonsterAI:RegisterMove{
     execute = function(self, ai, token, scoringInfo, ability)
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
         ai.Sleep(0.5)
-        ai:Speech(token, ai:VoiceLines(token, "knockback", {"Knockback!", "I'll give you a good shove"}))
+        ai:Speech(token, ai:VoiceLines(token, "knockback", {"Knockback!", H"I'll give you a good shove"}))
         ai.Sleep(0.5)
 
         --the planned target first, then the old preference order.
@@ -307,7 +311,7 @@ MonsterAI:RegisterMove{
     execute = function(self, ai, token, scoringInfo, ability)
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
         ai.Sleep(0.5)
-        ai:Speech(token, ai:VoiceLines(token, "grab", {"I'll get my hands on you!", "I'll grab you!", "You're not getting away!"}))
+        ai:Speech(token, ai:VoiceLines(token, "grab", {H"I'll get my hands on you!", H"I'll grab you!", H"You're not getting away!"}))
         ai.Sleep(0.5)
 
         local targets = ai:FindValidTargetsOfStrike(token, ability, scoringInfo.loc)
@@ -545,7 +549,7 @@ MonsterAI:RegisterMove{
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
 
         ai.Sleep(1.0)
-        ai:Speech(token, {"Bury the Point!", "I'll bury this spear in you!"})
+        ai:Speech(token, {"Bury the Point!", H"I'll bury this spear in you!"})
         ai.Sleep(0.5)
 
         local targets = FindRankedTargetsOfStrike(ai, token, ability, scoringInfo.loc)
@@ -590,7 +594,7 @@ MonsterAI:RegisterMove{
     execute = function(self, ai, token, scoringInfo, ability)
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
 
-        ai:Speech(token, {"Take this!", "Feel my blade!", "Die!"})
+        ai:Speech(token, {H"Take this!", H"Feel my blade!", H"Die!"})
         local targets = ai:FindValidTargetsOfStrike(token, ability, scoringInfo.loc)
         ai:ExecuteAbility(token, ability, targets)
     end,
@@ -614,7 +618,7 @@ MonsterAI:RegisterMove{
         return nil
     end,
     execute = function(self, ai, token, scoringInfo, ability)
-        ai:Speech(token, {"You can't catch me!", "Now you see me, now you don't!", "Try to find me!"})
+        ai:Speech(token, {H"You can't catch me!", H"Now you see me, now you don't!", H"Try to find me!"})
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
 
         ai:ExecuteAbility(token, ability, {})
@@ -639,7 +643,7 @@ MonsterAI:RegisterMove{
     execute = function(self, ai, token, scoringInfo, ability)
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
         ai.Sleep(0.5)
-        ai:Speech(token, {"Shadow Drag!", "I'll pull you over here!"})
+        ai:Speech(token, {"Shadow Drag!", H"I'll pull you over here!"})
         ai.Sleep(0.5)
 
         local targets = ai:FindValidTargetsOfStrike(token, ability, scoringInfo.loc)
@@ -664,7 +668,7 @@ MonsterAI:RegisterMove{
     execute = function(self, ai, token, scoringInfo, ability)
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
         ai.Sleep(0.5)
-        ai:Speech(token, {"I'll warp your very existence!", "Twist Shape!"})
+        ai:Speech(token, {H"I'll warp your very existence!", "Twist Shape!"})
         ai.Sleep(0.5)
 
         local targets = ai:FindValidTargetsOfStrike(token, ability, scoringInfo.loc)
@@ -685,7 +689,7 @@ MonsterAI:RegisterMove{
     execute = function(self, ai, token, scoringInfo, ability)
         local path = ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
         ai.Sleep(0.5)
-        ai:Speech(token, {"Blistering Element!", "I'll end you all!"})
+        ai:Speech(token, {"Blistering Element!", H"I'll end you all!"})
         ai.Sleep(0.5)
 
         ai:ExecuteAbility(token, ability)
@@ -704,7 +708,7 @@ MonsterAI:RegisterMove{
         local targets = FindRankedTargetsOfStrike(ai, token, ability, scoringInfo.loc)
         ai.Sleep(0.5)
         if #targets >= 2 then
-            ai:Speech(token, {"Two arrows notched!", "Both of you at once!"})
+            ai:Speech(token, {"Two arrows notched!", H"Both of you at once!"})
         else
             ai:Speech(token, {"Just one arrow today.", "Two stones, but only one bird."})
         end
@@ -997,7 +1001,7 @@ MonsterAI:RegisterMove{
         return {score = 1.5, loc = token.loc, slams = slams}
     end,
     execute = function(self, ai, token, scoringInfo, ability)
-        ai:Speech(token, {"The walls close in!", "Be crushed!"})
+        ai:Speech(token, {H"The walls close in!", H"Be crushed!"})
         ai.Sleep(0.5)
 
         --base two wall squares; the per-square victim picks are answered by the
@@ -1039,7 +1043,7 @@ MonsterAI:RegisterMove{
         return {score = 0.8, loc = token.loc, deadEnd = best}
     end,
     execute = function(self, ai, token, scoringInfo, ability)
-        ai:Speech(token, {"No way out.", "Dead end."})
+        ai:Speech(token, {H"No way out.", "Dead end."})
         ai.Sleep(0.5)
 
         ai:ExecuteAbility(token, ability, { { token = scoringInfo.deadEnd.wall } })
@@ -1068,7 +1072,7 @@ MonsterAI:RegisterMove{
         return {score = 0.6, loc = token.loc}
     end,
     execute = function(self, ai, token, scoringInfo, ability)
-        ai:Speech(token, {"The wall sees all.", "I am everywhere."})
+        ai:Speech(token, {"The wall sees all.", H"I am everywhere."})
         ai.Sleep(0.5)
 
         --the invoked standard Teleport prompts for a destination; there is no

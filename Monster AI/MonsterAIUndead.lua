@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 local undeadGroup = {"Undead"}
 
 local movementPause = 0.6
@@ -810,12 +814,12 @@ local cryxGroup = {"Undead Horizon's Grave"}
 
 --Captain Cryx's lines. Kept together so they are easy to revise after playtests.
 local cryxSpeech = {
-    ["Paranormal Activity"] = {"Clear the decks!", "Mind the cargo, dogs!"},
-    ["Spirited Away"] = {"Over the side with ye!", "Up the yardarm with ye!"},
-    ["Awful Wail"] = {"The Horizon will never die!", "Lamagne's dogs, the lot of ye!"},
+    ["Paranormal Activity"] = {H"Clear the decks!", H"Mind the cargo, dogs!"},
+    ["Spirited Away"] = {H"Over the side with ye!", H"Up the yardarm with ye!"},
+    ["Awful Wail"] = {H"The Horizon will never die!", H"Lamagne's dogs, the lot of ye!"},
     ["Ghost Bolt"] = {"Fire!", "Fire the ballista!"},
     ["Spin the Mast"] = {"Spin her round, lads!", "All hands, brace!"},
-    ["Haunt"] = {"Ye'll not pin me down!", "Ha! Too slow!"},
+    ["Haunt"] = {H"Ye'll not pin me down!", H"Ha! Too slow!"},
 }
 
 local function CryxSays(ai, token, key)

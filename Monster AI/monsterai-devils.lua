@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 local devilCharmers = {
     "Devil Adjudicator",
     "Devil Jurist",
@@ -9,64 +13,64 @@ local devilCharmers = {
 
 local devilSpeech = {
     ["Devil Adjudicator: Adjudicator's Interdiction"] = {
-        "Objection sustained.",
-        "Your motion is denied.",
-        "The court forbids it.",
+        H"Objection sustained.",
+        H"Your motion is denied.",
+        H"The court forbids it.",
     },
     ["Devil Adjudicator: Quid Pro Quo"] = {
         "Quid pro quo.",
-        "A fair exchange.",
-        "Let us trade places.",
+        H"A fair exchange.",
+        H"Let us trade places.",
     },
     ["Devil Jurist: Dismissal with Prejudice"] = {
         "Dismissed with prejudice.",
-        "Clear the court.",
-        "Your case is thrown out.",
+        H"Clear the court.",
+        H"Your case is thrown out.",
     },
     ["Devil Jurist: Ashes to Ashes"] = {
         "Ashes to ashes.",
-        "The sentence is fire.",
-        "Your appeal ends in flame.",
+        H"The sentence is fire.",
+        H"Your appeal ends in flame.",
     },
     ["Devil Legate: Writ of Execution"] = {
-        "The writ is served.",
-        "Execution is ordered.",
-        "No appeal.",
+        H"The writ is served.",
+        H"Execution is ordered.",
+        H"No appeal.",
     },
     ["Devil Legate: Law and Order"] = {
         "Law and order.",
-        "You answer to me.",
-        "Face your accuser.",
+        H"You answer to me.",
+        H"Face your accuser.",
     },
     ["Devil Magistrate: Verdict"] = {
-        "The verdict is guilty.",
-        "Sentence: death.",
-        "Judgment is final.",
+        H"The verdict is guilty.",
+        H"Sentence: death.",
+        H"Judgment is final.",
     },
     ["Devil Magistrate: Justice Turns Its Gaze"] = {
         "Justice turns its gaze.",
-        "You cannot strike what you cannot see.",
-        "The law moves unseen.",
+        H"You cannot strike what you cannot see.",
+        H"The law moves unseen.",
     },
     ["Devil High Judge: Compel the Jury"] = {
-        "The jury will obey.",
-        "You will see reason.",
-        "Your will is overruled.",
+        H"The jury will obey.",
+        H"You will see reason.",
+        H"Your will is overruled.",
     },
     ["Devil High Judge: All Rise"] = {
         "All rise.",
-        "This court is now in session.",
-        "Stand before your judge.",
+        H"This court is now in session.",
+        H"Stand before your judge.",
     },
     ["Devil High Judge: Heed My Decree"] = {
         "Heed my decree.",
         "Take your appointed places.",
-        "The court will come to order.",
+        H"The court will come to order.",
     },
     ["Devil High Judge: Deceptive Stratagem"] = {
-        "A simple change of venue.",
-        "You have mistaken the defendant.",
-        "Let us rearrange the evidence.",
+        H"A simple change of venue.",
+        H"You have mistaken the defendant.",
+        H"Let us rearrange the evidence.",
     },
 }
 

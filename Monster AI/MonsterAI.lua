@@ -3259,6 +3259,16 @@ end
 function MonsterAI:CountPendingMinionDeathConfirmations()
     local countedSquads = {}
     local result = 0
+    --minions whose chosen death is stuck (MarkStuckMinionDeaths) no longer
+    --count against their squad's debt.
+    local stuckBySquad = {}
+    for _,token in ipairs(dmhub.GetTokens{haveProperties = true}) do
+        local props = token.properties
+        if token.valid and props ~= nil and props.minion and props:has_key("_tmp_minionSquad")
+            and MonsterAI.IsMinionDeathStuck(token) then
+            stuckBySquad[props._tmp_minionSquad] = (stuckBySquad[props._tmp_minionSquad] or 0) + 1
+        end
+    end
     for _,token in ipairs(dmhub.GetTokens{haveProperties = true}) do
         local props = token.properties
         if token.valid and props ~= nil and props.minion and not props.minionDead
@@ -3280,7 +3290,7 @@ function MonsterAI:CountPendingMinionDeathConfirmations()
                     countedSquads[squad] = true
                     local deathsOwed = math.floor(damageTaken / healthSingle)
                     local liveMinions = math.max(1, squad.liveMinions or deathsOwed)
-                    result = result + math.min(liveMinions, deathsOwed)
+                    result = result + math.max(0, math.min(liveMinions, deathsOwed) - (stuckBySquad[squad] or 0))
                 end
             end
         end
@@ -3335,19 +3345,23 @@ end
 --wait uses this: a monster whose Before Start of Turn trigger is a prompt holds
 --its BeginTurn open until the prompt is answered. minionsOnly limits it to
 --minions (the minion-death wait above); dyingOnly to recent prompts on
---creatures at 0 Stamina still on the map. Each prompt is tried once per wait.
---Returns how many prompts it tried this call.
+--creatures at 0 Stamina still on the map; hostileOf to the hostile prompts
+--(Bleeding's Stamina loss) of that one creature. Each prompt is tried once per
+--wait. Returns how many prompts it tried this call.
 ---@param answered table<string, boolean> prompts already tried this wait
 ---@param minionsOnly? boolean
 ---@param dyingOnly? boolean
+---@param hostileOf? CharacterToken
 ---@return integer
-function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly)
+function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly, hostileOf)
     local work = {}
     for _,token in ipairs(dmhub.allTokens) do
         local props = token.valid and token.properties or nil
         local eligible = false
         if props ~= nil and not token.playerControlled then
-            if dyingOnly then
+            if hostileOf ~= nil then
+                eligible = token.charid == hostileOf.charid
+            elseif dyingOnly then
                 eligible = MonsterAI.TokenIsDyingOnMap(token)
             elseif props.minion then
                 eligible = not props.minionDead
@@ -3360,7 +3374,8 @@ function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly)
             for _,trigger in pairs(props:GetAvailableTriggers(true) or {}) do
                 local key = string.format("%s:%s", tostring(token.charid), tostring(trigger.id))
                 if not answered[key] and not trigger.triggered and not trigger.dismissed
-                    and (not dyingOnly or MonsterAI.IsRecentPrompt(trigger)) then
+                    and (not dyingOnly or MonsterAI.IsRecentPrompt(trigger))
+                    and (hostileOf == nil or trigger.hostile == true) then
                     answered[key] = true
                     work[#work+1] = {token = token, trigger = trigger}
                 end
@@ -3454,6 +3469,35 @@ function MonsterAI:ResolveDyingCreatureTriggers(timeout)
     return total
 end
 
+--Answers an AI-run creature's own hostile prompts (Bleeding's Stamina loss after
+--a main action) now. Left to the between-turns trigger check they would wait
+--until End Turn, where the saving throw can end Bleeding first and its damage
+--step then finds nothing to hit (N11, 2026-11-28 playtest). Returns how many it
+--answered; each answer waits for the cast it starts to finish.
+---@param token CharacterToken
+---@param timeout? number seconds, default 10
+---@return integer
+function MonsterAI:ResolveOwnHostileTriggers(token, timeout)
+    if token == nil or not token.valid or token.playerControlled then
+        return 0
+    end
+    local deadline = dmhub.Time() + (timeout or 10)
+    local answered = {}
+    local total = 0
+    while not mod.unloaded do
+        local count = self:AnswerAITriggersDuringWait(answered, false, false, token)
+        total = total + count
+        if count == 0 and not ActivatedAbility.HasDeferredCastFor(token) then
+            return total
+        end
+        if dmhub.Time() >= deadline then
+            return total
+        end
+        coroutine.yield(0.1)
+    end
+    return total
+end
+
 function MonsterAI:WaitForActivityReactionsUnguarded(activityId)
     local pending, status, failure = self:CountPendingActivityReactions(activityId)
     local pendingMinionDeaths = self:CountPendingMinionDeathConfirmations()
@@ -3513,6 +3557,7 @@ function MonsterAI:WaitForActivityReactionsUnguarded(activityId)
                 --Choose which minions our attacks killed now: this wait can't end
                 --until someone chooses them.
                 self:ResolvePendingMinionDeaths(0)
+                self:MarkStuckMinionDeaths()
                 deathsOnlySince = deathsOnlySince or dmhub.Time()
             else
                 deathsOnlySince = nil
@@ -3835,6 +3880,158 @@ local function SkipPromptForMissingToken(ai, abilityClone, invokerToken, casterT
     return "skip"
 end
 
+--Placed areas a prompt answer can aim with one square (the same shapes BuildPlanArea builds).
+local g_promptAreaTargetTypes = {cube = true, line = true, cone = true, sphere = true, cylinder = true}
+
+--The area an AI prompt answer put on a parent cast's shared options, keyed by that
+--options table. Every invoke of one cast shares the table, so Fire Solo's cube would
+--otherwise reach the Roar cast after it. Weak keys: the tables go with their casts.
+local g_aiPromptAreas = setmetatable({}, {__mode = "k"})
+
+--- True when a planned answer (SetTargetsForExpectedPrompt) is for this prompt.
+--- A seed naming an ability waits for that prompt. An unnamed seed is taken by the
+--- next prompt, except a caster burst (`all`): it has nothing to aim, and taking the
+--- seed left Chorus of Destruction's shift without its destination.
+--- @param entry table the seed
+--- @param abilityClone ActivatedAbility the prompt's ability
+--- @return boolean
+function MonsterAI.ExpectedPromptMatches(entry, abilityClone)
+    if entry.abilityName ~= nil then
+        return trim(entry.abilityName) == trim(abilityClone.name or "")
+    end
+    return abilityClone.targetType ~= "all"
+end
+
+--- Every live creature a caster burst (`all`) reaches: within its range and passing
+--- its filter, as ExecuteAbility gathers them for a direct cast.
+--- @param casterToken CharacterToken
+--- @param abilityClone ActivatedAbility
+--- @param symbols nil|table
+--- @return {token: CharacterToken}[]
+function MonsterAI:PromptBurstTargets(casterToken, abilityClone, symbols)
+    local result = {}
+    local range = abilityClone:GetRange(casterToken.properties, symbols)
+    local source = abilityClone:GetRangeSource(casterToken)
+    for _,token in ipairs(dmhub.allTokens) do
+        if self.TokenIsLiveCombatant(token)
+            and MonsterAI.TargetDistance(source, token) <= range
+            and abilityClone:TargetPassesFilter(casterToken, token, symbols or {}) then
+            result[#result+1] = {token = token}
+        end
+    end
+    return result
+end
+
+--- Fill in the creatures an AI prompt answer leaves out. The cast's power roll only
+--- rolls against targets with a token, so a square alone hits nobody (Fire Solo,
+--- 2026-11-29 playtest).
+--- * A caster burst (`all`) answered with a square, or not answered at all, gets every
+---   creature it reaches. With none it is declined. An answer naming creatures, or an
+---   explicit empty list, is the handler's choice and is kept.
+--- * A placed area answered with only a square gets the shape aimed there, as
+---   targetArea, and the creatures inside it.
+--- Anything else, and answers that already name creatures, come back unchanged.
+--- @param casterToken CharacterToken
+--- @param abilityClone ActivatedAbility
+--- @param symbols nil|table the invoke's symbols; a built area is added to them
+--- @param answer nil|table the handler's or seed's answer
+--- @return nil|table answer
+function MonsterAI:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, answer)
+    local namesCreature = false
+    local aimedLoc = nil
+    for _,target in ipairs(answer ~= nil and answer.targets or {}) do
+        if target.token ~= nil then
+            namesCreature = true
+        elseif target.loc ~= nil and aimedLoc == nil then
+            aimedLoc = target.loc
+        end
+    end
+
+    if abilityClone.targetType == "all" then
+        --An explicit empty list is the handler's own choice (the War Dog Amalgamite
+        --turns its rider down that way), so only no answer or a square is filled in.
+        if namesCreature or (answer ~= nil and aimedLoc == nil) then
+            return answer
+        end
+        local targets = self:PromptBurstTargets(casterToken, abilityClone, symbols)
+        if #targets == 0 then
+            return {decline = true, reason = "no creature in the burst passes its filter"}
+        end
+        local result = answer ~= nil and table.shallow_copy(answer) or {}
+        result.targets = targets
+        result.targetArea = nil
+        result.targetAreaList = nil
+        self:LogDecision("PROMPT AREA TARGETS", {
+            ability = abilityClone.name,
+            targets = self.TargetsLogName(targets),
+            result = "every creature the burst reaches",
+        })
+        return result
+    end
+
+    if answer == nil or namesCreature or aimedLoc == nil or answer.targetArea ~= nil
+        or answer.targetAreaList ~= nil or not g_promptAreaTargetTypes[abilityClone.targetType] then
+        return answer
+    end
+
+    local area = self:BuildPlanArea(casterToken, abilityClone, {center = aimedLoc})
+    if area == nil then
+        self:LogDecision("PROMPT AREA TARGETS", {
+            ability = abilityClone.name,
+            to = self.LocLogName(aimedLoc),
+            result = "could not build the area; the square is passed on as it is",
+        })
+        return answer
+    end
+
+    local filterSymbols = table.shallow_copy(symbols or {})
+    filterSymbols.targetArea = area
+    local targets = {}
+    for _,token in pairs(dmhub.tokenInfo.TokensInShape(area)) do
+        if self.TokenIsLiveCombatant(token)
+            and abilityClone:TargetPassesFilter(casterToken, token, filterSymbols) then
+            targets[#targets+1] = {token = token}
+        end
+    end
+    if symbols ~= nil then
+        symbols.targetArea = area
+    end
+    local result = table.shallow_copy(answer)
+    result.targets = targets
+    result.targetArea = area
+    self:LogDecision("PROMPT AREA TARGETS", {
+        ability = abilityClone.name,
+        to = self.LocLogName(aimedLoc),
+        targets = self.TargetsLogName(targets),
+        result = "the creatures in the area aimed at the planned square",
+    })
+    return result
+end
+
+--- Put an AI prompt answer on the parent cast's options, first removing an area an
+--- earlier AI answer left there (see g_aiPromptAreas). An area the cast itself
+--- placed is left alone.
+--- @param options table
+--- @param answer table
+function MonsterAI.ApplyPromptAnswer(options, answer)
+    local stale = g_aiPromptAreas[options]
+    if stale ~= nil then
+        if stale.targetArea ~= nil and options.targetArea == stale.targetArea then
+            options.targetArea = nil
+        end
+        if stale.targetAreaList ~= nil and options.targetAreaList == stale.targetAreaList then
+            options.targetAreaList = nil
+        end
+        g_aiPromptAreas[options] = nil
+    end
+    for k,v in pairs(answer) do
+        options[k] = v
+    end
+    if answer.targetArea ~= nil or answer.targetAreaList ~= nil then
+        g_aiPromptAreas[options] = {targetArea = answer.targetArea, targetAreaList = answer.targetAreaList}
+    end
+end
+
 function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols, options)
     local skipped = SkipPromptForMissingToken(self, abilityClone, invokerToken, casterToken, true --[[checkInvoker]])
     if skipped ~= nil then
@@ -3857,7 +4054,8 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
 
     --the ability directly inserted the expected targets.
     local expectedEntry = self:try_get("_tmp_expectedPromptTarget")
-    if expectedEntry ~= nil and expectedEntry.casterid == invokerToken.charid then
+    if expectedEntry ~= nil and expectedEntry.casterid == invokerToken.charid
+        and MonsterAI.ExpectedPromptMatches(expectedEntry, abilityClone) then
         self._tmp_expectedPromptTarget = nil
 
         --The expected targets were chosen for the position the caster PLANNED
@@ -3879,7 +4077,22 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
             end
         end
 
+        local answer = nil
         if #targets > 0 then
+            answer = self:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, {targets = targets})
+                or {targets = targets}
+            if answer.decline == true then
+                self:LogDecision("PROMPT DECLINED", {
+                    ability = abilityClone.name,
+                    prompt = "expected targets",
+                    reason = answer.reason,
+                })
+                return "skip"
+            end
+            targets = answer.targets or {}
+        end
+
+        if answer ~= nil then
             --line-of-sight rays so viewers can see who is being struck, the
             --same feedback ExecuteAbility draws for direct casts. The prompt
             --path has no cast-finished hook, so clean them up on a timer.
@@ -3900,7 +4113,11 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
             if expectedEntry.sleep then
                 self.Sleep(expectedEntry.sleep)
             end
-            options.targets = targets
+            MonsterAI.ApplyPromptAnswer(options, {
+                targets = targets,
+                targetArea = answer.targetArea,
+                targetAreaList = answer.targetAreaList,
+            })
             self:LogDecision("PROMPT RESOLVED", {
                 ability = abilityClone.name,
                 prompt = "expected targets",
@@ -3976,10 +4193,19 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
                 end
             end
         end
-        if result ~= nil then
-            for k,v in pairs(result) do
-                options[k] = v
+        if result ~= nil and result.abilityOverride == nil then
+            result = self:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, result)
+            if result ~= nil and result.decline == true then
+                self:LogDecision("PROMPT DECLINED", {
+                    ability = abilityClone.name,
+                    prompt = entry.name,
+                    reason = result.reason,
+                })
+                return "skip"
             end
+        end
+        if result ~= nil then
+            MonsterAI.ApplyPromptAnswer(options, result)
 
             self:LogDecision("PROMPT RESOLVED", {
                 ability = abilityClone.name,
@@ -3991,6 +4217,29 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
             })
             return "inherit"
         end
+    end
+
+    --A caster burst (`all`) needs no choice: it hits everyone it reaches, as it
+    --does for a player who confirms it. Roar and Ram's Defiance had no handler and
+    --were skipped (2026-11-29 playtest). A hero's own burst stays with its player.
+    if abilityClone.targetType == "all" and casterToken.playerControlled ~= true then
+        local answer = self:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, nil)
+        if answer == nil or answer.decline == true then
+            self:LogDecision("PROMPT DECLINED", {
+                ability = abilityClone.name,
+                prompt = "caster burst",
+                reason = answer ~= nil and answer.reason or nil,
+            })
+            return "skip"
+        end
+        MonsterAI.ApplyPromptAnswer(options, answer)
+        self:LogDecision("PROMPT RESOLVED", {
+            ability = abilityClone.name,
+            prompt = "caster burst",
+            targets = self.TargetsLogName(answer.targets),
+            result = "automatic",
+        })
+        return "inherit"
     end
 
     --Nobody plays the Director here, so a Director prompt would go to the
@@ -4789,6 +5038,13 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
 			})
 			return
 		end
+        --Any hostile prompt still open on the turn's creatures (Bleeding after an
+        --action the AI did not cast itself) is paid before End Turn's saving throws.
+        for _,turnToken in ipairs(tokens) do
+            if self.TokenIsLiveCombatant(turnToken) then
+                self:ResolveOwnHostileTriggers(turnToken)
+            end
+        end
         self:LogDecision("TURN FINISHED", {
             result = "advancing initiative",
         })
@@ -5032,10 +5288,13 @@ end
 --after Inertial Shield) runs as the hero's own cast with no reaction marker, so
 --WaitForActivityReactions cannot see it (C7YTDXC6). Only player heroes count:
 --an outer AI cast held open by nested casts must not stall the AI.
-function MonsterAI.LiveHeroCast()
+--excludeCo skips one cast coroutine: the hero cast the AI is answering a prompt
+--inside, which cannot finish until the AI returns (SGR7XHNR).
+--- @param excludeCo? thread
+function MonsterAI.LiveHeroCast(excludeCo)
     for co,info in pairs(ActivatedAbility.coroutineStorage) do
         local caster = info.casterToken
-        if coroutine.status(co) ~= "dead" and caster ~= nil and caster.valid
+        if co ~= excludeCo and coroutine.status(co) ~= "dead" and caster ~= nil and caster.valid
             and caster.playerControlled and not creature.IsTokenAIControlled(caster.charid) then
             return info
         end
@@ -5065,8 +5324,11 @@ end
 --so the next monster does not act, and roll dice, under the hero's target
 --prompt or roll. A player can take their time, so the limit is generous, as
 --for end-of-turn casts. Returns false, reason when the AI is stopped meanwhile.
-function MonsterAI:WaitForHeroCasts(timeout)
-    if MonsterAI.LiveHeroCast() == nil and MonsterAI.PendingHeroImmediateAction() == nil then
+--excludeCo: a cast coroutine not to wait for (see LiveHeroCast).
+--- @param timeout? number
+--- @param excludeCo? thread
+function MonsterAI:WaitForHeroCasts(timeout, excludeCo)
+    if MonsterAI.LiveHeroCast(excludeCo) == nil and MonsterAI.PendingHeroImmediateAction() == nil then
         return true
     end
 
@@ -5087,7 +5349,7 @@ function MonsterAI:WaitForHeroCasts(timeout)
                 or "Monster AI stop requested"
         end
 
-        local info = MonsterAI.LiveHeroCast() or MonsterAI.PendingHeroImmediateAction()
+        local info = MonsterAI.LiveHeroCast(excludeCo) or MonsterAI.PendingHeroImmediateAction()
         if info == nil then
             idleSince = idleSince or dmhub.Time()
             if dmhub.Time() - idleSince >= 0.3 then
@@ -5120,9 +5382,82 @@ end
 
 local g_aiMinionDeathPendingTimeout = 125
 
+--charid -> the confirmation time it was marked for: minions whose death the AI
+--chose that are still on the map long after, with no prompt or cast left that
+--could remove them (SK2TESPC: Prevent Death from a summoner who had died). The
+--minion-death waits stop counting them, so one cannot hold a turn forever. A
+--new confirmation (a different time) clears the mark.
+local g_stuckMinionDeaths = {}
+local STUCK_MINION_DEATH_SECONDS = 20
+
+--- @param token CharacterToken|nil
+--- @return boolean
+function MonsterAI.IsMinionDeathStuck(token)
+    if token == nil or token.properties == nil then
+        return false
+    end
+    local marked = g_stuckMinionDeaths[token.charid]
+    return marked ~= nil and marked == token.properties:try_get("_tmp_minionDeathPending")
+end
+
 local function AIMinionDeathPending(creatureProps)
     local confirmedAt = creatureProps:try_get("_tmp_minionDeathPending")
     return confirmedAt ~= nil and dmhub.Time() - confirmedAt < g_aiMinionDeathPendingTimeout
+end
+
+--True when nothing could still be resolving a minion's death: no cast running
+--(other than this coroutine) and no player prompt open anywhere (a hero's
+--Pixie Dust offer to save the minion is a prompt on the summoner).
+local function NothingCouldRemoveMinions()
+    local running = coroutine.running()
+    for co, _ in pairs(ActivatedAbility.coroutineStorage) do
+        if co ~= running then
+            return false
+        end
+    end
+    for _, tok in ipairs(dmhub.allTokens) do
+        if tok.valid and tok.playerControlled and tok.properties ~= nil then
+            for _, t in pairs(tok.properties:GetAvailableTriggers(true) or {}) do
+                if not t.hostile then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+
+--Mark minions whose AI-confirmed death has been stuck for
+--STUCK_MINION_DEATH_SECONDS (see g_stuckMinionDeaths). Called from the
+--minion-death wait; logs each one.
+function MonsterAI:MarkStuckMinionDeaths()
+    local now = dmhub.Time()
+    local quiet = nil
+    for _, token in ipairs(dmhub.GetTokens{haveProperties = true}) do
+        local props = token.properties
+        if token.valid and props ~= nil and props.minion and not props.minionDead
+            and not MonsterAI.IsMinionDeathStuck(token) then
+            local confirmedAt = props:try_get("_tmp_minionDeathPending")
+            if confirmedAt ~= nil and now - confirmedAt >= STUCK_MINION_DEATH_SECONDS
+                and props:GetAvailableTriggers(true) == nil
+                and not ActivatedAbility.HasDeferredCastFor(token) then
+                if quiet == nil then
+                    quiet = NothingCouldRemoveMinions()
+                end
+                if not quiet then
+                    return
+                end
+                g_stuckMinionDeaths[token.charid] = confirmedAt
+                self:LogDecision("MINION DEATH STUCK", {
+                    targets = self.TargetsLogName({{token = token}}),
+                    duration = now - confirmedAt,
+                    result = "death chosen but the minion was never removed; no longer waited on",
+                })
+                dmhub.Error(string.format("MonsterAI: minion %s still on the map %.0fs after its death was chosen; the turn goes on without it",
+                    tostring(token.charid), now - confirmedAt))
+            end
+        end
+    end
 end
 
 local function GetMinionLastAttacker(creatureProps)
@@ -5226,7 +5561,7 @@ function MonsterAI:ResolvePendingMinionDeaths(timeout)
             if entry.attacker ~= nil and deathsOwed > 0 then
                 local pendingDeaths = 0
                 for _,token in ipairs(entry.tokens) do
-                    if AIMinionDeathPending(token.properties) then
+                    if AIMinionDeathPending(token.properties) or MonsterAI.IsMinionDeathStuck(token) then
                         pendingDeaths = pendingDeaths + 1
                     end
                 end
@@ -5245,7 +5580,7 @@ function MonsterAI:ResolvePendingMinionDeaths(timeout)
                             local isDirectTarget = props.minionDamageTime == squad.damage_time
                             local gated = (props:CalculateNamedCustomAttribute("Gated Minion Deaths") or 0) > 0
                             local triggers = props:GetAvailableTriggers(true)
-                            if not AIMinionDeathPending(props) and not gated
+                            if not AIMinionDeathPending(props) and not MonsterAI.IsMinionDeathStuck(token) and not gated
                                 and (isDirectTarget or deathOverflows) and triggers == nil then
                                 local distance = 999999
                                 if entry.attackerToken ~= nil and entry.attackerToken.valid then
@@ -7242,7 +7577,8 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited)
             local targeting = behavior:try_get("targeting", "prompt")
             if targeting == "prompt" or targeting == "prompt_inherit" then
                 local prompt = self.prompts[invokedAbility.name]
-                if prompt == nil then
+                --HandlePrompt answers a caster burst (`all`) itself: everyone it reaches.
+                if prompt == nil and invokedAbility.targetType ~= "all" then
                     return false, string.format("has no AI prompt handler for %s", invokedAbility.name)
                 end
             end
@@ -7251,7 +7587,8 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited)
             --ability itself, so the invoked ability's own prompts never come up.
             local resolvedByPrompt = false
             if targeting == "prompt" or targeting == "prompt_inherit" then
-                resolvedByPrompt = self.prompts[invokedAbility.name].resolvesInvokedAbility == true
+                local prompt = self.prompts[invokedAbility.name]
+                resolvedByPrompt = prompt ~= nil and prompt.resolvesInvokedAbility == true
             end
             if not resolvedByPrompt then
                 local handled, reason = self:SynthesizedAbilityPromptsAreHandled(invokedAbility, visited)
@@ -7878,12 +8215,18 @@ end
 --still spends it. The Monster AI panel's per-type switches stay keyed by the
 --monster's own type.
 --Set in the Monster AI tab of the character sheet in an EotW authoring game.
+--When it is not set, a monster whose ability names clearly match one
+--hand-written type plays as that type (KitSimilarMonsterType, below).
 
---- The monster type this creature's properties are similar to for AI
---- purposes, or nil when they name none.
---- @param props any creature properties (a bestiary entry's work too)
+--Stored in aiSimilarTo to keep a monster on its own AI even when its ability
+--names match another type ("None" in the Monster AI tab).
+MonsterAI.similarToOwnAI = "(own)"
+
+--- The aiSimilarTo value its author set (possibly MonsterAI.similarToOwnAI),
+--- or nil when it is not set.
+--- @param props any
 --- @return string|nil
-function MonsterAI.SimilarMonsterType(props)
+function MonsterAI.ChosenSimilarMonsterType(props)
     if props == nil then
         return nil
     end
@@ -7894,6 +8237,22 @@ function MonsterAI.SimilarMonsterType(props)
         return similar
     end
     return nil
+end
+
+--- The monster type this creature plays as for AI purposes: the "similar
+--- to" type its author set, else the hand-written type its ability names
+--- match, or nil for neither.
+--- @param props any creature properties (a bestiary entry's work too)
+--- @return string|nil
+function MonsterAI.SimilarMonsterType(props)
+    local chosen = MonsterAI.ChosenSimilarMonsterType(props)
+    if chosen == MonsterAI.similarToOwnAI then
+        return nil
+    end
+    if chosen ~= nil then
+        return chosen
+    end
+    return MonsterAI.KitSimilarMonsterType(props)
 end
 
 --- The monster type the AI plays this creature as: its "similar to" type when
@@ -7959,6 +8318,165 @@ function MonsterAI.SimilarMonsterGroup(props)
     end
     g_similarGroupCache[similar] = {group = group, time = now}
     return group
+end
+
+--"Similar to" from the kit. A homebrew monster built from a book stat block
+--usually keeps that monster's ability names, but its author may never set
+--"similar to" (the Prince of Slime is a Human Blackguard by every ability
+--name, and without it never used a villain action). This finds the
+--hand-written monster type whose registered abilities it shares the most,
+--and with no "similar to" set the AI plays the monster as that type. The
+--assessment and the Monster AI tab say so, and the tab can turn it off.
+
+--A suggestion needs at least this many shared registered ability names, and
+--no other type may share as many.
+MonsterAI.similarSuggestMinimumMatches = 3
+
+--Names in the monster's own kit: innate abilities, its traits, and what the
+--traits grant or fire. Standard abilities every creature has are left out.
+--- @param props any
+--- @return table<string, boolean>
+local function OwnKitNames(props)
+    local names = {}
+    local function Add(item)
+        local name = nil
+        pcall(function() name = item.name end)
+        if type(name) == "string" then
+            name = string.match(name, "^%s*(.-)%s*$")
+            if name ~= "" then
+                names[name] = true
+            end
+        end
+    end
+    pcall(function()
+        for _, ability in ipairs(props:try_get("innateActivatedAbilities", {})) do
+            Add(ability)
+        end
+        for _, feature in ipairs(props:try_get("characterFeatures", {})) do
+            Add(feature)
+            for _, modifier in ipairs(feature:try_get("modifiers", {})) do
+                Add(modifier:try_get("activatedAbility"))
+                Add(modifier:try_get("triggeredAbility"))
+                Add(modifier:try_get("ability"))
+            end
+        end
+    end)
+    return names
+end
+
+--Ability and trigger names that hand-written registrations name, by monster
+--type: moves, villain actions, and monster-qualified trigger handlers.
+--- @return table<string, table<string, boolean>>
+local function RegisteredNamesByMonsterType()
+    local result = {}
+    local function Add(monsterType, name)
+        if type(monsterType) ~= "string" or monsterType == "" or type(name) ~= "string" then
+            return
+        end
+        result[monsterType] = result[monsterType] or {}
+        result[monsterType][name] = true
+    end
+    for _, registry in ipairs({ MonsterAI.moves or {}, MonsterAI.villainActions or {} }) do
+        for _, registration in pairs(registry) do
+            for _, monsterType in ipairs(registration.monsters or {}) do
+                for _, name in ipairs(registration.abilities or {}) do
+                    Add(monsterType, name)
+                end
+            end
+        end
+    end
+    --keys look like "Human Blackguard:Parry!".
+    for _, registry in ipairs({ MonsterAI.triggerHandlersByMonsterAbility or {}, MonsterAI.triggerHandlersByMonsterText or {} }) do
+        for key, _ in pairs(registry) do
+            local monsterType, name = string.match(key, "^(.-):(.+)$")
+            Add(monsterType, name)
+        end
+    end
+    return result
+end
+
+--- The hand-written monster type this monster's kit matches best, judged by
+--- the ability names they share, or nil when none matches clearly or its own
+--- type has hand-written AI.
+--- @param props any creature properties (a bestiary entry's work too)
+--- @return string|nil monsterType
+--- @return string[] shared The shared names, sorted.
+function MonsterAI.SuggestSimilarMonsterType(props)
+    if props == nil then
+        return nil, {}
+    end
+    local own = ""
+    pcall(function() own = props:try_get("monster_type", "") end)
+    local kit = OwnKitNames(props)
+
+    --the types sharing the most names. Types listed together in the same
+    --registrations (Goblin Assassin and Goblin Pirate Assassin) tie with the
+    --same names; that is no real choice, so the first alphabetically is taken.
+    local registered = RegisteredNamesByMonsterType()
+    if registered[own] ~= nil then
+        --it has hand-written AI of its own.
+        return nil, {}
+    end
+    local topCount, top = 0, {}
+    for monsterType, names in pairs(registered) do
+        if monsterType ~= own then
+            local shared = {}
+            for name, _ in pairs(names) do
+                if kit[name] then
+                    shared[#shared + 1] = name
+                end
+            end
+            table.sort(shared)
+            if #shared > topCount then
+                topCount, top = #shared, {}
+            end
+            if #shared == topCount and #shared > 0 then
+                top[#top + 1] = {monsterType = monsterType, shared = shared, key = table.concat(shared, "\n")}
+            end
+        end
+    end
+    if topCount < MonsterAI.similarSuggestMinimumMatches then
+        return nil, {}
+    end
+    table.sort(top, function(a, b) return a.monsterType < b.monsterType end)
+    for i = 2, #top do
+        if top[i].key ~= top[1].key then
+            return nil, {}
+        end
+    end
+    return top[1].monsterType, top[1].shared
+end
+
+--Registration matching asks for a monster's types once per registration, so
+--kit matches are remembered by monster type for similarGroupCacheSeconds.
+local g_kitSimilarCache = {}
+
+--- SuggestSimilarMonsterType for AI use: remembered per monster type, and
+--- nil for creatures with no monster type (heroes, objects).
+--- @param props any
+--- @return string|nil
+function MonsterAI.KitSimilarMonsterType(props)
+    if props == nil then
+        return nil
+    end
+    local own = ""
+    pcall(function() own = props:try_get("monster_type", "") end)
+    if type(own) ~= "string" or own == "" then
+        return nil
+    end
+    local now = dmhub.Time()
+    local cached = g_kitSimilarCache[own]
+    if cached ~= nil and now - cached.time < MonsterAI.similarGroupCacheSeconds then
+        return cached.monsterType
+    end
+    local monsterType = MonsterAI.SuggestSimilarMonsterType(props)
+    g_kitSimilarCache[own] = {time = now, monsterType = monsterType}
+    return monsterType
+end
+
+--- Forget remembered kit matches (after a monster's kit or the registrations change).
+function MonsterAI.ClearSimilarCache()
+    g_kitSimilarCache = {}
 end
 
 --- Does a registration's `monsters` list name any of these types?
@@ -10968,6 +11486,18 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         maliceKey = MaliceAbilityHistoryKey(ability)
     end
 
+    --Set when the cast actually starts. ExecuteInvoke can return without ever
+    --casting (its invoker died first: a hero's reaction killed the squad
+    --minion about to strike, KHP6WT3V), and then OnFinishCast never comes.
+    local began = false
+    local OnBeginCast = ability:try_get("OnBeginCast")
+    ability.OnBeginCast = function(ability, options)
+        began = true
+        if OnBeginCast then
+            OnBeginCast(ability, options)
+        end
+    end
+
 	local OnFinishCast = ability:try_get("OnFinishCast")
     ability.OnFinishCast = function (ability, options)
         if maliceHistory ~= nil and not options.abort and not options.atexit then
@@ -11002,7 +11532,9 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     local castOk, castErr = RunYieldingFunction(function()
         ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(casterToken, ability, casterToken, "inherit", symbols, options)
 
-        while not finished do
+        --ExecuteInvoke waits out the cast itself, so a cast that never began
+        --by the time it returns never will: stop waiting for its finish.
+        while not finished and began do
             coroutine.yield(0.1)
         end
     end)
@@ -11026,21 +11558,31 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         ability = ability.name,
         action = self.AbilityActionLogName(ability),
         targets = self.TargetsLogName(targets),
-        result = "OnFinishCast received",
+        result = cond(finished, "OnFinishCast received", "never began (caster gone or invoke ended)"),
         duration = dmhub.Time() - startedAt,
     })
+
+    --When the AI answers a prompt a hero's cast raised (To the Death!'s free
+    --strike speaks first), this runs inside that hero's cast coroutine. That
+    --cast waits on this answer, so waiting for it here deadlocks (SGR7XHNR).
+    local enclosingCo = coroutine.running()
 
     local completed, reason
     local waitOk, waitErr = RunYieldingFunction(function()
         completed, reason = self:WaitForActivityReactions(activityId)
         --A hero's cast this one set off may still be resolving (C7YTDXC6).
         if completed then
-            completed, reason = self:WaitForHeroCasts()
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
         end
         --A monster this cast killed may explode now (Loyalty Collar). Only the
         --outermost cast waits, since a collar can't go off while an outer cast runs.
         if completed and previousInProgress == nil and self:ResolveDyingCreatureTriggers() > 0 then
-            completed, reason = self:WaitForHeroCasts()
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
+        end
+        --Bleeding costs Stamina right after the action, before the creature does
+        --anything else and before End Turn's save can end it.
+        if completed and previousInProgress == nil and self:ResolveOwnHostileTriggers(casterToken) > 0 then
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
         end
     end)
     if not waitOk then
@@ -11078,18 +11620,103 @@ function MonsterAI:FindReachableConcealment()
     return bestLoc
 end
 
+--------------------------------------------------------------------------------
+-- Speech audiences. A monster talking to its own side (or to itself) speaks its
+-- group's tongue, so players whose heroes don't know it see scrambled text. A
+-- line meant for the heroes -- a taunt, a threat, rules feedback -- is spoken in
+-- the language the most heroes share (Caelian, usually); see
+-- creature:LanguageForHeroes. Mark such a line by wrapping it:
+--
+--   local H = MonsterAI.ToHeroes
+--   knockback = {"Knockback!", H"I'll give you a good shove"},
+--
+-- Plain strings stay in the creature's own tongue. options.to = "heroes" on a
+-- Speech/SpeakNow call marks every line of that call; options.language (an id or
+-- a name) overrides both.
+--------------------------------------------------------------------------------
+
+---@class MonsterAISpeechLine
+---@field text string
+---@field to string "heroes"
+
+--- Wraps a speech line so it is said to the heroes, in a language they share.
+--- @param text string
+--- @return MonsterAISpeechLine
+function MonsterAI.ToHeroes(text)
+    return {text = text, to = "heroes"}
+end
+
+--- Picks the line to say from a string, a wrapped line, or a list of either,
+--- and who it is for ("heroes", or nil for the creature's own side).
+--- @param text string|MonsterAISpeechLine|(string|MonsterAISpeechLine)[]|nil
+--- @param options table|nil
+--- @return string|nil text
+--- @return string|nil to
+function MonsterAI.PickSpeechLine(text, options)
+    local entry = text
+    if type(entry) == "table" and entry.text == nil then
+        if #entry == 0 then
+            return nil, nil
+        end
+        entry = entry[math.random(1, #entry)]
+    end
+    local to = options ~= nil and options.to or nil
+    if type(entry) == "table" then
+        ---@cast entry MonsterAISpeechLine
+        return entry.text, entry.to or to
+    end
+    ---@cast entry string|nil
+    return entry, to
+end
+
+--- The language a line is spoken in: options.language when given, the one the
+--- heroes share for to = "heroes", else the creature's own (or its voice's).
+--- nil when it speaks none.
+--- @param token CharacterToken
+--- @param to string|nil
+--- @param language string|nil
+--- @return string|nil
+function MonsterAI.SpeechLanguage(token, to, language)
+    if language ~= nil then
+        local id = MonsterAI.FindLanguageId(language)
+        if id ~= nil then
+            return id
+        end
+    end
+    local result = nil
+    if to == "heroes" then
+        result = token.properties:LanguageForHeroes()
+    else
+        result = token.properties:CurrentlySpokenLanguage()
+    end
+    return result or MonsterAI.VoiceLanguage(token)
+end
+
+local function LogSpeech(token, text, to, language)
+    local languageName = "none"
+    if language ~= nil then
+        local info = (dmhub.GetTable(Language.tableName) or {})[language]
+        languageName = info ~= nil and tostring(info.name) or language
+    end
+    print(string.format("AI:: SPEECH actor=%s to=%s language=%s text=%s",
+        MonsterAI.TokenLogName(token), to or "allies", AILogText(languageName), AILogText(text or "")))
+end
+
 function MonsterAI:Speech(token, text, options)
     if not token.valid then
         return
     end
-    if type(text) == "table" then
-        text = text[math.random(1, #text)]
+    local line, to = MonsterAI.PickSpeechLine(text, options)
+    if line == nil then
+        return
     end
+    local language = MonsterAI.SpeechLanguage(token, to, options ~= nil and options.language or nil)
+
     --A creature with no language of its own whose voice names one (undead
     --speak Caelian) would only say "..." through the Speech ability, so its
     --line is shown directly, with the same pause the cast would have taken.
     if MonsterAI.VoiceLanguage(token) ~= nil then
-        self:SpeakNow(token, text)
+        self:SpeakNow(token, line, {to = to, language = language})
         self.Sleep((options ~= nil and options.sleep) or 1.0)
         return
     end
@@ -11100,8 +11727,25 @@ function MonsterAI:Speech(token, text, options)
     end
     ability = ability:MakeTemporaryClone()
 
-    MCDMUtils.DeepReplace(ability, "<<text>>", text)
-    self:ExecuteAbility(token, ability, {}, options)
+    MCDMUtils.DeepReplace(ability, "<<text>>", line)
+    --The Speech ability picks the creature's own language; tell it ours instead.
+    if language ~= nil then
+        for _,behavior in ipairs(ability.behaviors) do
+            if behavior.typeName == "ActivatedAbilityCharacterSpeechBehavior" then
+                ---@cast behavior ActivatedAbilityCharacterSpeechBehavior
+                behavior.languageOverride = language
+            end
+        end
+    end
+    LogSpeech(token, line, to, language)
+
+    local castOptions = {}
+    for k,v in pairs(options or {}) do
+        if k ~= "to" and k ~= "language" then
+            castOptions[k] = v
+        end
+    end
+    self:ExecuteAbility(token, ability, {}, castOptions)
 end
 
 --The id of a language given by id or by name (case-insensitive), or nil.
@@ -11124,26 +11768,22 @@ end
 --Show a speech bubble over a token straight away. Speech() casts an ability
 --and waits for it, so several tokens could not talk at once; this writes the
 --bubble directly, as the Character Speech behavior does. A creature that
---speaks no language says "...".
---options.language: a language id or name (e.g. "Caelian") to speak in
---instead of the creature's own, so players who know it can read the line.
+--speaks no language says "...". Lines and options.to / options.language work
+--as for Speech (see "Speech audiences" above).
 function MonsterAI:SpeakNow(token, text, options)
-    if not self.TokenIsLiveCombatant(token) then
+    if not MonsterAI.TokenIsLiveCombatant(token) then
         return
     end
-    if type(text) == "table" then
-        text = text[math.random(1, #text)]
+    local line, to = MonsterAI.PickSpeechLine(text, options)
+    if line == nil then
+        return
     end
-    local language = nil
-    if options ~= nil and options.language ~= nil then
-        language = MonsterAI.FindLanguageId(options.language)
-    end
+    text = line
+    local language = MonsterAI.SpeechLanguage(token, to, options ~= nil and options.language or nil)
     if language == nil then
-        language = token.properties:CurrentlySpokenLanguage() or MonsterAI.VoiceLanguage(token)
-        if language == nil then
-            text = "..."
-        end
+        text = "..."
     end
+    LogSpeech(token, text, to, language)
     token:ModifyProperties{
         description = "Speech",
         undoable = false,
@@ -11522,7 +12162,9 @@ function MonsterAI:Analysis()
 end
 
 
---- @param options {casterid: string, targets: {token: nil|CharacterToken, loc: nil|Loc}[], sleep: nil|number}
+--- Plan the answer to the next prompt the caster's cast raises. With abilityName set,
+--- only the prompt for that ability takes it (see MonsterAI.ExpectedPromptMatches).
+--- @param options {casterid: string, targets: {token: nil|CharacterToken, loc: nil|Loc}[], sleep: nil|number, abilityName: nil|string}
 function MonsterAI:SetTargetsForExpectedPrompt(options)
    self._tmp_expectedPromptTarget = options
 end

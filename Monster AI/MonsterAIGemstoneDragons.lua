@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 --Monster AI for the gemstone dragons (Solo Gemstone Dragons draft): Topaz,
 --Emerald, Ruby, Amethyst and Sapphire. They share the psionic field chassis,
 --so the planners near the top serve all of them.
@@ -16,11 +20,11 @@ local PYRO_WAVE_COST = 10
 
 --Candidate speech lines, kept together so they are easy to revise after playtesting.
 local speech = {
-    pyroWave = {"Burn, little sparks!", "Feel the fire under your feet!"},
-    heatDeath = {"Your warmth is mine.", "Be still. Be cold."},
-    topazFlare = {"My field burns!", "Closer, and be consumed!"},
-    absoluteZero = {"Nothing moves at absolute zero.", "I take your heat and give you nothing."},
-    siphon = {"The earth answers me.", "Topaz, rise!"},
+    pyroWave = {H"Burn, little sparks!", H"Feel the fire under your feet!"},
+    heatDeath = {H"Your warmth is mine.", H"Be still. Be cold."},
+    topazFlare = {H"My field burns!", H"Closer, and be consumed!"},
+    absoluteZero = {H"Nothing moves at absolute zero.", H"I take your heat and give you nothing."},
+    siphon = {H"The earth answers me.", "Topaz, rise!"},
 }
 
 local function LiveCreature(token)
@@ -874,12 +878,12 @@ local emeraldGroup = {"Emerald Dragon"}
 local PILLAR_KEYWORD = "emeraldpillar"
 
 speech.emerald = {
-    ray = {"Come closer.", "Your thoughts are loud. Let me gather them."},
+    ray = {H"Come closer.", H"Your thoughts are loud. Let me gather them."},
     beacon = {"Stand by my beacons.", "Emerald, rise!"},
-    telassault = {"The earth is mine to throw.", "Heads up, little ones."},
-    flower = {"Bloom!", "My field opens wide."},
-    awe = {"Kneel.", "Look upon me and despair."},
-    wash = {"The tide answers me!", "Be swept away!"},
+    telassault = {H"The earth is mine to throw.", H"Heads up, little ones."},
+    flower = {"Bloom!", H"My field opens wide."},
+    awe = {H"Kneel.", H"Look upon me and despair."},
+    wash = {H"The tide answers me!", H"Be swept away!"},
 }
 
 MonsterAI:RegisterMove{
@@ -1182,12 +1186,12 @@ local rubyGroup = {"Ruby Dragon"}
 local MONOLITH_KEYWORD = "rubymonolith"
 
 speech.ruby = {
-    realitas = {"Reality bends to me.", "Lie down. Stay down."},
-    wave = {"Crystal, rise!", "There is no way out."},
-    volley = {"Burn in your own minds!", "Six fires, one mind."},
-    bloom = {"My field blooms!", "Reality, unfold!"},
-    shatter = {"Shatter!", "Your reality breaks with mine."},
-    rewrite = {"I rewrite the world.", "Let us start again, on my terms."},
+    realitas = {H"Reality bends to me.", H"Lie down. Stay down."},
+    wave = {"Crystal, rise!", H"There is no way out."},
+    volley = {H"Burn in your own minds!", H"Six fires, one mind."},
+    bloom = {H"My field blooms!", "Reality, unfold!"},
+    shatter = {"Shatter!", H"Your reality breaks with mine."},
+    rewrite = {H"I rewrite the world.", H"Let us start again, on my terms."},
 }
 
 --Squares occupied by any creature or object, keyed "x,y".
@@ -1630,11 +1634,11 @@ local sapphireMonster = {"Sapphire Dragon"}
 local sapphireGroup = {"Sapphire Dragon"}
 
 speech.sapphire = {
-    ray = {"Faster. Faster!", "Run out of time."},
-    rejuvenate = {"I have all the time in the world.", "Again."},
-    roar = {"Hear the years roar!", "Echo, and echo, and echo."},
-    star = {"Shine, Star Sapphire!", "Time breaks open."},
-    warp = {"Let me show you your future.", "Be what you were."},
+    ray = {"Faster. Faster!", H"Run out of time."},
+    rejuvenate = {H"I have all the time in the world.", "Again."},
+    roar = {H"Hear the years roar!", H"Echo, and echo, and echo."},
+    star = {"Shine, Star Sapphire!", H"Time breaks open."},
+    warp = {H"Let me show you your future.", H"Be what you were."},
 }
 
 MonsterAI:RegisterMove{
@@ -1852,11 +1856,11 @@ local amethystMonster = {"Amethyst Dragon"}
 local amethystGroup = {"Amethyst Dragon"}
 
 speech.amethyst = {
-    animus = {"Share it all.", "One soul, many bodies."},
-    echoes = {"Another of me.", "Which one is real?"},
-    lance = {"Pierce!", "Be still."},
-    flash = {"Flash!", "My field burns bright."},
-    pieces = {"Pieces of me, all of me!", "We are legion."},
+    animus = {H"Share it all.", H"One soul, many bodies."},
+    echoes = {H"Another of me.", H"Which one is real?"},
+    lance = {"Pierce!", H"Be still."},
+    flash = {"Flash!", H"My field burns bright."},
+    pieces = {"Pieces of me, all of me!", H"We are legion."},
 }
 
 MonsterAI:RegisterMove{

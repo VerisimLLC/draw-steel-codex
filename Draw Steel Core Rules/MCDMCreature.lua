@@ -4099,7 +4099,8 @@ local function SuppressSaveAgainstOtherEffects(self)
             execute = function()
                 self:CharacterSpeech{
                     text = "I can't make Saving Throws while grabbed this way!",
-                    langid = self:CurrentlySpokenLanguage(),
+                    --rules feedback, so in a language the heroes share
+                    langid = self:LanguageForHeroes(),
                 }
             end,
         }
@@ -4870,7 +4871,8 @@ function creature:InflictCondition(conditionid, args)
                 --context-appropriate instead of "I can't be Hidden!". Otherwise
                 --fall back to the per-condition variations table, then a generic
                 --line.
-                local language = self:CurrentlySpokenLanguage()
+                --Said so the players can read it: in a language the heroes share.
+                local language = self:LanguageForHeroes()
                 if language ~= nil then
                     --the creature can speak: use its custom immunity line, a
                     --flavorful per-condition variation, or a generic first-person

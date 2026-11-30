@@ -78,7 +78,9 @@ MonsterAI.supportCapableCoverage = 0.6
 
 --- @class MonsterAISupportAssessment
 --- @field monsterType string
---- @field similarTo string|nil The monster type it borrows AI from ("similar to"), if any.
+--- @field similarTo string|nil The monster type it borrows AI from ("similar to", or the kit match below), if any.
+--- @field similarFromKit boolean similarTo was not set by its author: its ability names match that type (MonsterAI.KitSimilarMonsterType).
+--- @field similarShared string[] With similarFromKit: the ability names it shares with similarTo.
 --- @field minion boolean
 --- @field entries MonsterAISupportEntry[]
 --- @field registrations MonsterAISupportRegistration[]
@@ -388,6 +390,8 @@ function MonsterAI.AssessSupport(props)
     local result = {
         monsterType = monsterType,
         similarTo = ai.SimilarMonsterType(props),
+        similarFromKit = false,
+        similarShared = {},
         minion = minion,
         entries = {},
         registrations = {},
@@ -400,6 +404,12 @@ function MonsterAI.AssessSupport(props)
         level = "Minimal",
         rank = 1,
     }
+
+    if result.similarTo ~= nil and ai.ChosenSimilarMonsterType(props) == nil then
+        result.similarFromKit = true
+        local _, shared = ai.SuggestSimilarMonsterType(props)
+        result.similarShared = shared
+    end
 
     local registrationsSeen = {}
     local function NoteRegistration(kind, registration)
@@ -984,6 +994,8 @@ end
 --- Forget a remembered assessment (or all of them when monsterid is nil).
 --- @param monsterid? string
 function MonsterAI.InvalidateSupport(monsterid)
+    --kit matches feed the assessment, and are remembered too.
+    MonsterAI.ClearSimilarCache()
     if monsterid == nil then
         g_supportMemo = {}
     else

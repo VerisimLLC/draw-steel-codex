@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 local movementPause = 0.6
 local stationaryPause = 0.35
 local speechPause = 0.45
@@ -22,14 +26,14 @@ local hobgoblinSpeech = {
         "The line moves as one.",
     },
     ["Hobgoblin Bloodlord: Skulls Abound"] = {
-        "The fallen still serve.",
+        H"The fallen still serve.",
         "Skulls, attend your lord.",
-        "Death circles close.",
+        H"Death circles close.",
     },
     ["Hobgoblin Bloodlord: I am Fire! I am Death!"] = {
         "I am fire! I am death!",
-        "Kneel before the black flame.",
-        "Burn with me.",
+        H"Kneel before the black flame.",
+        H"Burn with me.",
     },
 }
 

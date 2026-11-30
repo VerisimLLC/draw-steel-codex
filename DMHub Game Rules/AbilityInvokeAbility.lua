@@ -1795,7 +1795,8 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
     local channelCharges = nil
     if type(options.channelCharges) == "number" and abilityClone:try_get("channeledResource", "none") ~= "none" then
         channelCharges = options.channelCharges
-        symbols = symbols or {}
+        --a copy, as below: the caller's symbols may be its own cast's.
+        symbols = symbols ~= nil and table.shallow_copy(symbols) or {}
         symbols.charges = channelCharges
     end
 

@@ -35,6 +35,7 @@ function AIAbilityUnavailableReason() return "no action" end
 table.values = function(t) local r = {}; for _,v in pairs(t) do r[#r+1] = v end; return r end
 MonsterAI = {
     try_get = try_get,
+    ToHeroes = function(text) return {text = text, to = "heroes"} end,
     TokenIsLiveCombatant = function(t) return t ~= nil and t.valid end,
     TokenLogName = function(t) return t.name end,
     LocLogName = tostring, TargetsLogName = function() return "targets" end,

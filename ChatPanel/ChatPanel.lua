@@ -699,6 +699,68 @@ function creature:CurrentlySpokenLanguage(languages_known)
     return best
 end
 
+--- The language a creature uses to be understood by `listeners`: the one it knows
+--- that the most of them know, the more common one on a tie (Caelian). When it shares
+--- none with them it speaks as usual (CurrentlySpokenLanguage); nil means it speaks none.
+--- @param listeners CharacterToken[]
+--- @return string|nil
+function creature:LanguageForListeners(listeners)
+    local own = self:CurrentlySpokenLanguage()
+    --copied first: LanguagesKnown returns a cached table that is refilled in place.
+    local candidates = {}
+    for langid,known in pairs(self:LanguagesKnown()) do
+        if known then
+            candidates[#candidates+1] = langid
+        end
+    end
+    table.sort(candidates)
+
+    local langTable = dmhub.GetTable(Language.tableName) or {}
+    local best = nil
+    local bestCount = 0
+    local bestCommonality = 0
+    for _,langid in ipairs(candidates) do
+        local langInfo = langTable[langid]
+        if langInfo ~= nil and (not rawget(langInfo, "hidden")) then
+            local count = 0
+            for _,listener in ipairs(listeners) do
+                local props = listener.properties
+                if props ~= nil and props:LanguagesKnown()[langid] then
+                    count = count + 1
+                end
+            end
+            local commonality = langInfo.commonality or 0
+            if count > 0 and (count > bestCount
+                or (count == bestCount and commonality > bestCommonality)
+                or (count == bestCount and commonality == bestCommonality and langid == own)) then
+                best = langid
+                bestCount = count
+                bestCommonality = commonality
+            end
+        end
+    end
+
+    return best or own
+end
+
+--- The language a creature uses when talking to the heroes (the players): see
+--- LanguageForListeners. Every live hero on the map listens; with none it speaks as usual.
+--- @return string|nil
+function creature:LanguageForHeroes()
+    local selfToken = dmhub.LookupToken(self)
+    local listeners = {}
+    for _,tok in ipairs(dmhub.allTokens) do
+        if tok ~= selfToken and tok.valid and (not tok.despawned) and tok.properties ~= nil
+            and tok.properties:IsHero() and not tok.properties:IsDead() then
+            listeners[#listeners+1] = tok
+        end
+    end
+    if #listeners == 0 then
+        return self:CurrentlySpokenLanguage()
+    end
+    return self:LanguageForListeners(listeners)
+end
+
 local function SetCurrentLanguage(token, langid)
     token:ModifyProperties{
         description = "Set Language",

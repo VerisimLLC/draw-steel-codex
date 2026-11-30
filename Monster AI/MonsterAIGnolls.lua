@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 --Monster AI for the gnoll band: the Abyssal Hyena, Chainflail, Mage Mauler and
 --Wildling minions, the Abyssal Archer, Abyssal Summoner, Cackler,
 --Bonesplitter and Marauder, the Tusker Demon, the Gnoll Carnage leader, and
@@ -108,10 +112,10 @@ local speech = {
     callHyenas = {"Up, little ones! Feed!", "Rise and eat!"},
     callUpFromTheAbyss = {"Up from the Abyss, my hungry ones!", "The pit is hungry. Feed it!"},
     edacity = {"Consume them completely!", "Edacity! Eat!"},
-    deepestWounds = {"Your wounds will never close.", "Bleed for the pack."},
+    deepestWounds = {H"Your wounds will never close.", H"Bleed for the pack."},
     bloodpool = {"Bathe in it, pack!", "Blood for the hunt!"},
-    echoesOfLaughter = {"Hear us laugh!", "Hee hee hee hee hee!"},
-    ironJaws = {"Mind your step.", "Snap!"},
+    echoesOfLaughter = {H"Hear us laugh!", "Hee hee hee hee hee!"},
+    ironJaws = {H"Mind your step.", "Snap!"},
 }
 
 --------------------------------------------------------------------------------

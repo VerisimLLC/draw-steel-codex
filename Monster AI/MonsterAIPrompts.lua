@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 MonsterAI:RegisterPrompt{
     prompts = {"Shift"},
     handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
@@ -232,15 +236,15 @@ local function FindBestImmediateFreeStrike(ai, actor, abilities, onlyTarget, all
 end
 
 local freeStrikeSpeech = {
-    "Take This!",
-    "Die!",
-    "I'll take a swing!",
+    H"Take This!",
+    H"Die!",
+    H"I'll take a swing!",
 }
 
 local dyingFreeStrikeSpeech = {
-    "I'll take you with me!",
-    "We die together!",
-    "I won't go easily!",
+    H"I'll take you with me!",
+    H"We die together!",
+    H"I won't go easily!",
 }
 
 local function SpeakBeforeFreeStrike(ai, token)

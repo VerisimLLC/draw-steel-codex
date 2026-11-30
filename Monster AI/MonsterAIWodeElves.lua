@@ -17,6 +17,70 @@ local mod = dmhub.GetModLoading()
 local movementPause = 0.6
 local stationaryPause = 0.35
 local abilityPause = 0.9
+local speechPause = 0.45
+
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
+--Lines for the band's big moments, keyed by registration id; one is picked at
+--random. Hiding, the Wodenelg (a beast) and routine strikes stay silent.
+local wodeElfSpeech = {
+    ["Wode Elf Warleader: Fairness is a Human Concept"] = {
+        "Strike, then vanish!",
+        "Hit them and fade!",
+        H"Fairness is a human idea.",
+    },
+    ["Wode Elf Warleader: You Will All Witness my Blade"] = {
+        H"Watch closely. You'll see it only once.",
+        H"Look upon my blade.",
+        "Witness!",
+    },
+    ["Wode Elf Warleader: Is it Now or is it Then?"] = {
+        H"Is it now? Or is it then?",
+        H"You'll never see it coming.",
+        "Into the green, all of you!",
+    },
+    ["Wode Elf Malice: Punishing Regrowth"] = {
+        "Wode, take them!",
+        "Let the roots rise!",
+        H"The forest remembers what you did.",
+    },
+    ["Wode Elf Malice: Vines Everywhere"] = {
+        "Vines, bind them!",
+        "Let the wode hold them!",
+        H"You're tangled in our home now.",
+    },
+    ["Wode Elf Sentry: Death Blossom"] = {
+        "Loose!",
+        "Let them bloom!",
+        H"Count the arrows, if you can.",
+    },
+    ["Wode Elf Gweiadur: You Activated My Trap!"] = {
+        H"You walked right into it.",
+        "Snared one!",
+        H"Mind your feet.",
+    },
+    ["Wode Elf Green Seer: Foreseen Punishment"] = {
+        H"I saw this coming.",
+        H"I knew you would do that.",
+        "As foretold.",
+    },
+    ["Wode Elf Greenskeeper: Overgrowth"] = {
+        "Grow!",
+        "Rise, bramble!",
+        H"The wode is closing in.",
+    },
+}
+
+--Says a line for the move and pauses so the bubble is read before the cast.
+local function Speak(ai, token, moveid)
+    local lines = wodeElfSpeech[moveid]
+    if lines ~= nil then
+        ai:Speech(token, lines)
+        ai.Sleep(speechPause)
+    end
+end
 
 local wodeElfMonsters = {
     "Wode Elf Lookout",
@@ -690,6 +754,8 @@ MonsterAI:RegisterTrigger{
         local subject = subjectId ~= nil and dmhub.GetTokenById(subjectId) or nil
         if subject ~= nil and LiveCreature(token) and LiveCreature(subject) and not subject:IsFriend(token)
             and MonsterAI.TargetDistance(token, subject) <= 5 then
+            --SpeakNow does not cast or yield, so it is safe in a trigger handler.
+            ai:SpeakNow(token, wodeElfSpeech["Wode Elf Green Seer: Foreseen Punishment"])
             return {activate = true}
         end
         return {dismiss = true}
@@ -841,6 +907,7 @@ MonsterAI:RegisterMaliceAbility{
         end
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)
+        Speak(ai, token, self.id)
         local area = BuildMapArea(token)
         local targets = TokensInArea(token, ability, area, {})
         ExecuteAreaAbility(ai, token, ability, area, targets)
@@ -868,6 +935,7 @@ MonsterAI:RegisterMaliceAbility{
         end
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)
+        Speak(ai, token, self.id)
         local area = BuildMapArea(token)
         local targets = TokensInArea(token, ability, area, {})
         ExecuteAreaAbility(ai, token, ability, area, targets)
@@ -1190,6 +1258,7 @@ MonsterAI:RegisterMove{
         return plan
     end,
     execute = function(self, ai, token, scoringInfo, ability)
+        Speak(ai, token, self.id)
         local area = BuildCubeArea(token, ability:GetRange(token.properties),
             ability:GetRadius(token.properties), scoringInfo.center)
         local targets = TokensInArea(token, ability, area, {})
@@ -1371,6 +1440,7 @@ MonsterAI:RegisterMove{
         return plan
     end,
     execute = function(self, ai, token, scoringInfo, ability)
+        Speak(ai, token, self.id)
         local area = BuildCubeArea(token, ability:GetRange(token.properties),
             ability:GetRadius(token.properties), scoringInfo.center)
         local targets = TokensInArea(token, ability, area, {})
@@ -1456,6 +1526,7 @@ MonsterAI:RegisterMove{
         return {score = math.min(0.9, 0.7 + (marked - 2)*0.08), marked = marked}
     end,
     execute = function(self, ai, token, scoringInfo, ability)
+        Speak(ai, token, self.id)
         ai:ExecuteAbility(token, ability, nil, {sleep = abilityPause})
     end,
 }
@@ -1766,6 +1837,7 @@ MonsterAI:RegisterMove{
         return {score = math.min(0.9, 0.62 + strikers*0.08), strikers = strikers}
     end,
     execute = function(self, ai, token, scoringInfo, ability)
+        Speak(ai, token, self.id)
         local allies = AlliesWithFreeStrikes(token, ability:GetRange(token.properties), true)
         WithTokenControl(ai, allies, function()
             ai:ExecuteAbility(token, ability, nil, {sleep = abilityPause})
@@ -1796,6 +1868,7 @@ MonsterAI:RegisterVillainAction{
         return {score = math.min(1, 0.35 + #enemies*0.2), enemies = #enemies}
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)
+        Speak(ai, token, self.id)
         local mode = 1
         if Malice() >= 4 and HasModeExpend(ability, 2) then
             mode = 2
@@ -1857,6 +1930,7 @@ MonsterAI:RegisterVillainAction{
         return {score = math.min(1, value), allies = allies}
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)
+        Speak(ai, token, self.id)
         g_wodebladePlans[token.charid] = PlanWodebladeAt(ai, token, token.loc) or {}
         local ok, err = pcall(function()
             ai:ExecuteAbility(token, ability, nil, {sleep = abilityPause})

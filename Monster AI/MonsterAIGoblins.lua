@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 MonsterAI:RegisterTactic{
     id = "Goblin Sniper: Hold Position",
     monsters = {"Goblin Sniper"},
@@ -44,8 +48,8 @@ local tinyStabsMustDoStabs = 5
 -- The caster shouts one of these as the Malice ability goes off.
 local goblinMaliceSpeech = {
     ["Swamp Stink"] = {
-        "Smell that? That's winning!",
-        "Hold your breath, tall-folk!",
+        H"Smell that? That's winning!",
+        H"Hold your breath, tall-folk!",
     },
     ["Goblin Mode"] = {
         "GOBLIN MODE!",
@@ -119,10 +123,10 @@ end
 
 -- Traps calibrated for Medium creatures (the Snare Trap's "Size >= 3") never
 -- spring under a goblin. Players who push one onto a trap read that as a bug,
--- so the goblin crows about it instead. Spoken in Caelian so heroes can read it.
+-- so the goblin crows about it instead, to the heroes so they can read it.
 local goblinTrapSpeech = {
-    "Ha! Traps are people-size, not goblin-size!",
-    "Goblins too small for traps!",
+    H"Ha! Traps are people-size, not goblin-size!",
+    H"Goblins too small for traps!",
 }
 
 -- Size 3 is 1M, the size a trap's pressure plate is calibrated for.
@@ -181,7 +185,7 @@ local function OnPressurePlateIgnored(goblin, args)
     if not TrapKnownToPlayers(trapToken) then
         return
     end
-    MonsterAI:SpeakNow(token, goblinTrapSpeech, {language = "Caelian"})
+    MonsterAI:SpeakNow(token, goblinTrapSpeech)
 end
 
 -- Chained like every other DispatchEvent wrapper.
@@ -448,9 +452,9 @@ local swampGasPause = 0.6
 local swampGasCandidatesToVerify = 8
 
 local goblinStinkerSpeech = {
-    "Breathe deep, tall-folk!",
+    H"Breathe deep, tall-folk!",
     "Smells like home!",
-    "Mind your step. Heh.",
+    H"Mind your step. Heh.",
 }
 
 local function SquareKey(x, y)

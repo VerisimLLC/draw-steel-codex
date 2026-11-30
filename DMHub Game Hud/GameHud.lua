@@ -2033,6 +2033,8 @@ dmhub.CreateGameHud = function(dialog, tokenInfo)
 		    Tabletop.MapHudSlot(gamehud:CreateEncounterPrepBar()),
 
 			gamehud:RequireRollListenerPanel(),
+			--phone players' answers to trigger prompts (Timeline/PhoneRolls.lua).
+			rawget(_G, "PhoneRolls") ~= nil and PhoneRolls.TriggerListenerPanel() or gui.Panel{ width = 0, height = 0 },
 			--gamehud:CreateSidePanel(),
 			--gamehud:CreateSessionsPanel(),
 			--gamehud:CreateChatPanel(),

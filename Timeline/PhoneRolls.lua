@@ -16,6 +16,11 @@ local mod = dmhub.GetModLoading()
 --  phoneInputs    rollid -> key -> { seq, userid, op, ... }: the player's
 --                 actions, written by the phone and applied once each, in seq
 --                 order.
+--  phoneTriggerInputs key -> { seq, userid, charid, triggerid, op, mode,
+--                 target, at }: the player's answer to one of their hero's
+--                 trigger prompts ("use" or "dismiss"), applied by the
+--                 Director's (or host's) copy the way the trigger panel does,
+--                 then deleted.
 --Design: draw-steel-companion docs/superpowers/specs/2026-11-28-phone-rolls-and-actions-design.md
 
 PhoneRolls = {}
@@ -24,6 +29,7 @@ local DOC_LINK = "phoneLink"
 local DOC_PRESENCE = "phonePresence"
 local DOC_ROLLS = "phoneRolls"
 local DOC_INPUTS = "phoneInputs"
+local DOC_TRIGGER_INPUTS = "phoneTriggerInputs"
 
 --A phone counts as present while its heartbeat (every 15s) is this fresh.
 local PRESENCE_FRESH_MS = 45000
@@ -37,6 +43,7 @@ if CreatureCache ~= nil and CreatureCache.RegisterRulesNeutralDocument ~= nil th
     CreatureCache.RegisterRulesNeutralDocument(DOC_PRESENCE)
     CreatureCache.RegisterRulesNeutralDocument(DOC_ROLLS)
     CreatureCache.RegisterRulesNeutralDocument(DOC_INPUTS)
+    CreatureCache.RegisterRulesNeutralDocument(DOC_TRIGGER_INPUTS)
 end
 
 local function NowMs()
@@ -237,6 +244,159 @@ function PhoneRolls.ForcedDice(faces)
         return nil
     end
     return out
+end
+
+--A trigger answer older than this is dropped (the prompt has likely moved on).
+local TRIGGER_INPUT_FRESH_MS = 30000
+
+--The phone answers prompts the panel answers with one press. A power roll
+--prompt that redirects the strike or runs an action first needs the panel.
+---@param trigger ActiveTrigger
+---@return boolean
+local function PhoneCanUse(trigger)
+    local prm = trigger.powerRollModifier
+    if not prm then
+        return true
+    end
+    local rule = prm.powerRollModifier
+    if rule == nil then
+        return true
+    end
+    return not (rule:try_get("changeTarget") or rule:try_get("hasTriggerBefore"))
+end
+
+--Applies one phone answer to a trigger prompt; returns why it was refused, or nil.
+---@param input table
+---@return string|nil
+local function ApplyTriggerInput(input)
+    local at = tonumber(input.at)
+    if at == nil or math.abs(NowMs() - at) > TRIGGER_INPUT_FRESH_MS then
+        return "stale"
+    end
+    local token = type(input.charid) == "string" and dmhub.GetTokenById(input.charid) or nil
+    if token == nil or not token.valid or type(input.userid) ~= "string" then
+        return "no token"
+    end
+    if token.ownerId ~= input.userid and token.ownerId ~= "PARTY" then
+        return "not owner"
+    end
+    local trigger = token.properties:GetAvailableTriggers()[input.triggerid]
+    if trigger == nil or trigger.dismissed or trigger.mergedInto or trigger.triggered then
+        return "gone"
+    end
+    --the player's rules: this copy is the Director's, so the panel's checks
+    --(StrictActionEconomyEnforced, the isDM tests) would let everything by.
+    local strict = dmhub.GetSettingValue("strict:resources") == true
+
+    if input.op == "dismiss" then
+        if trigger.hostile and strict then
+            return "must accept"
+        end
+        token:ModifyProperties{
+            undoable = false,
+            description = "Trigger",
+            execute = function()
+                trigger.triggered = false
+                trigger.dismissed = true
+                token.properties:DispatchAvailableTrigger(trigger)
+            end,
+        }
+        return nil
+    end
+
+    if input.op ~= "use" or not PhoneCanUse(trigger) then
+        return "bad op"
+    end
+    local mode = tonumber(input.mode)
+    if mode ~= nil then
+        local entry = trigger.modes[mode]
+        if entry == nil then
+            return "no mode"
+        end
+        if entry.unavailable and strict then
+            return "mode unavailable"
+        end
+    end
+    local target = nil
+    if trigger:NeedsTargetChoice() then
+        for _, id in ipairs(trigger.targets) do
+            if id == input.target then
+                target = id
+            end
+        end
+        if target == nil then
+            return "no target"
+        end
+    end
+    token:ModifyProperties{
+        undoable = false,
+        description = "Trigger",
+        execute = function()
+            if mode ~= nil then
+                trigger.triggered = mode
+            else
+                trigger.triggered = true
+                trigger.dismissed = trigger:DismissOnTrigger()
+            end
+            if trigger.powerRollModifier then
+                trigger.dismissed = true
+            end
+            if target ~= nil then
+                trigger.chosenTargetId = target
+            end
+            token.properties:DispatchAvailableTrigger(trigger)
+        end,
+    }
+    return nil
+end
+
+--keys this copy already handled, so a slow delete is not applied twice.
+local g_triggerInputsSeen = {}
+
+local function ProcessTriggerInputs()
+    if mod.unloaded or not dmhub.inGame or not dmhub.isDMOrPlayerHost then
+        return
+    end
+    local doc = mod:GetDocumentSnapshot(DOC_TRIGGER_INPUTS)
+    local inputs = {}
+    for key, input in pairs(doc.data) do
+        if not g_triggerInputsSeen[key] and type(input) == "table" then
+            g_triggerInputsSeen[key] = true
+            inputs[#inputs + 1] = { key = key, input = input }
+        end
+    end
+    if #inputs == 0 then
+        return
+    end
+    table.sort(inputs, function(a, b)
+        return (tonumber(a.input.seq) or 0) < (tonumber(b.input.seq) or 0)
+    end)
+    for _, entry in ipairs(inputs) do
+        local refused = ApplyTriggerInput(entry.input)
+        if refused ~= nil then
+            print("PhoneRolls: trigger input refused:", refused)
+        end
+    end
+    doc:BeginChange()
+    for _, entry in ipairs(inputs) do
+        doc.data[entry.key] = nil
+    end
+    doc:CompleteChange("Phone trigger answers", { undoable = false })
+end
+
+--A hidden panel in the game HUD that applies phone trigger answers.
+---@return Panel
+function PhoneRolls.TriggerListenerPanel()
+    return gui.Panel{
+        floating = true,
+        width = 0,
+        height = 0,
+        interactable = false,
+        monitorGame = mod:GetDocumentPath(DOC_TRIGGER_INPUTS),
+        refreshGame = function(element)
+            ProcessTriggerInputs()
+        end,
+    }
 end
 
 local function EnsureLink()

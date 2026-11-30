@@ -2422,13 +2422,22 @@ function GameHud.CreateEmbeddedRollDialog()
         end
 
         if rollProperties ~= nil then
+            --The "surges" requirement reads the roll's target rows, which are rebuilt only at
+            --the end of a full target pass. Copy the live surge counts in first, or a surge
+            --click (or the surge reset) is judged on the old count.
+            if m_multitargets ~= nil then
+                RollUtils.SyncMultitargetSurges(rollProperties, m_multitargets)
+            end
+
             -- Check for roll requirements and update modifiers that fail
             resultPanel:FireEventTree("prepareBeforeRollProperties", rollInfo, enabledModifiers, rollProperties)
 
-            --The check may have turned on or off a modifier whose own edge/bane the text
-            --above already counted (e.g. Convocation of Quartz's "bane unless it already
-            --has one"). Build the text again; that check ignores its own bane, so it is stable.
-            if not requirementPass and CharacterModifier.RollRequirementChangedRollText(enabledModifiers, GetEnabledModifiers()) then
+            --The check may have turned a modifier on or off after the text and the active
+            --list above were built (a surge now meets "surges deal fire damage"). Build them
+            --again, once only, so modifiers that switch each other on and off cannot loop.
+            if not requirementPass and CharacterModifier.RollRequirementChangedModifiers(enabledModifiers, GetEnabledModifiers()) then
+                --Modifiers that remove the edge or bane they need go back on first, so the rebuild keeps their effect.
+                CharacterModifier.KeepSelfJudgingModifiersOn(enabledModifiers)
                 return CalculateRollText(calculationOptions, true)
             end
 

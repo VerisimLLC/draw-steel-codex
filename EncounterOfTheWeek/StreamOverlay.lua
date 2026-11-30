@@ -1351,6 +1351,36 @@ local function BoxEntry(history, mapid, key)
     return cached.cut or nil, full
 end
 
+--The names of the conditions (and of effects that count as one), so the box
+--score's gained and ended lists leave out other effects History records: an
+--ability's own effect such as Pain for Pain is not a condition. Built once
+--per Lua load; nil until then.
+local g_conditionNames = nil
+
+--- Is this effect name a condition?
+--- @param name string
+--- @return boolean
+local function IsConditionName(name)
+    if g_conditionNames == nil then
+        local names = {}
+        pcall(function()
+            for _, info in pairs(GetTableCached(CharacterCondition.tableName) or {}) do
+                if type(info) == "table" and type(info.name) == "string" then
+                    names[info.name] = true
+                end
+            end
+            for _, info in pairs(GetTableCached(CharacterOngoingEffect.tableName) or {}) do
+                if type(info) == "table" and type(info.name) == "string"
+                    and info.condition ~= nil and info.condition ~= "none" then
+                    names[info.name] = true
+                end
+            end
+        end)
+        g_conditionNames = names
+    end
+    return g_conditionNames[name] == true
+end
+
 --- What one entry did to each creature it touched.
 --- @return table[] { who, taken, healed, down, gained, ended, minionsDied }
 local function BoxEffects(entry, full)
@@ -1593,10 +1623,12 @@ local function UpdateBoxScore(raw, q)
                         cell.h = cell.h + healed
                         cell.d = cell.d + down
                         for _, name in ipairs(fx.gained or {}) do
-                            if cell.e[name] then cell.e[name] = nil else cell.g[name] = true end
+                            if IsConditionName(name) then
+                                if cell.e[name] then cell.e[name] = nil else cell.g[name] = true end
+                            end
                         end
                         for _, name in ipairs(fx.ended or {}) do
-                            if type(name) == "string" then
+                            if type(name) == "string" and IsConditionName(name) then
                                 if cell.g[name] then cell.g[name] = nil else cell.e[name] = true end
                             end
                         end

@@ -2384,18 +2384,13 @@ local g_moduleTypes = {
 		end,
 	},
 	{
-		--Encounter of the Week (dev-gated game mode). Published Public, the
+		--Encounter of the Week. Published Public, the
 		--module's encounters join the pool the town's Form a Party dialog
 		--offers (Codex Titlescreen/EncounterOfTheWeek.lua); a game for one is
 		--created from the official module and installs this one on top.
 		id = "eotw",
 		text = "Encounter of the Week",
 		description = "Encounters for the Encounter of the Week game mode. Each map named \"Encounter\" or \"Encounter: <title>\" is an encounter, played from the script in its journal folder; those documents are included automatically. Publish it as Public or Unlisted to add its encounters to the pool players choose from at the Town Gate.",
-		available = function()
-			local enabled = false
-			pcall(function() enabled = dmhub.GetSettingValue("dev:encounteroftheweek") == true end)
-			return enabled
-		end,
 		--an EotW game already runs the official module and Draw Steel, so the
 		--authoring game's modules (codex-eotwauthor's Trap zone type pulled it
 		--in) and their code must never become dependencies.
@@ -2685,6 +2680,9 @@ local showShareModuleDialog = function(options)
 			local unlisted = false
 			pcall(function() unlisted = instance.publishingProperties.eotwUnlisted == true end)
 			return cond(unlisted and instance.moduleType == "eotw", "eotwunlisted", "public")
+		end
+		if instance.premium then
+			return "premium"
 		end
 		return "unlisted"
 	end
@@ -4898,7 +4896,7 @@ local CreateModuleDisplaySlot = function(options)
 	}
 
 	--modules an administrator has deprecated are still listed in the
-	--Installed/Published/Purchased tabs (they are filtered out of browse),
+	--Installed/Published/My Modules tabs (they are filtered out of browse),
 	--so mark them clearly.
 	local deprecatedBadge = gui.Label{
 		text = "DEPRECATED",
@@ -6429,7 +6427,8 @@ mod.shared.ShowDownloadShareDialog = function(options)
 
 	--Hero modules: add to / remove from the player's inventory (HeroModules.lua),
 	--which makes the module's classes and ancestries available to their heroes
-	--on the titlescreen and in every game those heroes enter.
+	--on the titlescreen and in Encounter of the Week games. Other games list it
+	--under My Modules for the Director to install.
 	local heroInventoryLabel = gui.Label{
 		text = "",
 		fontSize = 16,
@@ -6756,8 +6755,15 @@ mod.shared.ShowDownloadShareDialog = function(options)
 	local moduleDisplayPanel
 
 	QueryModuleIndex = function()
+		--My Modules ("purchased") also lists the free Hero modules the player
+		--added to their inventory.
+		local extraModuleIds = nil
+		if m_tabSelected == "purchased" then
+			extraModuleIds = HeroModules.GetAddedIds()
+		end
 		module.QueryModuleIndex{
 			index = m_tabSelected,
+			extraModuleIds = extraModuleIds,
 			success = function(moduleIndex)
 				m_moduleIndex = moduleIndex
 
@@ -6850,9 +6856,9 @@ mod.shared.ShowDownloadShareDialog = function(options)
 
 	-- Positional classes drive asymmetric corner rounding + adjacent-border
 	-- removal so the strip reads as a single pill bar rather than a row of
-	-- separate chips. "Purchased" and "Published Modules" can be collapsed,
+	-- separate chips. "My Modules" and "Published Modules" can be collapsed,
 	-- so the visibly-last tab is computed from their visibility.
-	local hasPurchased = #module.GetOurPurchasedModules() > 0
+	local hasPurchased = #module.GetOurPurchasedModules() > 0 or #HeroModules.GetAddedIds() > 0
 	local hasPublished = #module.GetOurPublishedModules() > 0
 
 	--Patreon tab: shown to anyone with a linked Patreon account, not merely to
@@ -6995,7 +7001,7 @@ mod.shared.ShowDownloadShareDialog = function(options)
 			},
 			gui.Label{
 				classes = {"enumSliderOption", TabPosition("purchased"), cond(not hasPurchased, "collapsed")},
-				text = "Purchased",
+				text = "My Modules",
 				width = "auto",
 				hpad = 14,
 				data = {
@@ -7732,11 +7738,9 @@ Commands.Register{
 	command = "quickpublishencounters",
 	ord = 4,
 	dmonly = true,
-	--only in an authoring game: EotW on and its code loaded here.
+	--only in an authoring game: one with the EotW code loaded.
 	filtered = function()
-		local enabled = false
-		pcall(function() enabled = dmhub.GetSettingValue("dev:encounteroftheweek") == true end)
-		return not (enabled and rawget(_G, "EncounterMontage") ~= nil)
+		return rawget(_G, "EncounterMontage") == nil
 	end,
 }
 

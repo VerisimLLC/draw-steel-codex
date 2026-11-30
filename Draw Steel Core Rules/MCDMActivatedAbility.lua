@@ -200,6 +200,57 @@ function ActivatedAbility:GetTargetingMode()
     return mode, false
 end
 
+--- Why the player can't pick targetToken with this ability because it is an
+--- object, or nil. Only objects a strike could hit count (attackable objects and
+--- creatures treated as objects), so the action bar can show them as invalid with
+--- this reason instead of leaving them unlit and the player guessing.
+--- @param casterToken CharacterToken
+--- @param targetToken CharacterToken
+--- @param symbols nil|table
+--- @return nil|string
+function ActivatedAbility:ObjectTargetingReason(casterToken, targetToken, symbols)
+    local treatAsObject = (not targetToken.isObject) and targetToken.properties ~= nil
+        and targetToken.properties:try_get("treatAsObject", false)
+    local attackableObject = targetToken.isObject and targetToken.isAttackableObject
+    if not (treatAsObject or attackableObject) then
+        return nil
+    end
+
+    --abilities set to "conditional" already list every object and decide with their own filter.
+    if self.objectTarget == "conditional" then
+        return nil
+    end
+
+    if self.objectTarget ~= true then
+        --some objects let any strike target them (a setting on the object); those are fine.
+        if attackableObject and self:ObjectGrantsTargeting(casterToken, targetToken, symbols or {}) then
+            return nil
+        end
+        --a mundane object (a barrel) gets no marker at all, so a strike doesn't light up every prop.
+        if attackableObject and ActivatedAbility.IsMundaneTarget(targetToken) then
+            return nil
+        end
+        return "This ability cannot target objects"
+    end
+
+    --With the slider off "Objects", the action bar drops mundane objects without a marker.
+    return nil
+end
+
+--- True for an object flagged "Mundane Target" on its Targetable component (a
+--- barrel, a door). Abilities offer it only with the targeting slider on "Objects"
+--- or "All"; an object without the flag is offered alongside creatures.
+--- It changes no rules: an ability that cannot target objects still cannot.
+--- @param targetToken CharacterToken
+--- @return boolean
+function ActivatedAbility.IsMundaneTarget(targetToken)
+    if not (targetToken.isObject and targetToken.isAttackableObject) then
+        return false
+    end
+    local props = targetToken.properties
+    return props ~= nil and props:try_get("mundaneTarget", false) == true
+end
+
 -- Custom rules for the spellInfo / roll-dialog panel. Plain rule tables (NOT
 -- gui.Style objects) because they are routed through ThemeEngine.MergeStyles,
 -- which iterates each rule with pairs() to resolve @tokens. All colors use
@@ -839,7 +890,21 @@ end
 --with the invoker's action type. Critical Hit depends on this.
 local function IsMainActionAbility(c)
     local actionid = c:try_get("invokerActionResourceId") or c:ActionResource()
-    return actionid == "d19658a2-4d7b-4504-af9e-1a5410fb17fd" --id of action
+    if actionid ~= CharacterResource.actionResourceId then
+        return false
+    end
+    --A maneuver made with the main action (Use Maneuver) pays the main action but is
+    --still a maneuver, so it must not set off "uses a main action" effects like Bleeding.
+    return c:try_get("baseActionResourceId") ~= CharacterResource.maneuverResourceId
+end
+
+--- True if this is a maneuver, including one made with the main action through
+--- Use Maneuver (it then costs the main action but is still a maneuver).
+--- @param c ActivatedAbility
+--- @return boolean
+local function IsManeuverAbility(c)
+    return c:ActionResource() == CharacterResource.maneuverResourceId
+        or c:try_get("baseActionResourceId") == CharacterResource.maneuverResourceId
 end
 
 --- True if a natural roll at or above the Critical Threshold on this ability is a Critical Hit.
@@ -890,7 +955,7 @@ RegisterGoblinScriptSymbol(ActivatedAbility, {
     desc = "Returns true if this ability is a maneuver.",
     seealso = { "action" },
     calculate = function(c)
-        return c:ActionResource() == "a513b9a6-f311-4b0f-88b8-4e9c7bf92d0b" --id of maneuver
+        return IsManeuverAbility(c)
     end,
 
 })
@@ -5958,14 +6023,16 @@ local function IncludedTargetCharids(ability, casterToken, symbols, floorIndex)
     return included
 end
 
-function ActivatedAbility:TargetPassesFilter(casterToken, targetToken, symbols, filterOverride)
-    local result, reason = g_baseTargetPassesFilter(self, casterToken, targetToken, symbols, filterOverride)
-    if not result then
-        return result, reason
+function ActivatedAbility:TargetPassesFilter(casterToken, targetToken, symbols, filterOverride, rankReasons)
+    local result, reason, warningKind = g_baseTargetPassesFilter(self, casterToken, targetToken, symbols, filterOverride, rankReasons)
+    --When the reason will be shown, a Hidden target still gets the line-of-effect checks
+    --below: "no line of effect" matters more than "hidden", so it is the reason the player sees.
+    if not result and (warningKind ~= "hidden" or not rankReasons) then
+        return result, reason, warningKind
     end
 
     if casterToken == nil or targetToken == nil or targetToken.isObject then
-        return result, reason
+        return result, reason, warningKind
     end
 
     --Area abilities are exempt from the caster's own line-of-effect denial: they need line
@@ -6001,7 +6068,7 @@ function ActivatedAbility:TargetPassesFilter(casterToken, targetToken, symbols, 
     local blocker = RuleUtils.LineOfEffectBlocker(casterToken, targetToken, originLoc,
         IncludedTargetCharids(self, casterToken, symbols, floorIndex))
     if blocker == nil then
-        return result, reason
+        return result, reason, warningKind
     end
 
     return false, string.format("%s blocks line of effect to this creature.", RuleUtils.LineOfEffectBlockerName(blocker))

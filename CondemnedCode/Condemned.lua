@@ -112,7 +112,8 @@ local g_busy = {}
 ---@param token CharacterToken
 ---@return boolean
 local function IsCollared(token)
-    return token.portraitFrameMaterial == COLLAR_FRAME_ID
+    --a token saved earlier stops working once it is deleted; count it as not collared.
+    return token.valid and token.portraitFrameMaterial == COLLAR_FRAME_ID
 end
 
 --the blown-up heroes, keyed by charid.
@@ -1887,6 +1888,32 @@ local function RestoreExplosive(floorid, objid)
     ClearExplosiveMarks(objid)
 end
 
+--True on the one client that should do map work which must happen exactly once: the
+--Director elected to run the current map's encounter scripts (falls back to any
+--Director on a build without the election).
+---@return boolean
+local function IsMapHost()
+    local elected = nil
+    pcall(function() elected = LiveEncounter.IsElectedMapHost() end)
+    if elected == nil then
+        return dmhub.isDM
+    end
+    return elected == true
+end
+
+--Sets an explosive off from any client. Only the map host does it, so with several
+--Directors online the blast and its damage still happen once.
+---@param floorid string
+---@param objid string
+local function RequestDetonation(floorid, objid)
+    if IsMapHost() then
+        DetonateExplosive(floorid, objid)
+    else
+        local info = { kind = "request", objid = objid, floorid = floorid, mapid = game.currentMapId }
+        dmhub.BroadcastRemoteEvent(EXPLOSIVE_EVENT, dmhub.GenerateGuid(), info, true)
+    end
+end
+
 dmhub.RegisterRemoteEvent(EXPLOSIVE_EVENT, function(info)
     if mod.unloaded or type(info) ~= "table" or info.objid == nil then
         return
@@ -1895,8 +1922,8 @@ dmhub.RegisterRemoteEvent(EXPLOSIVE_EVENT, function(info)
         PlayExplosiveBlast(info)
     elseif info.kind == "restore" then
         ClearExplosiveMarks(info.objid)
-    elseif info.kind == "request" and dmhub.isDM and info.mapid == game.currentMapId then
-        --an aura went off on a player's client; the Director's client does the work.
+    elseif info.kind == "request" and IsMapHost() and info.mapid == game.currentMapId then
+        --another client's aura or shot asked for a bust to go off; only the map host's client acts on it.
         DetonateExplosive(info.floorid, info.objid)
     end
 end)
@@ -2006,16 +2033,721 @@ CondemnedExplosives = {
                         if mapid ~= game.currentMapId then
                             return
                         end
-                        if dmhub.isDM then
-                            DetonateExplosive(floorid, objid)
-                        else
-                            local info = { kind = "request", objid = objid, floorid = floorid, mapid = mapid }
-                            dmhub.BroadcastRemoteEvent(EXPLOSIVE_EVENT, dmhub.GenerateGuid(), info, true)
-                        end
+                        RequestDetonation(floorid, objid)
                     end)
                     return
                 end
             end
+        end
+    end,
+}
+
+--Director chat command: restores every bust on the map that has gone off, intact and armed,
+--like each bust's Restore button in the Loyalty Collars panel. The reply goes only to the
+--Director who typed it.
+Commands.RegisterMacro{
+    name = "abbeybusts",
+    summary = "restore every Emperor Bust that has gone off",
+    doc = "Usage: /abbeybusts reset\nRestores every Emperor Bust on this map that has gone off, intact and armed.\nDirector only.",
+    command = function(str)
+        local function Reply(text)
+            SendTitledChatMessage(text, "Emperor Busts", "#ff8822", { dmhub.userid })
+        end
+        if not dmhub.isDM then
+            Reply("Only a Director can use /abbeybusts.")
+            return
+        end
+        if string.lower(trim(str or "")) ~= "reset" then
+            Reply("Usage: /abbeybusts reset")
+            return
+        end
+        local restored = 0
+        for _, explosive in ipairs(CollectExplosives()) do
+            if IsDetonated(explosive.obj) then
+                RestoreExplosive(explosive.floorid, explosive.objid)
+                restored = restored + 1
+            end
+        end
+        Reply(string.format("%d bust%s restored", restored, restored == 1 and "" or "s"))
+    end,
+}
+
+--Director chat command /archivistknown (Fighting the Archivist): a list of the heroes on the
+--map to tick the ones who revealed a criminal backstory, or were revealed as part of the
+--resistance, during the negotiation. Applying gives exactly the ticked heroes the Known to
+--the Archivist effect for the encounter (his He Knows You edge); ticking nobody is a valid
+--answer. It then sets the archivist_known variable, which tells the encounter script to take
+--its Known to the Archivist button away. A journal button can run it to add a hero later.
+--Kept in a block: this file's main chunk is close to Lua's 200-local limit.
+do
+    local KNOWN_EFFECT = "338a5a55-02bb-45bf-aa11-024da242867f"
+    --The Fighting the Archivist encounter script (Condemned repo) watches this shared
+    --variable to take its button away; renaming it breaks that button.
+    local KNOWN_DONE_VAR = "archivist_known"
+    local CHAT_TITLE, CHAT_COLOR = "Fighting the Archivist", "#e8a030"
+
+    ---@param token CharacterToken
+    ---@return boolean
+    local function IsKnown(token)
+        local found = false
+        pcall(function()
+            for _, effect in ipairs(token.properties:ActiveOngoingEffects()) do
+                if effect.ongoingEffectid == KNOWN_EFFECT then
+                    found = true
+                end
+            end
+        end)
+        return found
+    end
+
+    --Gives or takes away the effect so the heroes ticked are exactly the ones known, then
+    --tells the Directors who is known and lets the encounter script drop its button.
+    ---@param picks {token: CharacterToken, check: Panel}[]
+    local function ApplyKnown(picks)
+        local names = {}
+        for _, pick in ipairs(picks) do
+            local token = pick.token
+            local wanted = pick.check.value == true
+            if token.valid and wanted ~= IsKnown(token) then
+                token:ModifyProperties{
+                    description = wanted and "Known to the Archivist" or "No longer known to the Archivist",
+                    execute = function()
+                        if wanted then
+                            token.properties:ApplyOngoingEffect(KNOWN_EFFECT, "eoe")
+                        else
+                            token.properties:RemoveOngoingEffect(KNOWN_EFFECT)
+                        end
+                    end,
+                }
+            end
+            if wanted then
+                names[#names + 1] = creature.GetTokenDescription(token)
+            end
+        end
+        Commands.setvar(KNOWN_DONE_VAR .. " done")
+        local text = "Known to the Archivist: nobody."
+        if #names > 0 then
+            text = "Known to the Archivist (he has an edge on power rolls against them): " .. table.concat(names, ", ") .. "."
+        end
+        SendTitledChatMessage(text, CHAT_TITLE, CHAT_COLOR, SafetyTools.DirectorUserIds())
+    end
+
+    local function ShowKnownDialog()
+        local heroes = {}
+        for _, token in ipairs(dmhub.allTokens) do
+            local hero = false
+            pcall(function() hero = token.properties:IsHero() end)
+            if hero then
+                heroes[#heroes + 1] = token
+            end
+        end
+        table.sort(heroes, function(first, second)
+            return creature.GetTokenDescription(first) < creature.GetTokenDescription(second)
+        end)
+
+        local picks = {}
+        local rows = {}
+        for _, token in ipairs(heroes) do
+            local check = gui.Check{
+                text = creature.GetTokenDescription(token),
+                value = IsKnown(token),
+                width = "auto",
+                height = 24,
+                minWidth = 0,
+                fontSize = 14,
+                vmargin = 2,
+            }
+            picks[#picks + 1] = { token = token, check = check }
+            rows[#rows + 1] = check
+        end
+        if #heroes == 0 then
+            rows[#rows + 1] = gui.Label{
+                text = "There are no heroes on this map.",
+                width = "auto",
+                height = "auto",
+                fontSize = 14,
+                italics = true,
+            }
+        end
+
+        --A dialog opened with gui.ShowModal doesn't get the theme's styles from the screen
+        --behind it, so it brings its own.
+        local dialog = gui.Panel{
+            styles = ThemeEngine.GetStyles(),
+            width = "auto",
+            height = "auto",
+            children = {
+                gui.Panel{
+                    classes = { "framedPanel" },
+                    width = 460,
+                    height = "auto",
+                    flow = "vertical",
+                    borderBox = true,
+                    pad = 16,
+                    children = {
+                        gui.Label{
+                            text = "Known to the Archivist",
+                            width = "100%",
+                            height = "auto",
+                            fontSize = 20,
+                            bold = true,
+                        },
+                        gui.Label{
+                            text = "Who revealed a criminal backstory during the negotiation, or was revealed as part of the resistance? He has an edge on power rolls against them for the rest of the encounter. Tick nobody if no one did.",
+                            width = "100%",
+                            height = "auto",
+                            fontSize = 14,
+                            textWrap = true,
+                            vmargin = 8,
+                        },
+                        gui.Panel{
+                            flow = "vertical",
+                            width = "100%",
+                            height = "auto",
+                            children = rows,
+                        },
+                        gui.Panel{
+                            flow = "horizontal",
+                            width = "auto",
+                            height = "auto",
+                            halign = "right",
+                            tmargin = 12,
+                            children = {
+                                gui.Button{
+                                    text = "Cancel",
+                                    rmargin = 8,
+                                    press = function()
+                                        gui.CloseModal()
+                                    end,
+                                },
+                                gui.Button{
+                                    text = "Apply",
+                                    press = function()
+                                        --read the ticks before closing: a closed dialog's
+                                        --checkboxes can no longer be read
+                                        ApplyKnown(picks)
+                                        gui.CloseModal()
+                                    end,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+        gui.ShowModal(dialog)
+    end
+
+    Commands.RegisterMacro{
+        name = "archivistknown",
+        summary = "pick the heroes Known to the Archivist",
+        doc = "Usage: /archivistknown\nOpens a list of the heroes on the map. Tick the ones who revealed a criminal backstory, or were revealed as part of the resistance, during the negotiation, then Apply: exactly those heroes are Known to the Archivist for the encounter (he has an edge on power rolls against them). Applying with nobody ticked is fine. Director only.",
+        command = function(str)
+            if not dmhub.isDM then
+                SendTitledChatMessage("Only a Director can use /archivistknown.", CHAT_TITLE, CHAT_COLOR, { dmhub.userid })
+                return
+            end
+            ShowKnownDialog()
+        end,
+    }
+end
+
+--The centre of the squares a token covers, in floor space (square centres are whole numbers).
+---@param token CharacterToken
+---@return number, number
+local function TokenCentre(token)
+    local sumX, sumY, count = 0, 0, 0
+    for _, loc in ipairs(token.locsOccupying or { token.loc }) do
+        sumX, sumY, count = sumX + loc.x, sumY + loc.y, count + 1
+    end
+    return sumX / count, sumY / count
+end
+
+--------------------------------------------------------------------------------
+-- Emperor busts and mundane ammunition (Hidden Basement)
+--------------------------------------------------------------------------------
+
+--A ranged strike that is neither magic nor psionic sends ammunition at each target. The
+--first intact bust the shot passes within 1 square of explodes, and that target is
+--dropped: the ammunition never arrives. Runs on the casting client.
+
+--How far along a segment (0 = its start, 1 = its end) it first enters a box, or nil
+--if it never does.
+---@return number|nil
+local function SegmentEntersBox(x1, y1, x2, y2, minX, minY, maxX, maxY)
+    local first, last = 0, 1
+    for _, axis in ipairs({ { x1, x2 - x1, minX, maxX }, { y1, y2 - y1, minY, maxY } }) do
+        local start, delta, low, high = axis[1], axis[2], axis[3], axis[4]
+        if math.abs(delta) < 1e-9 then
+            if start < low or start > high then
+                return nil
+            end
+        else
+            local enter, leave = (low - start) / delta, (high - start) / delta
+            if enter > leave then
+                enter, leave = leave, enter
+            end
+            first, last = math.max(first, enter), math.min(last, leave)
+            if first > last then
+                return nil
+            end
+        end
+    end
+    return first
+end
+
+--The first intact bust a shot from (x1, y1) to (x2, y2) passes within 1 square of, or nil.
+--Within 1 square means crossing any of the 3x3 squares around the bust; grazing a corner
+--of that block doesn't count. floorid is the floor the shooter stands on.
+---@return {objid: string, floorid: string, name: string, obj: LuaObjectInstance}|nil
+local function FirstExplosiveOnShot(floorid, x1, y1, x2, y2)
+    local reach = EXPLOSIVE_RADIUS + 0.5 - 0.01
+    local best, bestAt = nil, nil
+    for _, explosive in ipairs(CollectExplosives()) do
+        if TokenFloorId(explosive.floorid) == floorid and not IsDetonated(explosive.obj) and not g_explosiveBusy[explosive.objid] then
+            local bustX, bustY = ExplosiveSquare(explosive.obj)
+            local at = SegmentEntersBox(x1, y1, x2, y2, bustX - reach, bustY - reach, bustX + reach, bustY + reach)
+            if at ~= nil and (bestAt == nil or at < bestAt) then
+                best, bestAt = explosive, at
+            end
+        end
+    end
+    return best
+end
+
+--A strike that fires ammunition: Ranged and Strike, and neither Magic nor Psionic.
+---@param ability ActivatedAbility
+---@return boolean
+local function FiresAmmunition(ability)
+    local ok, result = pcall(function()
+        return ability:HasKeyword("Ranged") and ability:HasKeyword("Strike")
+            and not ability:HasKeyword("Magic") and not ability:HasKeyword("Psionic")
+    end)
+    return ok and result == true
+end
+
+--Sets off the first bust each shot passes, and returns the targets whose shots arrive.
+---@param ability ActivatedAbility
+---@param casterToken CharacterToken|nil
+---@param targets table[]|nil
+---@return table[]|nil
+local function ShotsPastExplosives(ability, casterToken, targets)
+    if targets == nil or casterToken == nil or not casterToken.valid or not FiresAmmunition(ability) then
+        return targets
+    end
+    local fromX, fromY = TokenCentre(casterToken)
+    local arriving, stopped = {}, false
+    for _, target in ipairs(targets) do
+        local token = target.token
+        local bust = nil
+        if token ~= nil and token.valid and token.floorid == casterToken.floorid then
+            local toX, toY = TokenCentre(token)
+            bust = FirstExplosiveOnShot(casterToken.floorid, fromX, fromY, toX, toY)
+        end
+        if bust == nil then
+            arriving[#arriving + 1] = target
+        else
+            stopped = true
+            RequestDetonation(bust.floorid, bust.objid)
+            pcall(function()
+                token:ModifyProperties{
+                    description = "Ammunition destroyed",
+                    undoable = false,
+                    execute = function()
+                        token.properties:FloatLabel("Ammunition destroyed", "#ff8822ff")
+                    end,
+                }
+            end)
+        end
+    end
+    if stopped then
+        return arriving
+    end
+    return targets
+end
+
+local g_castBeforeExplosives = ActivatedAbility.Cast
+function ActivatedAbility:Cast(casterToken, targets, options)
+    --an older copy of this function (before a reload) passes straight through.
+    if not mod.unloaded then
+        local ok, result = pcall(ShotsPastExplosives, self, casterToken, targets)
+        if ok then
+            targets = result
+        else
+            print("Condemned: ammunition check failed:", result)
+        end
+    end
+    return g_castBeforeExplosives(self, casterToken, targets, options)
+end
+
+--------------------------------------------------------------------------------
+-- Climb Through the Window (Inner Sanctum): the climber's animation
+--------------------------------------------------------------------------------
+
+--The climb onto the rafters changes floor, so underneath it is a teleport. The ability
+--names this animation for it (Below the Stained-Glass Window keyword), and every client
+--plays it: a hop up the outside wall, then a drop onto the beam.
+local WINDOW_CLIMB_UP_SECONDS = 0.45
+local WINDOW_CLIMB_DOWN_SECONDS = 0.35
+dmhub.tokenAnimations:RegisterTeleport{
+    id = "condemnedwindowclimb",
+    name = "Climb Through the Window",
+    hidden = true,
+    animation = function(token, targetLoc, opts)
+        local anim = token.animation
+        local from = (opts ~= nil and opts.fromLoc) or targetLoc
+        anim:Tween{ translate = from:dir(0, 1), duration = WINDOW_CLIMB_UP_SECONDS, easing = "easeOut" }
+        sleep(WINDOW_CLIMB_UP_SECONDS)
+        anim:Tween{ translate = targetLoc, duration = WINDOW_CLIMB_DOWN_SECONDS, easing = "easeIn" }
+        sleep(WINDOW_CLIMB_DOWN_SECONDS)
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- The stained-glass window (Inner Sanctum)
+--------------------------------------------------------------------------------
+
+--The glass breaks when attacked (the 1-Stamina window object) or when a creature is pushed
+--through it (a breakable wall under the glass). Either way the whole window opens, the art
+--disappears, and a pushed creature takes 5 damage.
+local WINDOW = {
+    keyword = "abbey_window",
+    floorName = "Inner Sanctum",
+    --the squares the glass spans, and the wall line between rows 8 (inside) and 9 (outside)
+    minX = -2,
+    maxX = 3,
+    insideY = 8,
+    outsideY = 9,
+    wallY = 8.5,
+    damage = 5,
+    --the sound event Draw Steel Audio plays for breaking glass objects
+    sound = "Obj.Break_GlassGnrcMed",
+    wallName = "Stained-Glass Window (breakable)",
+    artName = "Stained-Glass Window Art",
+    brokenArtName = "Stained-Glass Window Art (Broken)",
+    event = "condemnedWindow",
+}
+
+--What FindWindow found on the current map. Looking through every object is too slow to repeat
+--four times a second, so it is done once per map and kept while the objects exist; a map with
+--no window is looked at again every few seconds, in case its objects were still loading.
+local g_window = { mapid = nil, checkedAt = 0 }
+local WINDOW_RECHECK_SECONDS = 5
+
+--The window's floor and its 1-Stamina window object (what attacks on the window target),
+--or nil when the current map has no window. Also notes the art objects for SetWindowArt.
+--rescan looks again even if the map was looked through already.
+---@param rescan boolean|nil
+---@return MapFloorLua|nil, LuaObjectInstance|nil
+local function FindWindow(rescan)
+    local map = game.currentMap
+    if map == nil then
+        return nil, nil
+    end
+    if not rescan and g_window.mapid == map.id then
+        local glass = g_window.glass
+        if glass ~= nil and glass.valid and g_window.floor.valid then
+            return g_window.floor, glass
+        end
+        if glass == nil and dmhub.Time() - g_window.checkedAt < WINDOW_RECHECK_SECONDS then
+            return nil, nil
+        end
+    end
+
+    g_window = { mapid = map.id, checkedAt = dmhub.Time() }
+    for _, floor in ipairs(map.floors) do
+        if floor.description == WINDOW.floorName and floor.valid then
+            for _, obj in pairs(floor.objects) do
+                --some map objects have no keyword list at all.
+                local keywords = obj.keywords
+                if keywords ~= nil and keywords[WINDOW.keyword] == true then
+                    g_window.floor, g_window.glass = floor, obj
+                elseif obj.name == WINDOW.artName then
+                    g_window.art = obj
+                elseif obj.name == WINDOW.brokenArtName then
+                    g_window.brokenArt = obj
+                end
+            end
+            if g_window.glass ~= nil then
+                return floor, g_window.glass
+            end
+        end
+    end
+    return nil, nil
+end
+
+--Erases every wall along the line under the glass, using a thin box around that line.
+---@param floor MapFloorLua
+local function EraseWindowWall(floor)
+    local x1, x2 = WINDOW.minX - 0.5, WINDOW.maxX + 0.5
+    local y1, y2 = WINDOW.wallY - 0.1, WINDOW.wallY + 0.1
+    floor:ExecutePolygonOperation{
+        points = { { x1, y1, x2, y1, x2, y2, x1, y2 } },
+        erase = true,
+        walls = true,
+        floor = false,
+        closed = true,
+    }
+end
+
+--Shows the intact art, or once broken hides it (an inactive object isn't drawn) and shows
+--the broken copy if the map has one. Uses the art FindWindow found, so call that first.
+---@param broken boolean
+local function SetWindowArt(broken)
+    local intact, brokenArt = g_window.art, g_window.brokenArt
+    if intact ~= nil and intact.valid and intact.inactive ~= broken then
+        intact.inactive = broken
+        intact:Upload()
+    end
+    if brokenArt ~= nil and brokenArt.valid and brokenArt.inactive == broken then
+        brokenArt.inactive = not broken
+        brokenArt:Upload()
+    end
+end
+
+--Map host: shatters the window. charid is the creature pushed through it, or nil when
+--an attack broke it. A second call finds the window already gone and does nothing.
+---@param charid string|nil
+local function ShatterWindow(charid)
+    local floor, glass = FindWindow()
+    if floor == nil or glass == nil or glass.inactive then
+        return
+    end
+    glass.inactive = true
+    glass:Upload()
+    --every client hears it; this code runs only on the map host.
+    audio.DispatchSoundEvent(WINDOW.sound)
+
+    --the push broke only the edges it went through; open the whole window.
+    EraseWindowWall(floor)
+    SetWindowArt(true)
+
+    local token = charid ~= nil and dmhub.GetTokenById(charid) or nil
+    if token ~= nil and token.valid then
+        token:ModifyProperties{
+            description = "Stained-glass window",
+            execute = function()
+                token.properties:TakeDamage(WINDOW.damage, "Stained-glass window", {})
+                token.properties:FloatLabel(string.format("Stained-glass window: %d damage", WINDOW.damage), "#9fd8ffff")
+            end,
+        }
+    end
+end
+
+dmhub.RegisterRemoteEvent(WINDOW.event, function(info)
+    if mod.unloaded or type(info) ~= "table" or info.mapid ~= game.currentMapId then
+        return
+    end
+    if info.kind == "shatter" and IsMapHost() then
+        ShatterWindow(info.charid)
+    end
+end)
+
+--Shatters from any client: the map host does it, anyone else asks the map host.
+---@param charid string|nil
+local function RequestShatter(charid)
+    if IsMapHost() then
+        ShatterWindow(charid)
+    else
+        local info = { kind = "shatter", charid = charid, mapid = game.currentMapId }
+        dmhub.BroadcastRemoteEvent(WINDOW.event, dmhub.GenerateGuid(), info, true)
+    end
+end
+
+--Which side of the glass a creature standing at loc is on, judged from every square it
+--covers: "outside" if any is in the row beyond the glass, else "inside" if any is in the
+--row before it, else nil (not next to the glass).
+---@param token CharacterToken
+---@param loc Loc
+---@param floorIndex number
+---@return string|nil
+local function SideOfGlass(token, loc, floorIndex)
+    local side = nil
+    for _, square in ipairs(token:LocsOccupyingWhenAt(loc) or {}) do
+        local underGlass = square.x >= WINDOW.minX and square.x <= WINDOW.maxX
+        if square.floor == floorIndex and underGlass then
+            if square.y == WINDOW.outsideY then
+                return "outside"
+            end
+            if square.y == WINDOW.insideY then
+                side = "inside"
+            end
+        end
+    end
+    return side
+end
+
+--True if the token's path takes it through the glass, either way. Only neighbouring steps
+--are compared, so a long drag out of a door and round to the far side doesn't count.
+---@param token CharacterToken
+---@param path LuaPath
+---@param floorIndex number
+---@return boolean
+local function PathCrossesGlass(token, path, floorIndex)
+    local previousSide = nil
+    for _, step in ipairs(path.steps or {}) do
+        local side = SideOfGlass(token, step, floorIndex)
+        if previousSide ~= nil and side ~= nil and side ~= previousSide then
+            return true
+        end
+        previousSide = side
+    end
+    return false
+end
+
+--A creature force-moved through the glass shatters the window: pushed by an ability or
+--ALT-dragged by the Director. This runs before the move lands, so it waits for the token
+--to stop. Asking twice is safe: the second shatter finds the window already gone.
+local g_baseOnMove = creature.OnMove
+---@param path LuaPath
+function creature:OnMove(path)
+    if not mod.unloaded and path.forced then
+        local ok, err = pcall(function()
+            local floor = FindWindow()
+            local token = dmhub.LookupToken(self)
+            if floor == nil or token == nil or not PathCrossesGlass(token, path, floor.floorIndex) then
+                return
+            end
+            local charid = token.charid
+            dmhub.Coroutine(function()
+                local deadline = dmhub.Time() + 8
+                repeat
+                    coroutine.yield(0.1)
+                until mod.unloaded or not token.valid or not token.isMoving or dmhub.Time() > deadline
+                if not mod.unloaded then
+                    RequestShatter(charid)
+                end
+            end)
+        end)
+        if not ok then
+            print("Condemned: window push check failed:", err)
+        end
+    end
+    return g_baseOnMove(self, path)
+end
+
+--Map host, every upkeep: an attack that brought the window object to 0 Stamina shatters it.
+--Once the glass is gone from the wall, the window object and art are kept hidden in case
+--another client writes an old copy of the object back.
+local function WatchWindow()
+    --the remembered window comes first: maps without one stop here, before the host check.
+    local floor, glass = FindWindow()
+    if floor == nil or not IsMapHost() then
+        return
+    end
+    local wallLeft = floor:GetNearestWallSegment{ x = (WINDOW.minX + WINDOW.maxX) / 2, y = WINDOW.wallY, maxDistance = 0.2 }
+    if wallLeft == nil then
+        if glass ~= nil and not glass.inactive then
+            glass.inactive = true
+            glass:Upload()
+            --if the wall went before ShatterWindow ran, ShatterWindow finds the glass
+            --gone and plays nothing, so the sound is played here.
+            audio.DispatchSoundEvent(WINDOW.sound)
+        end
+        SetWindowArt(true)
+        return
+    end
+    if glass == nil or glass.inactive then
+        return
+    end
+    local targetable = glass:GetComponent("Targetable")
+    local broken = false
+    pcall(function() broken = targetable.properties:CurrentHitpoints() <= 0 end)
+    if broken then
+        ShatterWindow(nil)
+    end
+end
+
+CondemnedWindow = {
+    --- Director, Abbey map open: puts the window in place, or back after it was broken.
+    --- Replaces the stone wall under the glass with a breakable copy of it, restores the
+    --- 1-Stamina window object and shows the intact art. Run by
+    --- condemned/scripts/abbey-window-apply.lua; safe to run again.
+    ---@return string
+    Install = function()
+        --look again, so art added to the map since the last look is found.
+        local floor, glass = FindWindow(true)
+        if floor == nil then
+            return "this map has no " .. WINDOW.floorName .. " floor with the window object"
+        end
+
+        --the stone either side of the glass is the wall type to copy.
+        local stone = floor:GetNearestWallSegment{ x = WINDOW.minX - 1, y = WINDOW.wallY, maxDistance = 0.3 }
+        if stone == nil then
+            return "no wall found beside the window to copy"
+        end
+
+        local wallid = nil
+        for id, wall in pairs(assets.walls) do
+            if wall.description == WINDOW.wallName then
+                wallid = id
+            end
+        end
+        if wallid == nil then
+            wallid = assets:DuplicateWall(stone.wallid)
+            local wall = wallid ~= nil and assets.walls[wallid] or nil
+            if wall == nil then
+                return "could not copy the wall type"
+            end
+            wall.description = WINDOW.wallName
+            MapMarkupImpl.SetAssetBreakable(wall, true, 1)
+            --the glass lets light through, though it can't be seen through.
+            wall.occludesLight = false
+            wall:Upload()
+        end
+
+        EraseWindowWall(floor)
+        floor:ExecutePolygonOperation{
+            points = { { WINDOW.minX - 0.5, WINDOW.wallY, WINDOW.maxX + 0.5, WINDOW.wallY } },
+            wallid = wallid,
+            wallheight = stone.wallheight,
+            walls = true,
+            closed = false,
+        }
+
+        if glass ~= nil then
+            local targetable = glass:GetComponent("Targetable")
+            if targetable ~= nil then
+                targetable:SetProperty("onDeath", "none")
+                targetable.properties.damage_taken = 0
+            end
+            glass.inactive = false
+            glass:Upload()
+        end
+        SetWindowArt(false)
+        return "window installed"
+    end,
+}
+
+--Director chat command for setting up, testing and running the fight. The reply goes to
+--the Director who typed it only.
+Commands.RegisterMacro{
+    name = "abbeywindow",
+    summary = "reset or break the Abbey's stained-glass window",
+    doc = "Usage: /abbeywindow reset | break\nreset: puts the breakable glass under the window and shows the art and the 1-Stamina window object. On a map that never had the window set up, this sets it up.\nbreak: shatters it now, with no damage (nobody was pushed through).\nDirector only, with the Abbey map open.",
+    command = function(str)
+        local function Reply(text)
+            SendTitledChatMessage(text, "Stained-Glass Window", "#9fd8ff", { dmhub.userid })
+        end
+        if not dmhub.isDM then
+            Reply("Only a Director can use /abbeywindow.")
+            return
+        end
+        local arg = string.lower(trim(str or ""))
+        if arg == "reset" then
+            Reply(CondemnedWindow.Install())
+        elseif arg == "break" then
+            local floor, glass = FindWindow()
+            if floor == nil or glass == nil then
+                Reply("This map has no stained-glass window.")
+            elseif glass.inactive then
+                Reply("The window is already broken. Use /abbeywindow reset to put it back.")
+            else
+                ShatterWindow(nil)
+                Reply("window broken")
+            end
+        else
+            Reply("Usage: /abbeywindow reset | break")
         end
     end,
 }
@@ -2098,6 +2830,7 @@ local function Upkeep()
         end
     end
     SyncExplosiveMarks()
+    WatchWindow()
 end
 
 dmhub.Coroutine(function()
@@ -2889,9 +3622,8 @@ local mapButtons = rawget(_G, "MapButtons")
 --The Condemned's Director tools belong to the campaign, not to a map, so they sit on
 --the Director's own icon rail (added to the right rail the first time) rather than the
 --live map window's rail. Each is a rail key "condemned:<id>" drawn by the rail entry
---type below. With the rail mode off there is no icon rail, so the same buttons fall
---back to the old MapButtons bar. A function scope keeps these locals off the main
---chunk, which is near Lua's 200-local limit.
+--type below. A function scope keeps these locals off the main chunk, which is near
+--Lua's 200-local limit.
 ;(function()
     --id -> button. Add further campaign tools here and to ORDER.
     local BUTTONS = {
@@ -2912,8 +3644,30 @@ local mapButtons = rawget(_G, "MapButtons")
             icon = "phosphor/lock-simple-fill.png",
             popup = CreateCollarPanel,
         },
+        --the Director's Patrol Fight popup; the button appears once the story reaches Entering the Crysopolis.
+        patrol = {
+            name = "Set Up a Crysopolis Patrol Fight",
+            icon = "phosphor/sword.png",
+            stage = "hub",
+            popup = function(owner)
+                local campaign = rawget(_G, "CondemnedCampaign")
+                if campaign == nil or campaign.CreatePatrolPanel == nil then
+                    return nil
+                end
+                return campaign.CreatePatrolPanel(owner)
+            end,
+        },
     }
-    local ORDER = { "campaign", "collars" }
+    local ORDER = { "campaign", "collars", "patrol" }
+
+    --A button with a stage shows only once the story has reached it.
+    local function StageReached(button)
+        if button.stage == nil then
+            return true
+        end
+        local campaign = rawget(_G, "CondemnedCampaign")
+        return campaign ~= nil and campaign.Reached ~= nil and campaign.Reached(button.stage)
+    end
     local RAIL_TYPE = "condemned"
 
     --ids this Director took off the rail: never put back automatically (/condemnedbuttons does).
@@ -2922,6 +3676,10 @@ local mapButtons = rawget(_G, "MapButtons")
         storage = "pergamepreference",
         default = {},
     }
+
+    --the button whose popup was opened last, so a rail redraw can wait until that popup is closed
+    ---@type Panel|nil
+    local popupOwner = nil
 
     local function OpenPopup(id, element)
         if mod.unloaded then
@@ -2932,13 +3690,14 @@ local mapButtons = rawget(_G, "MapButtons")
             return
         end
         element.popup = button.popup(element)
+        popupOwner = element
     end
 
     local railTypes = rawget(_G, "RailEntryTypes")
     if railTypes ~= nil then
         railTypes[RAIL_TYPE] = {
             available = function(id)
-                return dmhub.isDM and BUTTONS[id] ~= nil
+                return dmhub.isDM and BUTTONS[id] ~= nil and StageReached(BUTTONS[id])
             end,
             name = function(id)
                 local button = BUTTONS[id]
@@ -2982,7 +3741,9 @@ local mapButtons = rawget(_G, "MapButtons")
         local removed = removedSetting:Get() or {}
         for _, id in ipairs(ORDER) do
             local key = RAIL_TYPE .. ":" .. id
-            if not removed[id] and slotOf(key) == nil then
+            --a locked button is added when it unlocks; added early, the rail would only park it
+            --out of sight and every session would add it again
+            if not removed[id] and StageReached(BUTTONS[id]) and slotOf(key) == nil then
                 add(key, "right")
             end
         end
@@ -2993,7 +3754,7 @@ local mapButtons = rawget(_G, "MapButtons")
         commands.RegisterMacro{
             name = "condemnedbuttons",
             summary = "put the Condemned buttons back on the rail",
-            doc = "Usage: /condemnedbuttons\nPuts the Condemned campaign buttons (Campaign, Loyalty Collars) back on your icon rail.",
+            doc = "Usage: /condemnedbuttons\nPuts the Condemned campaign buttons (Campaign, Loyalty Collars, and from Entering the Crysopolis on, Set Up a Crysopolis Patrol Fight) back on your icon rail.",
             command = function(str)
                 removedSetting:Set({})
                 SeedRail()
@@ -3001,41 +3762,39 @@ local mapButtons = rawget(_G, "MapButtons")
         }
     end
 
-    --the MapButtons registry outlives a reload of this file, so drop the old registration
-    --first; the loop below registers the fallback only while the rail mode is off.
-    if mapButtons ~= nil then
-        for _, id in ipairs(ORDER) do
-            mapButtons.Unregister("condemned:" .. id)
-        end
+    --Seed after a rail layout is in place (entering the game, or a View applied), never
+    --before: a layout written before the first-entry check makes a fresh game look
+    --already arranged, so its built-in View is skipped.
+    local panelDocument = rawget(_G, "PanelDocument")
+    if panelDocument ~= nil and panelDocument.OnRailLayoutApplied ~= nil then
+        panelDocument.OnRailLayoutApplied("condemned", function()
+            if not mod.unloaded and dmhub.isDM then
+                SeedRail()
+            end
+        end)
     end
 
     dmhub.Coroutine(function()
-        local seeded = false
-        local fallback = false
+        --a 1 or 0 per button in ORDER for whether the story has reached it; a change redraws the rail
+        local reachedBefore = nil
         while not mod.unloaded do
-            local railMode = rawget(_G, "RailModeActive") ~= nil and RailModeActive()
-            if dmhub.isDM and railMode and not seeded then
-                seeded = true
-                SeedRail()
+            local reached = ""
+            for _, id in ipairs(ORDER) do
+                reached = reached .. (StageReached(BUTTONS[id]) and "1" or "0")
             end
-            local wantFallback = mapButtons ~= nil and not railMode
-            if wantFallback ~= fallback then
-                fallback = wantFallback
-                for _, id in ipairs(ORDER) do
-                    if fallback then
-                        mapButtons.Register("condemned:" .. id, {
-                            name = BUTTONS[id].name,
-                            icon = BUTTONS[id].icon,
-                            tooltip = BUTTONS[id].name,
-                            directorOnly = true,
-                            click = function(element)
-                                OpenPopup(id, element)
-                            end,
-                        })
-                    else
-                        mapButtons.Unregister("condemned:" .. id)
+            --a redraw closes any open Condemned popup, and the Campaign popup is where the story
+            --gets moved on, so the redraw waits until that popup is closed
+            local popupOpen = popupOwner ~= nil and popupOwner.valid and popupOwner.popup ~= nil
+            if not popupOpen then
+                --only Directors have these buttons, so players' rails are left alone
+                if reachedBefore ~= nil and reached ~= reachedBefore and dmhub.isDM then
+                    SeedRail()
+                    local rebuild = rawget(_G, "IconRailRebuildSoon")
+                    if rebuild ~= nil then
+                        rebuild()
                     end
                 end
+                reachedBefore = reached
             end
             coroutine.yield(1)
         end
@@ -3701,4 +4460,143 @@ end)()
             end
         end)
     end
+end)()
+
+--------------------------------------------------------------------------------
+-- Thorns: the Vampire Class pregen
+--------------------------------------------------------------------------------
+--Thorns is an extra pregen for tables that own the Vampire Class, a premium Hero
+--module sold separately. When someone who owns it (Director or player) is in a
+--Condemned game, their client installs Vampire Class into the game if it is
+--missing, then adds Thorns, unclaimed and off the map, beside the other pregens.
+--Each game gets Thorns once: the "condemnedThorns" document remembers it, so a
+--Director who deletes Thorns does not get them back.
+
+--(a function of its own: the file's main chunk is at Lua's 200-local limit. The
+--leading ; stops Lua reading this as a call on the section above's "end)()".)
+;(function()
+    local THORNS_CHARID = "f28b9a95-fadc-45b3-a476-b8a489d07939"
+    local THORNS_DOC_ID = "condemnedThorns"
+    local VAMPIRE_MODULE_ID = "triglavgames-vampire_class"
+
+    --Games made from these modules are Condemned games. The adventure's source game
+    --publishes the module rather than installing it, so it never gains Thorns (who
+    --would otherwise ship in the next publish). mcdm-condemnedtest is a test copy.
+    local CONDEMNED_MODULE_IDS = { "codex-condemned", "mcdm-condemnedtest" }
+
+    --how long to wait for the game's modules to load before deciding this is not a
+    --Condemned game.
+    local THORNS_GIVE_UP_SECONDS = 60
+
+    --Thorns as dmhub.ExportCharacter gives them, from the "Vampire Pregen" game
+    --(CraftyFeralTrimGnoll), with the map location cleared, ownerId PARTY and the
+    --Condemned pregens' party.
+    local THORNS_RECORD = [==[{"locInfo":{"mountedOn":null,"mountedOnObject":null,"mountedSaddle":0,"floor":null,"map":null,"loc":{"0":-3,"1":2,"2":1},"pos":{"x":-3,"y":2},"rotation":0},"appearance":{"portraitId":"4b4d6a17-cd8e-4e7c-a771-bb32b688ea9b","offtokenPortraitId":null,"portraitFrameId":"928698a5-1bde-4274-8c84-e7c41c390652","portraitRibbon":null,"backgroundId":null,"anthem":null,"anthemVolume":1,"tokenScaling":1,"tokenZoom":1.04918,"portraitOffset":{"x":-0.01591146,"y":0.04101568},"frameHueShift":0,"frameSaturation":1,"frameBrightness":1,"characterName":"Thorns","characterNamePrivate":false,"flip":false,"saddlePositions":{}},"disguise":null,"settings":{"canRotate":false,"useLight":false,"lightColor":{"r":1,"g":1,"b":1,"a":1},"lightIntensity":0.1,"lightRadius":10,"lightFalloff":0.1,"lightAngle":360},"mountedBy":{},"properties":{"__typeName":"character","skillProficiencies":{"_luaTable":false},"attributes":{"mgt":{"__typeName":"CharacterAttribute","id":"mgt","_luaTable":true,"baseValue":1},"agl":{"__typeName":"CharacterAttribute","id":"agl","_luaTable":true,"baseValue":2},"inu":{"__typeName":"CharacterAttribute","id":"inu","_luaTable":true,"baseValue":-1},"prs":{"__typeName":"CharacterAttribute","id":"prs","_luaTable":true,"baseValue":2},"rea":{"__typeName":"CharacterAttribute","id":"rea","_luaTable":true,"baseValue":1},"_luaTable":true},"characterDescription":{"__typeName":"CharacterDescription","build":"","weight":"","pronouns":"They/them","hair":"","skinTone":"","mt":{"typeName":"CharacterDescription","_luaTable":true},"physicalFeatures":"","typeName":"CharacterDescription","genderPresentation":"","eyes":"","CHARACTER_KEY":"characterDescription","height":"","_luaTable":true},"chartypeid":"be5f5f52-b2cc-4033-ae16-6a4d25e10c2e","ctime":1791873319731,"levelChoices":{"5ad9ac2e-14cf-46f0-b642-dd43791c05e7":{"1":"eb9f71ba-ffae-4065-b90c-0bbdff48d2b0","2":"01cfcdfb-5ae1-463f-8787-dbdbf4b59628","_luaTable":false},"raceid":"e3ef91f8-4781-4a95-8a70-c4bc403a1a87","_luaTable":true,"cultureLanguageChoice":{"1":"f3951673-4de6-42ad-be86-d3158c40365c","_luaTable":false},"ba5569ea-2457-4fbe-9a15-144b246d005b":{"1":"28573ee3-e9df-47fe-98f1-2ac0bfee797a","_luaTable":false},"ec5b839b-afc0-4cb9-9ca0-47452995aaf1":{"1":"a27ca113-bc01-49d0-9864-3316e6f525f4","_luaTable":false},"49c14d4f-e212-4625-99f1-784854df9a02":{"1":"57101165-410a-4734-98ee-d4e5b656d3df","_luaTable":false},"c2fe5348-6939-477d-a62c-4fc9cc6d11a3":{"_luaTable":false},"b831297c-e585-4e51-a014-aa080936444a":{"1":"192827b0-ef39-4d5f-840a-b3c654e7b158","2":"078b501f-e549-4725-993f-7ed8d57fc2ae","_luaTable":false},"8f509549-501d-48f5-a9df-8b60a1d403b7":{"1":"69e19c1a-9919-422c-a61f-ead6702360ed","_luaTable":false},"e00e1bda-e0ac-4b49-aabc-3961532f2364":{"1":"5d2e4c37-0cde-4b28-8fb2-7b0ba704bab3","_luaTable":false},"ecbc426d-c729-4388-a2c2-111ab65ae9bd":{"1":"ba5581c6-eb2e-4ed1-bcc9-20ca52da49dd","_luaTable":false},"d6988bba-4a9f-4d49-b799-e062d464b57d":{"1":"dcda09a4-dfce-4bd8-915f-1df0b37c72c0","_luaTable":false},"725934c0-4022-4641-ad66-ebdd32c43672":{"1":"2099c22e-599a-4ea4-abfa-428f472db159","_luaTable":false},"61c40ee7-5231-4698-b41f-9b9046fcb58c":{"1":"3f9f5e03-59fb-45be-b84b-bb1d09b6adba","_luaTable":false},"2adee597-cc28-4b83-aece-456af1d0493f":{"1":"dd0b235d-2606-4168-a039-e6e16d4201cc","_luaTable":false},"e7d2238f-33e2-44de-8f11-0417d087988d":{"1":"0df23459-ab2f-4659-8a2d-ae5820dc889f","_luaTable":false}},"innateAttacks":{"_luaTable":false},"inventory":{"_luaTable":false},"equipment":{"_luaTable":false},"damage_taken":0,"savingThrowProficiencies":{"_luaTable":false},"_luaTable":true,"downtimeInfo":{"__typeName":"DTInfo","downtimeProjects":{"_luaTable":false},"followerRolls":{"_luaTable":false},"_luaTable":true},"inflictedConditions":{"_luaTable":false},"followers":{"_luaTable":false},"culture":{"__typeName":"Culture","aspects":{"environment":"a9b1b9dd-ca6e-48b2-ae4d-2729da664804","organization":"023d4580-acbc-4955-b623-518308dd3890","upbringing":"afc08d55-ddae-4863-8fcd-d09e053f90bf","_luaTable":true},"aggregate":"759af0cd-7108-4f09-95af-6d0a5ebb0480","_luaTable":true},"resources":{"_luaTable":false},"notes":{"1":{"text":"Almost a thousand years ago, The Exquisite Allure of a Writhing Maze of Thorns was an archaeologist and artificer in the fallen city of Irranys, acquiring and cataloguing magical artifacts for study and reverse-engineer. While hunting for the origin of a cursed emerald skull, they accidentally released a millennia-old mycological parasite, transforming them into a creature of the night. They soon realized that the trees and ivies of the wood seemed drawn to their new form, stalking their footsteps as though waiting for a command.\n\nCenturies of hunger and isolation eventually necessitated the search for acceptable prey; no one particularly minds if Thorns feeds on the dastards and villains who terrorize the common folk, as long as their terror is put to an end. Thorns recently reached the tipping point where they've been undead longer than they were alive, and they're even beginning to enjoy hero work for its own sake \u2014 as something to break up the monotony of immortality, if nothing else.","title":"Backstory","_luaTable":true},"_luaTable":false},"equipmentMeta":{"leveled1":{"_luaTable":false},"trinket6":{"_luaTable":false},"leveled4":{"_luaTable":false},"leveled2":{"_luaTable":false},"leveled3":{"_luaTable":false},"trinket2":{"_luaTable":false},"trinket10":{"_luaTable":false},"trinket3":{"_luaTable":false},"trinket9":{"_luaTable":false},"trinket8":{"_luaTable":false},"trinket4":{"_luaTable":false},"trinket5":{"_luaTable":false},"trinket1":{"_luaTable":false},"trinket7":{"_luaTable":false},"leveled5":{"_luaTable":false},"_luaTable":true},"raceid":"e3ef91f8-4781-4a95-8a70-c4bc403a1a87","backgroundid":"2a5dbd17-45fd-4a20-ade2-edf9c700c883","classes":{"1":{"level":1,"classid":"44e0e762-0fa2-4c26-8d19-31ab6e2b8bbe","_luaTable":true},"_luaTable":false},"attributeBuild":{"array":2,"agl":1,"inu":4,"rea":3,"mgt":2,"_luaTable":true},"kitid":"29f9cbe7-b2c6-4ded-ae8c-8ce9def2b66f","notesRevision":"b3fc9a7a-6efd-4f7c-935d-814b2f256e00"},"bestiaryId":null,"summonerid":null,"ownerId":"PARTY","partyid":"bb7706e8-1934-4e09-8411-860b4fb451ef","size":-1,"createdTimestamp":1791873319731}]==]
+
+    --the portrait's image record, which ImportCharacter uploads into the game.
+    local THORNS_ASSETS = [==[{"images":{"4b4d6a17-cd8e-4e7c-a771-bb32b688ea9b":{"ctime":1791873401298,"description":"thornsavatar","height":504,"hidden":false,"imageId":"https://codexback.com/AyCNoMCWu8TjmupnQt-j9A","imageType":1,"keywords":["thornsavatar"],"mtime":1791873401298,"ord":0,"tint":{"a":1,"b":1,"g":1,"r":1},"width":464}},"audio":{}}]==]
+
+    local function OwnsVampireClass()
+        for _, list in ipairs({ module.GetOurPurchasedModules(), module.GetOurPatreonModules() }) do
+            for _, id in ipairs(list) do
+                if id == VAMPIRE_MODULE_ID then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    --- @param fullids string[]
+    --- @return boolean
+    local function AnyModuleInstalled(fullids)
+        for _, info in ipairs(module.GetLoadedModules()) do
+            if info.installedVersion ~= nil and not info.isdisabled then
+                for _, fullid in ipairs(fullids) do
+                    if info.fullid == fullid then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    --Writes Thorns into the game. False if the game's assets have not loaded yet.
+    --- @return boolean
+    local function AddThorns()
+        local charid = dmhub.ImportCharacter{
+            record = THORNS_RECORD,
+            assets = THORNS_ASSETS,
+            charid = THORNS_CHARID,
+        }
+        if charid == nil then
+            return false
+        end
+
+        local doc = mod:GetDocumentSnapshot(THORNS_DOC_ID)
+        doc:BeginChange()
+        doc.data.added = true
+        doc:CompleteChange("Add Thorns", {undoable = false})
+        print("Condemned: added the Vampire Class pregen Thorns")
+        return true
+    end
+
+    dmhub.Coroutine(function()
+        local gameid = dmhub.gameid
+        local started = dmhub.Time()
+        --"idle", "installing" (Vampire Class is on its way in), "done" or "failed".
+        local vampireInstall = "idle"
+
+        while not mod.unloaded and dmhub.gameid == gameid do
+            coroutine.yield(2)
+            if mod.unloaded or dmhub.gameid ~= gameid or dmhub.isLobbyGame then
+                return
+            end
+
+            if dmhub.inGame then
+                if not OwnsVampireClass() then
+                    return
+                end
+
+                local doc = mod:GetDocumentSnapshot(THORNS_DOC_ID)
+                if doc.data.added or dmhub.GetCharacterById(THORNS_CHARID) ~= nil then
+                    return
+                end
+
+                if not AnyModuleInstalled(CONDEMNED_MODULE_IDS) then
+                    if dmhub.Time() - started > THORNS_GIVE_UP_SECONDS then
+                        return
+                    end
+                elseif vampireInstall == "done" or AnyModuleInstalled({ VAMPIRE_MODULE_ID }) then
+                    --retried on the next pass while the game's assets are still loading.
+                    if AddThorns() then
+                        return
+                    end
+                elseif vampireInstall == "failed" then
+                    return
+                elseif vampireInstall == "idle" then
+                    vampireInstall = "installing"
+                    module.DownloadModuleInfo{
+                        moduleid = VAMPIRE_MODULE_ID,
+                        success = function(info)
+                            info:InstallAsHeroModule{
+                                success = function()
+                                    vampireInstall = "done"
+                                end,
+                                error = function(message)
+                                    print(string.format("Condemned: could not install Vampire Class for Thorns: %s", tostring(message)))
+                                    vampireInstall = "failed"
+                                end,
+                            }
+                        end,
+                        failure = function(message)
+                            print(string.format("Condemned: could not download Vampire Class for Thorns: %s", tostring(message)))
+                            vampireInstall = "failed"
+                        end,
+                    }
+                end
+            end
+        end
+    end)
 end)()

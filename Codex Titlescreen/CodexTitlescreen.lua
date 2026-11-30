@@ -285,12 +285,12 @@ local g_eotwRowWidth = 500 * 3 + g_eotwRowGap * 2
 local g_eotwRowScale = 0.8
 local g_eotwRowBannerY = (1080 - 60 - 200) - g_eotwRowGap * g_eotwRowScale - 700 * g_eotwRowScale - (1080 - 700) / 2
 
---Whether the Encounter of the Week card (and so the three-card row) is shown.
+--Whether the Encounter of the Week card (and so the three-card row) is shown:
+--every user has the mode, so only whether its code is loaded matters.
 --rawget rather than a bare global read: globals are strict here, so a plain
 --read would raise if load order ever put this file first.
 local function EotwCardEnabled()
-    local eotw = rawget(_G, "EncounterOfTheWeek")
-    return eotw ~= nil and eotw.Enabled()
+    return rawget(_G, "EncounterOfTheWeek") ~= nil
 end
 
 --The EotW card shows a centred, unstretched slice of the Custom Campaign art
@@ -323,43 +323,25 @@ local g_storeBannerEotwHoverRect = {
 --the shop's Dice items). Each is rendered as its own idle-spinning preview die
 --via a "#DicePreview:<assetid>:<seq>" bgimage (the same pooled mechanism the
 --shop tiles use), so no shared preview scene is involved and the two sets spin
---independently. Noxa is the larger, forward-center die; Sea of Stars is the
---smaller one tucked in behind it, so the pair reads as an overlapping arc.
+--independently. Noxa is the larger, forward-center die; Circle of Spring is
+--the smaller one tucked in behind it, so the pair reads as an overlapping arc.
 local g_storeBannerDiceNoxa = "62e2ade2-95a6-493b-81bb-3f9f08cc8312"
-local g_storeBannerDiceSeaOfStars = "8a2a0ab2-d9e2-4ee4-a215-a480033ef6a6"
+local g_storeBannerDiceCircleOfSpring = "95153059-bf2d-4dce-8a68-c3e3c007f863"
 
---Per-set banner art: when the rollable d10 on the banner's right seeds a
---dice set (see MakeStoreBannerRollDie), the banner's background art
---cross-fades to that set's banner. Keyed by the dice set assetid -- the
---same id the roll die seeds by -- so a set with no entry here simply falls
---back to the default art. The images live in Assets/UIImages/panels/shop/
---(same 1044x202 layout as the default art) and ship via
---import-ui-images.ps1 + a build, like any other UI image.
-local g_storeBannerDefaultArt = "panels/shop/title-storebanner.png"
+--Per-set banner art, and also the list of sets the banner features: the
+--rollable d10 on the banner's right only seeds sets listed here (see
+--StoreBannerRollableDiceItems), and the banner's background cross-fades to
+--the seeded set's art. Keyed by the dice set assetid. The images live in
+--Assets/UIImages/panels/shop/ (1044x202) and ship via import-ui-images.ps1
+--+ a build, like any other UI image. The default art shows until the d10
+--seeds its first set.
+local g_storeBannerDefaultArt = "panels/shop/noxa-banner.png"
 local g_storeBannerArtByAsset = {
-    ["28c8efb2-81d9-416a-996a-436f8b09e840"] = "panels/shop/soulkiller-banner.png",   --Soulkiller Dice
-    ["8a2a0ab2-d9e2-4ee4-a215-a480033ef6a6"] = "panels/shop/sea-of-stars-banner.png", --Sea of Stars
-    ["c9606a08-22a6-49f0-ab2e-3d137ed7c874"] = "panels/shop/llianar-banner.png",      --Llianar
-    ["67dcc6a6-e39c-4e36-8f12-67be4b6b51c2"] = "panels/shop/terran-steel-banner.png", --Terran Steel
-    ["a1dd7e1a-585e-4203-9fb1-bb3477da32ce"] = "panels/shop/zodiakol-banner.png",     --Zodiakol
-}
-
---Linear gradient across the banner art: dark at the far left (backing the
---mini dice showcase, as before) and fading to a substantial block of black
---on the right, where the rollable d10 and its "Drag to Roll" caption sit.
---Shared by the banner panel's own bgimage and its cross-fade art layer so
---the incoming art composites identically over the outgoing art.
-local g_storeBannerGradient = {
-    type = "linear",
-    point_a = { x = 0, y = 0.5 },
-    point_b = { x = 1, y = 0.5 },
-    stops = {
-        { position = 0.0,  color = "#000000ff" },
-        { position = 0.28, color = "#ffffffff" },
-        { position = 0.68, color = "#ffffffff" },
-        { position = 0.88, color = "#000000ff" },
-        { position = 1.0,  color = "#000000ff" },
-    },
+    ["e1417db4-9b74-4ad4-802d-728007f7becd"] = "panels/shop/wode-banner.png",             --Heart of the Wode
+    ["62e2ade2-95a6-493b-81bb-3f9f08cc8312"] = "panels/shop/noxa-banner.png",             --Noxa
+    ["53110e52-aa49-466d-bdda-d80663636899"] = "panels/shop/radenwight-banner.png",       --Radenwight
+    ["95153059-bf2d-4dce-8a68-c3e3c007f863"] = "panels/shop/circle-of-spring-banner.png", --Circle of Spring
+    ["3989799f-b4b4-409c-b2db-9c19b1d5d043"] = "panels/shop/lightbending-banner.png",     --Lightbending
 }
 
 --Builds one spinning, drag-to-spin preview die for the store banner showcase.
@@ -411,9 +393,10 @@ local function MakeStoreBannerDie(opts)
     }
 end
 
---All Dice shop items currently live on the store: the pool the banner's
---rollable d10 rotates through. Recomputed on every (re)seed so it tracks
---store changes, and returns {} until the shop items have downloaded (the
+--The Dice shop items with banner art in g_storeBannerArtByAsset: the pool the
+--banner's rollable d10 rotates through. They need not be on sale yet, so the
+--featured sets can be shown ahead of their launch. Recomputed on every
+--(re)seed, and returns {} until the shop items have downloaded (the
 --cage's think below just retries until the pool is non-empty). Sorted by
 --name (id tiebreak) so the rotation order is deterministic regardless of
 --the engine's shop-item iteration order.
@@ -421,7 +404,7 @@ local function StoreBannerRollableDiceItems()
     local result = {}
     pcall(function()
         for _, item in pairs(assets.shopItems) do
-            if item.itemType == "Dice" and item.onsale and item.assetid ~= nil and item.assetid ~= "" then
+            if item.itemType == "Dice" and item.assetid ~= nil and g_storeBannerArtByAsset[tostring(item.assetid)] ~= nil then
                 result[#result + 1] = item
             end
         end
@@ -625,7 +608,6 @@ local function MakeStoreBannerRollDie()
             destroy = function(element)
                 pcall(function() element:CancelDicePreviewRoll() end)
                 pcall(function() element:SetAsDicePreviewPanel(false) end)
-                pcall(function() dice.SetRollPreviewModel(nil) end)
             end,
 
             --Slow reconciliation: catches shop dialogs opening/closing over
@@ -731,15 +713,15 @@ local function MakeStoreBannerRollDie()
                 element:FireEventOnParents("storeBannerSetSeeded", item)
 
                 --Clear any existing resting die first so the freshly seeded
-                --die always picks up the new set's look, then override the
-                --roll appearance with the set (bypasses the equipped-dice
-                --ownership check, so unowned sets can be rolled too).
+                --die always picks up the new set's look. diceModel skins only
+                --this local roll in the store set (unowned sets included);
+                --every other roll keeps the player's own dice.
                 pcall(function() element:CancelDicePreviewRoll() end)
-                pcall(function() dice.SetRollPreviewModel(item.assetid) end)
                 element.data.seeded = true
                 dmhub.Roll{
                     preview = true, ["local"] = true, silent = true,
                     previewPanel = element,
+                    diceModel = item.assetid,
                     numDice = 1, numFaces = 10, numKeep = 0, description = "Try Dice",
                     complete = function()
                         --The seeded preview roll only executes when the user
@@ -765,14 +747,6 @@ local function MakeStoreBannerRollDie()
                 element.data.seeded = false
                 element.data.reseedPending = false
                 pcall(function() element:CancelDicePreviewRoll() end)
-                --Hand back the roll-appearance override -- but not while a
-                --shop screen is open: the shop's details view owns the
-                --override then and clears it itself when it closes.
-                local shopOpen = false
-                pcall(function() shopOpen = ShopDiceBanner.ShopScreenOpen() end)
-                if not shopOpen then
-                    pcall(function() dice.SetRollPreviewModel(nil) end)
-                end
             end,
 
             --advance passes through to seedBannerDie: true when the reseed
@@ -1535,11 +1509,13 @@ local function ParseDevJoinCode(text)
     return gameid, reportId
 end
 
---Wraps the function that pastes a hero into the game being entered so it runs
---once the player's Hero modules (HeroModules.lua) are installed there too, and
---the hero's class and ancestry exist when it lands. The wrapper runs in the
---destination game, after this file may have unloaded, so HeroModules is looked
---up there rather than captured here.
+--Wraps the function that pastes a hero into the game being entered. In an
+--Encounter of the Week game it runs once the player's Hero modules
+--(HeroModules.lua) are installed there too, so the hero's class and ancestry
+--exist when it lands. Any other game gets no automatic installs: its Director
+--adds modules from the module browser (the inventory is listed under My
+--Modules). The wrapper runs in the destination game, after this file may have
+--unloaded, so HeroModules is looked up there rather than captured here.
 --A module with code only the game's owner can add, so the owner's client is
 --asked to (HeroModules.ServeOwnerRequests). The hero is pasted after at most
 --8 s of waiting for that answer -- an owner who is away adds it when they next
@@ -1549,7 +1525,14 @@ end
 local function AfterHeroModulesInstalled(paste)
     return function()
         local heroModules = rawget(_G, "HeroModules")
-        if heroModules ~= nil and heroModules.InstallIntoGame ~= nil then
+        local eotw = rawget(_G, "EncounterOfTheWeekGame")
+        local isEotw = false
+        if eotw ~= nil and eotw.IsEotwGame ~= nil then
+            pcall(function()
+                isEotw = eotw.IsEotwGame() == true
+            end)
+        end
+        if isEotw and heroModules ~= nil and heroModules.InstallIntoGame ~= nil then
             heroModules.InstallIntoGame(function()
                 local charid = paste()
                 if charid ~= nil and heroModules.WarnIfHeroesMissingContent ~= nil then
@@ -2113,6 +2096,11 @@ local g_adventureOptions = {
     {
         id = "codex-darkheart",
         text = "The Dark Heart of the Wood",
+        store = true,
+    },
+    {
+        id = "codex-condemned",
+        text = "The Condemned",
         store = true,
     },
 }
@@ -5143,7 +5131,8 @@ function CreateGameDialog()
         if item == nil or item.price == nil or item.price <= 0 then
             return "FREE"
         end
-        return string.format("$%d.%02d", math.tointeger(math.floor(item.price / 100)), math.tointeger(item.price % 100))
+        --What it costs now, sale included (see ShopSale.lua).
+        return ShopSale.PriceText(item, { plain = true })
     end
 
     local cardStyles = {
@@ -8721,7 +8710,7 @@ function CreateTitlescreen(dialog, options)
                 --When the store banner is shown at the bottom of the screen,
                 --pull the Director/Player cards closer together, shrink them
                 --a little, and shift them to make room for it.
-                multimonitor = { "dev:storepreview", "dev:encounteroftheweek" },
+                multimonitor = { "dev:storepreview" },
                 monitor = function(element)
                     element:SetClass("makeRoomForShopBanner", g_devStorePreviewSetting:Get())
                     element:SetClassTree("eotwRow", EotwCardEnabled())
@@ -8966,12 +8955,10 @@ function CreateTitlescreen(dialog, options)
 
 
                 --Encounter of the Week card: the third card of the row,
-                --matching Director and Player. Shown only when EotW is enabled
-                --(dev:encounteroftheweek; toggle via chat: /toggle
-                --dev:encounteroftheweek). Everything else about the mode lives
-                --in EncounterOfTheWeek.lua -- this card just opens its screen.
-                --The 'collapsed' cond is listed last so a nil (setting on)
-                --cannot truncate the classes array.
+                --matching Director and Player. Everything else about the mode
+                --lives in EncounterOfTheWeek.lua -- this card just opens its
+                --screen. The 'collapsed' cond is listed last so a nil (card
+                --shown) cannot truncate the classes array.
                 gui.Panel {
 
                     id = "eotwTitlescreenLink",
@@ -9011,11 +8998,6 @@ function CreateTitlescreen(dialog, options)
                             },
                         },
                     },
-
-                    multimonitor = { "dev:encounteroftheweek" },
-                    monitor = function(element)
-                        element:SetClass("collapsed", not EotwCardEnabled())
-                    end,
 
                     hover = function()
                         audio.FireSoundEvent("Mouse.Hover")
@@ -9197,10 +9179,6 @@ function CreateTitlescreen(dialog, options)
                 bgimage = g_storeBannerDefaultArt,
                 bgcolor = "white",
 
-                --Linear gradient across the art (shared with the cross-fade
-                --layer below; see g_storeBannerGradient for the shape).
-                --gradient = g_storeBannerGradient,
-
                 --The banner art currently committed to our own bgimage (or
                 --being faded to). Used to skip no-op fades when the newly
                 --seeded set maps to the art already showing (e.g. two
@@ -9235,7 +9213,7 @@ function CreateTitlescreen(dialog, options)
 
                 --eotwRow is set on the whole tree so the cross-fade art layer
                 --crops the same way as the banner's own art.
-                multimonitor = { "dev:storepreview", "dev:encounteroftheweek" },
+                multimonitor = { "dev:storepreview" },
                 monitor = function(element)
                     element:SetClass("collapsed", not g_devStorePreviewSetting:Get())
                     element:SetClassTree("eotwRow", EotwCardEnabled())
@@ -9307,7 +9285,10 @@ function CreateTitlescreen(dialog, options)
                 --identical pixels, so releasing this layer afterwards causes
                 --no visible change regardless of how the opacity eases back.
                 gui.Panel{
-                    classes = { "storeBannerFadeLayer" },
+                    --eotwRow from the start, matching the banner: without it
+                    --the layer stretches the art instead of cropping it, and
+                    --the image jumps when the fade commits.
+                    classes = { "storeBannerFadeLayer", cond(EotwCardEnabled(), "eotwRow", nil) },
                     floating = true,
                     interactable = false,
                     width = "100%",
@@ -9316,7 +9297,9 @@ function CreateTitlescreen(dialog, options)
                     valign = "center",
                     bgimage = g_storeBannerDefaultArt,
                     bgcolor = "white",
-                    gradient = g_storeBannerGradient,
+                    --No gradient: the layer must draw exactly like the
+                    --banner's own bgimage, or the fade is not a true
+                    --cross-fade and the commit visibly jumps.
 
                     --fadeSeq stamps each art change; the scheduled fade
                     --begin/commit events carry the stamp and bail when a
@@ -9396,7 +9379,7 @@ function CreateTitlescreen(dialog, options)
                     flow = "vertical",
                     --Mini dice showcase: two independent spinning preview dice
                     --arranged as an arc -- Noxa forward and centered (the larger
-                    --die), Sea of Stars smaller, up-and-right, and drawn behind
+                    --die), Circle of Spring smaller, up-and-right, and drawn behind
                     --it. Both idle-spin and can be grabbed to spin (see
                     --MakeStoreBannerDie). The container is transparent; the
                     --floating dice are allowed to sit within it.
@@ -9411,7 +9394,7 @@ function CreateTitlescreen(dialog, options)
                         --lower, so the two overlap and the front die reads as
                         --sitting in front of it.
                         MakeStoreBannerDie{
-                            assetid = g_storeBannerDiceSeaOfStars,
+                            assetid = g_storeBannerDiceCircleOfSpring,
                             size = 123,
                             halign = "center",
                             valign = "center",

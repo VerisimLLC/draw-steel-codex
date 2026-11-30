@@ -440,6 +440,9 @@ local function BuilderRules()
         {selectors = {"heroBuilderInfoIcon", "parent:hover"}, bgcolor = palette.cardStrong},
         {selectors = {"heroBuilderInfoIcon", "selected"}, bgcolor = palette.bg},
         {selectors = {"heroBuilderInfoIcon", "heroBuilderOnArt"}, bgcolor = palette.cardFg},
+        --a beta ancestry's plate on its art: the (i)'s dark disc, cream words.
+        {selectors = {"heroBuilderBeta"}, bgcolor = "#000000c7", color = palette.cardFg},
+        {selectors = {"heroBuilderBeta", "hover"}, bgcolor = "#000000ff"},
         --the picks pane: one block per choice, a lighter step of the
         --plate; an open choice has a gold bar down its left edge; a choice
         --that waits on the main pick is dashed and bare.
@@ -736,6 +739,7 @@ local CARD_HEIGHTS = {text = 46, cards = 38, kits = 88, wide = 88}
 --- @field impl nil|number its automation status, for options that track one
 --- @field quickBuild nil|boolean the book's Quick Build pick: a star after the diamond
 --- @field hoverText nil|string what a deliberate hover on the card says ("Picked. Click to drop it.")
+--- @field beta nil|boolean an ancestry still in beta: its tile wears a Beta plate
 
 --- @class HeroBuilderSection
 --- @field key string
@@ -1391,6 +1395,35 @@ local BASE_TITLES = {
     class = T("herobuilder.section.your_class"),
 }
 
+--- The ids of the loaded Hero modules their creator offers with Patreon:
+--- their ancestries are still in beta.
+--- @return table<string, boolean>
+local function PatreonHeroModuleIds()
+    local result = {}
+    for _, loaded in ipairs(module.GetLoadedModules() or {}) do
+        if loaded.isHeroModule and loaded.offeredWithPatreon then
+            result[loaded.fullid] = true
+        end
+    end
+    return result
+end
+
+--- True if an ancestry comes from one of those Hero modules.
+--- @param raceid string
+--- @param betaModules table<string, boolean> from PatreonHeroModuleIds
+--- @return boolean
+local function IsBetaAncestry(raceid, betaModules)
+    if next(betaModules) == nil then
+        return false
+    end
+    for _, change in ipairs(module.GetObjectTableChanges(Race.tableName, raceid) or {}) do
+        if betaModules[change.moduleid] then
+            return true
+        end
+    end
+    return false
+end
+
 --- The section for a step's main pick (ancestry, culture, career, class,
 --- complication). The pick itself is made by the page (it may confirm).
 --- @param token CharacterToken
@@ -1411,6 +1444,7 @@ local function BaseSection(token, stepid, base)
             local classItem = hero:GetClass()
             current = classItem ~= nil and classItem.id or nil
         end
+        local betaModules = cond(stepid == "ancestry", PatreonHeroModuleIds(), {})
         for _, entry in ipairs(Engine().BaseOptions(hero, stepid)) do
             local item = entry.item
             local art = nil
@@ -1424,6 +1458,7 @@ local function BaseSection(token, stepid, base)
                 art = art,
                 selected = entry.id == current,
                 available = true,
+                beta = IsBetaAncestry(entry.id, betaModules),
                 detail = function() return ItemDetail(stepid, item) end,
             }
             if entry.id == current then
@@ -2838,6 +2873,32 @@ function HeroBuilder.OptionCard(args)
             interactable = false,
         }
         parts.art:AddChild(parts.initials)
+        --a beta ancestry's plate, over the art's top-right corner.
+        parts.beta = gui.Label{
+            classes = {"heroBuilderBeta", "hoverable", "collapsed"},
+            bgimage = "panels/square.png",
+            cornerRadius = 4,
+            text = T("herobuilder.tile.beta"),
+            fontSize = 10,
+            bold = true,
+            width = "auto",
+            height = "auto",
+            hpad = 4,
+            vpad = 1,
+            borderBox = true,
+            floating = true,
+            halign = "right",
+            valign = "top",
+            tmargin = 3,
+            rmargin = 3,
+            hover = function(element)
+                EnterMark()
+                gui.Tooltip(T("herobuilder.tile.beta_tooltip"))(element)
+            end,
+            dehover = function(element)
+                LeaveMark()
+            end,
+        }
         --the name sits on a plate that fills when the tile is picked. It
         --shows in full: at least the art's width, wider and still centred
         --where the name needs it; FitGrid keeps neighbours apart.
@@ -2859,7 +2920,7 @@ function HeroBuilder.OptionCard(args)
             tmargin = 3,
             interactable = false,
         }
-        cardArgs.children = {parts.art, parts.name, parts.info}
+        cardArgs.children = {parts.art, parts.name, parts.info, parts.beta}
     else
         --every card in a grid is one size whatever its words: a text card
         --holds a two-line name, an option card a name and three lines; a
@@ -2958,6 +3019,7 @@ function HeroBuilder.SetOptionCard(card, option)
         SetArt(parts.art, option.art)
         --a picked tile, and the tile whose art fills the pane, are framed.
         parts.art.selfStyle.border = cond(option.selected or card:HasClass("heroBuilderShown"), 2, 1)
+        parts.beta:SetClass("collapsed", option.beta ~= true)
     else
         if parts.line ~= nil then
             parts.line.text = option.line or ""
@@ -4375,6 +4437,55 @@ function HeroBuilder.Create(args)
         return nil
     end
 
+    --- The Hero's name table, or nil when their ancestry has none.
+    --- @param hero character
+    --- @return nil|table
+    local function NameTableOf(hero)
+        local generator = nil
+        pcall(function() generator = hero:GetNameGeneratorTable() end)
+        return generator
+    end
+
+    --- Wrap an ancestry-step change so it also names the Hero from their new
+    --- ancestry, unless the player typed a name of their own. Returns the
+    --- wrapped change, and a Rename function to call once it is saved: the
+    --- name belongs to the token, not the build, so it is saved separately.
+    --- @param token CharacterToken
+    --- @param change fun(hero: character)
+    --- @return fun(hero: character), fun()
+    local function WithAncestryName(token, change)
+        local typed = trim(token.name or "")
+        local name = nil
+        local function Wrapped(hero)
+            change(hero)
+            name = nil
+            local auto = hero:try_get(Engine().AUTO_NAME_FIELD)
+            local autoName = type(auto) == "table" and auto.name or nil
+            --a name the player typed is never replaced.
+            if typed ~= "" and typed ~= autoName then
+                return
+            end
+            --the Builder's name stays when the new pick uses the same name
+            --table, so the Hero is not renamed on every trait pick.
+            local generator = NameTableOf(hero)
+            if generator == nil or (typed ~= "" and auto.table == generator.id) then
+                return
+            end
+            name = Engine().GenerateName(hero)
+            if name ~= nil then
+                hero[Engine().AUTO_NAME_FIELD] = {name = name, table = generator.id}
+            end
+        end
+        local function Rename()
+            if name ~= nil then
+                Guard(function()
+                    Host().saveAppearance(function(editToken) editToken.name = name end)
+                end)
+            end
+        end
+        return Wrapped, Rename
+    end
+
     --A step's main pick: the change confirm first when picks hang on it.
     --- @param stepid string
     --- @param option HeroBuilderOption
@@ -4412,7 +4523,13 @@ function HeroBuilder.Create(args)
             return false
         end
         local function Apply()
-            Save(CHANGE_WORDS[stepid], change)
+            if stepid == "ancestry" then
+                local named, Rename = WithAncestryName(token, change --[[@as fun(hero: character)]])
+                Save(CHANGE_WORDS[stepid], named)
+                Rename()
+            else
+                Save(CHANGE_WORDS[stepid], change)
+            end
             if stepid ~= "culture" then
                 Track("build_change", {
                     changeType = stepid,
@@ -4481,7 +4598,19 @@ function HeroBuilder.Create(args)
             Save(T("herobuilder.undo.drop_pick"), change)
             Track("ability_respec", {featureId = sectionKey, removedOptionId = option.id, removedOptionName = option.name, dailyLimit = 10})
         else
+            local Rename = nil
+            if stepid == "ancestry" then
+                --picking a Revenant's former life gives them a name table,
+                --so it can name the Hero too.
+                local token = Host().token()
+                if token ~= nil then
+                    change, Rename = WithAncestryName(token, change)
+                end
+            end
             Save(T("herobuilder.undo.make_choice"), change)
+            if Rename ~= nil then
+                Rename()
+            end
             Track("builder_selection", {featureId = sectionKey, optionId = option.id, optionName = option.name, isFinal = true, dailyLimit = 20})
         end
         return true
@@ -4877,19 +5006,23 @@ function HeroBuilder.Create(args)
     end
 
     --A characteristic being dragged: the chip on the pointer, where the
-    --pointer started (pop-up layer units), and the tile it is over.
-    --- @type nil|{tile: Panel, chip: Panel, start: {x: number, y: number}, over: nil|Panel}
+    --pointer started (pop-up layer units), the Font Size zoom when the drag
+    --began, and the tile it is over.
+    --- @type nil|{tile: Panel, chip: Panel, start: {x: number, y: number}, zoom: number, over: nil|Panel}
     local charDrag = nil
 
     --- Where the pointer is during a tile's drag: its start plus how far it
     --- has moved (the engine finds no targets while the tile stays put, so
     --- the Builder hit-tests the pointer, as the Inventory's drag does).
+    --- The tile reports the move in its own units, which shrink as Font Size
+    --- grows, so it is multiplied by the zoom to match the start's screen units.
     --- @param tile Panel
     --- @return {x: number, y: number}
     local function CharDragPointer(tile)
         local start = charDrag ~= nil and charDrag.start or {x = 0, y = 0}
+        local zoom = charDrag ~= nil and charDrag.zoom or 1
         local delta = tile.dragDelta
-        return {x = start.x + delta.x, y = start.y + delta.y}
+        return {x = start.x + delta.x * zoom, y = start.y + delta.y * zoom}
     end
 
     --- The swappable tile under a point, other than the dragged one.
@@ -5088,12 +5221,12 @@ function HeroBuilder.Create(args)
                     if not element.data.swappable or not Host().canWrite() or layer == nil or rect == nil then
                         return
                     end
-                    local mousePoint = element.mousePoint
-                    local moved = element.dragDelta
-                    local start = {x = rect.x + mousePoint.x * rect.w - moved.x, y = rect.y + (1 - mousePoint.y) * rect.h - moved.y}
                     --the tile's own size and look, its value alone,
                     --held by its middle; the pop-up layer is in screen units.
                     local zoom = HeroSheetWindow.Zoom()
+                    local mousePoint = element.mousePoint
+                    local moved = {x = element.dragDelta.x * zoom, y = element.dragDelta.y * zoom}
+                    local start = {x = rect.x + mousePoint.x * rect.w - moved.x, y = rect.y + (1 - mousePoint.y) * rect.h - moved.y}
                     local chip = gui.Panel{
                         classes = {"heroBuilderCharTile", "heroBuilderCharFree"},
                         styles = {HeroSheetTheme.RootStyles(), BuilderRules()},
@@ -5124,7 +5257,7 @@ function HeroBuilder.Create(args)
                     chip.x = math.floor(start.x + moved.x - chip.data.w / 2)
                     chip.y = math.floor(start.y + moved.y - chip.data.h / 2)
                     chip:SetAsLastSibling()
-                    charDrag = {tile = element, chip = chip, start = start, over = nil}
+                    charDrag = {tile = element, chip = chip, start = start, zoom = zoom, over = nil}
                     element:SetClass("heroBuilderCharDragging", true)
                 end,
                 dragging = function(element)
@@ -7317,6 +7450,7 @@ function HeroBuilder.Create(args)
         local all = fillOpen ~= nil and fillOpen.all == true
         CloseFill()
         local count = 0
+        local namedAs = nil
         --the name and art are the token's, not the build's: saved first, as
         --their own Undo step under the build's (the engine saves them apart).
         local look = plan.look
@@ -7325,6 +7459,7 @@ function HeroBuilder.Create(args)
                 Host().saveAppearance(function(editToken)
                     if look.name ~= nil and trim(editToken.name or "") == "" then
                         editToken.name = look.name
+                        namedAs = look.name
                         count = count + 1
                     end
                     if look.art ~= nil and not Engine().PortraitIsSet(editToken.portrait) then
@@ -7344,6 +7479,12 @@ function HeroBuilder.Create(args)
         if #plan.entries > 0 then
             Save(T("herobuilder.undo.fill"), function(hero)
                 count = count + Engine().hero.ApplyFill(hero, plan.entries)
+                --the name Fill gave counts as the Builder's, so a later
+                --ancestry change may replace it.
+                local generator = NameTableOf(hero)
+                if namedAs ~= nil and generator ~= nil then
+                    hero[Engine().AUTO_NAME_FIELD] = {name = namedAs, table = generator.id}
+                end
             end)
         end
         local live = Host().token()

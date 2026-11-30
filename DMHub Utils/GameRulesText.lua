@@ -129,3 +129,42 @@ text("movemode.reason.in_air", [[You are in the air]])
 text("movemode.reason.in_deep_water", [[You are in deep water]])
 text("movemode.reason.underwater", [[You are underwater]])
 text("movemode.reason.underground", [[You are underground]])
+
+----------------------------------------------------------------------------
+-- THE PERSISTENT MAGIC DIALOG: start of the turn of a hero with persistent abilities
+-- (Draw Steel Ability Behaviors/AbilityPersistentCast.lua)
+----------------------------------------------------------------------------
+
+--Under the dialog's title.
+text("persistence.instruction", [[Select abilities to persist.]])
+
+--What an ability costs to keep up, next to its name. {resource} is e.g. "Essence".
+text("persistence.cost", [[{cost} {resource}]])
+
+--At the right of each ability's row: whether it will be kept up or end.
+text("persistence.persisting", [[Persisting]])
+text("persistence.ending", [[Ending]])
+
+--Shown under strict resource rules while the kept abilities cost more than the hero
+--gains; the dialog can't be confirmed until enough are ended.
+text("persistence.must_end", [[You must end some abilities so you do not lose essence]])
+
+--The dialog's button.
+text("persistence.confirm", [[Confirm]])
+
+----------------------------------------------------------------------------
+-- TRIGGERS THAT ACT DURING A MOVE: the Tactician's Overwatch
+-- (Draw Steel Ability Behaviors/AbilityMidMoveTriggers.lua)
+----------------------------------------------------------------------------
+
+--Floats over a creature put back along its path because being slowed cut its move short.
+text("midmove.cut_short.float", [[Stopped]])
+
+--Bottom of the screen while the Tactician picks who strikes. {target} is the moving
+--enemy's name, or the unnamed_target text when the player can't see its name.
+text("midmove.direct_ally.choose", [[Choose an ally to free strike {target}]])
+text("midmove.direct_ally.no_allies", [[No ally can free strike {target}]])
+text("midmove.direct_ally.unnamed_target", [[the moving enemy]])
+
+--An ally's button when they can't reach the enemy from where they stand. {name} is the ally.
+text("midmove.direct_ally.out_of_reach", [[{name} (out of reach)]])

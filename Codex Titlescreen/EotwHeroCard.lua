@@ -591,6 +591,11 @@ local RESOURCE_ROW_HEIGHT = 28
 --the card's stamina row and the bar inside it, and the bar's numbers.
 local STAMINA_ROW_HEIGHT = 23
 local CARD_STAMINA_BAR = { height = 21, fontSize = 15 }
+--the stamina bar's recovery preview (CreateStaminaBar), as on the card's back
+--(HeroCardBack.lua): pale green when a Recovery all lands, amber when some of
+--it would be wasted past max.
+local RECOVERY_PREVIEW_FITS = "#4caf6a66"
+local RECOVERY_PREVIEW_OVER = "#e8a33dbb"
 --condition chips in the card's top-right corner: the outer dark/red-bordered
 --chip and the condition icon inside it.
 local CONDITION_CHIP_SIZE = 26
@@ -619,28 +624,31 @@ end
 
 --The roster and the montage stage each build their own card for the same
 --hero, so one point of damage (or one heal) gets noticed twice. Keyed by
---charid, these remember the stamina total the sound last fired for and
---when: whichever card sees the change first plays it and the other stays
+--charid, these remember the damage entry the sound last fired for and
+--when: whichever card sees the entry first plays it and the other stays
 --silent. (Attack.Hit already de-duplicates itself over 0.2s, but the two
 --surfaces refresh on different cadences -- 0.5s on the stage, 1s on the
 --roster -- so they can easily notice the same hit further apart than that.)
---
---The window is what makes it a de-duplicator rather than a mute: landing
---on the same total again later -- healed back up and hit for the same
---amount -- is a new hit and must sound like one.
 local CARD_SOUND_DEDUP = 2
+--how old (seconds) a damage entry may be and still sound on a card. Undo
+--and Revert Turn can bring back entries from minutes ago, which must not.
+local CARD_ENTRY_FRESH = 10
 local g_hurtSound = {}
 local g_healSound = {}
 
 --2D, with no tokenid: the card is what the player is looking at, and
 --during a montage the map is not even on screen to position it in.
-local function FireCardSound(seen, charid, total, eventName)
+--- @param seen table g_hurtSound or g_healSound
+--- @param charid string
+--- @param key string the damage entry's id and amounts
+--- @param eventName string
+local function FireCardSound(seen, charid, key, eventName)
     local now = dmhub.Time()
     local last = seen[charid]
-    if last ~= nil and last.total == total and now - last.t < CARD_SOUND_DEDUP then
+    if last ~= nil and last.key == key and now - last.t < CARD_SOUND_DEDUP then
         return
     end
-    seen[charid] = { total = total, t = now }
+    seen[charid] = { key = key, t = now }
     audio.FireSoundEvent(eventName)
 end
 
@@ -983,11 +991,11 @@ end
 --cur/max numbers centered in white, and a temp-stamina segment in the
 --accent color riding the end of the fill when the hero has any.
 --
---A drop in stamina drains the fill down over ~0.3-0.7s (the numbers count
---with it), fires the generic hit sound, and fires "staminaLost" up the
---hierarchy so the card it sits on can flash red. A rise in stamina does
---the mirror image: the generic heal sound and "staminaGained", so the
---card flashes green.
+--A change in stamina slides the fill over ~0.3-0.7s (the numbers count
+--with it). Real damage (a new damage entry) also fires the generic hit
+--sound and "staminaLost" up the hierarchy so the card it sits on can flash
+--red; real healing that raises Stamina fires the heal sound and
+--"staminaGained" (green). A Stamina set by hand or a new maximum only slides.
 --
 --opts (optional): height (default 14) and fontSize for the numbers, for a
 --bar drawn larger than the card's (the hero sheet's). editable: a click on
@@ -1013,6 +1021,38 @@ local function CreateStaminaBar(charid, opts)
         halign = "left",
         bgimage = true,
         interactable = false,
+    }
+    --the recovery preview (a hero with a Recovery to spend, below max): one
+    --Recovery's worth from current Stamina (from 0 while dying), amber when
+    --some would be wasted past max. A floating layer of its own, under temp
+    --Stamina, so temp keeps riding the end of the fill. recLead is the
+    --clear gap up to where the preview starts. Colours set directly (not by
+    --class) so the bar reads the same on the hero sheet, outside the card.
+    local recLead = gui.Panel{
+        width = "0%",
+        height = "100%-2",
+        valign = "center",
+        halign = "left",
+        lmargin = 1,
+        interactable = false,
+    }
+    local recFill = gui.Panel{
+        width = "0%",
+        height = "100%-2",
+        valign = "center",
+        halign = "left",
+        bgimage = "panels/square.png",
+        bgcolor = RECOVERY_PREVIEW_FITS,
+        interactable = false,
+    }
+    local recLayer = gui.Panel{
+        floating = true,
+        width = "100%",
+        height = "100%",
+        flow = "horizontal",
+        interactable = false,
+        recLead,
+        recFill,
     }
     --the numbers. An editable bar splits off the current Stamina
     --(currentLabel), which is edited where it stands; numbers then takes the
@@ -1078,15 +1118,19 @@ local function CreateStaminaBar(charid, opts)
     local m_slideTime = nil
     --the values the numbers read.
     local m_cur, m_max, m_temp = 0, 0, 0
-    --stamina + temp stamina as of the last refresh, so a drop can be
-    --spotted. nil until the first refresh, so a card built on an already
-    --hurt hero does not flash on arrival.
-    local m_seenTotal = nil
-    --stamina ALONE as of the last refresh, for spotting a heal. Temp
-    --stamina is deliberately left out of this one: a grant of temp is not
-    --healing (it has its own Notify.TempStamina_Gain elsewhere), and
-    --counting it would flash the card green for it. nil on the same terms
-    --as m_seenTotal.
+    --what one Recovery would heal now, or nil when there's no preview (not a
+    --hero, no Recovery left, at max, or dead).
+    ---@type number|nil
+    local m_heal = nil
+    --true while the mouse is on the recoveries circle or its "+": the
+    --preview only shows then (previewRecovery).
+    local m_previewing = false
+    --the creature's damage and heal entries at the last refresh, with the
+    --largest amounts seen. Only a new or bigger one plays a sound.
+    --- @type nil|table<string, {damage: number, heal: number}>
+    local m_seenEntries = nil
+    --Stamina at the last refresh, so a heal sounds only when it went up.
+    --- @type nil|number
     local m_seenCur = nil
     --how much of the stamina the local user may see (StaminaDisplayFor).
     local m_display = "val"
@@ -1159,6 +1203,23 @@ local function CreateStaminaBar(charid, opts)
             tempPct = math.min(1 - pct, m_temp / m_max)
         end
         tempFill.selfStyle.width = string.format("%f%%", tempPct * 98)
+        --the recovery preview: from the fill's end (it slides with the
+        --fill), or from 0 while dying, to where one Recovery would land.
+        local recStart, recWidth, recOver = 0, 0, false
+        if m_previewing and m_heal ~= nil and m_heal > 0 and m_display == "val" and m_max > 0 and m_cur + m_heal > 0 then
+            local finish
+            if m_cur > 0 then
+                recStart = pct
+                finish = pct + m_heal / m_max
+            else
+                finish = (m_cur + m_heal) / m_max
+            end
+            recWidth = math.max(0, math.min(1, finish) - recStart)
+            recOver = m_cur + m_heal > m_max
+        end
+        recLead.selfStyle.width = string.format("%f%%", recStart * 98)
+        recFill.selfStyle.width = string.format("%f%%", recWidth * 98)
+        recFill.selfStyle.bgcolor = cond(recOver, RECOVERY_PREVIEW_OVER, RECOVERY_PREVIEW_FITS)
         --mid-slide the number counts with the bar; once it lands the true
         --value shows. Only while stamina is positive: a dying hero's is
         --negative while the bar is pinned empty, and counting down to that
@@ -1202,6 +1263,7 @@ local function CreateStaminaBar(charid, opts)
         bgcolor = "#00000066",
         interactable = false,
         fill,
+        recLayer,
         tempFill,
         numbers,
     }
@@ -1222,11 +1284,17 @@ local function CreateStaminaBar(charid, opts)
             element:FireEvent("refreshCard")
         end,
 
+        --the recoveries circle is hovered (true) or left (false).
+        previewRecovery = function(element, on)
+            m_previewing = on == true
+            Paint()
+        end,
+
         --point the bar at another character (the hero sheet's switcher). The
         --next refresh snaps to them, with no hurt or heal flash.
         setCharid = function(element, newCharid)
             charid = newCharid
-            m_shownPct, m_seenTotal, m_seenCur, m_slideTime = nil, nil, nil, nil
+            m_shownPct, m_seenEntries, m_seenCur, m_slideTime = nil, nil, nil, nil
             element.thinkTime = nil
         end,
 
@@ -1251,27 +1319,68 @@ local function CreateStaminaBar(charid, opts)
                 return
             end
             m_cur, m_max, m_temp = cur, max, temp
+            m_heal = nil
+            if cur < max and not IsCardHeroDead(tok) then
+                pcall(function()
+                    if c:IsHero() then
+                        local id = CharacterResource.recoveryResourceId
+                        local left = (c:GetResources()[id] or 0) - (c:GetResourceUsage(id, "long") or 0)
+                        if left > 0 then
+                            m_heal = tonumber(c:RecoveryAmount())
+                        end
+                    end
+                end)
+            end
             m_targetPct = math.max(0, math.min(1, cur / max))
             m_display = StaminaDisplayFor(tok)
             track:SetClass("collapsed", m_display == "none")
 
-            --stamina lost: flash the card and play the hit. Temp stamina
-            --is counted in, so a hit fully soaked by temp still reads as
-            --one -- it is still damage taken.
-            local total = cur + temp
-            if m_seenTotal ~= nil and total < m_seenTotal then
-                element:FireEventOnParents("staminaLost", m_seenTotal - total)
-                FireCardSound(g_hurtSound, charid, total, "Attack.Hit")
+            --damage or healing that just happened (an entry new to this bar or
+            --grown, and fresh): one hit and one heal sound however many landed.
+            --A hit soaked by Temp Stamina still records an entry.
+            local entries = {}
+            pcall(function() entries = c:try_get("damageEntries", {}) end)
+            local firstRefresh = m_seenEntries == nil
+            local seen = {}
+            local hurt, healed = 0, 0
+            --the newest entry of each kind names the sound for FireCardSound,
+            --so two cards on the same Hero pick the same one.
+            local hurtPick, healPick = nil, nil
+            local function Newer(pick, id, age)
+                return pick == nil or age < pick.age or (age == pick.age and tostring(id) < pick.id)
             end
-            m_seenTotal = total
-
-            --stamina gained: flash the card green and play the heal. Off
-            --`cur` rather than the total, so temp stamina landing does not
-            --read as a heal, and a hero healed out of dying (cur going
-            --from negative to positive) still does.
-            if m_seenCur ~= nil and cur > m_seenCur then
-                element:FireEventOnParents("staminaGained", cur - m_seenCur)
-                FireCardSound(g_healSound, charid, cur, "Ability.Heal_Generic")
+            for id, entry in pairs(entries) do
+                local damage = tonumber(entry.damage) or 0
+                local heal = tonumber(entry.heal) or 0
+                local before = (m_seenEntries or {})[id] or {damage = 0, heal = 0}
+                seen[id] = {damage = math.max(damage, before.damage), heal = math.max(heal, before.heal)}
+                local age = TimestampAgeInSeconds(entry.timestamp)
+                if not firstRefresh and age < CARD_ENTRY_FRESH then
+                    local pick = {id = tostring(id), age = age, key = string.format("%s|%s|%s", tostring(id), tostring(damage), tostring(heal))}
+                    if damage > before.damage then
+                        hurt = hurt + damage - before.damage
+                        if Newer(hurtPick, id, age) then
+                            hurtPick = pick
+                        end
+                    end
+                    if heal > before.heal then
+                        healed = healed + heal - before.heal
+                        if Newer(healPick, id, age) then
+                            healPick = pick
+                        end
+                    end
+                end
+            end
+            m_seenEntries = seen
+            if hurtPick ~= nil then
+                element:FireEventOnParents("staminaLost", hurt)
+                FireCardSound(g_hurtSound, charid, hurtPick.key, "Attack.Hit")
+            end
+            --a heal at full Stamina records an entry but changes nothing: no
+            --sound or flash unless the Hero's Stamina went up.
+            if healPick ~= nil and m_seenCur ~= nil and cur > m_seenCur then
+                element:FireEventOnParents("staminaGained", healed)
+                FireCardSound(g_healSound, charid, healPick.key, "Ability.Heal_Generic")
             end
             m_seenCur = cur
 
@@ -1395,7 +1504,7 @@ local function SetHeroSurges(charid, value)
     tok:ModifyProperties{
         description = "Change Surges",
         execute = function()
-            tok.properties:ConsumeSurges(-diff, "Manually Set")
+            tok.properties:ConsumeSurges(-diff, creature.manualSurgeNote)
         end,
     }
 end
@@ -1433,21 +1542,29 @@ end
 
 --One count on the resource row: an icon and the number beside it.
 --args: icon (fun(props) -> image or nil, which hides the icon); value
---(fun(props) -> number, or nil to hide the count); tooltip
+--(fun(props) -> number or text, or nil to hide the count); tooltip
 --(fun(props) -> string); current, apply (CreateNumberEntry's, only when
 --editable); lmargin, halign.
 --- @param charid string
 --- @param editable boolean
 --- @param args table
 local function CreateResourceCount(charid, editable, args)
-    --one size for every count; small enough that three fit across the card.
-    local iconSize = 18
-    local fontSize = 17
+    --one size for every count, small enough that three fit across the card.
+    --With a fourth showing, the row makes them all compact (setCompact).
+    local iconSize, compactIconSize = 18, 13
+    local fontSize, compactFontSize = 17, 13
+    local m_compact = false
+    --the space before this count; compact counts sit closer together.
+    local function Gap()
+        local gap = args.lmargin or 0
+        return cond(m_compact, gap / 2, gap)
+    end
     local icon = gui.Panel{
         classes = {"eotwResIcon"},
         width = iconSize,
         height = iconSize,
-        interactable = false,
+        --takes the mouse so this tooltip can show; with no click handler,
+        --clicks still reach the card.
         linger = function(element)
             local tok = dmhub.GetCharacterById(charid)
             if tok ~= nil and tok.valid and tok.properties ~= nil then
@@ -1468,13 +1585,15 @@ local function CreateResourceCount(charid, editable, args)
         text = "0",
         interactable = false,
     }
+    ---@type CardNumberEntryArgs
+    local entryArgs = {
+        label = valueLabel,
+        fontSize = fontSize,
+        current = args.current,
+        apply = args.apply,
+    }
     if editable then
-        entry = CreateNumberEntry{
-            label = valueLabel,
-            fontSize = fontSize,
-            current = args.current,
-            apply = args.apply,
-        }
+        entry = CreateNumberEntry(entryArgs)
     end
     return gui.Panel{
         width = "auto",
@@ -1483,6 +1602,23 @@ local function CreateResourceCount(charid, editable, args)
         halign = args.halign or "left",
         valign = "center",
         lmargin = args.lmargin or 0,
+        data = { shown = false },
+        setCompact = function(element, compact)
+            m_compact = compact
+            local size = cond(compact, compactIconSize, iconSize)
+            local textSize = cond(compact, compactFontSize, fontSize)
+            icon.selfStyle.width = size
+            icon.selfStyle.height = size
+            valueLabel.selfStyle.fontSize = textSize
+            valueLabel.selfStyle.lmargin = cond(compact, 2, 4)
+            if entry ~= nil then
+                entryArgs.fontSize = textSize
+                entry.selfStyle.fontSize = textSize
+            end
+            if element.data.shown then
+                element.selfStyle.lmargin = Gap()
+            end
+        end,
         refreshCard = function(element)
             local tok = dmhub.GetCharacterById(charid)
             if tok == nil or not tok.valid or tok.properties == nil then
@@ -1494,7 +1630,13 @@ local function CreateResourceCount(charid, editable, args)
             --the count itself stays visible: a collapsed panel gets no
             --refreshCard, so it could never come back.
             valueLabel:SetClass("collapsed", value == nil)
-            element.selfStyle.lmargin = cond(value == nil, 0, args.lmargin or 0)
+            element.selfStyle.lmargin = cond(value == nil, 0, Gap())
+            local shown = value ~= nil
+            if shown ~= element.data.shown then
+                element.data.shown = shown
+                --the row counts what shows, to decide whether all must shrink.
+                element:FireEventOnParents("resourceCountsChanged")
+            end
             if value == nil then
                 icon:SetClass("collapsed", true)
                 return
@@ -1527,9 +1669,88 @@ local function InCombat()
     return q ~= nil and not q.hidden
 end
 
+--- Resource readouts --------------------------------------------------------
+
+--Extra counts on the resource row, for classes with more than one heroic
+--resource. Kept across reloads of this file, because mods register once when
+--they load and their readouts would otherwise vanish.
+local g_resourceReadouts = {}
+do
+    local previous = rawget(_G, "EotwHeroCard")
+    if type(previous) == "table" and type(previous.resourceReadouts) == "table" then
+        g_resourceReadouts = previous.resourceReadouts
+    end
+end
+
+--- Add a readout to the resource row on every hero card, after the heroic
+--- resource and surges, for a class with a second heroic resource.
+--- Registering an id again replaces it. Register when your mod loads: a card
+--- already on screen shows a new readout only once it is rebuilt.
+---   id    unique key
+---   ord   sort order among readouts (default 0, lower is further left)
+---   read  function(tok) -> nil to show nothing for this hero, or
+---         { icon = image id, text = "4/6", tooltip = optional hover text }
+---         It runs on every card refresh, so keep it cheap; if it errors,
+---         the readout is hidden.
+--- @param entry {id: string, ord: nil|number, read: fun(tok: CharacterToken): nil|{icon: string, text: string, tooltip: nil|string}}
+local function RegisterResourceReadout(entry)
+    g_resourceReadouts[entry.id] = entry
+end
+
+--The registered readouts in ord order, then by id so the order is stable.
+local function SortedResourceReadouts()
+    local result = {}
+    for _, entry in pairs(g_resourceReadouts) do
+        result[#result+1] = entry
+    end
+    table.sort(result, function(left, right)
+        local leftOrd, rightOrd = left.ord or 0, right.ord or 0
+        if leftOrd ~= rightOrd then
+            return leftOrd < rightOrd
+        end
+        return left.id < right.id
+    end)
+    return result
+end
+
+--One registered readout, drawn as a count on the resource row. Its icon,
+--value and tooltip each call read again, finding the readout by id so a
+--re-registration takes over; an error or nil hides the count.
+--- @param charid string
+--- @param id string
+local function CreateResourceReadout(charid, id)
+    local function Read()
+        local entry = g_resourceReadouts[id]
+        local tok = dmhub.GetCharacterById(charid)
+        if entry == nil or tok == nil or not tok.valid then
+            return nil
+        end
+        local ok, shown = pcall(entry.read, tok)
+        if ok and type(shown) == "table" then
+            return shown
+        end
+        return nil
+    end
+    return CreateResourceCount(charid, false, {
+        lmargin = 8,
+        value = function()
+            local shown = Read()
+            return shown ~= nil and shown.text or nil
+        end,
+        icon = function()
+            local shown = Read()
+            return shown ~= nil and shown.icon or nil
+        end,
+        tooltip = function()
+            local shown = Read()
+            return shown ~= nil and shown.tooltip or nil
+        end,
+    })
+end
+
 --The resource row under the stamina bar: the heroic resource (the class's
---own icon, from the character panel's source) and, in combat, surges at the
---left; the hero's Victories at the right.
+--own icon, from the character panel's source), surges (in combat only) and
+--any registered readouts at the left; the hero's Victories at the right.
 --editable: a click on a number opens a box to type a new one (the Director
 --or the hero's controller, where CardEditsAllowed).
 local function CreateResourceRow(charid, editable)
@@ -1599,15 +1820,36 @@ local function CreateResourceRow(charid, editable)
         end,
         apply = function(value) SetHeroVictories(charid, value) end,
     })
+    local children = { heroic, surges }
+    for _, entry in ipairs(SortedResourceReadouts()) do
+        children[#children+1] = CreateResourceReadout(charid, entry.id)
+    end
+    children[#children+1] = victories
     return gui.Panel{
         width = "100%",
         height = RESOURCE_ROW_HEIGHT,
         flow = "horizontal",
         halign = "left",
         valign = "center",
-        heroic,
-        surges,
-        victories,
+        data = { compact = false },
+        --more than three counts showing do not fit at full size: shrink them
+        --all, and grow them back once one hides again.
+        resourceCountsChanged = function(element)
+            local shown = 0
+            for _, count in ipairs(element.children) do
+                if count.data.shown then
+                    shown = shown + 1
+                end
+            end
+            local compact = shown > 3
+            if compact ~= element.data.compact then
+                element.data.compact = compact
+                for _, count in ipairs(element.children) do
+                    count:FireEvent("setCompact", compact)
+                end
+            end
+        end,
+        children = children,
     }
 end
 
@@ -1650,12 +1892,20 @@ local function CreateRecoveriesCircle(charid, barHolder, spendOnClick)
             label.text = tostring(current)
             element:SetClass("empty", current <= 0)
         end,
+        --hover: the bar beside it shows what one Recovery would heal.
+        hover = function(element)
+            barHolder:FireEventTree("previewRecovery", true)
+        end,
+        dehover = function(element)
+            barHolder:FireEventTree("previewRecovery", false)
+        end,
         linger = function(element)
             local tok = dmhub.GetCharacterById(charid)
             if tok == nil or not tok.valid or tok.properties == nil then
                 return
             end
             local current, max, recoveryValue = 0, 0, nil
+            local stamina, maxStamina = 0, 0
             pcall(function()
                 local c = tok.properties
                 local id = CharacterResource.recoveryResourceId
@@ -1663,12 +1913,24 @@ local function CreateRecoveriesCircle(charid, barHolder, spendOnClick)
                 local used = c:GetResourceUsage(id, "long") or 0
                 current = math.max(0, max - used)
                 recoveryValue = c:RecoveryAmount()
+                stamina, maxStamina = c:CurrentHitpoints(), c:MaxHitpoints()
             end)
             local lines = {
                 T("herocard.recoveries.tooltip_count", { current = string.format("%d", current), max = string.format("%d", max) }),
             }
             if recoveryValue ~= nil then
                 lines[#lines+1] = T("herocard.recoveries.tooltip_value", { value = string.format("%d", recoveryValue) })
+            end
+            --what spending one now would do, as the bar's preview shows it.
+            local heal = tonumber(recoveryValue) or 0
+            if current > 0 and heal > 0 and stamina < maxStamina then
+                local from, to = string.format("%d", stamina), string.format("%d", math.min(maxStamina, stamina + heal))
+                local wasted = stamina + heal - maxStamina
+                if wasted > 0 then
+                    lines[#lines+1] = T("herocard.recovery.preview_over", { from = from, to = to, wasted = string.format("%d", wasted) })
+                else
+                    lines[#lines+1] = T("herocard.recovery.preview", { from = from, to = to })
+                end
             end
             gui.Tooltip(table.concat(lines, "\n"))(element)
         end,
@@ -1744,6 +2006,13 @@ local function CreateSpendRecoveryButton(charid, barHolder)
                 element:SetClass("collapsed", not show)
                 barHolder.selfStyle.width = cond(show, "100%-48", "100%-25")
             end
+        end,
+        --hover: the bar shows what spending one would heal, as the circle's does.
+        hover = function(element)
+            barHolder:FireEventTree("previewRecovery", true)
+        end,
+        dehover = function(element)
+            barHolder:FireEventTree("previewRecovery", false)
         end,
         linger = function(element)
             local amount = SpendableRecovery(dmhub.GetCharacterById(charid))
@@ -2817,6 +3086,9 @@ EotwHeroCard = {
     CreateNumberEntry = CreateNumberEntry,
     HeroResourceCurrent = HeroResourceCurrent,
     SetHeroResource = SetHeroResource,
+    RegisterResourceReadout = RegisterResourceReadout,
+    --the registry itself, read back by the next load of this file.
+    resourceReadouts = g_resourceReadouts,
     --the card's style rules; callers wrap them in their own MergeTokens /
     --MergeStyles so the theme tokens resolve for their cascade root.
     rules = g_heroCardRules,

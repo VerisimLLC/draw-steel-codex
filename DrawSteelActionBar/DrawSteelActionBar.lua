@@ -1349,6 +1349,68 @@ function DrawSteelActionBar._flight.CreatePoller()
     }
 end
 
+--Hidden watch: a creature can stop being Hidden while a target is being picked (a charging
+--hero lands next to a hidden monster, and the host's reveal arrives after the attack prompt
+--opened). The target list is built once, so rebuild it when anyone's Hidden state changes.
+DrawSteelActionBar._hiddenWatch = {
+    signature = nil, --Hidden state of the map when the target list was last built
+    pending = false, --a rebuild is already scheduled
+}
+
+--- Lists every creature on the map that is Hidden ("h") or invisible to this client ("!"),
+--- as one string, so two calls can be compared to see whether either changed for anyone.
+--- @return string
+function DrawSteelActionBar._hiddenWatch.Signature()
+    local parts = {}
+    for _, token in ipairs(dmhub.allTokens) do
+        if token.valid and not token.isObject and token.properties ~= nil then
+            local hidden = token.properties:IsHidden()
+            local invisible = token.hiddenFromLocalViewer
+            if hidden or invisible then
+                parts[#parts + 1] = token.charid .. (hidden and "h" or "") .. (invisible and "!" or "")
+            end
+        end
+    end
+    table.sort(parts)
+    return table.concat(parts, ",")
+end
+
+--- Rebuilds the target list of the ability being cast, if one still is.
+function DrawSteelActionBar._hiddenWatch.Rebuild()
+    if g_currentAbility ~= nil and g_token ~= nil and g_token.valid then
+        CalculateSpellTargeting()
+    end
+end
+
+--- A tiny panel in the ability controller that watches creature changes while a target is
+--- being picked, and rebuilds the target list when someone's Hidden state changed.
+--- @return Panel
+function DrawSteelActionBar._hiddenWatch.CreateWatcher()
+    return gui.Panel {
+        width = 1,
+        height = 1,
+        monitorGame = "/characters",
+        refreshGame = function(element)
+            local watch = DrawSteelActionBar._hiddenWatch
+            if g_currentAbility == nil or watch.pending or watch.signature == nil then
+                return
+            end
+            watch.pending = true
+            --Compares a moment later, not now: the engine decides who this client can see in
+            --its own token refresh, which can run after this change arrives.
+            dmhub.Schedule(0.1, function()
+                watch.pending = false
+                if mod.unloaded or g_currentAbility == nil or watch.signature == nil then
+                    return
+                end
+                if watch.Signature() ~= watch.signature then
+                    watch.Rebuild()
+                end
+            end)
+        end,
+    }
+end
+
 local function ClearMovementDiagram()
     if not CrossSection.movementShown then
         return
@@ -10652,6 +10714,13 @@ local function CreateTargetInfo(spell)
                 end
             end
 
+            --An object marked only to say why this ability can't target it: hovering shows
+            --the reason, and a click does nothing, even for the Director.
+            if targetToken.sheet ~= nil and targetToken.sheet.data.targetBlocked == true
+                and not list_contains(g_targetsChosen, targetToken.id) then
+                return
+            end
+
             -- Strict-targeting: players cannot select invalid targets (out of
             -- range, forbidden, etc). The reticule still lights up with the
             -- invalid styling so they get feedback on why, but the click is
@@ -13188,6 +13257,9 @@ CreateAbilityController = function()
         --reads the wheel while a flier picks an ability move destination.
         DrawSteelActionBar._flight.CreatePoller(),
 
+        --rebuilds the target list when a creature is revealed or hides mid-targeting.
+        DrawSteelActionBar._hiddenWatch.CreateWatcher(),
+
         g_ammoChoicePanel,
         g_synthesizedSpellsPanel,
         g_castChargesInput,
@@ -13647,6 +13719,9 @@ CreateAbilityController = function()
             --pending implicit-claim record dies with it.
             g_overviewCastPending = nil
 
+            --no target list any more, so the Hidden watch has nothing to rebuild.
+            DrawSteelActionBar._hiddenWatch.signature = nil
+
             ClearCastingTriggers()
 
             ClearCastingDurationEffects()
@@ -13912,6 +13987,7 @@ CreateAbilityController = function()
                     if tok ~= nil and tok.valid and tok.sheet ~= nil then
                         tok.sheet.data.targetInfo = nil
                         tok.sheet.data.targetValid = nil
+                        tok.sheet.data.targetBlocked = nil
                         tok.sheet:FireEvent("untarget")
                     end
                 end
@@ -14003,6 +14079,7 @@ CreateAbilityController = function()
                     tok.sheet.data.targetInfo = targetInfo
                     local reason = reasons[tok.charid]
                     tok.sheet.data.targetValid = reason == nil
+                    tok.sheet.data.targetBlocked = nil
                     if reason ~= nil then
                         tok.sheet:FireEvent("target", { valid = false, reason = reason, classes = { 'invalid' } })
                     else
@@ -14747,9 +14824,6 @@ CreateAbilityController = function()
 
                             local collideWith = movementInfo.collideWith or {}
 
-                            --implement increase of collide damage if we collide into an object.
-                            local collideDamage = overshoot
-
                             local isObject = true
                             for _, collideToken in ipairs(collideWith) do
                                 if not collideToken.isObject then
@@ -14758,9 +14832,11 @@ CreateAbilityController = function()
                                 end
                             end
 
-                            if isObject then
-                                collideDamage = collideDamage + 2
-                            end
+                            --what the Collision rule deals: the force left, 2 more into an object or
+                            --wall plus the pusher's bonus for that, less the creature's reduction.
+                            local pusher = g_currentSymbols.invoker ~= nil and Utils.ResolveGoblinScriptObject(g_currentSymbols.invoker) or nil
+                            local movementType = g_currentAbility:try_get("forcedMovement", "slide")
+                            local collideDamage = g_token.properties:PredictedCollisionDamage(overshoot, isObject, pusher, movementType)
 
                             --objects flagged "No Collision Damage" run their own collision
                             --behavior, so no standard collision damage is dealt in either
@@ -14795,9 +14871,15 @@ CreateAbilityController = function()
                                 }
 
                                 if not suppressDamage then
+                                    --a creature it hits takes its own share (no object bonus unless the
+                                    --mover is an object); an object is labelled with the mover's.
+                                    local hitDamage = collideDamage
+                                    if not collideToken.isObject then
+                                        hitDamage = collideToken.properties:PredictedCollisionDamage(overshoot, g_token.isObject, pusher, movementType)
+                                    end
                                     newTextLabels[#newTextLabels + 1] = {
                                         point = collideToken:PosAtLoc(),
-                                        text = string.format("-%d<color=#00000000>-</color>", collideDamage),
+                                        text = string.format("-%d<color=#00000000>-</color>", hitDamage),
                                     }
                                 end
                             end
@@ -14807,13 +14889,21 @@ CreateAbilityController = function()
                         if movementInfo.bounceCollisions ~= nil and #movementInfo.bounceCollisions > 0 and (g_currentAbility:try_get("targeting", "direct") == "straightline") and g_token.properties:CalculateNamedCustomAttribute("No Damage From Forced Movement") == 0 then
                             newPathEndShapes = newPathEndShapes or {}
 
+                            local pusher = g_currentSymbols.invoker ~= nil and Utils.ResolveGoblinScriptObject(g_currentSymbols.invoker) or nil
+                            local movementType = g_currentAbility:try_get("forcedMovement", "slide")
+
                             for _, collision in ipairs(movementInfo.bounceCollisions) do
                                 local bounceCollideWith = collision.collideWith or {}
-                                local bounceDamage = collision.speed
+                                --a wall, or any object among what it hit, as AbilityRelocateCreature
+                                --reports a bounce to the Collision rule.
                                 local bounceIsObject = #bounceCollideWith == 0
-                                if bounceIsObject then
-                                    bounceDamage = bounceDamage + 2
+                                for _, collideToken in ipairs(bounceCollideWith) do
+                                    if collideToken.isObject then
+                                        bounceIsObject = true
+                                        break
+                                    end
                                 end
+                                local bounceDamage = g_token.properties:PredictedCollisionDamage(collision.speed, bounceIsObject, pusher, movementType)
 
                                 --see the note on suppressDamage above.
                                 local suppressBounceDamage = #bounceCollideWith > 0
@@ -14854,9 +14944,15 @@ CreateAbilityController = function()
                                         radius = collideToken.creatureDimensions.x * dmhub.unitsPerSquare * 0.5,
                                     }
                                     if not suppressBounceDamage then
+                                        --a creature it hits takes its own share; an object is labelled
+                                        --with the mover's.
+                                        local hitDamage = bounceDamage
+                                        if not collideToken.isObject then
+                                            hitDamage = collideToken.properties:PredictedCollisionDamage(collision.speed, bounceIsObject, pusher, movementType)
+                                        end
                                         newTextLabels[#newTextLabels + 1] = {
                                             point = collideToken:PosAtLoc(),
-                                            text = string.format("-%d<color=#00000000>-</color>", bounceDamage),
+                                            text = string.format("-%d<color=#00000000>-</color>", hitDamage),
                                         }
                                     end
                                 end
@@ -16056,10 +16152,19 @@ local function CalculateSpellTargetFocusing(symbols)
 
                 local canTarget = true
 
+                --An attackable, non-mundane object this ability can't pick because it can't target
+                --objects. Shown as invalid with a reason, only within range, so a strike doesn't
+                --light up every object on the map.
+                local objectReason = nil
+                if spell.targetType == "target" and range ~= nil
+                    and targetToken:Distance(g_token) <= range + dmhub.unitsPerSquare then
+                    objectReason = g_currentAbility:ObjectTargetingReason(g_token, targetToken, symbols)
+                end
+
                 -- For objectTarget abilities, respect the Creatures/Objects/Both setting.
                 -- Object-only abilities (targetAllegiance == "none") don't show that
                 -- slider at all, so a stale preference must not filter their candidates.
-                if g_currentAbility.objectTarget == true and g_currentAbility.targetAllegiance ~= "none" then
+                if objectReason == nil and g_currentAbility.objectTarget == true and g_currentAbility.targetAllegiance ~= "none" then
                     local treatAsObject = (not targetToken.isObject) and
                                           targetToken.properties ~= nil and
                                           targetToken.properties:try_get("treatAsObject", false)
@@ -16067,8 +16172,9 @@ local function CalculateSpellTargetFocusing(symbols)
                         -- "Creatures" mode: exclude creature-objects.
                         canTarget = false
                     elseif targeting == false and targetToken.isObject
+                        and ActivatedAbility.IsMundaneTarget(targetToken)
                         and (not g_currentAbility:ObjectGrantsTargeting(g_token, targetToken, symbols)) then
-                        -- "Creatures" mode: exclude plain objects.
+                        -- "Creatures" mode: exclude mundane objects (no marker).
                         canTarget = false
                     elseif targeting == true and (not treatAsObject) and (not targetToken.isObject) then
                         -- "Objects" mode: exclude regular creatures.
@@ -16132,29 +16238,37 @@ local function CalculateSpellTargetFocusing(symbols)
                 --set when failReason is a line of effect reason, shown on the arrow, not the token.
                 local failIsLineOfEffect = false
 
-                if canTarget then
-                    canTarget, failReason = spell:TargetPassesFilter(g_token, targetToken, symbols)
+                --true when the target is shown only to explain why it can't be picked:
+                --unlike a range or filter reason, the Director can't click past it.
+                local blocked = false
+
+                --The Hidden warning is the least important reason: it is held here and
+                --shown only if range, line of effect and the other checks below all pass.
+                local hiddenReason = nil
+
+                if canTarget and objectReason ~= nil then
+                    failReason = objectReason
+                    blocked = true
+                elseif canTarget then
+                    local warningKind
+                    --true: the player sees the reason, so rank it against the other checks.
+                    canTarget, failReason, warningKind = spell:TargetPassesFilter(g_token, targetToken, symbols, nil, true)
                     if failReason ~= nil then
                         canTarget = true
                     end
+                    if warningKind == "hidden" then
+                        hiddenReason = failReason
+                        failReason = nil
+                    end
                 end
 
-                if canTarget and targetToken.properties:HasNamedCondition("Hidden") and g_currentAbility:HasKeyword("Strike") then
-                    local ignoreRange = g_token.properties:CalculateNamedCustomAttribute("Ignore Hidden Within Range") or 0
-                    local bypass = false
-                    if ignoreRange > 0 then
-                        local dist = g_token:Distance(targetToken)
-                        if dist <= ignoreRange then
-                            bypass = true
-                        end
-                    end
-                    --Shadowmeld: a caster in front of the wall the target melded into can see it.
-                    if (not bypass) and RuleUtils.WallMeldSeesTarget(g_token, targetToken) then
-                        bypass = true
-                    end
-                    if not bypass then
-                        failReason = "Cannot target a hidden creature with a strike"
-                    end
+                --The targeting rule treats Hidden creatures as hidden from enemies only, but an
+                --ally may not be able to see a hidden friend either, so warn before a strike on one.
+                if canTarget and hiddenReason == nil and targetToken.charid ~= g_token.charid
+                    and g_token:IsFriend(targetToken) and g_currentAbility:HasKeyword("Strike")
+                    and targetToken.properties:HasNamedCondition("Hidden")
+                    and not RuleUtils.SeesPastHidden(g_token, targetToken) then
+                    hiddenReason = "Cannot target a hidden creature with a strike"
                 end
 
                 if targetToken.properties:CalculateNamedCustomAttribute("Untargetable") > 0 then
@@ -16229,6 +16343,7 @@ local function CalculateSpellTargetFocusing(symbols)
                         failReason = spell:TargetFirstUnavailableReason(g_token, targetToken)
                     end
 
+                    failReason = failReason or hiddenReason
                     local valid = failReason == nil
 
                     if targetToken.valid and targetToken.sheet ~= nil then
@@ -16257,6 +16372,7 @@ local function CalculateSpellTargetFocusing(symbols)
                         --record validity so click handlers can reject invalid
                         --targets when strict-targeting is enforced for players.
                         targetToken.sheet.data.targetValid = valid
+                        targetToken.sheet.data.targetBlocked = blocked
                         --out-of-range and line of effect are shown as arrow labels instead of a token tooltip.
                         local tooltipReason = failReason
                         if tooltipReason ~= nil and (failIsLineOfEffect or string.starts_with(tooltipReason, "Out of range")
@@ -16290,6 +16406,7 @@ local function CalculateSpellTargetFocusing(symbols)
                     end
                     tok.sheet.data.targetInfo = g_targetInfo
                     tok.sheet.data.targetValid = true
+                    tok.sheet.data.targetBlocked = nil
                     tok.sheet:FireEvent("target", { valid = true })
                 end
             end
@@ -16314,6 +16431,9 @@ local function CalculateSpellTargetFocusing(symbols)
         g_lastTargetDiagLine = diagLine
         print(string.format("%s T=%.2f", diagLine, dmhub.Time()))
     end
+
+    --what the Hidden watch compares against to notice a reveal mid-targeting.
+    DrawSteelActionBar._hiddenWatch.signature = DrawSteelActionBar._hiddenWatch.Signature()
 
     return potentialTargetTokens
 end

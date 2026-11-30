@@ -486,20 +486,27 @@ end
 
 --What happens to a hero who dies in this game: "retreat" (home, healed, no
 --Victory or treasure), "death" (buried) or "lost" (in the Graveyard for
---good). The current part's "Consequence:" line, else Retreat; Deadly Mode is
---always Death (user decision 2026-11-23).
+--good). The current part's line for the mode being played ("Consequence in
+--Deadly Mode: Lost"), else its "Consequence:" line, else Retreat. Deadly Mode
+--with no line of its own is always Death.
 ---@return string
 function EncounterOfTheWeekGame.Consequence()
+    local mode = "normal"
     if EncounterOfTheWeekGame.IsDeadly() then
-        return "death"
+        mode = "deadly"
+    elseif EncounterOfTheWeekGame.IsChallenge() then
+        mode = "challenge"
     end
-    local consequence = EncounterScript.DEFAULT_CONSEQUENCE
+    local consequence, fromModeLine = EncounterScript.DEFAULT_CONSEQUENCE, false
     pcall(function()
         local montage = rawget(_G, "EncounterMontage")
         if montage ~= nil then
-            consequence = EncounterScript.FindConsequence(montage.FindMapScript().parse)
+            consequence, fromModeLine = EncounterScript.FindConsequence(montage.FindMapScript().parse, mode)
         end
     end)
+    if mode == "deadly" and not fromModeLine then
+        return "death"
+    end
     return consequence
 end
 
@@ -1924,13 +1931,60 @@ end
 --The extra Victory Challenge Mode is worth; the script validator reads it too.
 EncounterOfTheWeekGame.CHALLENGE_VICTORIES = 1
 
+--Famous Relative (complication): a hero who summons their relative earns no
+--Victory from the encounter, and can't summon them again until they gain a
+--Level. The summon stamps the hero with this encounter's run id; the outcome
+--carries the spent charge home, since the next encounter starts from the
+--town's copy of the hero (EotwRoster ApplyOutcome).
+EncounterOfTheWeekGame.FAMOUS_RELATIVE_ABILITY = "b20bf63a-3bca-4c37-ac9a-b1708c89a2f3"
+EncounterOfTheWeekGame.RELATIVE_FIELD = "eotwRelativeSummoned"
+
+--Duplicate hook: stamp a hero who just summoned their famous relative.
+---@param casterToken CharacterToken
+---@param ability ActivatedAbility
+function EncounterOfTheWeekGame.NoteRelativeSummoned(casterToken, ability)
+    if not EncounterOfTheWeekGame.IsEotwGame() or casterToken == nil or casterToken.properties == nil then
+        return
+    end
+    if ability:try_get("guid") ~= EncounterOfTheWeekGame.FAMOUS_RELATIVE_ABILITY and ability.name ~= "Summon Famous Relative" then
+        return
+    end
+    local stamp = { runid = Series.RunId(), resourceid = ability:GetUsageLimitOptions().resourceid }
+    casterToken:ModifyProperties{
+        description = "Summoned famous relative",
+        execute = function()
+            casterToken.properties[EncounterOfTheWeekGame.RELATIVE_FIELD] = stamp
+        end,
+    }
+    printf("EotW: %s summoned their famous relative; no Victory from this encounter", tostring(casterToken.name))
+end
+ActivatedAbilitySummonBehavior.RegisterDuplicateHook("eotw-famous-relative", function(casterToken, token, ability)
+    EncounterOfTheWeekGame.NoteRelativeSummoned(casterToken, ability)
+end)
+
+--This hero's famous-relative stamp if they summoned the relative in THIS
+--encounter (an earlier series part played in this game does not count), else nil.
+---@param charid string
+---@return nil|{runid: string, resourceid: string}
+function EncounterOfTheWeekGame.RelativeSummoned(charid)
+    local stamp = nil
+    pcall(function()
+        local tok = dmhub.GetCharacterById(charid)
+        local s = tok ~= nil and tok.properties ~= nil and rawget(tok.properties, EncounterOfTheWeekGame.RELATIVE_FIELD) or nil
+        if type(s) == "table" and s.runid == Series.RunId() then
+            stamp = s
+        end
+    end)
+    return stamp
+end
+
 --The Victories this hero's win is worth: the encounter's Victories the first
 --time; in Challenge Mode one more for the challenge's first win -- both at
 --once for a hero who never won the normal mode, and nothing for one who has
 --won the challenge.
 function EncounterOfTheWeekGame.VictoryAward(charid)
     local CHALLENGE_VICTORIES = EncounterOfTheWeekGame.CHALLENGE_VICTORIES
-    if AlreadyCompletedHeroes()[charid] then
+    if AlreadyCompletedHeroes()[charid] or EncounterOfTheWeekGame.RelativeSummoned(charid) ~= nil then
         return 0
     end
     local encounterVictories = EncounterVictories()
@@ -2089,6 +2143,8 @@ local function AutoAwardVictories(live, now)
             exemptions[token.charid] = ""
         elseif completed[token.charid] then
             exemptions[token.charid] = UIText.T("encounter.victory.already_completed")
+        elseif EncounterOfTheWeekGame.RelativeSummoned(token.charid) ~= nil then
+            exemptions[token.charid] = UIText.T("encounter.victory.famous_relative")
         else
             amounts[token.charid] = EncounterOfTheWeekGame.VictoryAward(token.charid)
         end
@@ -2706,6 +2762,11 @@ local function OutcomesFor(userid, encounter, result)
         local montage = rawget(_G, "EncounterMontage")
         if #entries > before and montage ~= nil and montage.AssassinSent(charid) then
             entries[#entries].outcome.assassinMet = true
+        end
+        --Famous Relative summoned here: the town spends the charge on its copy.
+        local relative = EncounterOfTheWeekGame.RelativeSummoned(charid)
+        if #entries > before and relative ~= nil then
+            entries[#entries].outcome.relativeSummoned = relative.resourceid
         end
         ::continue::
     end
@@ -4950,7 +5011,8 @@ end
 --Outside the zone: the engine's paste fans out from the anchor by distance
 --alone (anchor, its neighbours, then rings), with no idea a markup zone
 --exists, so a zone narrower than a 3x3 block around the anchor -- a
---corridor, an L -- spills heroes over its edge. Every such hero (any
+--corridor, an L -- spills heroes over its edge. SeatPastedHeroes fixes this
+--client's before arrival; this is the backstop. Every such hero (any
 --client's) is ranked by charid and takes that rank's free Start-zone tile.
 --
 --Stacked: the paste's vacancy scan cannot see a paste another client sent
@@ -5036,6 +5098,53 @@ local function UnstackPlacedHeroes(charids, anchor)
             return
         end
     end
+end
+
+--Move each hero this client just pasted that landed outside the Start zone
+--onto a free Start-zone tile, nearest the anchor first. The paste fans out
+--from the anchor with no idea the zone exists, so a narrow zone spills
+--heroes over its edge. PlaceMyHeroes runs this before the arrival is
+--recorded, so no one sees the spill and then a jump; UnstackPlacedHeroes is
+--the backstop. Returns true when it moved anyone. A table field, not a
+--local: this file is at Lua's 200-local limit.
+function EncounterOfTheWeekGame.SeatPastedHeroes(charids, anchor)
+    if charids == nil or #charids == 0 or anchor == nil then
+        return false
+    end
+    local ordered = StartZoneTilesByDistance(anchor)
+    if #ordered == 0 then
+        return false
+    end
+    local startSet = {}
+    for _,loc in ipairs(ordered) do
+        startSet[LocKey(loc)] = true
+    end
+
+    --tiles are only walked forward, so a tile given to one hero is never
+    --offered again even before its move shows in the occupancy map.
+    local nextTile = 1
+    local moved = false
+    for _,charid in ipairs(charids) do
+        local token = dmhub.GetCharacterById(charid)
+        if token ~= nil and token.valid and not startSet[LocKey(token.loc)] then
+            local dest = nil
+            while dest == nil and nextTile <= #ordered do
+                local loc = ordered[nextTile]
+                nextTile = nextTile + 1
+                if game.GetTokensAtLoc(loc) == nil then
+                    dest = loc
+                end
+            end
+            if dest == nil then
+                printf("EotW: hero %s landed outside the Start zone and the zone has no free tile", charid)
+            else
+                printf("EotW: hero %s landed outside the Start zone at %s; seating it at %s before arrival", charid, tostring(token.loc), tostring(dest))
+                token:ChangeLocation(dest.withGroundAltitude)
+                moved = true
+            end
+        end
+    end
+    return moved
 end
 
 --Host, on arrival once the region is up: move every hero that cannot play
@@ -5310,6 +5419,13 @@ local function PlaceMyHeroes(heroes, clipboardIds)
                 changed = true
             end
         end
+    end
+
+    --a narrow Start zone spills the paste over its edge: seat those heroes
+    --now, behind the loading screen. The yield lets the moves upload ahead
+    --of the arrival record, which is what reveals the map to the others.
+    if EncounterOfTheWeekGame.SeatPastedHeroes(myPasted, anchor) then
+        coroutine.yield(0)
     end
 
     if changed then
@@ -7168,18 +7284,15 @@ function EncounterOfTheWeekGame.StartAtCombat()
     printf("EotW: combat only -- starting on the encounter beat (%d)", target)
 end
 
---- developer: force victory / defeat ---------------------------------------
+--- conceding, and the developer's forced victory / defeat ------------------
 
---do...end keeps ForceOutcomeTarget out of the file's 200 top-level locals.
+--do...end keeps these helpers out of the file's 200 top-level locals.
 do
---The live encounter a forced outcome would end, or nil: an admin in dev mode,
---on the client running the map script's host tick, in an EotW fight whose
---victory/defeat screen is not up yet. The award must come from that client:
---it alone drives the screen's Proceed and the teardown that follows.
-local function ForceOutcomeTarget()
-    if not (devmode() and dmhub.isAdminAccount) then
-        return nil
-    end
+--The live encounter an outcome could be awarded to now, or nil: on the client
+--running the map script's host tick, in an EotW fight whose victory/defeat
+--screen is not up yet. The award must come from that client: it alone drives
+--the screen's Proceed and the teardown that follows.
+local function LiveFightOnHost()
     if not (EncounterOfTheWeekGame.IsEotwGame() or EncounterOfTheWeekGame.IsTestRunning()) then
         return nil
     end
@@ -7203,6 +7316,35 @@ local function ForceOutcomeTarget()
         return nil
     end
     return queue, live
+end
+
+--The fight a developer's forced outcome would end: as above, admins in dev mode only.
+local function ForceOutcomeTarget()
+    if not (devmode() and dmhub.isAdminAccount) then
+        return nil
+    end
+    return LiveFightOnHost()
+end
+
+--True while the host can concede: a live EotW fight with no outcome up yet.
+--Only the host's client qualifies (always so in a solo game).
+---@return boolean
+function EncounterOfTheWeekGame.CanConcede()
+    return LiveFightOnHost() ~= nil
+end
+
+--The host gives up the fight: the defeat screen comes up for everyone at once,
+--and the encounter ends exactly as a defeat would (no wait for open prompts).
+---@return boolean conceded false when there was no fight to concede
+function EncounterOfTheWeekGame.Concede()
+    local queue, live = LiveFightOnHost()
+    if queue == nil or live == nil then
+        print("EotW: nothing to concede -- needs a live EotW encounter on the host, before its outcome")
+        return false
+    end
+    print("EotW: the host conceded defeat")
+    EncounterOfTheWeekGame.HostAwardOutcome(queue, live, false)
+    return true
 end
 
 --End the current fight at once as a victory (true) or defeat (false), with no
@@ -9217,8 +9359,53 @@ local function TestMode(id)
     return nil
 end
 
+--A test can also start at one narrative section. Its mode id is
+--"section:<beat index>:<section id>", e.g. "section:2:s3-the-crossroads".
+--Returns the beat index and section id, or nil for any other mode.
+--- @param modeid any
+--- @return integer|nil, string|nil
+function EncounterOfTheWeekGame.ParseSectionTestMode(modeid)
+    if type(modeid) ~= "string" then
+        return nil, nil
+    end
+    local index, sectionId = string.match(modeid, "^section:(%d+):(.+)$")
+    if index == nil then
+        return nil, nil
+    end
+    return tonumber(index), sectionId
+end
+
+--One "Start at" choice per section of every narrative in this script, in
+--script order: { {id, text}, ... }. The test dialog lists them after the
+--fixed modes.
+function EncounterOfTheWeekGame.NarrativeSectionTestModes(script)
+    local result = {}
+    local beats = script ~= nil and script.parse ~= nil and script.parse.beats or {}
+    for index, beat in ipairs(beats) do
+        if beat.kind == "narrative" then
+            for _, section in ipairs(EncounterScript.GauntletSections(beat)) do
+                result[#result + 1] = {
+                    id = string.format("section:%d:%s", index, section.id),
+                    text = UIText.T("encounter.test.mode_section", { section = section.name or section.id }),
+                }
+            end
+        end
+    end
+    return result
+end
+
 --The beat a test of this mode starts on: index, beat -- or nil, reason.
+--A section mode (see ParseSectionTestMode) also returns the section id.
 function EncounterOfTheWeekGame.TestStartBeat(script, modeid)
+    local sectionBeat, sectionId = EncounterOfTheWeekGame.ParseSectionTestMode(modeid)
+    if sectionBeat ~= nil then
+        local beats = script ~= nil and script.parse ~= nil and script.parse.beats or {}
+        local beat = beats[sectionBeat]
+        if beat ~= nil and beat.kind == "narrative" and EncounterScript.FindGauntletSection(beat, sectionId) ~= nil then
+            return sectionBeat, beat, sectionId
+        end
+        return nil, UIText.T("encounter.test.no_section")
+    end
     local mode = TestMode(modeid)
     if mode == nil then
         return nil, UIText.T("encounter.test.unknown_mode")
@@ -9548,7 +9735,7 @@ local function TestArrival(pending)
     --region and start tiles) until data.test carries it.
     Series.testPart = tonumber(pending.part) or 1
     local script = montage.FindMapScript(true)
-    local index, beat = EncounterOfTheWeekGame.TestStartBeat(script, pending.mode)
+    local index, beat, startSection = EncounterOfTheWeekGame.TestStartBeat(script, pending.mode)
     if index == nil then
         error(beat)
     end
@@ -9651,7 +9838,8 @@ local function TestArrival(pending)
     if beat.kind == "montage" then
         montage.Begin(script, beat, index)
     elseif beat.kind == "narrative" and narrative ~= nil then
-        narrative.Begin(script, beat, index)
+        --a section test opens the narrative on that section instead of its first.
+        narrative.Begin(script, beat, index, { startSection = startSection })
     elseif beat.kind == "negotiation" and rawget(_G, "EncounterNegotiation") ~= nil then
         EncounterNegotiation.Begin(script, beat, index)
     end

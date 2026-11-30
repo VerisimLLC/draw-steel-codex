@@ -46,6 +46,12 @@ local WHY_WIDTH = 28
 --A Why line's text sits this far in from its rule on the left.
 local WHY_INDENT = 12
 
+--A roll made inside the action sits on a faint panel: its 2 px rule and padding on the left,
+--padding on the right, so its lines are this much narrower than the card's.
+local NESTED_LPAD = 10
+local NESTED_RPAD = 8
+local NESTED_INDENT = 2 + NESTED_LPAD + NESTED_RPAD
+
 --The receipt's number column, on the right of every line.
 local VALUE_WIDTH = 56
 
@@ -463,6 +469,38 @@ local function OnlyDamage(who)
         and who.immune == nil and not who.resisted and not who.landedon
 end
 
+--- True for an entry nested under an action that made its own power roll there, such as a
+--- forced or granted strike: a separate roll at the table, so the card gives it a section.
+--- A roll hidden from players still counts; for them its numbers are already gone.
+--- @param kid HistoryEntry
+--- @return boolean
+local function IsNestedRoll(kid)
+    --an automatic trigger's entry never saves its roll, so only actions qualify.
+    return kid.kind == "action" and kid.family == nil and kid.actor ~= nil
+        and kid.ability ~= nil and ((kid.roll ~= nil and kid.roll.total ~= nil) or kid.secretroll == true)
+end
+
+--- The rolls made inside an action, by entry id, and for each one what it set off (the
+--- entries caused by it that are not rolls of their own), so its section can draw them.
+--- @param kids HistoryEntry[]|nil Everything nested under the action.
+--- @return table<string, boolean> sectioned
+--- @return table<string, HistoryEntry[]> setOff
+local function NestedRolls(kids)
+    local sectioned, setOff = {}, {}
+    for _, kid in ipairs(kids or {}) do
+        if IsNestedRoll(kid) then
+            sectioned[kid.id] = true
+            setOff[kid.id] = {}
+        end
+    end
+    for _, kid in ipairs(kids or {}) do
+        if kid.cause ~= nil and setOff[kid.cause] ~= nil and not sectioned[kid.id] then
+            table.insert(setOff[kid.cause], kid)
+        end
+    end
+    return sectioned, setOff
+end
+
 --What a nested trigger did, or a resource it changed.
 local function AddKid(rows, kid)
     if kid.family == "resource" then
@@ -486,7 +524,10 @@ local function AddKid(rows, kid)
     end
     for _, who in ipairs(kid.targets or {}) do
         local name = History.ShownName(who)
-        if OnlyDamage(who) and (who.types == nil or SingleType(who) ~= nil) then
+        --"then hit" is for a trigger that hits someone else: one that hurts its own owner (the
+        --Collision rule) reads "Orc's Collision: Orc took 3 damage", as when it is killed.
+        local hitsOwner = kid.actor ~= nil and who.id == kid.actor.id
+        if OnlyDamage(who) and not hitsOwner and (who.types == nil or SingleType(who) ~= nil) then
             local damagetype = SingleType(who)
             rows[#rows + 1] = {
                 who = {who},
@@ -501,6 +542,13 @@ local function AddKid(rows, kid)
                     who = {who},
                     text = T("history.story.trigger_did", {ability = owner, name = name, words = words}),
                     amount = LandedAmount(who),
+                }
+            elseif IsNestedRoll(kid) and not hitsOwner then
+                --a strike made inside the action that did nothing (immunity took it all) still
+                --happened; its numbers below say why.
+                rows[#rows + 1] = {
+                    who = {who},
+                    text = T("history.story.nested_no_damage", {ability = owner, name = name}),
                 }
             end
         end
@@ -925,6 +973,20 @@ local function PlayersMaySeeAbility(actor, name)
         or MonsterKnowledge.IsRevealed(key, MonsterKnowledge.EntryKey("feature", name))
 end
 
+--- An ability's name as the card's title and Why headings show it: bracketed and hovering to
+--- its card, as names do in the Why. Plain when that card can't be found or the local user
+--- may not see it (a creature whose name players may not see).
+--- @param actor HistoryCreature Who used it.
+--- @param name string
+--- @return string
+local function AbilityNameLink(actor, name)
+    if PlayersMaySeeAbility(actor, name) and AbilityCard(actor.id, name, g_cardSide) ~= nil then
+        return HoverLink("[" .. name .. "]", string.format("a|%s|%s|%s", actor.id, name, g_cardSide or ""),
+            {kind = "ability", owner = actor.id, name = name, side = g_cardSide})
+    end
+    return name
+end
+
 local function Header(entry, width, inTray, close)
     local children = {}
     local titleWidth = width - 12 - 8 - 22
@@ -972,15 +1034,7 @@ local function Header(entry, width, inTray, close)
     elseif entry.actor ~= nil then
         children[#children + 1] = History.Face(entry.actor, 30, true)
         titleWidth = titleWidth - 39
-        --the ability's name is bracketed and hovers to its card, as names do in the Why; only
-        --when the card can be found, and not for a creature whose name players may not see.
-        local name = entry.ability.name
-        local actor = entry.actor
-        if PlayersMaySeeAbility(actor, name) and AbilityCard(actor.id, name, g_cardSide) ~= nil then
-            name = HoverLink("[" .. name .. "]", string.format("a|%s|%s|%s", actor.id, name, g_cardSide or ""),
-                {kind = "ability", owner = actor.id, name = name, side = g_cardSide})
-        end
-        title = History.ShownName(actor) .. History.DOT .. name
+        title = History.ShownName(entry.actor) .. History.DOT .. AbilityNameLink(entry.actor, entry.ability.name)
     end
     local meta = gui.Label{
         classes = {"historyCardMeta"},
@@ -1093,34 +1147,180 @@ local g_canDrawPaths = g_pathsRead and g_pathsFound == true
 --- The squares a creature was moved through, start first, as dmhub.CreatePath takes them,
 --- or nil. History saves them as plain {x, y, floor, altitude} lists.
 --- @param moved table|nil
---- @return nil|{x: integer, y: integer, floor: integer, altitude: integer}[]
+--- @return nil|{x: integer, y: integer, floor: integer, altitude: integer, fall: boolean|nil}[] steps
+--- @return boolean fell The move ended in a fall.
 local function MovedSteps(moved)
     local path = moved ~= nil and moved.path or nil
     if type(path) ~= "table" or #path < 2 then
-        return nil
+        return nil, false
     end
     local steps = {}
     for i, step in ipairs(path) do
         steps[i] = {x = step[1], y = step[2], floor = step[3], altitude = step[4]}
     end
-    return steps
+    --A fall is saved with its landing as a last step straight down. Dropping it ends the path in
+    --the air, as the targeting preview's does, so the side view draws the push and then the drop
+    --instead of one diagonal line to the landing.
+    local last, previous = steps[#steps], steps[#steps - 1]
+    if #steps > 2 and last.x == previous.x and last.y == previous.y and last.floor == previous.floor
+        and (previous.altitude or 0) - (last.altitude or 0) > 1 then
+        steps[#steps] = nil
+        return steps, true
+    end
+    --A fall to a lower floor keeps its landing, with those steps marked as a fall, so the side
+    --view draws the drop through the floors.
+    local fell = false
+    for i = #steps, 2, -1 do
+        local step, above = steps[i], steps[i - 1]
+        if step.floor == steps[1].floor or step.x ~= above.x or step.y ~= above.y then
+            break
+        end
+        step.fall = true
+        fell = true
+    end
+    return steps, fell
+end
+
+--- A creature whose recorded move the side view can draw.
+--- @class HistoryMover
+--- @field id string The creature's charid.
+--- @field token CharacterToken Draws the arrow: the creature's token, or its corpse once it has died.
+--- @field dead CharacterToken|nil The dead creature, when token is its corpse.
+--- @field steps table[] The squares it was moved through, start first (see MovedSteps).
+--- @field fell boolean The move ended in a fall.
+--- @field moved table The move as History saved it.
+
+--- A creature as it is on the map now: its own token, or its corpse once it has died (the
+--- corpse keeps the creature, so it can be raised). nil when neither is on the map or this
+--- user can't see it: drawing it would give a hidden one away.
+--- @param charid string
+--- @return CharacterToken|nil token
+--- @return CharacterToken|nil dead The dead creature, when token is its corpse.
+local function LiveToken(charid)
+    local token = dmhub.GetTokenById(charid)
+    local dead = nil
+    if token == nil or not token.valid then
+        dead = dmhub.GetCharacterById(charid)
+        token = dead ~= nil and dead:FindCorpse() or nil --[[@as CharacterToken|nil]]
+    end
+    if token == nil or not token.valid or not token.canSee then
+        return nil, nil
+    end
+    return token, dead
+end
+
+--- A moved creature as it is on the map now (see LiveToken), or nil.
+--- @param charid string
+--- @param steps table[]
+--- @param fell boolean
+--- @param moved table
+--- @return HistoryMover|nil
+local function LiveMover(charid, steps, fell, moved)
+    local token, dead = LiveToken(charid)
+    if token == nil then
+        return nil
+    end
+    return {id = charid, token = token, dead = dead, steps = steps, fell = fell, moved = moved}
+end
+
+--- The squares the side view draws other creatures on, as "x,y,floor" keys: those the mover
+--- covered at each step, and one square past either end along the path (the engine's
+--- MovementCrossSection does the same). A fall's steps below the start floor are left out.
+--- @param steps table[] From MovedSteps.
+--- @param size integer The mover's size in squares.
+--- @return table<string, boolean>
+local function SideViewSquares(steps, size)
+    local squares = {}
+    local function Cover(x, y, floor)
+        for dx = 0, size - 1 do
+            for dy = 0, size - 1 do
+                squares[string.format("%d,%d,%d", x + dx, y + dy, floor)] = true
+            end
+        end
+    end
+    local last = #steps
+    while last > 1 and steps[last].fall do
+        last = last - 1
+    end
+    for i = 1, last do
+        Cover(steps[i].x, steps[i].y, steps[i].floor)
+    end
+    if last >= 2 then
+        local first, second = steps[1], steps[2]
+        Cover(2 * first.x - second.x, 2 * first.y - second.y, first.floor)
+        local final, before = steps[last], steps[last - 1]
+        Cover(2 * final.x - before.x, 2 * final.y - before.y, final.floor)
+    end
+    return squares
+end
+
+--- How many squares wide a creature is. tileSize reads 1 for a dead creature (it has no token),
+--- so this reads the size itself: "1M" is 1 square, "2" is 2.
+--- @param token CharacterToken
+--- @return integer
+local function SquaresWide(token)
+    return math.max(1, tonumber(string.match(token.creatureSize or "", "^%d+")) or 1)
+end
+
+--- The creatures the side view draws for a recorded move, at the squares they stood on then.
+--- One that has moved or died since also gets a ghost on the map there, so the map
+--- matches the side view (a dead one needs it to be drawn at all); ghosts go in shown, to be
+--- destroyed. nil for moves saved before History kept the creatures around them.
+--- @param mover HistoryMover
+--- @param shown LuaMultiObjectReference[]
+--- @return nil|{token: CharacterToken, x: integer, y: integer, floor: integer, altitude: integer}[]
+local function OthersThen(mover, shown)
+    local moved = mover.moved
+    if moved.near == nil then
+        return nil
+    end
+    local squares = SideViewSquares(mover.steps, SquaresWide(mover.dead or mover.token))
+    local forPlayers = not dmhub.isDM
+    local others = {}
+    for _, near in ipairs(moved.near) do
+        local charid, x, y, floor, altitude, unseen = near[1], near[2], near[3], near[4], near[5], near[6]
+        local token, dead = nil, nil
+        if not (forPlayers and unseen) then
+            token, dead = LiveToken(charid)
+        end
+        local drawn = false
+        if token ~= nil then
+            local size = SquaresWide(dead or token)
+            for dx = 0, size - 1 do
+                for dy = 0, size - 1 do
+                    drawn = drawn or squares[string.format("%d,%d,%d", x + dx, y + dy, floor)] == true
+                end
+            end
+        end
+        if drawn and token ~= nil then
+            local loc = token.loc
+            local movedSince = dead ~= nil or loc.x ~= x or loc.y ~= y or loc.floor ~= floor or loc.altitude ~= altitude
+            if movedSince then
+                local ghost = (dead or token):CreateGhost(core.Loc{x = x, y = y, floorIndex = floor}:WithAltitude(altitude))
+                if ghost ~= nil then
+                    shown[#shown + 1] = ghost
+                end
+            end
+            others[#others + 1] = {token = dead or token, x = x, y = y, floor = floor, altitude = altitude}
+        end
+    end
+    return others
 end
 
 --- The creatures in a row whose move can be drawn, with their tokens. Only on the map shown.
 --- @param row HistoryStoryRow
 --- @param mapid string|nil
---- @return {token: CharacterToken, steps: table[], moved: table}[]
+--- @return HistoryMover[]
 local function RowMovers(row, mapid)
     local movers = {}
     if not g_canDrawPaths or mapid == nil or mapid ~= game.currentMapId then
         return movers
     end
     for _, who in ipairs(row.who or {}) do
-        local steps = MovedSteps(who.moved)
-        local token = steps ~= nil and dmhub.GetTokenById(who.id) or nil
-        --only a token this user can see now: the ghost and arrow would give a hidden one away.
-        if token ~= nil and token.valid and token.canSee then
-            movers[#movers + 1] = {token = token, steps = steps, moved = who.moved}
+        local steps, fell = MovedSteps(who.moved)
+        local mover = steps ~= nil and LiveMover(who.id, steps, fell, who.moved) or nil
+        if mover ~= nil then
+            movers[#movers + 1] = mover
         end
     end
     return movers
@@ -1128,7 +1328,7 @@ end
 
 --- Draws each mover's recorded move on the map. Returns the markers and ghosts to destroy,
 --- and the first mover's path for the side view.
---- @param movers {token: CharacterToken, steps: table[], moved: table}[]
+--- @param movers HistoryMover[]
 --- @return LuaMultiObjectReference[] shown
 --- @return LuaPath|nil firstPath
 local function ShowMoves(movers)
@@ -1144,7 +1344,12 @@ local function ShowMoves(movers)
                 shown[#shown + 1] = arrow.marker
             end
             --the path's own first step keeps the altitude it started at (a ledge, a flight).
-            local ghost = mover.token:CreateGhost(path.steps[1])
+            --a dead creature's ghost is drawn from the creature itself; on engines without
+            --that, from its corpse (whose picture is blank, so no ghost shows).
+            local ghost = mover.dead ~= nil and mover.dead:CreateGhost(path.steps[1]) or nil
+            if ghost == nil then
+                ghost = mover.token:CreateGhost(path.steps[1])
+            end
             if ghost ~= nil then
                 shown[#shown + 1] = ghost
             end
@@ -1190,12 +1395,14 @@ local function SideViewButton(row, mapid)
         valign = "top",
         hover = function(element)
             Clear()
-            --the card outlives its tokens: one may be gone, or the map changed, since it was built.
+            --the card outlives its tokens: one may have died, been raised or gone, or the
+            --map changed, since it was built. Look each up again.
             local live = {}
             if mapid == game.currentMapId then
                 for _, mover in ipairs(movers) do
-                    if mover.token.valid and mover.token.canSee then
-                        live[#live + 1] = mover
+                    local now = LiveMover(mover.id, mover.steps, mover.fell, mover.moved)
+                    if now ~= nil then
+                        live[#live + 1] = now
                     end
                 end
             end
@@ -1205,12 +1412,39 @@ local function SideViewButton(row, mapid)
             local path
             shown, path = ShowMoves(live)
             local mover = live[1]
-            local collision = mover.moved.collision or 0
-            local view = path ~= nil and dmhub.SetMovementCrossSection{
-                token = mover.token,
-                path = path,
-                collisionDamage = collision > 0 and collision or nil,
-            } or nil
+            --the damage the collision dealt it. Moves saved before History kept that show the
+            --squares left, plus 2 for an object (a wall counts).
+            local collision = mover.moved.collisiondamage
+            if collision == nil then
+                collision = mover.moved.collision or 0
+                if collision > 0 and (mover.moved.collidedobject or mover.moved.collidedwith == nil) then
+                    collision = collision + 2
+                end
+            end
+            --the damage the fall did, as the live preview's badge shows it.
+            local fall = mover.moved.falldamage or 0
+            local others = OthersThen(mover, shown)
+            local function Section(token)
+                return dmhub.SetMovementCrossSection{
+                    token = token,
+                    path = path,
+                    collisionDamage = collision > 0 and collision or nil,
+                    fallDamage = fall > 0 and fall or nil,
+                    others = others,
+                    --whether it could fly then, judged by whether it fell: a creature that has
+                    --since gained flight is still drawn falling.
+                    canFly = not mover.fell,
+                }
+            end
+            local view = nil
+            if path ~= nil then
+                --a dead creature draws as itself where the engine can (from its ghost above),
+                --else as its corpse.
+                view = mover.dead ~= nil and Section(mover.dead) or nil
+                if view == nil then
+                    view = Section(mover.token)
+                end
+            end
             sectioned = view ~= nil
             --framed as the drag tooltip frames it; the bare name only when the
             --engine can't draw this move side-on (it crosses floors).
@@ -1535,7 +1769,8 @@ local function ReceiptNote(width, text, class)
 end
 
 --A heading inside the numbers: Power roll, a target (with its face) or Triggered.
-local function SubHead(text, width, who)
+--strong: the title of a roll made inside the action, drawn brighter so it reads on its panel.
+local function SubHead(text, width, who, strong)
     local children = {}
     if who ~= nil then
         local face = History.Face(who, 20, true)
@@ -1543,8 +1778,8 @@ local function SubHead(text, width, who)
         face.selfStyle.halign = "left"
         children[1] = face
     end
-    children[#children + 1] = gui.Label{
-        classes = {"historySmallCaps"},
+    local label = {
+        classes = {"historySmallCaps", strong and "historySmallCapsStrong" or nil},
         text = text,
         width = "auto",
         maxWidth = width - 40,
@@ -1552,6 +1787,8 @@ local function SubHead(text, width, who)
         halign = "left",
         valign = "center",
     }
+    --a title can name its ability in brackets that hover to its card (the Why's headings).
+    children[#children + 1] = gui.Label(strong and Linked(label) or label)
     return gui.Panel{
         flow = "horizontal",
         width = width,
@@ -2254,8 +2491,9 @@ end
 --- @param entry HistoryEntry
 --- @param kids HistoryEntry[]|nil
 --- @param width number
+--- @param nested? boolean True for a roll drawn in its action's section, under its own heading.
 --- @return Panel[]
-local function NumbersRows(entry, kids, width)
+local function NumbersRows(entry, kids, width, nested)
     g_linkMap = entry.map
     local rows = {}
     local targets = entry.targets or {}
@@ -2264,7 +2502,8 @@ local function NumbersRows(entry, kids, width)
     --Director gets it above the numbers, with the eye that shows them to players. Once
     --shown to everyone, only the Director keeps the line, for the eye that hides it again.
     local hidden = entry.privacy or entry.roll
-    if entry.secretroll or (hidden ~= nil and hidden.hidden and (dmhub.isDM or not hidden.revealed)) then
+    if (entry.secretroll or (hidden ~= nil and hidden.hidden and (dmhub.isDM or not hidden.revealed)))
+        and not History.RollAlwaysShown(entry) then
         rows[#rows + 1] = SecretRollRow(entry, width)
     end
 
@@ -2288,10 +2527,13 @@ local function NumbersRows(entry, kids, width)
             rollSources = sharedOf[plain[1]]
         end
     end
+    --the rolls made inside this action get sections below, which draw what they set off: the
+    --opposed and table rolls here leave those out, so nothing is drawn twice.
+    local sectioned, setOff = NestedRolls(kids)
     --each side of an opposed power roll, under its roller's name: the same lines a test
     --line's own card shows. A roll players may not see keeps only its heading.
     for _, kid in ipairs(kids or {}) do
-        if kid.family == "test" and kid.cause ~= nil then
+        if kid.family == "test" and kid.cause ~= nil and not sectioned[kid.cause] then
             local name = kid.who ~= nil and History.ShownName(kid.who) or T("history.director")
             rows[#rows + 1] = SubHead(name .. History.DOT .. (kid.name or T("history.numbers.roll")), width, kid.who)
             if kid.roll ~= nil and not kid.secretroll then
@@ -2305,7 +2547,7 @@ local function NumbersRows(entry, kids, width)
     end
     if roll ~= nil then
         --a nested roll sits under its roller's heading already.
-        if entry.cause == nil or entry.family ~= "test" then
+        if not nested and (entry.cause == nil or entry.family ~= "test") then
             rows[#rows + 1] = SubHead(T("history.numbers.power_roll"), width)
         end
         if roll.natural ~= nil and roll.low ~= nil and roll.high ~= nil then
@@ -2334,9 +2576,11 @@ local function NumbersRows(entry, kids, width)
         end
         AddEdgeLines(rows, width, roll.edges, roll.banes, false, rollSources, entry.family == "test" and entry.cause ~= nil)
         --the tier of the roll itself: a target with edges or banes of its own got another.
+        --So is a target with sources listed under it rather than the roll (a trigger that
+        --changed only its tier), so the badge agrees with the lines above it.
         local tier = roll.tier
         for _, who in ipairs(targets) do
-            if who.roll == nil and who.tier ~= nil then
+            if who.roll == nil and who.tier ~= nil and #(ownOf[who] or {}) == 0 then
                 tier = who.tier
                 break
             end
@@ -2356,7 +2600,7 @@ local function NumbersRows(entry, kids, width)
 
     --a table the ability rolled on, under its roller's name, as the table line's own card has it.
     for _, kid in ipairs(kids or {}) do
-        if kid.family == "table" then
+        if kid.family == "table" and not (kid.cause ~= nil and sectioned[kid.cause]) then
             local name = kid.who ~= nil and History.ShownName(kid.who) or kid.roller or T("history.director")
             rows[#rows + 1] = SubHead(name .. History.DOT .. (kid.name or T("history.table")), width, kid.who)
             AddTableLines(rows, width, kid)
@@ -2404,9 +2648,52 @@ local function NumbersRows(entry, kids, width)
         AddTargetLines(rows, width, entry, group[1], #group, ownOf[group[1]])
     end
 
+    --each roll made inside this action, in the order rolled and all at one level: its own
+    --heading, receipt and targets on a faint panel, with what it set off inside it. One that
+    --fails to build is left out and logged, so the rest of the card still opens.
+    for _, kid in ipairs(kids or {}) do
+        if sectioned[kid.id] then
+            local linkMap = g_linkMap
+            local ok, section = pcall(function()
+                local inner = width - NESTED_INDENT
+                local lines = {SubHead(History.ShownName(kid.actor) .. History.DOT .. kid.ability.name, inner, kid.actor, true)}
+                for _, line in ipairs(NumbersRows(kid, setOff[kid.id], inner, true)) do
+                    lines[#lines + 1] = line
+                end
+                return gui.Panel{
+                    classes = {"historyNested"},
+                    bgimage = "panels/square.png",
+                    border = {x1 = 2, y1 = 0, x2 = 0, y2 = 0},
+                    flow = "vertical",
+                    width = width,
+                    height = "auto",
+                    halign = "left",
+                    lpad = NESTED_LPAD,
+                    rpad = NESTED_RPAD,
+                    --the title's own top margin is the space above it.
+                    tpad = 0,
+                    bpad = 8,
+                    tmargin = 12,
+                    bmargin = 8,
+                    borderBox = true,
+                    children = lines,
+                }
+            end)
+            --the section's own entry set the links' map; the rest of this card is the action's.
+            g_linkMap = linkMap
+            if ok then
+                rows[#rows + 1] = section
+            else
+                print("History:: nested section failed:", section)
+            end
+        end
+    end
+
     local triggered = {}
     for _, kid in ipairs(kids or {}) do
-        if (kid.kind == "trigger" or kid.kind == "action") and kid.actor ~= nil then
+        --a roll made inside the action has its section above, with what it set off.
+        local drawnAbove = sectioned[kid.id] or (kid.cause ~= nil and sectioned[kid.cause])
+        if (kid.kind == "trigger" or kid.kind == "action") and kid.actor ~= nil and not drawnAbove then
             local net = 0
             for _, who in ipairs(kid.targets or {}) do
                 net = net - (who.taken or 0) + (who.healed or 0)
@@ -2451,6 +2738,7 @@ end
 --- @field who HistoryCreature|nil A face before the lead: the owner of a modifier.
 --- @field plain boolean|nil The line saying nothing changed the result: muted, with no lead.
 --- @field movers HistoryCreature[]|nil Whose recorded move the lead's side view button shows.
+--- @field heading string|nil In place of a line: the heading of a roll made inside the action, with the face of who.
 
 --Conditions whose name doesn't follow "cannot be".
 local CONDITION_PHRASES = {prone = T("history.why.condition_phrase.prone")}
@@ -3234,16 +3522,33 @@ end
 --- written once, naming them all. When nothing changed the result, one plain line says so.
 --- No gui, so other views can use the same words.
 
+--- Each roll made inside the action (a forced or granted strike) then gets a heading naming it,
+--- with its own lines under it in the same words; one with nothing to explain gets none.
 --- @param entry HistoryEntry
 --- @param kids? HistoryEntry[] What is nested under it.
+--- @param nested? boolean True for such a roll's own lines, under its heading.
 --- @return HistoryWhyRow[]
-function History.Why(entry, kids)
+function History.Why(entry, kids, nested)
     local rows = {}
     g_linkMap = entry.map
-    if entry.kind ~= "action" then
+    if entry.kind ~= "action" and not nested then
         return rows
     end
     local targets = entry.targets or {}
+
+    --a roll made inside the action, and what it set off, are explained under its own heading
+    --below, so the action's own lines leave them out.
+    local allKids = kids or {}
+    local sectioned, setOff = {}, {}
+    if not nested then
+        sectioned, setOff = NestedRolls(allKids)
+    end
+    kids = {}
+    for _, kid in ipairs(allKids) do
+        if not sectioned[kid.id] and not (kid.cause ~= nil and sectioned[kid.cause]) then
+            kids[#kids + 1] = kid
+        end
+    end
 
     --each line is built once all its targets are known, so make can name them together
     --("Goblin 1-4").
@@ -3374,17 +3679,27 @@ function History.Why(entry, kids)
             if left > 0 and (moved.collidedobject or moved.collidedwith ~= nil) then
                 local kind = string.lower(string.gsub(moved.kind or "push", "_", " "))
                 local squares = UIText.Plural("history.story.squares", left, {count = Int(left)})
+                --what the pushed creature's damage reduction took off, on moves saved since History kept it.
+                local reduction = moved.collisionreduction or 0
+                local reduced = reduction > 0 and (" " .. T("history.why.collision_reduced", {amount = Int(reduction)})) or ""
                 Add("collision|" .. who.id, function()
                     if moved.collidedobject or moved.collidedwith == nil then
+                        local text
+                        if (moved.pushbonus or 0) > 0 and moved.pusher ~= nil then
+                            text = T("history.why.hit_object_bonus", {name = name, squares = squares, kind = kind, amount = Int(left),
+                                bonus = Int(moved.pushbonus), pusher = History.ShownName(moved.pusher)})
+                        else
+                            text = T("history.why.hit_object", {name = name, squares = squares, kind = kind, amount = Int(left)})
+                        end
                         return {
                             lead = T("history.why.lead.hit_object"),
-                            text = T("history.why.hit_object", {name = name, squares = squares, kind = kind, amount = Int(left)}),
+                            text = text .. reduced,
                         }
                     end
                     local other = History.ShownName(moved.collidedwith)
                     return {
                         lead = T("history.why.lead.hit_creature", {other = other}),
-                        text = T("history.why.hit_creature", {name = name, squares = squares, kind = kind, other = other, amount = Int(left)}),
+                        text = T("history.why.hit_creature", {name = name, squares = squares, kind = kind, other = other, amount = Int(left)}) .. reduced,
                     }
                 end, who)
             end
@@ -3512,7 +3827,8 @@ function History.Why(entry, kids)
             rows[#rows + 1] = {
                 lead = owner ~= nil and T("history.possessive", {owner = History.ShownName(owner), name = name}) or lead,
                 who = owner,
-                text = T("history.why.triggered_by", {effect = effect}),
+                --under a strike's own heading, "this action" would point at the wrong thing.
+                text = T(nested and "history.why.triggered_by_strike" or "history.why.triggered_by", {effect = effect}),
             }
         end
         for _, message in ipairs(kid.messages or {}) do
@@ -3528,28 +3844,49 @@ function History.Why(entry, kids)
             rows[#rows + 1] = {text = message}
         end
     end
-    if #rows > 0 then
-        return rows
-    end
 
     --"Nothing changed" only when the roll and the damage are exactly what the tier says.
-    --A kit is the hero's normal damage, so it doesn't count as a change.
-
-    --a player doesn't know what changed a roll hidden from them.
-    if entry.secretroll then
-        return rows
-    end
-    local acted = roll ~= nil
-    local changed = roll ~= nil and ((roll.edges or 0) > 0 or (roll.banes or 0) > 0 or (roll.sources ~= nil and #roll.sources > 0))
-    for _, who in ipairs(targets) do
-        acted = acted or (who.taken or 0) > 0
-        changed = changed or who.roll ~= nil
-        for _, part in ipairs(who.parts or {}) do
-            changed = changed or part.kind ~= "kit"
+    --A kit is the hero's normal damage, so it doesn't count as a change. A player doesn't
+    --know what changed a roll hidden from them, and a roll inside the action with nothing
+    --to explain gets no heading at all.
+    if #rows == 0 and not entry.secretroll and not nested then
+        local acted = roll ~= nil
+        local changed = roll ~= nil and ((roll.edges or 0) > 0 or (roll.banes or 0) > 0 or (roll.sources ~= nil and #roll.sources > 0))
+        for _, who in ipairs(targets) do
+            acted = acted or (who.taken or 0) > 0
+            changed = changed or who.roll ~= nil
+            for _, part in ipairs(who.parts or {}) do
+                changed = changed or part.kind ~= "kit"
+            end
+        end
+        if acted and not changed then
+            rows[1] = {plain = true, text = T("history.why.nothing_changed")}
         end
     end
-    if acted and not changed then
-        rows[1] = {plain = true, text = T("history.why.nothing_changed")}
+
+    --each roll made inside the action, in the order rolled: its heading, then its own lines.
+    --One whose lines fail to build is left out and logged, so the rest of the card still opens.
+    for _, kid in ipairs(allKids) do
+        if sectioned[kid.id] then
+            local linkMap = g_linkMap
+            local ok, section = pcall(function()
+                local lines = History.Why(kid, setOff[kid.id], true)
+                if #lines == 0 then
+                    return lines
+                end
+                table.insert(lines, 1, {heading = History.ShownName(kid.actor) .. History.DOT .. AbilityNameLink(kid.actor, kid.ability.name), who = kid.actor})
+                return lines
+            end)
+            --the roll's own entry set the links' map; the rest of this card is the action's.
+            g_linkMap = linkMap
+            if ok then
+                for _, line in ipairs(section) do
+                    rows[#rows + 1] = line
+                end
+            else
+                print("History:: nested Why failed:", section)
+            end
+        end
     end
     return rows
 end
@@ -3558,6 +3895,9 @@ end
 --thin rule down the left.
 --- @param row HistoryWhyRow
 local function WhyRow(row, width)
+    if row.heading ~= nil then
+        return SubHead(row.heading, width, row.who, true)
+    end
     local inner = width - WHY_INDENT
     local children = {}
     if row.lead ~= nil then

@@ -440,6 +440,8 @@ text("history.story.trigger_hit_typed", [[{ability} then hit {name} for {amount}
 text("history.story.trigger_hit", [[{ability} then hit {name} for {amount} damage.]])
 --{words} is what happened to {name}, as above.
 text("history.story.trigger_did", [[{ability}: {name}{words}]])
+--A strike made inside the action that did nothing to its target (immunity took it all).
+text("history.story.nested_no_damage", [[{ability} hit {name} for no damage.]])
 --What a Hero said in a negotiation.
 text("history.story.argument_said", [["{text}"]])
 --At the end of an encounter: what ended on each creature. {names} lists them.
@@ -660,8 +662,12 @@ text("history.why.lead.fell.other", [[Fell {count} squares]])
 --A collision. {squares} is "2 squares"; {kind} is push, pull or slide.
 text("history.why.lead.hit_object", [[Hit an object]])
 text("history.why.hit_object", [[{name} had {squares} of the {kind} left: {amount} damage, plus 2 for hitting an object.]])
+--The same, when whoever pushed it adds damage for pushing into objects. {pusher} is their name.
+text("history.why.hit_object_bonus", [[{name} had {squares} of the {kind} left: {amount} damage, plus 2 for hitting an object and {bonus} from {pusher}'s bonus for pushing into objects.]])
 text("history.why.lead.hit_creature", [[Hit {other}]])
 text("history.why.hit_creature", [[{name} had {squares} of the {kind} left, so it and {other} each took {amount} damage.]])
+--Added after either collision line when the creature's forced movement damage reduction took some off.
+text("history.why.collision_reduced", [[Its forced movement damage reduction took off {amount}.]])
 --How many minions the damage killed. {count} and {number} are the minion numbers above ("two").
 text("history.why.lead.minions", [[Minions]])
 text("history.why.minions_known", [[Each minion in this squad has {stamina} Stamina, so {amount} damage killed {count}.]])
@@ -685,6 +691,8 @@ text("history.why.potency.not_resisted", [[{potency}: {names} could not resist.]
 text("history.why.trigger_word_lead", [[Trigger]])
 text("history.why.trigger_word", [[trigger]])
 text("history.why.triggered_by", [[Triggered by this action: {effect}]])
+--the same, under the heading of a roll made inside the action (a forced or granted strike).
+text("history.why.triggered_by_strike", [[Triggered by this strike: {effect}]])
 --When nothing changed the result.
 text("history.why.nothing_changed", [[Nothing changed the roll or the damage.]])
 

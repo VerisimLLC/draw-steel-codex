@@ -6,8 +6,8 @@ local TP = UIText.Plural
 --PROTOTYPE: the back of the hero card (EotwHeroCard.lua), for heroes and
 --monsters alike: the tac panel's information (MCDMCharacterPanel.lua) laid
 --out on the card's own face, turned over by a hover button. A hero's back is
---split into tabs by what the hero is doing (Combat, Montage, Negotiation,
---Downtime); a monster's is one scrolling list.
+--one scroll (Stats, Resources, Abilities, Features, then Gear) under a jump
+--row; a monster's is one scrolling list.
 --Every read is pcall-guarded: one missing rule must not blank the back.
 
 --the design width the back is laid out at before it is scaled onto the card;
@@ -28,6 +28,41 @@ local COLOR_BLUE = "#6fa8ff"
 local COLOR_TEMP = "#9cc4ff"
 local COLOR_STAMINA = "#4caf6a"
 local COLOR_RESOURCE = "#ffc98f"
+--the middle dot between "Winded 22" and "dies at -22", as the hero sheet's
+--{dot}: a hyphen there reads as a minus sign.
+local MIDDOT = "\u{00B7}"
+
+--dying: a lighter red than the condition chips' #cc2222 border, so it reads
+--as text on the dark plate.
+local COLOR_DYING = "#ff6b61"
+
+--the stamina bar's recovery preview: what one recovery would heal from here.
+--Pale green when it all lands; amber when some of it would be wasted past max.
+local COLOR_RECOVERY_FITS = "#4caf6a66"
+local COLOR_RECOVERY_OVER = "#e8a33dbb"
+
+--The back's type scale, by what a line IS (in the rules' order of
+--importance), so the same kind of information reads the same everywhere:
+--  DISPLAY  the creature's name, and its Level / EV badge
+--  STAT     a number read at a glance: characteristic tiles, resource amounts
+--  SECTION  a scroll section's heading (STATS, RESOURCES, ABILITIES, FEATURES)
+--  NAME     an entry's name: an ability, item, project, squad; Stamina
+--  BODY     running text, and label-and-value lines (see PairText)
+--  SMALL    sub-headings (uppercase, in the accent), captions, a row's meta
+--Uppercase is for headings only; inline labels are muted title case.
+--a jump button's scroll to its section: seconds it takes, seconds per step.
+local GLIDE_TIME = 0.28
+local GLIDE_THINK = 0.016
+local FONT_DISPLAY = 24
+local FONT_STAT = 18
+local FONT_SECTION = 17
+local FONT_NAME = 13
+local FONT_BODY = 12
+local FONT_SMALL = 11
+
+--a hero's accent: section and sub-section headings. A monster's is
+--COLOR_MONSTER. Resource-specific headings take COLOR_RESOURCE instead.
+local COLOR_ACCENT = COLOR_GOLD
 
 local function Try(fn, default)
     local ok, result = pcall(fn)
@@ -48,7 +83,7 @@ end
 local function Text(args)
     args.width = args.width or "100%"
     args.height = args.height or "auto"
-    args.fontSize = args.fontSize or 12
+    args.fontSize = args.fontSize or FONT_BODY
     args.color = args.color or COLOR_SOFT
     args.textAlignment = args.textAlignment or "left"
     args.textWrap = args.textWrap ~= false
@@ -56,15 +91,44 @@ local function Text(args)
     return gui.Label(args)
 end
 
+--- A sub-section heading (KIT, SKILLS, GAIN WRATH, ...): small, bold,
+--- uppercase, in the accent. Same look as a folding bucket's heading.
+--- @param color? string COLOR_RESOURCE for a section about the heroic resource
 local function SectionLabel(text, color)
     return Text{
         text = string.upper(text),
-        fontSize = 11,
+        fontSize = FONT_SMALL,
         bold = true,
-        color = color or COLOR_MUTED,
+        color = color or COLOR_ACCENT,
         bmargin = 2,
     }
 end
+
+--- A label and its value as rich text, for any "Speed 5" style line: the
+--- label muted, the value bold and bright. prose: the value is a list or a
+--- sentence (Languages, Perks), so it reads as body text instead.
+--- @param label string
+--- @param value any
+--- @param prose? boolean
+--- @return string
+local function PairText(label, value, prose)
+    if prose then
+        return string.format("<color=%s>%s</color>  %s", COLOR_MUTED, label, tostring(value))
+    end
+    return string.format("<color=%s>%s</color> <b><color=%s>%s</color></b>", COLOR_MUTED, label, COLOR_TEXT, tostring(value))
+end
+
+--a list row (an ability, item, project, gain): clear at rest, the plate on hover.
+local ROW_STYLES = {
+    {
+        selectors = {"heroCardRow"},
+        bgcolor = "#00000000",
+    },
+    {
+        selectors = {"heroCardRow", "hover"},
+        bgcolor = COLOR_PLATE,
+    },
+}
 
 --- Fades a panel and everything in it: a panel's opacity doesn't reach its
 --- children, and a row's words are children.
@@ -255,6 +319,119 @@ local function StatHover(tok, key)
     end
 end
 
+--- Kit hover -----------------------------------------------------------------
+
+--- The header's kit hover: what the hero's kit adds, in two columns: Stamina, Speed, Stability and
+--- Disengage always (a 0 says the kit gives none), then the distances and
+--- damage bonuses it has, then its armor. Read from character:Kit(), which
+--- already merges a hero's two kits; read only (that kit is shared, and
+--- Kit:DamageBonuses() would write to it). Its description ends it.
+--- nil for a hero with no kit.
+local KIT_TIP_WIDTH = 300
+local function KitTip(c)
+    local kit = Try(function() return c:Kit() end)
+    if kit == nil then
+        return nil
+    end
+    local function Bonus(n)
+        return string.format("%+d", tonumber(n) or 0)
+    end
+    local rows = {
+        { T("herocard.back.kit.stamina"), Bonus(kit.health) },
+        { T("herocard.back.kit.speed"), Bonus(kit.speed) },
+        { T("herocard.back.kit.stability"), Bonus(kit.stability) },
+        { T("herocard.back.kit.disengage"), Bonus(kit.disengage) },
+    }
+    local function Optional(label, n)
+        n = tonumber(n) or 0
+        if n ~= 0 then
+            rows[#rows+1] = { label, Bonus(n) }
+        end
+    end
+    Optional(T("herocard.back.kit.melee_distance"), kit.reach)
+    Optional(T("herocard.back.kit.ranged_distance"), kit.range)
+    Optional(T("herocard.back.kit.area"), kit.area)
+    local bonuses = Try(function() return kit:try_get("damageBonuses") end, {}) or {}
+    local damageLabels = {
+        melee = T("herocard.back.kit.melee_damage"),
+        ranged = T("herocard.back.kit.ranged_damage"),
+        supernatural = T("herocard.back.kit.supernatural_damage"),
+    }
+    --damage rows run the full width: "+1/+1/+1" needs the room.
+    local damageRows = {}
+    for _, bonusType in ipairs(Try(function() return Kit.damageBonusTypes end, {})) do
+        local b = bonuses[bonusType.id]
+        local label = damageLabels[bonusType.id]
+        if type(b) == "table" and label ~= nil and ((tonumber(b[1]) or 0) ~= 0 or (tonumber(b[2]) or 0) ~= 0 or (tonumber(b[3]) or 0) ~= 0) then
+            damageRows[#damageRows+1] = { label, string.format("%s/%s/%s", Bonus(b[1]), Bonus(b[2]), Bonus(b[3])) }
+        end
+    end
+
+    local function Cell(row, width, rmargin)
+        return gui.Panel{
+            width = width,
+            height = "auto",
+            flow = "vertical",
+            rmargin = rmargin,
+            interactable = false,
+            gui.Panel{
+                width = "100%",
+                height = "auto",
+                flow = "horizontal",
+                vpad = 2,
+                interactable = false,
+                --a label and its value, as PairText reads; shrunk to fit the half column.
+                Text{ text = row[1], width = "68%", height = 16, fontSize = FONT_BODY, minFontSize = 9, color = COLOR_MUTED, textWrap = false },
+                Text{ text = row[2], width = "32%", height = 16, fontSize = FONT_BODY, minFontSize = 9, bold = true, color = COLOR_TEXT, textAlignment = "right", textWrap = false },
+            },
+            Divider(),
+        }
+    end
+    local colWidth = math.floor(KIT_TIP_WIDTH / 2) - 6
+    local cells = {}
+    for i, row in ipairs(rows) do
+        cells[#cells+1] = Cell(row, colWidth, cond(i % 2 == 1, 12, 0))
+    end
+    --a lone last cell still leaves the next row to start on the left.
+    if #rows % 2 == 1 then
+        cells[#cells+1] = gui.Panel{ width = colWidth, height = 1, interactable = false }
+    end
+    for _, row in ipairs(damageRows) do
+        cells[#cells+1] = Cell(row, KIT_TIP_WIDTH)
+    end
+
+    local name = Try(function() return kit.name end, "")
+    local description = Try(function() return kit.description end, "")
+    local children = {
+        SectionLabel(T("herocard.back.kit.title", { kit = name })),
+        gui.Panel{
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+            wrap = true,
+            interactable = false,
+            children = cells,
+        },
+    }
+    local armor = Try(function() return kit.armor end)
+    if type(armor) == "string" and armor ~= "" and armor ~= "None" then
+        children[#children+1] = Text{
+            text = PairText(T("herocard.back.kit.armor"), armor),
+            tmargin = 4,
+        }
+    end
+    if type(description) == "string" and description ~= "" then
+        children[#children+1] = Text{ text = description, width = "100%", tmargin = 6, color = COLOR_SOFT }
+    end
+    return CardTip(gui.Panel{
+        width = KIT_TIP_WIDTH,
+        height = "auto",
+        flow = "vertical",
+        interactable = false,
+        children = children,
+    })
+end
+
 --- Header --------------------------------------------------------------------
 
 local function Header(tok, c)
@@ -316,7 +493,7 @@ local function Header(tok, c)
                 text = EotwHeroCard.HeroDisplayName(tok),
                 --a fixed height so a long name shrinks to fit (minFontSize).
                 height = 30,
-                fontSize = 24,
+                fontSize = FONT_DISPLAY,
                 minFontSize = 12,
                 bold = true,
                 color = COLOR_TEXT,
@@ -324,15 +501,10 @@ local function Header(tok, c)
             },
             --one line each, shrunk to fit: a long subclass or kit name must
             --not push the header down into the tab rows under it.
-            Text{ text = line2, height = 17, fontSize = 13, minFontSize = 8, textWrap = false },
-            --hover: the kit's stat bonuses, as the tac panel's kit name shows them.
-            WithHover(Text{ text = table.concat(parts, " - "), height = 16, fontSize = 12, minFontSize = 8, textWrap = false, color = COLOR_MUTED }, function()
-                local tac = rawget(_G, "TacPanel")
-                local kit = Try(function() return c:Kit() end)
-                if tac == nil or tac.KitStatsTooltip == nil or kit == nil then
-                    return nil
-                end
-                return TacTip(tac.KitStatsTooltip(kit))
+            Text{ text = line2, height = 17, fontSize = FONT_NAME, minFontSize = 8, textWrap = false },
+            --hover: what the kit adds.
+            WithHover(Text{ text = table.concat(parts, " - "), height = 16, fontSize = FONT_BODY, minFontSize = 8, textWrap = false, color = COLOR_MUTED }, function()
+                return KitTip(c)
             end),
         },
         gui.Panel{
@@ -341,8 +513,8 @@ local function Header(tok, c)
             valign = "center",
             flow = "vertical",
             interactable = false,
-            Text{ text = tostring(level), fontSize = 24, bold = true, color = COLOR_GOLD, textAlignment = "center" },
-            Text{ text = "LEVEL", fontSize = 10, bold = true, color = COLOR_MUTED, textAlignment = "center" },
+            Text{ text = tostring(level), fontSize = FONT_DISPLAY, bold = true, color = COLOR_GOLD, textAlignment = "center" },
+            Text{ text = "LEVEL", fontSize = FONT_SMALL, bold = true, color = COLOR_MUTED, textAlignment = "center" },
         },
     }
 end
@@ -390,17 +562,83 @@ local function StaminaStrip(c, tok)
     local fillWidth = Px(cur)
     local tempWidth = math.min(barWidth - fillWidth, Px(temp))
 
-    local numbers = string.format("<b><color=%s>%d</color></b> / %d", COLOR_TEXT, cur, max)
+    --heroes and retainers die below 0 (at -winded); for them the label gives
+    --the range, and while dying the bar fills red with how far in they are.
+    local death = tonumber(Try(function() return c:KillThresholdStamina() end, 0)) or 0
+    local dying = death < 0 and Try(function() return c:IsDying() end, cur <= 0) == true
+    local dyingWidth = 0
+    if dying then
+        dyingWidth = math.floor(barWidth * math.max(0, math.min(1, cur / death)))
+    end
+
+    local numbers
+    if dying then
+        numbers = string.format("<b><color=%s>%d</color></b> / %d  <b><color=%s>%s</color></b>", COLOR_DYING, cur, max, COLOR_DYING, T("herocard.back.stamina.dying"))
+    else
+        numbers = string.format("<b><color=%s>%d</color></b> / %d", COLOR_TEXT, cur, max)
+    end
     if temp > 0 then
         numbers = numbers .. string.format("   <color=%s>+%d temp</color>", COLOR_TEMP, temp)
     end
+    local thresholds
+    if death < 0 then
+        thresholds = T("herocard.back.stamina.range", { winded = string.format("%d", winded), dot = MIDDOT, death = string.format("%d", death) })
+    else
+        thresholds = T("herocard.back.stamina.winded", { winded = string.format("%d", winded) })
+    end
 
-    local recText = string.format("Recoveries <b><color=%s>%d/%d</color></b>", COLOR_TEXT, recCurrent, recMax)
+    --what spending one recovery now would do (heroes with one to spend, below
+    --max): where Stamina would land and how much would be wasted past max.
+    --Measured from current Stamina, with the hero's real recovery value.
+    local preview = nil
+    local heal = tonumber(recValue) or 0
+    if isHero and recCurrent > 0 and heal > 0 and cur < max then
+        preview = { from = cur, to = math.min(max, cur + heal), wasted = math.max(0, cur + heal - max) }
+    end
+
+    local recText = PairText("Recoveries", string.format("%d/%d", recCurrent, recMax))
     if recValue ~= nil then
         recText = recText .. string.format(" (%d each)", recValue)
     end
 
-    --heroes only: monsters have no recoveries, victories or hero tokens.
+    --the strip's second line: three stats side by side, each shrinking to
+    --fit its share rather than spilling into the next.
+    local function StripStat(text, width, alignment)
+        return Text{ text = text, fontSize = FONT_BODY, minFontSize = 9, height = 16, color = COLOR_MUTED, width = width, textAlignment = alignment, textWrap = false }
+    end
+
+    --heroes: recoveries, victories, hero tokens. Monsters have none of those;
+    --theirs is the Free strike, which the rules put beside Stamina.
+    --one recovery's worth on the bar, from current Stamina to where it would
+    --land (from 0 while dying). Under temp Stamina, which a recovery doesn't
+    --touch. Hidden until the Recoveries stat is hovered.
+    local previewSegment = gui.Panel{
+        classes = {"collapsed"},
+        floating = true,
+        halign = "left",
+        x = preview ~= nil and Px(math.max(0, preview.from)) or 0,
+        width = preview ~= nil and math.max(0, Px(preview.to) - Px(math.max(0, preview.from))) or 0,
+        height = "100%",
+        bgimage = "panels/square.png",
+        bgcolor = cond(preview ~= nil and preview.wasted > 0, COLOR_RECOVERY_OVER, COLOR_RECOVERY_FITS),
+        interactable = false,
+    }
+    --the Recoveries stat: its hover also shows the preview, until the mouse leaves.
+    local function ShowsPreview(stat)
+        if preview == nil or tok == nil then
+            return stat
+        end
+        local showTip = stat.events.hover
+        stat.events.hover = function(element)
+            previewSegment:SetClass("collapsed", false)
+            showTip(element)
+        end
+        stat.events.dehover = function(element)
+            previewSegment:SetClass("collapsed", true)
+        end
+        return stat
+    end
+
     local bottomRow
     if isHero then
         bottomRow = gui.Panel{
@@ -410,19 +648,27 @@ local function StaminaStrip(c, tok)
             interactable = false,
             --hovers: the hero sheet's own words for recoveries and victories,
             --and the tac panel's rules and history for hero tokens.
-            Hover(Text{ text = recText, fontSize = 11.5, color = COLOR_MUTED, width = "46%", textWrap = false }, function()
+            ShowsPreview(Hover(StripStat(recText, "46%", "left"), function()
                 local tip = T("herosheet.card.recovery_tip", { value = string.format("%d", recValue or 0) })
+                if preview ~= nil then
+                    local from, to = string.format("%d", preview.from), string.format("%d", preview.to)
+                    if preview.wasted > 0 then
+                        tip = tip .. "\n\n" .. T("herocard.recovery.preview_over", { from = from, to = to, wasted = string.format("%d", preview.wasted) })
+                    else
+                        tip = tip .. "\n\n" .. T("herocard.recovery.preview", { from = from, to = to })
+                    end
+                end
                 local sources = SourcesText(heroTok, "recoveryValue")
                 if sources ~= nil and sources ~= "" then
                     tip = tip .. "\n\n" .. sources
                 end
                 return tip
-            end),
-            Hover(Text{ text = string.format("Victories <b><color=%s>%d</color></b>", COLOR_TEXT, victories), fontSize = 11.5, color = COLOR_MUTED, width = "24%", textAlignment = "center", textWrap = false }, function()
+            end)),
+            Hover(StripStat(PairText("Victories", victories), "24%", "center"), function()
                 local resource = Try(function() return c:GetHeroicResourceName() end) or T("herosheet.card.resource_fallback")
                 return T("herosheet.card.victories_tip", { victories = string.format("%d", victories), resource = resource })
             end),
-            Hover(Text{ text = string.format("Hero Tokens <b><color=%s>%d</color></b>", COLOR_TEXT, heroTokens), fontSize = 11.5, color = COLOR_MUTED, width = "30%", textAlignment = "right", textWrap = false }, function()
+            Hover(StripStat(PairText("Hero Tokens", heroTokens), "30%", "right"), function()
                 local tac = rawget(_G, "TacPanel")
                 if tac == nil or tac.HeroTokenTooltipText == nil then
                     return nil
@@ -431,7 +677,12 @@ local function StaminaStrip(c, tok)
             end),
         }
     else
-        bottomRow = gui.Panel{ width = 1, height = 1, interactable = false }
+        local freeStrike = Try(function() return c:OpportunityAttack() end)
+        if freeStrike ~= nil then
+            bottomRow = StripStat(PairText("Free strike", freeStrike), "100%", "left")
+        else
+            bottomRow = gui.Panel{ width = 1, height = 1, interactable = false }
+        end
     end
 
     return gui.Panel{
@@ -450,8 +701,8 @@ local function StaminaStrip(c, tok)
             height = "auto",
             flow = "horizontal",
             interactable = false,
-            Text{ text = numbers, fontSize = 13, color = COLOR_MUTED, width = "60%" },
-            Text{ text = string.format("Winded at %d", winded), fontSize = 11, color = COLOR_MUTED, width = "40%", textAlignment = "right" },
+            Text{ text = numbers, fontSize = FONT_NAME, color = COLOR_MUTED, width = "52%" },
+            Text{ text = thresholds, fontSize = FONT_SMALL, color = COLOR_MUTED, width = "48%", textAlignment = "right", valign = "center" },
         }, function() return SourcesText(heroTok, "maxStamina") end),
         gui.Panel{
             width = barWidth,
@@ -469,6 +720,17 @@ local function StaminaStrip(c, tok)
                 bgcolor = COLOR_STAMINA,
                 interactable = false,
             },
+            --while dying: how far toward death.
+            gui.Panel{
+                floating = true,
+                halign = "left",
+                width = dyingWidth,
+                height = "100%",
+                bgimage = "panels/square.png",
+                bgcolor = COLOR_DYING,
+                interactable = false,
+            },
+            previewSegment,
             gui.Panel{
                 floating = true,
                 halign = "left",
@@ -547,7 +809,7 @@ local function Characteristics(c, tok)
                 interactable = false,
                 Text{
                     text = Signed(values[i]),
-                    fontSize = 18,
+                    fontSize = FONT_STAT,
                     bold = true,
                     color = cond(top, "#1a1200", COLOR_TEXT),
                     textAlignment = "center",
@@ -557,7 +819,7 @@ local function Characteristics(c, tok)
             },
             Text{
                 text = attr.description,
-                fontSize = 11,
+                fontSize = FONT_SMALL,
                 bold = top,
                 color = cond(top, COLOR_GOLD, COLOR_SOFT),
                 textAlignment = "center",
@@ -579,9 +841,7 @@ end
 
 --- @param tok? CharacterToken a hero's token: speed, disengage, stability and size get hovers with their sources
 local function MovementLine(c, tok)
-    local function Stat(name, value)
-        return string.format("%s <b><color=%s>%s</color></b>", name, COLOR_TEXT, tostring(value))
-    end
+    local Stat = PairText
 
     --each part: its text and, for a stat with sources, the key StatHover reads.
     local parts = {}
@@ -603,18 +863,22 @@ local function MovementLine(c, tok)
     if size ~= nil and size ~= "" then
         parts[#parts+1] = { Stat("Size", size), "size" }
     end
-    if not IsHeroProps(c) then
-        local freeStrike = Try(function() return c:OpportunityAttack() end)
-        if freeStrike ~= nil then
-            parts[#parts+1] = { Stat("Free strike", freeStrike) }
-        end
-    else
+    --a monster's Free strike is on its stamina strip.
+    if IsHeroProps(c) then
         local surges = Try(function() return c:GetAvailableSurges() end)
         if surges ~= nil then
+            --what each surge adds to damage, as the hero sheet works it out.
+            local damage = 0
+            local sheet = rawget(_G, "EotwHeroSheet")
+            if sheet ~= nil and tok ~= nil then
+                damage = tonumber(Try(function() return sheet.Data(tok, {"resource"}).surgeDamage end, 0)) or 0
+            end
+            local text = Stat("Surges", surges)
+            if damage > 0 then
+                text = text .. string.format(" <color=%s>%s</color>", COLOR_MUTED, T("herocard.back.surges.damage", { damage = string.format("%d", damage) }))
+            end
             --hover: the hero sheet's words for surges and their damage.
-            parts[#parts+1] = { Stat("Surges", surges), nil, function()
-                local d = EotwHeroSheet.Data(tok, {"resource"})
-                local damage = d ~= nil and d.surgeDamage or 0
+            parts[#parts+1] = { text, nil, function()
                 return TP("herosheet.card.surges_tip", tonumber(surges) or 0, { damage = string.format("%d", damage) })
             end }
         end
@@ -641,7 +905,7 @@ local function MovementLine(c, tok)
         end
         statsRow = Text{
             text = table.concat(texts, "   "),
-            fontSize = 12,
+            fontSize = FONT_BODY,
             color = COLOR_MUTED,
             textAlignment = "center",
             vmargin = 4,
@@ -666,7 +930,7 @@ local function MovementLine(c, tok)
                 interactable = hover ~= nil,
                 hover = hover,
                 click = hover ~= nil and function(element) end or nil,
-                Text{ text = part[1], width = "auto", fontSize = 12, color = COLOR_MUTED, textWrap = false },
+                Text{ text = part[1], width = "auto", fontSize = FONT_BODY, color = COLOR_MUTED, textWrap = false },
             }
         end
         statsRow = gui.Panel{
@@ -693,8 +957,8 @@ local function MovementLine(c, tok)
     local movementLine
     if #modes > 0 then
         movementLine = Text{
-            text = "Movement  " .. table.concat(modes, "   "),
-            fontSize = 12,
+            text = string.format("<color=%s>Movement</color>  ", COLOR_MUTED) .. table.concat(modes, "   "),
+            fontSize = FONT_BODY,
             color = COLOR_MUTED,
             textAlignment = "center",
             bmargin = 4,
@@ -747,7 +1011,7 @@ local function Chip(text, fill, border, color)
             text = text,
             width = "auto",
             height = "auto",
-            fontSize = 11.5,
+            fontSize = FONT_SMALL,
             bold = true,
             color = color,
             textWrap = false,
@@ -921,6 +1185,15 @@ local function ManagedEffects(tok)
             styles[#styles+1] = rule
         end
     end
+    --the "No conditions" placeholder is 16pt for the tac panel: on the card
+    --it reads as body text, like the card's other empty lines. After the tac
+    --rule, so it wins.
+    styles[#styles+1] = {
+        selectors = {"label", "cond-empty"},
+        fontSize = FONT_BODY,
+        lmargin = 4,
+        color = COLOR_MUTED,
+    }
     --the chips' buttons (Set Caster, remove) take their look from the
     --theme, which the card's cascade lacks: without it they are invisible
     --but still pressable. The tactical panel gets the theme from its dock.
@@ -941,6 +1214,44 @@ local function ManagedEffects(tok)
         --turning the card.
         click = function(element) end,
         children = chips,
+    }
+end
+
+--- Under the chips while a condition or effect on the creature ends on a
+--- save: what the save needs, worked out as the save itself does it
+--- (MCDMAbilitySaveBehavior: 1d10 + Save Bonus against the Save Ends
+--- threshold, 6 unless something changes it). nil when nothing saves.
+local function SaveLine(c)
+    local saving = false
+    for _, entry in pairs(Try(function() return c:try_get("inflictedConditions", {}) end, {})) do
+        if entry.duration == "save" then
+            saving = true
+        end
+    end
+    for _, entry in ipairs(Try(function() return c:ActiveOngoingEffects() end, {})) do
+        if Try(function() return entry.removeOnSave end, false) == true then
+            saving = true
+        end
+    end
+    if not saving then
+        return nil
+    end
+    local threshold = tonumber(Try(function()
+        return ExecuteGoblinScript("Save Ends", c:LookupSymbol({}), 6, "Save Ends threshold")
+    end, 6)) or 6
+    local bonus = tonumber(Try(function() return c:CalculateNamedCustomAttribute("Save Bonus") end, 0)) or 0
+    local roll = "1d10"
+    if bonus ~= 0 then
+        roll = string.format("1d10 %s %d", cond(bonus > 0, "+", "-"), math.abs(bonus))
+    end
+    return Text{
+        text = T("herocard.back.save.line", {
+            threshold = string.format("<b><color=%s>%d+</color></b>", COLOR_TEXT, threshold),
+            roll = roll,
+        }),
+        fontSize = FONT_BODY,
+        color = COLOR_MUTED,
+        bmargin = 3,
     }
 end
 
@@ -1047,7 +1358,11 @@ local function Effects(c, tok)
             children = chips,
         }
     end
-    children[#children+1] = Text{ text = defenseText, fontSize = 11.5 }
+    local okSave, saveLine = pcall(SaveLine, c)
+    if okSave and saveLine ~= nil then
+        children[#children+1] = saveLine
+    end
+    children[#children+1] = Text{ text = defenseText }
 
     return gui.Panel{
         width = "100%",
@@ -1060,14 +1375,69 @@ end
 
 --- Heroic resource gains -----------------------------------------------------
 
-local function TwoColumnRow(left, right, rightColor, dim)
-    local row = gui.Panel{
+--- One row: name on the left, meta on the right, a card on hover.
+--- @param name string
+--- @param meta string rich text for the right-hand side
+--- @param tooltip fun(): Panel|nil builds the hover card; nil shows none
+--- @param onClick nil|fun() what a click does; without it a click does nothing
+local function Row(name, meta, tooltip, onClick)
+    return gui.Panel{
+        classes = {"heroCardRow"},
+        styles = ROW_STYLES,
         width = "100%",
         height = "auto",
         flow = "horizontal",
+        hpad = 8,
+        vpad = 1,
+        borderBox = true,
+        bgimage = "panels/square.png",
+        popupPositioning = "panel",
+        hover = function(element)
+            local ok, card = pcall(tooltip)
+            if ok and card ~= nil then
+                element.tooltip = CardTip(card)
+            end
+        end,
+        --a click on a row is never for turning the card.
+        click = function(element)
+            if onClick ~= nil then
+                element.tooltip = nil
+                onClick()
+            end
+        end,
+        Text{ text = name, fontSize = FONT_NAME, bold = true, color = COLOR_TEXT, width = "58%", textWrap = false },
+        Text{ text = meta, fontSize = FONT_SMALL, color = COLOR_MUTED, width = "42%", textAlignment = "right", textWrap = false, valign = "center" },
+    }
+end
+
+--- A list entry that isn't an ability (a gain, item, title, project), laid out
+--- like an ability's Row so every list on the back lines up: its name on the
+--- left, and on the right either a value (bold, in rightColor) or, when
+--- rightColor is COLOR_MUTED, a note (small and muted, like a Row's meta).
+--- dim: spent or not equipped.
+local function TwoColumnRow(left, right, rightColor, dim)
+    local note = rightColor == COLOR_MUTED
+    local row = gui.Panel{
+        classes = {"heroCardRow"},
+        styles = ROW_STYLES,
+        width = "100%",
+        height = "auto",
+        flow = "horizontal",
+        hpad = 8,
+        vpad = 1,
+        borderBox = true,
+        bgimage = "panels/square.png",
         interactable = false,
-        Text{ text = left, fontSize = 12, width = CONTENT_WIDTH - 90 },
-        Text{ text = right, fontSize = 12, bold = true, color = rightColor or COLOR_TEXT, width = 90, textAlignment = "right" },
+        Text{ text = left, fontSize = FONT_NAME, bold = true, color = COLOR_TEXT, width = "62%" },
+        Text{
+            text = right,
+            fontSize = cond(note, FONT_SMALL, FONT_BODY),
+            bold = not note,
+            color = rightColor or COLOR_TEXT,
+            width = "38%",
+            textAlignment = "right",
+            valign = "center",
+        },
     }
     if dim then
         Fade(row, 0.45)
@@ -1075,10 +1445,14 @@ local function TwoColumnRow(left, right, rightColor, dim)
     return row
 end
 
+--- How the heroic resource is gained: one row per way, and the title for
+--- their folding bucket ("Gain Wrath"). No rows when the class has no list.
+--- @return Panel[] rows
+--- @return string title
 local function ResourceGains(c)
     local checklist = Try(function() return c:GetHeroicResourceChecklist() end, {})
     if #checklist == 0 then
-        return nil
+        return {}, ""
     end
     local resourceName = Try(function() return c:GetHeroicResourceName() end, "Heroic Resource")
     local record = Try(function() return c:try_get("heroicResourceRecord") end)
@@ -1086,7 +1460,7 @@ local function ResourceGains(c)
     local inCombat = q ~= nil and not q.hidden
 
     ---@type Panel[]
-    local rows = { SectionLabel("Gain " .. resourceName, COLOR_RESOURCE) }
+    local rows = {}
     for _, entry in ipairs(checklist) do
         --quantities are GoblinScript ("Victories", "1 + 1 when level >= 4"):
         --evaluate them as the tac panel does. A dice expression stays as
@@ -1133,14 +1507,7 @@ local function ResourceGains(c)
             return details
         end)
     end
-
-    return gui.Panel{
-        width = "100%",
-        height = "auto",
-        flow = "vertical",
-        interactable = false,
-        children = rows,
-    }
+    return rows, "Gain " .. resourceName
 end
 
 --- Persistent abilities (combat only) ----------------------------------------
@@ -1155,19 +1522,21 @@ local function PersistentAbilities(c, tok)
     local rows = {}
     for _, entry in ipairs(Try(function() return c:try_get("persistentAbilities") end, {})) do
         if entry.combatid == q.guid then
-            local row = TwoColumnRow(entry.abilityName or "", string.format("%d %s / turn", entry.cost or 0, resourceName), COLOR_RESOURCE)
-            if tok ~= nil then
-                local name = entry.abilityName
-                row = WithHover(row, function()
-                    for _, ability in ipairs(c:GetActivatedAbilities{ bindCaster = true }) do
-                        if ability.name == name then
-                            return CardTip(ability:Render({ width = 420 }, { token = tok }))
-                        end
-                    end
+            --an ability, so an ability's row: its cost on the right as
+            --the Abilities list shows costs, its card on hover.
+            local name = entry.abilityName
+            local meta = string.format("<b><color=%s>%d %s</color></b> / turn", COLOR_RESOURCE, entry.cost or 0, resourceName)
+            rows[#rows+1] = Row(name or "", meta, function()
+                if tok == nil then
                     return nil
-                end) or row
-            end
-            rows[#rows+1] = row
+                end
+                for _, ability in ipairs(c:GetActivatedAbilities{ bindCaster = true }) do
+                    if ability.name == name then
+                        return ability:Render({ width = 420 }, { token = tok })
+                    end
+                end
+                return nil
+            end)
         end
     end
     if #rows == 0 then
@@ -1185,10 +1554,11 @@ end
 
 --- Skills, languages, perks, notes -------------------------------------------
 
-local function LabelledLine(label, text)
+--- A label-and-value line (XP, Renown, Languages): see PairText.
+--- @param prose? boolean the value is a list or sentence, not a stat
+local function LabelledLine(label, text, prose)
     return Text{
-        text = string.format("<b><color=%s>%s</color></b>  %s", COLOR_MUTED, string.upper(label), text),
-        fontSize = 12,
+        text = PairText(label, text, prose),
         bmargin = 3,
     }
 end
@@ -1304,9 +1674,9 @@ local function MonsterHeader(tok, c)
             valign = "center",
             flow = "vertical",
             interactable = false,
-            Text{ text = name, height = 30, fontSize = 24, minFontSize = 12, bold = true, color = COLOR_TEXT, textWrap = false },
-            Text{ text = string.upper(monsterType), fontSize = 12, bold = true, color = COLOR_MONSTER, collapsed = monsterType == "" },
-            Text{ text = table.concat(parts, " - "), fontSize = 12, color = COLOR_MUTED },
+            Text{ text = name, height = 30, fontSize = FONT_DISPLAY, minFontSize = 12, bold = true, color = COLOR_TEXT, textWrap = false },
+            Text{ text = string.upper(monsterType), fontSize = FONT_BODY, bold = true, color = COLOR_MONSTER, collapsed = monsterType == "" },
+            Text{ text = table.concat(parts, " - "), fontSize = FONT_BODY, color = COLOR_MUTED },
         },
         gui.Panel{
             width = 44,
@@ -1314,8 +1684,8 @@ local function MonsterHeader(tok, c)
             valign = "center",
             flow = "vertical",
             interactable = false,
-            Text{ text = tostring(ev or "-"), fontSize = 24, bold = true, color = COLOR_MONSTER, textAlignment = "center" },
-            Text{ text = "EV", fontSize = 10, bold = true, color = COLOR_MUTED, textAlignment = "center" },
+            Text{ text = tostring(ev or "-"), fontSize = FONT_DISPLAY, bold = true, color = COLOR_MONSTER, textAlignment = "center" },
+            Text{ text = "EV", fontSize = FONT_SMALL, bold = true, color = COLOR_MUTED, textAlignment = "center" },
         },
     }
 end
@@ -1346,52 +1716,6 @@ end
 
 --Abilities and traits are one row each; hovering shows the full card (for
 --abilities, the action bar's own ability:Render), so a solo fits.
-
-local ROW_STYLES = {
-    {
-        selectors = {"heroCardRow"},
-        bgcolor = "#00000000",
-    },
-    {
-        selectors = {"heroCardRow", "hover"},
-        bgcolor = COLOR_PLATE,
-    },
-}
-
---- One row: name on the left, meta on the right, a card on hover.
---- @param name string
---- @param meta string rich text for the right-hand side
---- @param tooltip fun(): Panel|nil builds the hover card; nil shows none
---- @param onClick nil|fun() what a click does; without it a click does nothing
-local function Row(name, meta, tooltip, onClick)
-    return gui.Panel{
-        classes = {"heroCardRow"},
-        styles = ROW_STYLES,
-        width = "100%",
-        height = "auto",
-        flow = "horizontal",
-        hpad = 8,
-        vpad = 1,
-        borderBox = true,
-        bgimage = "panels/square.png",
-        popupPositioning = "panel",
-        hover = function(element)
-            local ok, card = pcall(tooltip)
-            if ok and card ~= nil then
-                element.tooltip = CardTip(card)
-            end
-        end,
-        --a click on a row is never for turning the card.
-        click = function(element)
-            if onClick ~= nil then
-                element.tooltip = nil
-                onClick()
-            end
-        end,
-        Text{ text = name, fontSize = 13, bold = true, color = COLOR_TEXT, width = "58%", textWrap = false },
-        Text{ text = meta, fontSize = 11.5, color = COLOR_MUTED, width = "42%", textAlignment = "right", textWrap = false },
-    }
-end
 
 --- What an ability costs and what kind of action it is, for the right-hand
 --- side of its row: "3 Malice - Main Action", "Signature - Maneuver".
@@ -1523,7 +1847,7 @@ local function BucketHeading(title, count, color)
         width = "auto",
         valign = "center",
         lmargin = 6,
-        fontSize = 11,
+        fontSize = FONT_SMALL,
         color = COLOR_MUTED,
         textWrap = false,
     }
@@ -1556,7 +1880,7 @@ local function BucketHeading(title, count, color)
             width = "auto",
             valign = "center",
             lmargin = 4,
-            fontSize = 11,
+            fontSize = FONT_SMALL,
             bold = true,
             color = color,
             textWrap = false,
@@ -1619,48 +1943,62 @@ local function BuildSections(tok)
     return result, info
 end
 
---- Hero tabs -------------------------------------------------------------------
+--- Hero scroll -----------------------------------------------------------------
 
---A hero's back keeps its header and tab rows in place and scrolls the tab's
---content under them. Combat opens a second row: Basics, Abilities, Triggers
---and the class's heroic resource. The card turns over onto the tab for the
---current scene.
+--A hero's back is one scroll: Stats, Resources, Abilities, Features, then
+--Gear at the bottom. The header and a jump row stay in place above it; the jump
+--row only scrolls to a section's heading.
 
 local HERO_HEADER_HEIGHT = 66
-local TAB_ROW_HEIGHT = 38
-local SUB_ROW_HEIGHT = 26
+local JUMP_ROW_HEIGHT = 28
 local TOP_GAP = 6
 
-local HERO_TABS = {
-    { id = "combat", icon = "phosphor/sword-fill.png" },
-    { id = "montage", icon = "phosphor/mountains.png" },
-    { id = "negotiation", icon = "phosphor/handshake.png" },
-    { id = "downtime", icon = "phosphor/campfire-bold.png" },
-}
-local COMBAT_SUBS = { "basics", "abilities", "triggers", "resource" }
+--the sections the jump row lists. Gear follows them at the bottom of the
+--scroll without a button of its own.
+local HERO_SECTIONS = { "stats", "resources", "abilities", "features" }
 
---ability buckets on the Abilities tab, in order; only Signature starts open.
-local HERO_BUCKETS = { "signature", "heroic", "main", "maneuver", "other", "freestrike", "standard" }
+--ability buckets, in the sheet's order. These start open; the rest folded.
+local HERO_BUCKETS = { "freestrike", "signature", "heroic", "triggered", "main", "maneuver", "other", "standard" }
+local OPEN_BUCKETS = { freestrike = true, signature = true, heroic = true, triggered = true }
 
 --reading a hero's abilities builds the feature index, so a card reuses the
 --list this long while game updates rebuild its back.
 local ABILITY_CACHE_SECONDS = 5
 
---charid -> the Combat sub-tab last picked on that hero's card. Cards are
---rebuilt as screens change, so the choice lives here for the session.
-local g_lastSubTab = {}
-
 --- @param id string
 --- @return string
-local function TabLabel(id)
-    if id == "combat" then
-        return T("herocard.back.tab.combat")
-    elseif id == "montage" then
-        return T("herocard.back.tab.montage")
-    elseif id == "negotiation" then
-        return T("herocard.back.tab.negotiation")
+local function SectionTitle(id)
+    if id == "stats" then
+        return T("herocard.back.section.stats")
+    elseif id == "resources" then
+        return T("herocard.back.section.resources")
+    elseif id == "abilities" then
+        return T("herocard.back.section.abilities")
+    elseif id == "features" then
+        return T("herocard.back.section.features")
     end
-    return T("herocard.back.tab.downtime")
+    return T("herocard.back.section.gear")
+end
+
+--- A section's big heading in the scroll: the place the jump row scrolls to.
+--- @param id string
+--- @return Panel
+local function SectionHeading(id)
+    return gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        tmargin = 4,
+        interactable = false,
+        Text{
+            text = string.upper(SectionTitle(id)),
+            fontSize = FONT_SECTION,
+            bold = true,
+            color = COLOR_ACCENT,
+            bmargin = 2,
+        },
+        Divider(),
+    }
 end
 
 --- @param id string
@@ -1678,61 +2016,10 @@ local function BucketLabel(id)
         return T("herocard.back.bucket.freestrike")
     elseif id == "standard" then
         return T("herocard.back.bucket.standard")
+    elseif id == "triggered" then
+        return T("herocard.back.bucket.triggered")
     end
     return T("herocard.back.bucket.other")
-end
-
---- A running scene's state from its module, or nil when none is running.
---- @param moduleName string
---- @return table|nil
-local function SceneState(moduleName)
-    local m = rawget(_G, moduleName)
-    if m == nil or m.GetState == nil then
-        return nil
-    end
-    local state = Try(function() return m.GetState() end)
-    if type(state) ~= "table" or state.phase == "done" then
-        return nil
-    end
-    return state
-end
-
---- The tab that fits what the party is doing now, or nil when nothing is
---- running: the card then opens on Combat with no current-scene dot.
---- @return string|nil
-local function CurrentMode()
-    local q = dmhub.initiativeQueue
-    if q ~= nil and not q.hidden then
-        return "combat"
-    end
-    if SceneState("EncounterNegotiation") ~= nil then
-        return "negotiation"
-    end
-    if SceneState("EncounterMontage") ~= nil or SceneState("EncounterGauntlet") ~= nil then
-        return "montage"
-    end
-    local respite = rawget(_G, "RSPShell")
-    if respite ~= nil and Try(function() return respite.IsOpen() end, false) then
-        return "downtime"
-    end
-    if q ~= nil and Try(function() return q.gameMode end) == "respite" then
-        return "downtime"
-    end
-    local analytics = rawget(_G, "EotwAnalytics")
-    if analytics ~= nil then
-        if Try(function() return analytics.IsTownOpen() end, false) then
-            return "downtime"
-        end
-        local phase = Try(function() return analytics.CurrentPhase() end)
-        if phase == "negotiation" then
-            return "negotiation"
-        elseif phase == "montage" or phase == "narrative" then
-            return "montage"
-        elseif phase == "gathering" then
-            return "downtime"
-        end
-    end
-    return nil
 end
 
 local function InCombat()
@@ -1740,91 +2027,38 @@ local function InCombat()
     return q ~= nil and not q.hidden
 end
 
---- One tab: a word with an optional icon above it, a bar under it while
---- selected, and a green dot while it is the current scene's tab. A click
---- picks the tab instead of turning the card.
---- @param args {text: string, icon: string|nil, fontSize: number, width: number, height: number, selected: boolean, live: boolean|nil, barColor: string, selectedFill: string, click: fun()}
+--- One button in the jump row: a word that lights on hover. A click scrolls
+--- to its section instead of turning the card.
+--- @param args {text: string, width: number, height: number, click: fun()}
 --- @return Panel
-local function TabButton(args)
-    local color = cond(args.selected, COLOR_TEXT, COLOR_MUTED)
-    local inner = {}
-    if args.icon ~= nil then
-        inner[#inner+1] = gui.Panel{
-            width = 13,
-            height = 13,
-            halign = "center",
-            bmargin = 2,
-            bgimage = args.icon,
-            bgcolor = color,
-            interactable = false,
-        }
-    end
-    inner[#inner+1] = gui.Label{
-        text = args.text,
-        width = "auto",
-        height = "auto",
-        halign = "center",
-        fontSize = args.fontSize,
-        bold = true,
-        color = color,
-        textWrap = false,
-        interactable = false,
-    }
-    local children = {
-        gui.Panel{
-            width = "auto",
-            height = "auto",
-            halign = "center",
-            valign = "center",
-            flow = "vertical",
-            interactable = false,
-            children = inner,
-        },
-        gui.Panel{
-            floating = true,
-            width = "100%",
-            height = 2,
-            valign = "bottom",
-            bgimage = "panels/square.png",
-            bgcolor = cond(args.selected, args.barColor, "#00000000"),
-            interactable = false,
-        },
-    }
-    if args.live then
-        children[#children+1] = gui.Panel{
-            floating = true,
-            width = 6,
-            height = 6,
-            halign = "right",
-            valign = "top",
-            x = -6,
-            y = 5,
-            --a dot is the shape itself, not a theme corner.
-            cornerRadius = 3,
-            bgimage = "panels/square.png",
-            bgcolor = COLOR_STAMINA,
-            interactable = false,
-        }
-    end
+local function JumpButton(args)
     return gui.Panel{
-        classes = {"heroCardTab"},
+        classes = {"heroCardJump"},
         styles = {
-            { selectors = {"heroCardTab"}, bgcolor = cond(args.selected, args.selectedFill, "#00000000") },
-            { selectors = {"heroCardTab", "hover"}, bgcolor = COLOR_PLATE },
+            { selectors = {"heroCardJump"}, bgcolor = "#00000000" },
+            { selectors = {"heroCardJump", "hover"}, bgcolor = COLOR_PLATE },
+            { selectors = {"heroCardJumpLabel"}, color = COLOR_MUTED },
+            { selectors = {"heroCardJumpLabel", "parent:hover"}, color = COLOR_TEXT },
         },
         width = args.width,
         height = args.height,
         bgimage = "panels/square.png",
-        hover = function(element)
-            if args.live then
-                element.tooltip = TipFrame(T("herocard.back.tab.current"))
-            end
-        end,
         click = function(element)
             audio.FireSoundEvent("Mouse.Click")
             args.click()
         end,
-        children = children,
+        gui.Label{
+            classes = {"heroCardJumpLabel"},
+            text = args.text,
+            width = "auto",
+            height = "auto",
+            halign = "center",
+            valign = "center",
+            fontSize = FONT_BODY,
+            bold = true,
+            textWrap = false,
+            interactable = false,
+        },
     }
 end
 
@@ -1837,75 +2071,18 @@ local function HeroResource(c)
     return name, tonumber(value) or 0
 end
 
---- The main tab row, and under Combat the second row.
---- @param state {tab: string, sub: string}
---- @param pick fun(tab: string, sub: string|nil)
+--- The jump row: one button per section, each scrolling to its heading.
+--- @param jump fun(section: string)
 --- @return Panel
-local function HeroTabs(state, c, pick)
-    local live = CurrentMode()
-    local tabWidth = math.floor(INNER_WIDTH / #HERO_TABS)
-    local mainTabs = {}
-    for _, tab in ipairs(HERO_TABS) do
-        mainTabs[#mainTabs+1] = TabButton{
-            text = TabLabel(tab.id),
-            icon = tab.icon,
-            fontSize = 11,
-            width = tabWidth,
-            height = TAB_ROW_HEIGHT,
-            selected = state.tab == tab.id,
-            live = live == tab.id,
-            barColor = COLOR_GOLD,
-            selectedFill = "#00000000",
-            click = function() pick(tab.id, nil) end,
-        }
-    end
-    local rows = {
-        gui.Panel{
-            width = INNER_WIDTH,
-            height = TAB_ROW_HEIGHT,
-            flow = "horizontal",
-            interactable = false,
-            children = mainTabs,
-        },
-        Divider(),
-    }
-    if state.tab == "combat" then
-        local resourceName, resourceValue = HeroResource(c)
-        local subWidth = math.floor(INNER_WIDTH / #COMBAT_SUBS)
-        local subTabs = {}
-        for _, sub in ipairs(COMBAT_SUBS) do
-            local text
-            if sub == "basics" then
-                text = T("herocard.back.sub.basics")
-            elseif sub == "abilities" then
-                text = T("herocard.back.sub.abilities")
-            elseif sub == "triggers" then
-                text = T("herocard.back.sub.triggers")
-            else
-                text = T("herocard.back.sub.resource", {
-                    resource = resourceName,
-                    value = string.format("<color=%s>%d</color>", COLOR_RESOURCE, resourceValue),
-                })
-            end
-            subTabs[#subTabs+1] = TabButton{
-                text = text,
-                fontSize = 11.5,
-                width = subWidth,
-                height = SUB_ROW_HEIGHT,
-                selected = state.sub == sub,
-                barColor = COLOR_BLUE,
-                selectedFill = COLOR_PLATE,
-                click = function() pick("combat", sub) end,
-            }
-        end
-        rows[#rows+1] = gui.Panel{
-            width = INNER_WIDTH,
-            height = SUB_ROW_HEIGHT,
-            flow = "horizontal",
-            bgimage = "panels/square.png",
-            bgcolor = "#0b0d10",
-            interactable = false,
-            children = subTabs,
+local function JumpRow(jump)
+    local width = math.floor(INNER_WIDTH / #HERO_SECTIONS)
+    local buttons = {}
+    for _, id in ipairs(HERO_SECTIONS) do
+        buttons[#buttons+1] = JumpButton{
+            text = SectionTitle(id),
+            width = width,
+            height = JUMP_ROW_HEIGHT,
+            click = function() jump(id) end,
         }
     end
     return gui.Panel{
@@ -1913,7 +2090,14 @@ local function HeroTabs(state, c, pick)
         height = "auto",
         flow = "vertical",
         interactable = false,
-        children = rows,
+        gui.Panel{
+            width = INNER_WIDTH,
+            height = JUMP_ROW_HEIGHT,
+            flow = "horizontal",
+            interactable = false,
+            children = buttons,
+        },
+        Divider(),
     }
 end
 
@@ -2064,11 +2248,12 @@ local function AbilityItemRow(item, tok, spendable, usable)
 end
 
 --- Adds a folding bucket of rows: its heading, then the rows.
-local function AppendBucket(result, info, title, rows, foldedByDefault)
+--- @param count? number what the folded heading counts, when not every row
+local function AppendBucket(result, info, title, rows, foldedByDefault, count)
     if #rows == 0 then
         return
     end
-    result[#result+1] = BucketHeading(title, #rows, COLOR_GOLD)
+    result[#result+1] = BucketHeading(title, count or #rows, COLOR_ACCENT)
     info[#info+1] = { heading = true, bucket = title, foldedByDefault = foldedByDefault }
     for _, row in ipairs(rows) do
         row.selfStyle.bmargin = 1
@@ -2079,7 +2264,7 @@ end
 
 --- A muted line for a tab or section with nothing in it.
 local function EmptyLine(text)
-    return Text{ text = "<i>" .. text .. "</i>", fontSize = 12, color = COLOR_MUTED }
+    return Text{ text = "<i>" .. text .. "</i>", color = COLOR_MUTED }
 end
 
 local function Lines(lines)
@@ -2095,26 +2280,6 @@ local function Lines(lines)
     }
 end
 
---- Combat > Abilities: every ability in folding buckets.
-local function AbilitiesTab(tok, c, state)
-    local buckets = SortAbilities(HeroAbilityGroups(tok, state))
-    local spendable = SpendableResource(c)
-    local result, info = {}, {}
-    for _, id in ipairs(HERO_BUCKETS) do
-        local rows = {}
-        for _, item in ipairs(buckets[id]) do
-            local ok, row = pcall(AbilityItemRow, item, tok, spendable, true)
-            if ok and row ~= nil then
-                rows[#rows+1] = row
-            end
-        end
-        AppendBucket(result, info, BucketLabel(id), rows, id ~= "signature")
-    end
-    if #result == 0 then
-        return { EmptyLine(T("herocard.back.abilities.none")) }, { { heading = false } }
-    end
-    return result, info
-end
 
 --- One triggered action: its row, then what sets it off.
 local function TriggerEntry(item, tok, c)
@@ -2128,7 +2293,6 @@ local function TriggerEntry(item, tok, c)
             text = T("herocard.back.trigger.when", { trigger = when }),
             width = CONTENT_WIDTH - 16,
             lmargin = 8,
-            fontSize = 11.5,
         }
     end
     return gui.Panel{
@@ -2140,63 +2304,339 @@ local function TriggerEntry(item, tok, c)
     }
 end
 
---- Combat > Triggers: whether the triggered action is spent this round, then
---- every triggered action.
-local function TriggersTab(tok, c, state)
-    local _, triggers = SortAbilities(HeroAbilityGroups(tok, state))
-    local builders = {}
-    if InCombat() then
-        builders[#builders+1] = function()
-            local id = CharacterResource.triggerResourceId
-            local max = tonumber(Try(function() return c:GetResources()[id] end, 0)) or 0
-            local used = tonumber(Try(function() return c:GetResourceUsage(id, "round") end, 0)) or 0
-            if max <= 0 then
-                return nil
-            end
-            if used < max then
-                return Text{ text = T("herocard.back.triggers.ready"), fontSize = 12, bold = true, color = COLOR_STAMINA }
-            end
-            return Text{ text = T("herocard.back.triggers.used"), fontSize = 12, color = COLOR_MUTED }
-        end
+--- In combat: whether the triggered action is spent this round. Nil outside
+--- combat, or for a hero with no triggered action to spend.
+local function TriggerReadyLine(c)
+    if not InCombat() then
+        return nil
     end
-    if #triggers == 0 then
-        builders[#builders+1] = function() return EmptyLine(T("herocard.back.triggers.none")) end
+    local id = CharacterResource.triggerResourceId
+    local max = tonumber(Try(function() return c:GetResources()[id] end, 0)) or 0
+    local used = tonumber(Try(function() return c:GetResourceUsage(id, "round") end, 0)) or 0
+    if max <= 0 then
+        return nil
     end
-    for _, item in ipairs(triggers) do
-        builders[#builders+1] = function() return TriggerEntry(item, tok, c) end
+    if used < max then
+        return Text{ text = T("herocard.back.triggers.ready"), bold = true, color = COLOR_STAMINA, bmargin = 2 }
     end
-    return Collect(builders)
+    return Text{ text = T("herocard.back.triggers.used"), color = COLOR_MUTED, bmargin = 2 }
 end
 
---- The resource's name beside the hero's amount, large.
---- @param tok CharacterToken hover: the resource's history, as the tac panel's box shows it
-local function ResourceHeadline(c, tok)
-    local name, value = HeroResource(c)
+--- The hero's potencies, Weak, Average and Strong, with their bonuses: the top
+--- of Abilities, since every potency effect in them is checked against these.
+--- Hover: what potency does.
+local function PotencyRow(c)
+    --the rules' potency names, with the card's words for them.
+    local tiers = {
+        { id = "weak", text = T("herocard.back.potency.weak") },
+        { id = "average", text = T("herocard.back.potency.average") },
+        { id = "strong", text = T("herocard.back.potency.strong") },
+    }
+    local labelWidth = 66
+    local cellWidth = math.floor((CONTENT_WIDTH - labelWidth) / #tiers)
+    local cells = {
+        Text{ text = T("herocard.back.potency.title"), width = labelWidth, color = COLOR_MUTED, valign = "center", textWrap = false },
+    }
+    for _, tier in ipairs(tiers) do
+        local value = tonumber(Try(function() return c:CalculatePotencyValue(tier.id) end))
+        if value == nil then
+            return nil
+        end
+        cells[#cells+1] = gui.Panel{
+            width = cellWidth - 6,
+            height = 24,
+            rmargin = 6,
+            bgimage = "panels/square.png",
+            bgcolor = COLOR_PLATE,
+            border = 1,
+            borderColor = "#3a4654",
+            interactable = false,
+            Text{
+                text = string.format("<b><size=%d><color=%s>%d</color></size></b>  %s", FONT_NAME, COLOR_TEXT, value, tier.text),
+                height = "100%",
+                valign = "center",
+                fontSize = FONT_SMALL,
+                color = COLOR_MUTED,
+                textAlignment = "center",
+                textWrap = false,
+            },
+        }
+    end
+    return WithHover(gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "horizontal",
+        --clear of the Abilities heading's rule above it.
+        tmargin = 8,
+        interactable = false,
+        children = cells,
+    }, function() return T("herocard.back.potency.tip") end)
+end
+
+--- "move", "main", "maneuver" or "other": the kind of action an ability takes,
+--- from its action resource's (untranslated) name, as the hero sheet sorts
+--- them (EotwHeroSheetData AbilityGroup).
+local function ActionKind(ability)
+    local name = Try(function()
+        local rid = ability:ActionResource()
+        local resource = dmhub.GetTable(CharacterResource.tableName)[rid]
+        return string.lower(resource.name)
+    end, "")
+    if string.find(name, "main", 1, true) then
+        return "main"
+    elseif string.find(name, "maneuver", 1, true) then
+        return "maneuver"
+    elseif string.find(name, "move", 1, true) then
+        return "move"
+    end
+    return "other"
+end
+
+--- One action in an "On your turn" line: its name, its card on hover, and a
+--- click uses it (as an ability row's does).
+local function ActionPiece(item, tok, last)
     local charid = tok.charid
-    local valueLabel = Text{ text = tostring(value), width = "auto", fontSize = 40, bold = true, color = COLOR_RESOURCE, textWrap = false, valign = "center", rmargin = 12 }
-    local children = { valueLabel }
-    --edited where it stands, as on the card's front (who may edit is decided
-    --there).
+    return gui.Panel{
+        classes = {"heroCardAction"},
+        width = "auto",
+        height = "auto",
+        rmargin = 4,
+        bgimage = "panels/square.png",
+        styles = {
+            { selectors = {"heroCardAction"}, bgcolor = "#00000000" },
+            { selectors = {"heroCardAction", "hover"}, bgcolor = COLOR_PLATE },
+        },
+        hover = function(element)
+            ShowHover(element, function()
+                if item.ability == nil then
+                    return nil
+                end
+                return item.ability:Render({ width = 420 }, { token = tok })
+            end)
+        end,
+        click = function(element)
+            if item.ability ~= nil then
+                UseAbility(charid, item.ability)
+            end
+        end,
+        Text{ text = (item.name or "") .. cond(last, "", ","), width = "auto", color = COLOR_SOFT, textWrap = false },
+    }
+end
+
+--- Every hero's standard actions, by when they are taken: Move, Main,
+--- Maneuvers (and anything else), one wrapping line each. Replaces a row per
+--- action: these are a reference more than a list to read through.
+local function OnYourTurn(items, tok)
+    local kinds = {
+        { id = "move", label = T("herocard.back.turn.move") },
+        { id = "main", label = T("herocard.back.turn.main") },
+        { id = "maneuver", label = T("herocard.back.turn.maneuvers") },
+        { id = "other", label = T("herocard.back.turn.other") },
+    }
+    local byKind = {}
+    for _, item in ipairs(items) do
+        local kind = item.ability ~= nil and ActionKind(item.ability) or "other"
+        byKind[kind] = byKind[kind] or {}
+        local list = byKind[kind]
+        list[#list+1] = item
+    end
+    local lines = {}
+    for _, kind in ipairs(kinds) do
+        local list = byKind[kind.id]
+        if list ~= nil and #list > 0 then
+            table.sort(list, function(a, b) return (a.name or "") < (b.name or "") end)
+            local pieces = {
+                Text{ text = kind.label, width = "auto", color = COLOR_MUTED, rmargin = 8, textWrap = false, valign = "center" },
+            }
+            for i, item in ipairs(list) do
+                pieces[#pieces+1] = ActionPiece(item, tok, i == #list)
+            end
+            lines[#lines+1] = gui.Panel{
+                width = CONTENT_WIDTH,
+                height = "auto",
+                flow = "horizontal",
+                wrap = true,
+                bmargin = 3,
+                interactable = false,
+                children = pieces,
+            }
+        end
+    end
+    return Lines(lines)
+end
+
+--- Abilities: every ability in folding buckets in the sheet's order, the
+--- triggered actions in their own bucket with what sets each off.
+--- Appended to result/info.
+local function AppendAbilities(result, info, tok, c, state)
+    local buckets, triggers = SortAbilities(HeroAbilityGroups(tok, state))
+    buckets.triggered = triggers
+    local spendable = SpendableResource(c)
+    local before = #result
+    for _, id in ipairs(HERO_BUCKETS) do
+        local rows = {}
+        if id == "triggered" and #triggers > 0 then
+            local ok, ready = pcall(TriggerReadyLine, c)
+            if ok and ready ~= nil then
+                rows[#rows+1] = ready
+            end
+        end
+        if id == "standard" and #(buckets[id] or {}) > 0 then
+            local ok, turn = pcall(OnYourTurn, buckets[id], tok)
+            if ok and turn ~= nil then
+                rows[#rows+1] = turn
+            end
+        end
+        for _, item in ipairs(id == "standard" and {} or buckets[id] or {}) do
+            local ok, row
+            if id == "triggered" then
+                ok, row = pcall(TriggerEntry, item, tok, c)
+            else
+                ok, row = pcall(AbilityItemRow, item, tok, spendable, true)
+            end
+            if ok and row ~= nil then
+                rows[#rows+1] = row
+            end
+        end
+        AppendBucket(result, info, BucketLabel(id), rows, not OPEN_BUCKETS[id], #(buckets[id] or {}))
+    end
+    if #result == before then
+        result[#result+1] = EmptyLine(T("herocard.back.abilities.none"))
+        info[#info+1] = { heading = false }
+    end
+end
+
+--the heroic resource's amount: a stat number, larger than the stamina numbers.
+local RESOURCE_FONT_SIZE = FONT_STAT
+
+--- A resource on one line in Stats: the amount, then its name. Edited where it
+--- stands while current() gives a number; hover shows its history.
+--- With max, the amount reads "left/max" and an edit types what is left.
+--- @param args {name: string, value: number, max: number|nil, holder: CharacterToken, resourceid: string, current: (fun(): number|nil)|nil, apply: fun(amount: integer)|nil}
+--- @return Panel
+local function ResourceLine(args)
+    local function AmountText(value)
+        if args.max == nil then
+            return tostring(value)
+        end
+        return string.format("%d/%d", math.floor(value), math.floor(args.max))
+    end
+    local valueLabel = Text{ text = AmountText(args.value), width = "auto", fontSize = RESOURCE_FONT_SIZE, bold = true, color = COLOR_RESOURCE, textWrap = false, valign = "center", rmargin = 6 }
     local card = rawget(_G, "EotwHeroCard")
-    if card ~= nil and card.HeroResourceCurrent(charid) ~= nil then
-        --room for the highlight's left edge inside the tab's clip.
+    if card ~= nil and args.current ~= nil and args.current() ~= nil then
+        --room for the highlight's left edge inside the scroll's clip.
         valueLabel.selfStyle.lmargin = 4
         g_resourceEntries[#g_resourceEntries+1] = card.CreateNumberEntry{
             label = valueLabel,
-            fontSize = 40,
+            fontSize = RESOURCE_FONT_SIZE,
             color = COLOR_RESOURCE,
-            current = function() return card.HeroResourceCurrent(charid) end,
-            apply = function(amount) card.SetHeroResource(charid, amount) end,
+            current = args.current,
+            apply = args.apply,
+            --after an edit the label goes back to "left/max", not just the number.
+            refreshText = args.max ~= nil and function()
+                local current = args.current()
+                if current ~= nil then
+                    valueLabel.text = AmountText(current)
+                end
+            end or nil,
         }
     end
-    children[#children+1] = Text{ text = name, width = "auto", fontSize = 20, bold = true, color = COLOR_TEXT, textWrap = false, valign = "center" }
-    return WithHover(gui.Panel{
+    local holder, resourceid, name = args.holder, args.resourceid, args.name
+    local line = gui.Panel{
         width = "auto",
         height = "auto",
         flow = "horizontal",
+        bmargin = 2,
         interactable = false,
-        children = children,
-    }, function() return HistoryTip(tok, CharacterResource.heroicResourceId, name) end)
+        valueLabel,
+        Text{ text = name, width = "auto", fontSize = FONT_NAME, bold = true, color = COLOR_SOFT, textWrap = false, valign = "center" },
+    }
+    --WithHover adds the hover to this panel itself; returning the local keeps the type a plain Panel.
+    WithHover(line, function() return HistoryTip(holder, resourceid, name) end)
+    return line
+end
+
+--- The hero's heroic resource (who may edit it is decided on the card's front).
+local function ResourceHeadline(c, tok)
+    local name, value = HeroResource(c)
+    local charid = tok.charid
+    local card = rawget(_G, "EotwHeroCard")
+    return ResourceLine{
+        name = name,
+        value = value,
+        holder = tok,
+        resourceid = CharacterResource.heroicResourceId,
+        current = card ~= nil and function() return card.HeroResourceCurrent(charid) end or nil,
+        apply = card ~= nil and function(amount) card.SetHeroResource(charid, amount) end or nil,
+    }
+end
+
+--- A class's own resource (Rampage, Patron's Gaze), from its tac panel
+--- display's card entry, as a line like the heroic resource's. Editable by
+--- whoever may edit the heroic resource.
+--- @param info {name: string, resourceid: string, holder: CharacterToken}
+local function ClassResourceLine(tok, info)
+    local holder, resourceid = info.holder, info.resourceid
+    --a resource with a usage limit (so many per encounter or per rest) shows
+    --what is left of its max; one without (Rampage) shows the amount it holds.
+    local resource = dmhub.GetTable(CharacterResource.tableName)[resourceid]
+    local limit = resource ~= nil and resource.usageLimit or "unbounded"
+    --- @return number amount, number|nil max
+    local function Amount()
+        local props = holder.properties
+        if limit == "unbounded" then
+            return tonumber(Try(function() return props:GetUnboundedResourceQuantity(resourceid) end, 0)) or 0, nil
+        end
+        local max = tonumber(Try(function() return props:GetResources()[resourceid] end, 0)) or 0
+        local used = tonumber(Try(function() return props:GetResourceUsage(resourceid, limit) end, 0)) or 0
+        return math.max(0, max - used), max
+    end
+    local value, max = Amount()
+    local charid = tok.charid
+    local card = rawget(_G, "EotwHeroCard")
+    local current = nil
+    if card ~= nil then
+        current = function()
+            if card.HeroResourceCurrent(charid) == nil or not holder.valid then
+                return nil
+            end
+            local amount = Amount()
+            return amount
+        end
+    end
+    return ResourceLine{
+        name = info.name,
+        value = value,
+        max = max,
+        holder = holder,
+        resourceid = resourceid,
+        current = current,
+        apply = function(amount)
+            if not holder.valid then
+                return
+            end
+            local have, most = Amount()
+            local n = math.max(0, amount)
+            if most ~= nil then
+                n = math.min(n, most)
+            end
+            if n == have then
+                return
+            end
+            holder:ModifyProperties{
+                description = "Set " .. info.name,
+                execute = function()
+                    if most == nil then
+                        holder.properties:AddUnboundedResource(resourceid, n - have, info.name)
+                    elseif n > have then
+                        holder.properties:RefreshResource(resourceid, limit, n - have, info.name)
+                    else
+                        holder.properties:ConsumeResource(resourceid, limit, have - n, info.name)
+                    end
+                end,
+            }
+        end,
+    }
 end
 
 --- Level 10: the class's epic resource and how much the hero has.
@@ -2210,30 +2650,14 @@ local function EpicResource(tok)
     if epic == nil or epic.name == nil or epic.name == "" then
         return nil
     end
-    --hover: its history, as the tac panel's Other Resources row keeps it.
-    local name = epic.name
-    return WithHover(TwoColumnRow(T("herocard.back.resource.epic", { resource = name }), tostring(epic.value or 0), COLOR_RESOURCE), function()
-        return HistoryTip(tok, CharacterResource.epicResourceId, name)
-    end)
-end
-
---- The heroic abilities the resource pays for, cheapest first.
-local function SpendList(tok, c, state)
-    local buckets = SortAbilities(HeroAbilityGroups(tok, state))
-    if #buckets.heroic == 0 then
-        return nil
-    end
-    local name = HeroResource(c)
-    local spendable = SpendableResource(c)
-    local rows = { SectionLabel(T("herocard.back.resource.spend", { resource = name }), COLOR_RESOURCE) }
-    for _, item in ipairs(buckets.heroic) do
-        local ok, row = pcall(AbilityItemRow, item, tok, spendable)
-        if ok and row ~= nil then
-            row.selfStyle.bmargin = 1
-            rows[#rows+1] = row
-        end
-    end
-    return Lines(rows)
+    --a resource, so a resource line like the heroic resource's (not edited
+    --here); hover: its history, as the tac panel's Other Resources row keeps it.
+    return ResourceLine{
+        name = T("herocard.back.resource.epic", { resource = epic.name }),
+        value = tonumber(epic.value) or 0,
+        holder = tok,
+        resourceid = CharacterResource.epicResourceId,
+    }
 end
 
 --- One threshold of a growing resources table: the amount it needs, then
@@ -2261,13 +2685,13 @@ local function GrowthRow(need, text, active, expiring)
                 text = tostring(need),
                 height = "100%",
                 valign = "center",
-                fontSize = 12,
+                fontSize = FONT_BODY,
                 bold = true,
                 textAlignment = "center",
                 color = cond(active, "#1a1200", COLOR_RESOURCE),
             },
         },
-        Text{ text = text, width = CONTENT_WIDTH - 32, lmargin = 10, fontSize = 12, valign = "center" },
+        Text{ text = text, width = CONTENT_WIDTH - 32, lmargin = 10, valign = "center" },
     }, cond(active, 1, cond(expiring, 0.75, 0.45)))
 end
 
@@ -2315,9 +2739,260 @@ end
 --the tac panel's own resource boxes; the card shows these itself.
 local CORE_RESOURCE_DISPLAYS = { victories = true, heroic = true, recoveries = true, herotokens = true, surges = true }
 
---- The class's own pieces of the tac panel, in its styles: the boxes classes
---- register (the Beastheart's Rampage, the Acolyte's Patron's Gaze) and the
---- Summoner's minion squads. Each hides itself on a hero it doesn't fit.
+--- The class resources registered with the tac panel that say how the card
+--- shows them (entry.card): one line each, like the heroic resource's.
+local function ClassResourceLines(tok)
+    local tac = rawget(_G, "TacPanel")
+    if tac == nil or tac.GetHeroicResourceDisplays == nil then
+        return nil
+    end
+    local lines = {}
+    for _, entry in ipairs(tac.GetHeroicResourceDisplays()) do
+        if not CORE_RESOURCE_DISPLAYS[entry.id] and entry.card ~= nil then
+            local ok, info = pcall(entry.card, tok)
+            if ok and info ~= nil and info.holder ~= nil and info.holder.valid then
+                local okLine, line = pcall(ClassResourceLine, tok, info)
+                if okLine and line ~= nil then
+                    lines[#lines+1] = line
+                end
+            end
+        end
+    end
+    return Lines(lines)
+end
+
+--- A small word that lights on hover and does something on click, instead of
+--- turning the card.
+--- @param args {text: string, tip: string|nil, click: fun()}
+--- @return Panel
+local function LinkButton(args)
+    return gui.Panel{
+        classes = {"heroCardLink"},
+        styles = {
+            { selectors = {"heroCardLink"}, bgcolor = "#00000000" },
+            { selectors = {"heroCardLink", "hover"}, bgcolor = "#ffffff14" },
+            { selectors = {"heroCardLinkLabel"}, color = COLOR_BLUE },
+            { selectors = {"heroCardLinkLabel", "parent:hover"}, color = COLOR_TEXT },
+        },
+        width = "auto",
+        height = "auto",
+        hpad = 4,
+        vpad = 1,
+        lmargin = 4,
+        valign = "center",
+        bgimage = "panels/square.png",
+        hover = function(element)
+            if args.tip ~= nil then
+                element.tooltip = TipFrame(args.tip)
+            end
+        end,
+        click = function(element)
+            audio.FireSoundEvent("Mouse.Click")
+            args.click()
+        end,
+        gui.Label{
+            classes = {"heroCardLinkLabel"},
+            text = args.text,
+            width = "auto",
+            height = "auto",
+            fontSize = FONT_SMALL,
+            bold = true,
+            textWrap = false,
+            interactable = false,
+        },
+    }
+end
+
+--- One squad: its name, how many minions are up and its Stamina, their
+--- portraits, and a thin bar in the squad's colour.
+local function SquadRow(name, total, liveTokens, sq)
+    local maxhp = tonumber(sq.maximum_health) or 0
+    local hp = math.max(0, maxhp - (tonumber(sq.damage_taken) or 0))
+    local pct = 0
+    if maxhp > 0 then
+        pct = math.max(0, math.min(1, hp / maxhp))
+    end
+    local portraits = {}
+    for _, minion in ipairs(liveTokens) do
+        local ok, image = pcall(gui.CreateTokenImage, minion, { width = 22, height = 22, rmargin = 3, bmargin = 2, interactable = false })
+        if ok and image ~= nil then
+            portraits[#portraits+1] = image
+        end
+    end
+    local barWidth = CONTENT_WIDTH - 20
+    return gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        tmargin = 4,
+        interactable = false,
+        gui.Panel{
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+            interactable = false,
+            Text{ text = name, width = "55%", fontSize = FONT_NAME, bold = true, color = COLOR_TEXT, textWrap = false },
+            Text{
+                text = T("herocard.back.summoner.count", {
+                    dot = MIDDOT,
+                    live = string.format("%d", tonumber(sq.liveMinions) or #liveTokens),
+                    total = string.format("%d", total),
+                    stamina = string.format("<b><color=%s>%d</color></b>/%d", COLOR_TEXT, hp, maxhp),
+                }),
+                width = "45%",
+                fontSize = FONT_SMALL,
+                color = COLOR_MUTED,
+                textAlignment = "right",
+                textWrap = false,
+            },
+        },
+        gui.Panel{
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+            wrap = true,
+            tmargin = 3,
+            interactable = false,
+            children = portraits,
+        },
+        gui.Panel{
+            width = barWidth,
+            height = 6,
+            tmargin = 2,
+            bgimage = "panels/square.png",
+            bgcolor = "#00000080",
+            interactable = false,
+            gui.Panel{
+                floating = true,
+                halign = "left",
+                width = math.floor(barWidth * pct),
+                height = "100%",
+                bgimage = "panels/square.png",
+                bgcolor = sq.color or COLOR_STAMINA,
+                interactable = false,
+            },
+        },
+    }
+end
+
+--- A Summoner's minion squads in the card's style, on a plate like the
+--- stamina strip. Sacrifice and Edit for whoever controls the hero; the
+--- squads' rules on the label's hover. Nil for a hero who isn't a summoner.
+local function MinionSquads(tok, c)
+    local range = tonumber(Try(function() return c:CalculateNamedCustomAttribute("SummonerRange") end, 0)) or 0
+    if range <= 0 then
+        return nil
+    end
+    local control = Try(function() return tok.canControlAsUser end, false) == true
+
+    local title = SectionLabel(T("herocard.back.summoner.title"))
+    title.selfStyle.width = "auto"
+    title.selfStyle.valign = "center"
+    local header = {
+        --hover: what a squad does on its turn.
+        WithHover(title, function()
+            return TipFrame(T("herocard.back.summoner.rules"), true)
+        end),
+    }
+    if control then
+        local buttons = {}
+        buttons[#buttons+1] = LinkButton{
+            text = T("herocard.back.summoner.sacrifice"),
+            tip = T("herocard.back.summoner.sacrifice_tip"),
+            click = function()
+                if not tok.valid or not tok.canControlAsUser then
+                    return
+                end
+                local utils = rawget(_G, "MCDMUtils")
+                local ability = utils ~= nil and utils.GetStandardAbility("Summoner Sacrifice Minions") or nil
+                local hud = rawget(_G, "gamehud")
+                if ability == nil or hud == nil or hud.actionBarPanel == nil then
+                    return
+                end
+                hud.actionBarPanel:FireEventTree("invokeAbility", tok, ability:MakeTemporaryClone(), {})
+            end,
+        }
+        buttons[#buttons+1] = LinkButton{
+            text = T("herocard.back.summoner.edit"),
+            tip = T("herocard.back.summoner.edit_tip"),
+            click = function()
+                if not tok.valid or not tok.canControlAsUser then
+                    return
+                end
+                local minion = rawget(_G, "DrawSteelMinion")
+                if minion ~= nil then
+                    minion.ShowSquadManager(tok)
+                end
+            end,
+        }
+        header[#header+1] = gui.Panel{
+            width = "auto",
+            height = "auto",
+            halign = "right",
+            flow = "horizontal",
+            interactable = false,
+            children = buttons,
+        }
+    end
+
+    local children = {
+        gui.Panel{
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+            interactable = false,
+            children = header,
+        },
+    }
+
+    local squads = Try(function() return c:GetSummonedSquadsByType(nil) end, {})
+    local list = {}
+    for squadName, info in pairs(squads) do
+        local live = {}
+        for _, charid in ipairs(info.charids or {}) do
+            local minion = dmhub.GetTokenById(charid)
+            if minion ~= nil and minion.valid and minion.properties ~= nil and not Try(function() return minion.properties:IsDeadOrDying() end, false) then
+                live[#live+1] = minion
+            end
+        end
+        if #live > 0 then
+            table.sort(live, function(a, b) return a.charid < b.charid end)
+            list[#list+1] = { name = squadName, total = #(info.charids or {}), live = live }
+        end
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    for _, entry in ipairs(list) do
+        local leader = entry.live[1]
+        pcall(function() leader.properties:RefreshSquadInfo(leader) end)
+        local sq = Try(function() return leader.properties:try_get("_tmp_minionSquad") end)
+        if sq ~= nil then
+            local ok, row = pcall(SquadRow, entry.name, entry.total, entry.live, sq)
+            if ok and row ~= nil then
+                children[#children+1] = row
+            end
+        end
+    end
+    if #list == 0 then
+        children[#children+1] = Text{ text = "<i>" .. T("herocard.back.summoner.none") .. "</i>", color = COLOR_MUTED }
+    end
+
+    return gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        hpad = 10,
+        vpad = 6,
+        borderBox = true,
+        bgimage = "panels/square.png",
+        bgcolor = COLOR_PLATE,
+        interactable = false,
+        children = children,
+    }
+end
+
+--- The class's own pieces of the tac panel that have no card form yet, in the
+--- tac panel's styles: boxes a class registers without entry.card. Each hides
+--- itself on a hero it doesn't fit.
 --- TacPanel is game-side: in town there is none. Kept on the card's state and
 --- refreshed, so the boxes keep their state.
 local function ClassPanel(tok, c, state)
@@ -2330,7 +3005,7 @@ local function ClassPanel(tok, c, state)
         if tac.GetHeroicResourceDisplays ~= nil then
             local boxes = {}
             for _, entry in ipairs(tac.GetHeroicResourceDisplays()) do
-                if not CORE_RESOURCE_DISPLAYS[entry.id] then
+                if not CORE_RESOURCE_DISPLAYS[entry.id] and entry.card == nil then
                     local ok, box = pcall(entry.create)
                     if ok and box ~= nil then
                         boxes[#boxes+1] = box
@@ -2347,9 +3022,6 @@ local function ClassPanel(tok, c, state)
                 }
             end
         end
-        if tac.Summoner ~= nil then
-            children[#children+1] = tac.Summoner()
-        end
         if #children == 0 then
             return nil
         end
@@ -2363,19 +3035,6 @@ local function ClassPanel(tok, c, state)
     end
     state.classPanel:FireEventTree("refreshToken", tok)
     return state.classPanel
-end
-
---- Combat > the heroic resource: how much, how to gain it, what to spend it
---- on, what having it unlocks, and the class's own panel.
-local function ResourceTab(tok, c, state)
-    return Collect{
-        function() return ResourceHeadline(c, tok) end,
-        function() return EpicResource(tok) end,
-        function() return ResourceGains(c) end,
-        function() return SpendList(tok, c, state) end,
-        function() return GrowthTables(c) end,
-        function() return ClassPanel(tok, c, state) end,
-    }
 end
 
 --- Rolls a test with a skill: the skill's own characteristic (or the hero's
@@ -2423,7 +3082,7 @@ local function SkillPiece(tok, skill, last, style)
             audio.FireSoundEvent("Mouse.Click")
             pcall(RollSkillTest, tok, skill)
         end,
-        Text{ text = skill.name .. cond(last, "", ","), width = "auto", fontSize = 12, bold = style ~= nil and style.bold == true, color = style ~= nil and style.color or COLOR_SOFT, textWrap = false },
+        Text{ text = skill.name .. cond(last, "", ","), width = "auto", fontSize = FONT_BODY, bold = style ~= nil and style.bold == true, color = style ~= nil and style.color or COLOR_SOFT, textWrap = false },
     }
 end
 
@@ -2442,7 +3101,7 @@ local function SkillsByGroup(c, tok)
         if #skills > 0 then
             table.sort(skills, function(a, b) return a.name < b.name end)
             local pieces = {
-                Text{ text = string.format("<b><color=%s>%s</color></b>", COLOR_MUTED, string.upper(cat.text)), width = "auto", fontSize = 12, rmargin = 8, textWrap = false },
+                Text{ text = cat.text, width = "auto", color = COLOR_MUTED, rmargin = 8, textWrap = false },
             }
             for i, skill in ipairs(skills) do
                 pieces[#pieces+1] = SkillPiece(tok, skill, i == #skills)
@@ -2464,17 +3123,12 @@ local function SkillsByGroup(c, tok)
     return Lines(lines)
 end
 
-local function HeroTokensLine(c)
-    local tokens = Try(function() return c:GetHeroTokens() end, 0)
-    return LabelledLine(T("herocard.back.label.hero_tokens"), string.format("<b><color=%s>%d</color></b>", COLOR_TEXT, tonumber(tokens) or 0))
-end
-
 local function PerksLine(c)
     local perks = PerksText(c)
     if perks == "" then
         return nil
     end
-    return LabelledLine(T("herocard.back.label.perks"), perks)
+    return LabelledLine(T("herocard.back.label.perks"), perks, true)
 end
 
 local function NotesLine(c)
@@ -2482,87 +3136,109 @@ local function NotesLine(c)
     if notes == nil then
         return nil
     end
-    return LabelledLine(T("herocard.back.label.notes"), string.format("<i>%s</i>", notes))
+    return LabelledLine(T("herocard.back.label.notes"), string.format("<i>%s</i>", notes), true)
 end
 
---- Montage: what a test leans on.
-local function MontageTab(tok, c)
-    return Collect{
-        function() return Characteristics(c, tok) end,
-        function() return HeroTokensLine(c) end,
-        function() return SkillsByGroup(c, tok) end,
-        function() return MovementLine(c, tok) end,
-        function() return PerksLine(c) end,
-    }
-end
-
---- The interpersonal skills, trained ones first, the rest muted; each hovers
---- and rolls a test, as on the Montage tab.
-local function InterpersonalSkills(c, tok)
-    local trained, untrained = {}, {}
-    pcall(function()
-        for _, skill in ipairs(Skill.SkillsInfo) do
-            if skill.category == "interpersonal" then
-                if c:ProficientInSkill(skill) then
-                    trained[#trained+1] = skill
-                else
-                    untrained[#untrained+1] = skill
-                end
+--- The hero's complications: each one's name (its overview on hover), then
+--- its benefit and drawback. nil for a hero with none.
+local function Complications(c)
+    local list = Try(function() return c:Complications() end, {})
+    if #list == 0 then
+        return nil
+    end
+    table.sort(list, function(a, b) return (a.name or "") < (b.name or "") end)
+    local children = { SectionLabel(T("herocard.back.label.complication")) }
+    for _, complication in ipairs(list) do
+        local overview = Try(function() return complication.description end, "")
+        children[#children+1] = WithHover(Text{
+            text = complication.name or "",
+            fontSize = FONT_NAME,
+            bold = true,
+            color = COLOR_TEXT,
+            bmargin = 2,
+        }, function()
+            if type(overview) ~= "string" or overview == "" then
+                return nil
+            end
+            return TipFrame(overview, true)
+        end)
+        for _, part in ipairs({
+            { T("herocard.back.complication.benefit"), Try(function() return complication.benefit end, "") },
+            { T("herocard.back.complication.drawback"), Try(function() return complication.drawback end, "") },
+        }) do
+            if type(part[2]) == "string" and part[2] ~= "" then
+                children[#children+1] = gui.Label{
+                    text = string.format("**%s** %s", part[1], part[2]),
+                    markdown = true,
+                    width = "100%",
+                    height = "auto",
+                    fontSize = FONT_BODY,
+                    color = COLOR_SOFT,
+                    textAlignment = "left",
+                    textWrap = true,
+                    bmargin = 3,
+                    interactable = false,
+                }
             end
         end
-    end)
-    local function ByName(a, b) return a.name < b.name end
-    table.sort(trained, ByName)
-    table.sort(untrained, ByName)
-    local function Line(label, skills, style)
-        local pieces = {
-            Text{ text = string.format("<b><color=%s>%s</color></b>", COLOR_MUTED, string.upper(label)), width = "auto", fontSize = 12, rmargin = 8, textWrap = false },
-        }
-        for i, skill in ipairs(skills) do
-            pieces[#pieces+1] = SkillPiece(tok, skill, i == #skills, style)
-        end
-        return gui.Panel{
-            width = CONTENT_WIDTH,
-            height = "auto",
-            flow = "horizontal",
-            wrap = true,
-            bmargin = 3,
-            interactable = false,
-            children = pieces,
-        }
     end
+    return Lines(children)
+end
+
+local function LanguagesLine(c)
+    local languages = LanguagesText(c)
+    if languages == "" then
+        return nil
+    end
+    return LabelledLine(T("herocard.back.label.languages"), languages, true)
+end
+
+--- XP, Wealth and Renown, in the Resources section. Victories and hero tokens
+--- are on the stamina strip.
+--- XP, Wealth and Renown, in Features.
+local function ProgressLines(c)
     local lines = {}
-    if #trained > 0 then
-        lines[#lines+1] = Line(T("herocard.back.negotiation.trained"), trained, { color = COLOR_TEXT, bold = true })
+    local sheet = rawget(_G, "EotwHeroSheet")
+    local xp = sheet ~= nil and Try(function() return sheet.XpProgress(c) end) or nil
+    if xp ~= nil then
+        local xpText = tostring(xp.xp)
+        if not xp.maxLevel then
+            xpText = string.format("%d / %d", xp.xpIntoLevel, xp.xpPerLevel)
+        end
+        --hover: the hero sheet's own words for XP.
+        lines[#lines+1] = WithHover(LabelledLine(T("herocard.back.label.xp"), xpText), function()
+            if xp.maxLevel then
+                return nil
+            end
+            local args = { xp = string.format("%d", xp.xpIntoLevel), per = string.format("%d", xp.xpPerLevel), level = string.format("%d", xp.level + 1) }
+            if xp.readyToLevel then
+                return T("herosheet.card.xp_ready_tip", args)
+            end
+            return T("herosheet.card.xp_tip", args)
+        end)
     end
-    if #untrained > 0 then
-        lines[#lines+1] = Line(T("herocard.back.negotiation.untrained"), untrained, { color = COLOR_MUTED })
+    local wealth = Try(function() return c:CalculateNamedCustomAttribute("Wealth") end)
+    if wealth ~= nil then
+        lines[#lines+1] = LabelledLine(T("herocard.back.label.wealth"), tostring(wealth))
+    end
+    local renown = Try(function() return c:CalculateNamedCustomAttribute("Renown") end)
+    if renown ~= nil then
+        lines[#lines+1] = LabelledLine(T("herocard.back.label.renown"), tostring(renown))
     end
     return Lines(lines)
 end
 
---- Negotiation: what talking leans on.
-local function NegotiationTab(tok, c)
-    return Collect{
-        function() return Characteristics(c, tok) end,
-        function()
-            local renown = Try(function() return c:CalculateNamedCustomAttribute("Renown") end, 0)
-            return Lines{
-                LabelledLine(T("herocard.back.label.renown"), string.format("<b><color=%s>%s</color></b>", COLOR_TEXT, tostring(renown))),
-                HeroTokensLine(c),
-            }
-        end,
-        function() return InterpersonalSkills(c, tok) end,
-        function()
-            local languages = LanguagesText(c)
-            if languages == "" then
-                return nil
-            end
-            return LabelledLine(T("herocard.back.label.languages"), languages)
-        end,
-        function() return PerksLine(c) end,
-        function() return NotesLine(c) end,
-    }
+--- Banked downtime activities, in Features; nil when there are none.
+local function DowntimeLine(charid)
+    local roster = rawget(_G, "EotwRoster")
+    if roster == nil then
+        return nil
+    end
+    local downtime = Try(function() return roster.GetDowntime(charid) end, 0)
+    if (tonumber(downtime) or 0) <= 0 then
+        return nil
+    end
+    return LabelledLine(T("herocard.back.label.downtime"), tostring(downtime))
 end
 
 --- The hero's own downtime projects with their progress.
@@ -2581,93 +3257,222 @@ local function ProjectsList(c)
     return Lines(rows)
 end
 
---- Downtime: progress, what there is to spend, and projects.
-local function DowntimeTab(tok, charid, c)
-    return Collect{
-        function()
-            local lines = {}
-            local victories = Try(function() return c:GetVictories() end, 0)
-            --hovers: the hero sheet's own words for victories and XP.
-            lines[#lines+1] = WithHover(LabelledLine(T("herocard.back.label.victories"), tostring(victories)), function()
-                local resource = Try(function() return c:GetHeroicResourceName() end) or T("herosheet.card.resource_fallback")
-                return T("herosheet.card.victories_tip", { victories = string.format("%d", victories), resource = resource })
-            end)
-            local sheet = rawget(_G, "EotwHeroSheet")
-            local xp = sheet ~= nil and Try(function() return sheet.XpProgress(c) end) or nil
-            if xp ~= nil then
-                local xpText = tostring(xp.xp)
-                if not xp.maxLevel then
-                    xpText = string.format("%d / %d", xp.xpIntoLevel, xp.xpPerLevel)
-                end
-                lines[#lines+1] = WithHover(LabelledLine(T("herocard.back.label.xp"), xpText), function()
-                    if xp.maxLevel then
-                        return nil
-                    end
-                    local args = { xp = string.format("%d", xp.xpIntoLevel), per = string.format("%d", xp.xpPerLevel), level = string.format("%d", xp.level + 1) }
-                    if xp.readyToLevel then
-                        return T("herosheet.card.xp_ready_tip", args)
-                    end
-                    return T("herosheet.card.xp_tip", args)
-                end)
-            end
-            local wealth = Try(function() return c:CalculateNamedCustomAttribute("Wealth") end)
-            if wealth ~= nil then
-                lines[#lines+1] = LabelledLine(T("herocard.back.label.wealth"), tostring(wealth))
-            end
-            local renown = Try(function() return c:CalculateNamedCustomAttribute("Renown") end)
-            if renown ~= nil then
-                lines[#lines+1] = LabelledLine(T("herocard.back.label.renown"), tostring(renown))
-            end
-            local roster = rawget(_G, "EotwRoster")
-            if roster ~= nil then
-                local downtime = Try(function() return roster.GetDowntime(charid) end, 0)
-                if (tonumber(downtime) or 0) > 0 then
-                    lines[#lines+1] = LabelledLine(T("herocard.back.label.downtime"), tostring(downtime))
-                end
-            end
-            return Lines(lines)
-        end,
-        function() return ProjectsList(c) end,
-        function()
-            local id = CharacterResource.recoveryResourceId
-            local max = tonumber(Try(function() return c:GetResources()[id] end, 0)) or 0
-            local used = tonumber(Try(function() return c:GetResourceUsage(id, "long") end, 0)) or 0
-            return LabelledLine(T("herocard.back.label.recoveries"), string.format("%d / %d", math.max(0, max - used), max))
-        end,
-        function() return NotesLine(c) end,
-    }
+--- Gear -----------------------------------------------------------------------
+
+--- The hero sheet's treasures and titles (EotwHeroSheet.Data), reused for a
+--- few seconds per card like the ability list: titles read the feature index.
+--- @return table|nil d with d.treasures and d.titles
+local function GearData(tok, state)
+    local now = dmhub.Time()
+    local cache = state.gear
+    if cache ~= nil and now - cache.at < ABILITY_CACHE_SECONDS then
+        return cache.d
+    end
+    local sheet = rawget(_G, "EotwHeroSheet")
+    local d = nil
+    if sheet ~= nil then
+        d = Try(function() return sheet.Data(tok, {"treasures", "titles"}) end)
+    end
+    state.gear = { at = now, d = d }
+    return d
 end
 
---- A hero's back for the chosen tab (and, under Combat, the chosen sub-tab).
---- @param state {tab: string, sub: string}
+--- One item or title: its name, a note on the right, its rules on hover.
+--- dim: carried but not equipped.
+local function GearRow(name, note, tip, dim)
+    return WithHover(TwoColumnRow(name or "", note or "", COLOR_MUTED, dim), function()
+        if type(tip) ~= "string" or tip == "" then
+            return nil
+        end
+        return TipFrame(tip, true)
+    end)
+end
+
+--- A heading and its rows, or nil with no rows.
+local function GearList(title, rows, aside)
+    if #rows == 0 then
+        return nil
+    end
+    local heading = SectionLabel(title)
+    if aside ~= nil then
+        heading.text = heading.text .. string.format("  <color=%s>%s</color>", COLOR_MUTED, aside)
+    end
+    local children = { heading }
+    for _, row in ipairs(rows) do
+        children[#children+1] = row
+    end
+    return Lines(children)
+end
+
+--- Leveled treasures: equipped ones full, carried ones dimmed; the heading
+--- counts how many are equipped against the sheet's cap.
+local function LeveledTreasures(d)
+    local t = d ~= nil and d.treasures or nil
+    if t == nil then
+        return nil
+    end
+    local rows = {}
+    for _, it in ipairs(t.leveled or {}) do
+        --the note column is narrow: equipped or carried there, the echelon
+        --at the top of the hover.
+        local note = it.equipped and T("herocard.back.gear.equipped") or T("herocard.back.gear.carried")
+        local tip = it.description
+        if it.echelon ~= nil then
+            tip = string.format("**%s**\n\n%s", T("herocard.back.gear.echelon", { echelon = string.format("%d", it.echelon) }), tip or "")
+        end
+        rows[#rows+1] = GearRow(it.name, note, tip, not it.equipped)
+    end
+    local cap = Try(function() return EotwHeroSheet.LEVELED_EQUIP_CAP end, 3)
+    return GearList(T("herocard.back.gear.leveled"), rows,
+        T("herocard.back.gear.leveled_count", { equipped = string.format("%d", t.leveledEquipped or 0), cap = string.format("%d", cap) }))
+end
+
+--- Trinkets (and ancestry items, which the sheet lists with them).
+local function Trinkets(d)
+    local t = d ~= nil and d.treasures or nil
+    if t == nil then
+        return nil
+    end
+    local rows = {}
+    for _, it in ipairs(t.trinkets or {}) do
+        local note = nil
+        if it.equippable then
+            note = it.equipped and T("herocard.back.gear.equipped") or T("herocard.back.gear.carried")
+        end
+        rows[#rows+1] = GearRow(it.name, note, it.description, it.equippable and not it.equipped)
+    end
+    return GearList(T("herocard.back.gear.trinkets"), rows)
+end
+
+--- Consumables with how many the hero has.
+local function Consumables(d)
+    local t = d ~= nil and d.treasures or nil
+    if t == nil then
+        return nil
+    end
+    local rows = {}
+    for _, it in ipairs(t.consumables or {}) do
+        local note = nil
+        if (tonumber(it.quantity) or 1) > 1 then
+            note = string.format("x%d", it.quantity)
+        end
+        rows[#rows+1] = GearRow(it.name, note, it.description)
+    end
+    return GearList(T("herocard.back.gear.consumables"), rows)
+end
+
+--- Titles, each with its benefits on hover.
+local function Titles(d)
+    local titles = d ~= nil and d.titles or nil
+    if titles == nil then
+        return nil
+    end
+    local rows = {}
+    for _, title in ipairs(titles) do
+        local parts = {}
+        for _, benefit in ipairs(title.benefits or {}) do
+            if benefit.name ~= nil and benefit.text ~= nil then
+                parts[#parts+1] = string.format("**%s.** %s", benefit.name, benefit.text)
+            elseif benefit.text ~= nil then
+                parts[#parts+1] = benefit.text
+            end
+        end
+        rows[#rows+1] = GearRow(title.name, T("herocard.back.gear.echelon", { echelon = string.format("%d", title.echelon or 1) }), table.concat(parts, "\n\n"))
+    end
+    return GearList(T("herocard.back.gear.titles"), rows)
+end
+
+--- Appends one section of the scroll: its big heading, then what its builders
+--- make. The heading is marked so the jump row can find it.
+local function AppendSection(result, info, id, builders)
+    result[#result+1] = SectionHeading(id)
+    info[#info+1] = { heading = false, section = id }
+    local sections, sectionInfo = Collect(builders)
+    for i, section in ipairs(sections) do
+        result[#result+1] = section
+        info[#info+1] = sectionInfo[i]
+    end
+end
+
+--- A hero's back: one scroll. Stats first, then Resources: the heroic resource
+--- and the class's other resources, with how the heroic resource is gained.
 --- @return Panel[] sections
 --- @return HeroCardSectionInfo[] info
-local function BuildHeroTab(tok, charid, state)
+local function BuildHeroScroll(tok, charid, state)
     local c = tok.properties
-    local result, info
-    if state.tab == "montage" then
-        result, info = MontageTab(tok, c)
-    elseif state.tab == "negotiation" then
-        result, info = NegotiationTab(tok, c)
-    elseif state.tab == "downtime" then
-        result, info = DowntimeTab(tok, charid, c)
-    elseif state.sub == "abilities" then
-        result, info = AbilitiesTab(tok, c, state)
-    elseif state.sub == "triggers" then
-        result, info = TriggersTab(tok, c, state)
-    elseif state.sub == "resource" then
-        result, info = ResourceTab(tok, c, state)
-    else
-        result, info = Collect{
-            function() return StaminaStrip(c, tok) end,
-            function() return Characteristics(c, tok) end,
-            function() return MovementLine(c, tok) end,
-            function() return Effects(c, tok) end,
-            function() return PersistentAbilities(c, tok) end,
-        }
+    local result, info = {}, {}
+    AppendSection(result, info, "stats", {
+        function() return StaminaStrip(c, tok) end,
+        function() return MinionSquads(tok, c) end,
+        function() return Characteristics(c, tok) end,
+        function() return MovementLine(c, tok) end,
+        function() return Effects(c, tok) end,
+    })
+
+    local before = #result
+    --the hero's heroic resources stay in view; only how the main one is
+    --gained folds away.
+    AppendSection(result, info, "resources", {
+        function() return ResourceHeadline(c, tok) end,
+        function() return EpicResource(tok) end,
+        function() return ClassResourceLines(tok) end,
+        function() return ClassPanel(tok, c, state) end,
+    })
+    local ok, gains, gainsTitle = pcall(ResourceGains, c)
+    if ok and #gains > 0 then
+        AppendBucket(result, info, gainsTitle, gains, false)
+        --set after AppendBucket, which gives every row a 1 margin: room
+        --before the next section, as Collect gives each one.
+        gains[#gains].selfStyle.bmargin = 9
     end
-    if #result == 0 then
-        return { EmptyLine(T("herocard.back.empty")) }, { { heading = false } }
+    local rest, restInfo = Collect{
+        function() return PersistentAbilities(c, tok) end,
+        function() return GrowthTables(c) end,
+    }
+    for i, row in ipairs(rest) do
+        result[#result+1] = row
+        info[#info+1] = restInfo[i]
+    end
+    --the heading alone: say so rather than leave a bare heading.
+    if #result == before + 1 then
+        result[#result+1] = EmptyLine(T("herocard.back.resources.none"))
+        info[#info+1] = { heading = false }
+    end
+
+    result[#result+1] = SectionHeading("abilities")
+    info[#info+1] = { heading = false, section = "abilities" }
+    local potency, potencyInfo = Collect{ function() return PotencyRow(c) end }
+    for i, row in ipairs(potency) do
+        result[#result+1] = row
+        info[#info+1] = potencyInfo[i]
+    end
+    AppendAbilities(result, info, tok, c, state)
+
+    AppendSection(result, info, "features", {
+        function() return Complications(c) end,
+        function()
+            return Lines{ SectionLabel(T("herocard.back.label.skills")), SkillsByGroup(c, tok) }
+        end,
+        function() return LanguagesLine(c) end,
+        function() return PerksLine(c) end,
+        function() return ProgressLines(c) end,
+        function() return DowntimeLine(charid) end,
+        function() return NotesLine(c) end,
+    })
+
+    local gear = GearData(tok, state)
+    before = #result
+    AppendSection(result, info, "gear", {
+        function() return LeveledTreasures(gear) end,
+        function() return Trinkets(gear) end,
+        function() return Consumables(gear) end,
+        function() return Titles(gear) end,
+        function() return ProjectsList(c) end,
+    })
+    --the heading alone: say so rather than leave a bare heading.
+    if #result == before + 1 then
+        result[#result+1] = EmptyLine(T("herocard.back.gear.none"))
+        info[#info+1] = { heading = false }
     end
     return result, info
 end
@@ -2955,8 +3760,8 @@ local function CreateBackFace(charid, cardWidth, cardHeight, draggable)
     local foldDefaults = {}
     local sections, info = {}, {}
 
-    --a hero's tab and Combat sub-tab, the cached ability list and class panel.
-    local state = { tab = "combat", sub = "basics", abilities = nil, classPanel = nil }
+    --a hero's cached ability list, gear and class panel.
+    local state = { abilities = nil, gear = nil, classPanel = nil }
 
     local function IsFolded(bucket)
         local f = folded[bucket]
@@ -2977,12 +3782,13 @@ local function CreateBackFace(charid, cardWidth, cardHeight, draggable)
         end
     end
 
-    --the bucket headings are its children, so their clicks land here.
-    local scroller = gui.Panel{
+    --holds the rows (a hero's in section groups), so its rendered height is
+    --the scroll's true content height. A monster's bucket headings are its
+    --children, so their clicks land here.
+    local scrollBody = gui.Panel{
         width = "100%",
-        height = designHeight - VPAD * 2 - FOOTER_HEIGHT,
+        height = "auto",
         flow = "vertical",
-        vscroll = true,
         interactable = false,
         toggleBucket = function(element, bucket)
             folded[bucket] = not IsFolded(bucket)
@@ -2990,7 +3796,43 @@ local function CreateBackFace(charid, cardWidth, cardHeight, draggable)
         end,
     }
 
-    --a hero's header and tab rows: they stay put while the tab scrolls.
+    --a jump button's glide: from and to are scroll positions, start the
+    --time it began, last the position the glide itself set. nil when still.
+    local m_glide = nil
+
+    local scroller = gui.Panel{
+        width = "100%",
+        height = designHeight - VPAD * 2 - FOOTER_HEIGHT,
+        flow = "vertical",
+        vscroll = true,
+        interactable = false,
+        --only runs while gliding; the last step takes thinkTime back off.
+        think = function(element)
+            local glide = m_glide
+            if glide == nil then
+                element.thinkTime = nil
+                return
+            end
+            --the wheel moved it since the last step: the user wins, stop here.
+            if math.abs((tonumber(element.vscrollPosition) or 0) - glide.last) > 0.001 then
+                m_glide = nil
+                element.thinkTime = nil
+                return
+            end
+            local t = math.min(1, (dmhub.Time() - glide.start) / GLIDE_TIME)
+            --ease out: fast at first, settling into place.
+            local eased = 1 - (1 - t) ^ 3
+            glide.last = glide.from + (glide.to - glide.from) * eased
+            element.vscrollPosition = glide.last
+            if t >= 1 then
+                m_glide = nil
+                element.thinkTime = nil
+            end
+        end,
+        scrollBody,
+    }
+
+    --a hero's header and jump row: they stay put while the back scrolls.
     local heroTop = gui.Panel{
         width = "100%",
         height = "auto",
@@ -2999,16 +3841,78 @@ local function CreateBackFace(charid, cardWidth, cardHeight, draggable)
         interactable = false,
     }
 
-    local content
-    local function Pick(tab, sub)
-        state.tab = tab
-        if sub ~= nil then
-            state.sub = sub
-            g_lastSubTab[charid] = sub
+    --a hero's sections, each a margin-free group panel holding its heading
+    --and rows: { id = string, panel = Panel }, in scroll order.
+    local groups = {}
+
+    --Scrolls so a section's heading sits at the top. There is no engine
+    --scroll-into-view: the offset is the rendered heights of the section
+    --groups above it, and the range the body's own height less the view's.
+    --Groups carry no margins of their own and their auto height takes in
+    --their rows' margins, so nothing reads a row's margins: selfStyle reads
+    --of unset margins raise (logged even under pcall), and summing rows
+    --without them came up short, so every jump overshot.
+    local function JumpTo(id)
+        local offset, found = 0, false
+        for _, group in ipairs(groups) do
+            if group.id == id then
+                found = true
+                break
+            end
+            offset = offset + (tonumber(Try(function() return group.panel.renderedHeight end, 0)) or 0)
         end
-        scroller.vscrollPosition = 1
-        content:FireEvent("refreshBack")
+        if not found then
+            return
+        end
+        local range = (tonumber(Try(function() return scrollBody.renderedHeight end, 0)) or 0)
+            - (tonumber(Try(function() return scroller.renderedHeight end, 0)) or 0)
+        if range <= 0 then
+            return
+        end
+        local target = 1 - math.max(0, math.min(range, offset)) / range
+        local from = tonumber(scroller.vscrollPosition) or target
+        if math.abs(target - from) < 0.001 then
+            return
+        end
+        --a click mid-glide starts again from where the list is now.
+        m_glide = { from = from, to = target, start = dmhub.Time(), last = from }
+        scroller.thinkTime = GLIDE_THINK
     end
+
+    --Gathers the rows into one group per section (rows before the first
+    --section heading, if any, ride in the first group).
+    --- @return Panel[]
+    local function GroupSections()
+        groups = {}
+        local current = nil
+        for i, section in ipairs(sections) do
+            local id = info[i] and info[i].section
+            if id ~= nil or current == nil then
+                current = { id = id, rows = {} }
+                groups[#groups+1] = current
+            end
+            current.rows[#current.rows+1] = section
+        end
+        local panels = {}
+        for _, group in ipairs(groups) do
+            --a bucket heading's click goes to its parent: the group.
+            group.panel = gui.Panel{
+                width = "100%",
+                height = "auto",
+                flow = "vertical",
+                interactable = false,
+                toggleBucket = function(element, bucket)
+                    folded[bucket] = not IsFolded(bucket)
+                    ApplyFolds()
+                end,
+                children = group.rows,
+            }
+            panels[#panels+1] = group.panel
+        end
+        return panels
+    end
+
+    local content
 
     --laid out at design size and shrunk around its centre (scale, not
     --uiscale: purely visual, so it lands exactly on the card's face).
@@ -3046,19 +3950,16 @@ local function CreateBackFace(charid, cardWidth, cardHeight, draggable)
                         header,
                     }
                 end
-                local okTabs, tabs = pcall(HeroTabs, state, c, Pick)
-                if okTabs then
-                    top[#top+1] = tabs
+                local okJump, jumpRow = pcall(JumpRow, JumpTo)
+                if okJump then
+                    top[#top+1] = jumpRow
                 else
-                    print("HeroCardBack: tabs failed:", tabs)
+                    print("HeroCardBack: jump row failed:", jumpRow)
                 end
                 heroTop.children = top
                 heroTop:SetClass("collapsed", false)
-                scrollHeight = scrollHeight - HERO_HEADER_HEIGHT - TOP_GAP * 2 - TAB_ROW_HEIGHT - 1
-                if state.tab == "combat" then
-                    scrollHeight = scrollHeight - SUB_ROW_HEIGHT
-                end
-                sections, info = BuildHeroTab(tok, charid, state)
+                scrollHeight = scrollHeight - HERO_HEADER_HEIGHT - TOP_GAP * 2 - JUMP_ROW_HEIGHT - 1
+                sections, info = BuildHeroScroll(tok, charid, state)
             else
                 heroTop.children = {}
                 heroTop:SetClass("collapsed", true)
@@ -3073,7 +3974,12 @@ local function CreateBackFace(charid, cardWidth, cardHeight, draggable)
             for _, section in ipairs(sections) do
                 section.selfStyle.width = CONTENT_WIDTH
             end
-            scroller.children = sections
+            if isHero then
+                scrollBody.children = GroupSections()
+            else
+                groups = {}
+                scrollBody.children = sections
+            end
             ApplyFolds()
         end,
         heroTop,
@@ -3138,9 +4044,10 @@ local function CreateBackFace(charid, cardWidth, cardHeight, draggable)
         showBack = function(element, show)
             element:SetClass("turned", show)
             if show then
-                state.tab = CurrentMode() or "combat"
-                state.sub = g_lastSubTab[charid] or "basics"
                 state.abilities = nil
+                state.gear = nil
+                m_glide = nil
+                scroller.thinkTime = nil
                 scroller.vscrollPosition = 1
                 content:FireEvent("refreshBack")
             end
@@ -3428,4 +4335,7 @@ HeroCardBack = {
     Decorate = Decorate,
     TurnAll = TurnAll,
     ConsumeMenuClick = ConsumeMenuClick,
+    --card entries may name a resource with a usage limit (shown as left/max).
+    --Older builds read one as 0, so a mod checks this before adding such an entry.
+    limitedClassResources = true,
 }

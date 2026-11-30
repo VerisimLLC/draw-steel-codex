@@ -8,9 +8,8 @@ beats, victory and defeat).
 
 The player's path:
 
-1. **Titlescreen.** With the dev setting `dev:encounteroftheweek` on
-   (`/toggle dev:encounteroftheweek` in chat), a link in the top-right corner
-   opens the EotW screen: an overview, a lobby chat, who is present, and the
+1. **Titlescreen.** The Encounter of the Week card (every user since the
+   2026-11-27 release; the `dev:encounteroftheweek` opt-in is gone) opens the EotW screen: an overview, a lobby chat, who is present, and the
    list of joinable games.
 2. **Game lobby.** At the Town Gate a player forms a party for **the**
    Encounter of the Week (or one of the past ones) or joins a public one;
@@ -572,6 +571,106 @@ unit tests.
 7. When old clients have had time to update: `python tools/eotw_city.py
    unfreeze --env staging` to use staging as the test town (its data stays
    as it was at the freeze).
+
+## Ending the playtest: the town reset (DONE ON RELEASE 2026-11-27)
+
+David's decisions (2026-11-27): end the playtest and start the town again at
+week 1 with Goblin Ambush. Every player starts as a new player (heroes
+deleted). Every community project is admin-hidden and unstarted, to be shown
+one at a time from Community Projects. The only progress kept: every account
+that had played gets the **Founding Hero** tag (a badge only, not a Steam
+achievement). Kept as they are: the Proving Pits encounters, votes and
+feedback, the beta survey, and moderation history (bans stay in force).
+Wiped: the Hall of Heroes, Town Hall votes and petitions, town chat and
+parties. Run it on staging first.
+
+**Who is a Founding Hero:** every account with a recorded outcome
+(`city_outcomes`) or a result a host left for them while they were away
+(`city_offered_outcomes`), at the moment of the reset, unless banned then or
+the tag was revoked. A game abandoned before it ended left no record, so its
+players are not counted. Founding Hero is now `rule = { manual = true }`
+(`Codex Titlescreen/EotwPlayerTagDefs.lua`): the reset writes it as an admin
+grant, unseen, so the town shows the Tag Earned banner, and nobody can earn it
+afterwards. (It used to be a dated `encountersPlayed` rule, but tag counters
+are read from the outcomes at evaluation time, so wiping the outcomes would
+have taken it away from everyone.)
+
+**What is open at the start:** the Hero's Guild and the Town Gate; the Blue
+Fish Inn after a hero first comes home; the Proving Pits after the account
+wins an Encounter of the Week; the Graveyard after a hero falls or its lead is
+heard; the Arcane Market only after its tier 3 lead and Find the Arcane
+Market. Expand the Guild and Find the Arcane Market stay available (personal
+projects; the admin hide covers community projects only, and David wants
+these two open). Hidden for everyone: the Hall of Heroes, Town Hall, Training
+Grounds, Great Forge and Temple; their leads cannot be heard while their
+project is hidden. With the Training Grounds hidden, a respite raises the
+Level itself.
+
+**How it is built:**
+- Server: `POST /admin/city/{id}/reset-playtest` (`cloudflare-game-server
+  src/city.ts`, `handleResetPlaytestHttp`; routed in `src/index.ts`). A dry run
+  works on a serving city and writes nothing. A real run needs the city
+  frozen, `X-Confirm-Reset: {id}` and the dry run's founding count; it
+  commits in one synchronous turn. It does not restart the object: its reply
+  waits until the writes are stored (seconds for a full town), and a restart
+  timer inside the request killed that reply (Cloudflare 1101 on the first
+  staging run, though every write had landed). The tool calls
+  `restore-finish` afterwards, which restarts it, still frozen. Accounts that
+  already hold Founding Hero keep it, so a second reset (results now gone)
+  does not take it away.
+  Every `city_*` table must be in `RESET_CLEAR_TABLES`, `RESET_KEEP_TABLES` or
+  `RESET_REWRITE_TABLES`, or the reset refuses. Rev counters are bumped, not
+  zeroed. Nominations: this week's move to week 1; older weeks' become
+  negative so they never count again (the week number restarts at 1). The
+  `tier1LeadsGrandfathered` flag stays set, so old accounts are not handed
+  the tier 1 leads again. The City publishes `/city/resetAt`.
+- Client: `EotwRoster.lua` `ApplyCityReset`, run at the top of every
+  `list-heroes` reply, before the roster syncs. Once per reset, server and
+  account, it clears this account's machine-local town state (the inn's
+  reveal, queued outcomes, trips, Hall entries, respite, project roll, carouse
+  and Forge talk, siege banner, Giddlebrick, series to continue) and the
+  machine's announced tags. Marker: `eotw:resetSeen`. It deliberately leaves
+  `eotw:heroRevs` alone: `SyncWorkingCopies` removes the copies of heroes the
+  city no longer lists BY that record, and a copy with no record is pushed up
+  as a new hero. Kept: the pending Proving Pits debrief and survey, and the
+  game clean-ups (`eotw:concludedgame` / `eotw:abandonedgame`).
+- Tool: `python tools/eotw_city.py reset-playtest --env <env> [--dry-run]`
+  prints the week change, what is cleared and kept, and the Founding Hero
+  list. A real run saves a full backup and the list to `~/eotw-city-backups`,
+  then resets. Undo = restore the backup table by table, then
+  `restore-finish`.
+- Tests: `test/city-core.test.ts` (the old Founding Hero date tests now use a
+  test-only tag; a new test covers the manual rule and the admin grant),
+  `test/city-reset-smoke.ts` (end to end against `wrangler dev`, including a
+  second reset: 35 checks, all passed 2026-11-27).
+
+**Runbook:**
+1. Staging: deploy the server, then `reset-playtest --env staging --dry-run`,
+   `freeze --env staging`, `reset-playtest --env staging`, `unfreeze`. Check
+   in the app on staging: an empty Guild, the Founding Hero banner, Goblin
+   Ambush week 1 at the Gate, no hidden buildings, no inn until a hero comes
+   home, and nothing queued resent.
+2. Ship the codex (`EotwRoster.lua`, `EotwPlayerTagDefs.lua`) in a Codex bump
+   BEFORE the release reset, so clients clear their saved state on it.
+3. Release: deploy the server to release (the route does not exist there
+   before), `reset-playtest --env release --dry-run` and check the list;
+   announce; freeze; reset; check; unfreeze. Needs `DMHUB_ADMIN_SECRET`.
+
+**Status:** done. The playtest ended on release on 2026-11-27 (resetAt
+1795809497682): 2,052 Founding Heroes, nobody left out, week 1 of Goblin
+Ambush, all five community projects hidden, 29 parties and 200 town chat lines
+dropped, survey (13,085) and Proving Pits feedback (1,269) kept. Backup:
+`~/eotw-city-backups/blackbottom-release-20261127-115816.json` (199 MB) and
+`...-founding-heroes.json`. The client half shipped first, as a Lua deploy of
+codex `release/0.0.893` @ f30ca13e (deploy id
+f59ff242-b979-4f6d-be7d-34ee64aa5ea0); the server is release version
+9c5dc777. Staging was reset the same day as the rehearsal (238 Founding Heroes).
+For about a minute after the release deploy, the city object kept answering
+with the old code (reset-playtest -> 426), so wait for it after a deploy.
+Staging's `wrangler.toml` has staging-only v6 + v7 `deleted_classes =
+["ViewerLinkObject"]` migrations (a test upload of Lisa's Streamer Kit had
+taken v6 there); her server branch's migration must become v8. The server and
+tool changes in the dmhub repo are uncommitted.
 
 ## The Lobby: a Durable Object that is not a game
 
@@ -4421,6 +4520,8 @@ Inn").
 
 - **Free**: Wealth is a count, not a price.
 - **One of each** offered treasure (no duplicates, even with Wealth 2+).
+- **Perishable** (2026-11-24): what a hero buys lasts for one encounter (see
+  "Consumables perish").
 - **Town Gate encounters only** reset the market. A Proving Pits game keeps
   nothing, so it does not refresh the stalls either (no farming).
 - **Live pool** (the rule above) plus Imp's Tongue.
@@ -5650,7 +5751,22 @@ On every member's client, inside the arrival coroutine:
    - Vacancy across separate paste calls needs a wait: pasted characters
      reach the local mirror only on the server echo, so `WaitForPastedCharacters`
      waits for them to resolve, then `game.UpdateCharacterTokens()`.
-     `UnstackPlacedHeroes` repairs the cross-client race (two players pasting
+   - The paste fans out from the anchor with no idea the zone exists, so a
+     narrow zone (a corridor, an L) spills heroes over its edge. Before
+     returning, `PlaceMyHeroes` runs `EncounterOfTheWeekGame.SeatPastedHeroes`:
+     each of this client's heroes outside the zone moves at once to the next
+     free Start tile in distance order, then one frame's yield lets the moves
+     upload before the arrival record (which reveals the map to the others).
+     This is behind the loading screen, and it covers the encounter test's
+     placement too, which runs no unstack pass. Before 2026-11-28 only
+     `UnstackPlacedHeroes` moved them, about 1 s after the reveal, so players
+     saw heroes jump (David's logs showed it in every solo run on a narrow
+     zone). Built 2026-11-28, UNCOMMITTED. Live-tested the same day in an
+     encounter test of Goblin Ambush (12-tile strip): one of 5 pregens
+     spilled and was seated before arrival, all 5 alone in the zone at
+     ground height. A real launch from the town (behind the held loading
+     screen, several players) has not been run.
+   - `UnstackPlacedHeroes` repairs the cross-client race (two players pasting
      onto the same tile in the same instant) deterministically: sort the pile
      by charid, the lowest keeps the tile, the rest move to the Nth free Start
      tile in a shared order.
@@ -6217,6 +6333,21 @@ them compete.
   name, quantity}}`; the town's `ApplyOutcome` gives the items to the roster
   hero inside the same stamped `ModifyProperties` as the Victories, so a retry
   never doubles them. The City server stores the outcome opaquely.
+- **Consumables perish** (user direction 2026-11-24; logic-tested, not run in
+  the app). When an encounter ends or is abandoned, EVERY consumable its heroes
+  hold is destroyed in town, used or not, wherever it came from (market, Forge).
+  `EotwRoster.PurgeConsumables` runs inside `ApplyOutcome`'s write (victory,
+  defeat, Retreat). Games with no outcome (abandoned, replaced, deleted,
+  Proving Pits) are covered by the `eotw:trips` preference: `EnterWorld` notes the heroes going
+  in, `DestroyPreviousGame` ends the trip (`EndTrip`), and `ApplyTrips` purges
+  and pushes; a trip also ends when the account's slot holds another game. A
+  fallen hero who is raised is purged in `ApplyReturns`.
+  `properties.eotwPerished[gameid]` makes it once per game, so a late result
+  ("While You Were Away") cannot take newer purchases. Leaving to resume later
+  purges nothing unless a series part already won is brought home. Parts played
+  on in one game keep their consumables until the heroes are home. Proving Pits
+  games purge too (user decision 2026-11-24), though they do not reopen the
+  Arcane Market.
 - **Treasure found is worn** (user direction 2026-10-19). An equippable
   treasure (trinket, leveled treasure, artifact: `EquipmentCategory.
   IsEquippable`) a hero gains in the game is equipped at once when they have
@@ -8701,8 +8832,8 @@ and older journal pages). The Dwarvish Bandits documents live only in
 game `1e3c159e` and are not in it.
 
 **Open questions (ask the user when the step comes up):**
-- Is the builder Director-only in any game, or only with
-  `dev:encounteroftheweek` on?
+- Is the builder Director-only in any game? (The `dev:encounteroftheweek`
+  opt-in it once hinged on was removed 2026-11-27.)
 - A document open in the journal editor while the builder writes it: warn,
   refuse, or let the journal's own refresh take it?
 - More than one montage beat in a script: tabs, or one board per beat?
@@ -8782,8 +8913,7 @@ The facts worth knowing:
 
 An EotW game is created fresh each time, so the per-game `localassets:dirs`
 cannot target it. The global preference `localassets:eotwdirs` (Settings >
-Editing > "Encounter of the Week Assets (Developer)", needs `dev` and
-`dev:encounteroftheweek`) is appended, at lowest precedence, for whichever
+Editing > "Encounter of the Week Assets (Developer)", needs `dev`) is appended, at lowest precedence, for whichever
 game sits in the account's EotW slot. Set it to the same pair as the
 authoring game (`C:\dev\eotw`, then `C:\dev\dmhub\draw-steel-codex\data`) so
 a playtest write-back and the authoring game edit the same files.
@@ -8796,7 +8926,7 @@ a playtest write-back and the authoring game edit the same files.
 - **Writes land on disk**: any asset edit during the session rewrites the
   YAML. Keep `C:\dev\eotw` committed before a playtest.
 - Mod documents (all EotW runtime state) are unaffected.
-- To hand it to another developer: dev mode + `dev:encounteroftheweek`, add
+- To hand it to another developer: dev mode, add
   their directories in that settings block, create or join from the EotW
   screen (both write the slot), and re-enter if already in the game. Paths
   are typed as Explorer shows them; a trailing separator was a trap until the
@@ -8864,9 +8994,8 @@ ordinary in-app publish dialog. Publishing it adds its encounters to the
 
 **Publishing** (`DMHub Core Panels/ModShare.lua`, the `eotw` entry in
 `g_moduleTypes` plus `CheckEncounterModule`):
-- The Module Type dropdown offers "Encounter of the Week" only while
-  `dev:encounteroftheweek` is on. A module that already has the type always
-  shows it. The type list gained two generic hooks: `available()`, and
+- The Module Type dropdown offers "Encounter of the Week" to everyone
+  (until 2026-11-27 only with the `dev:encounteroftheweek` opt-in). The type list gained two generic hooks: `available()`, and
   `publishingProperties(ctx)`, whose result is merged into the record at
   publish. The validator ctx gained `include(guid)`, which ticks an entry
   the way the author would.
@@ -8895,8 +9024,7 @@ ordinary in-app publish dialog. Publishing it adds its encounters to the
   writes. The status line says whether the encounters are now in the pool.
 - **Publish Encounter Update** (2026-10-19, user direction: an update should
   go up in one step, with everything needed selected). A Codex-menu row
-  (`share` group, Director only, shown while `dev:encounteroftheweek` is on
-  and the EotW code is loaded; also `/quickpublishencounters`).
+  (`share` group, Director only, shown while the EotW code is loaded; also `/quickpublishencounters`).
   `mod.shared.QuickPublishEncounters` downloads every module published from
   this game, keeps the live `moduleType == "eotw"` ones, and picks one: the
   only one, else the one whose `includedAssets` holds the current map, else
@@ -9021,7 +9149,7 @@ title, which strips the module id.
 
 **To test** (needs an app restart; ModShare, the titlescreen file and the
 EotW codemod all changed):
-1. With the dev setting on, in a game with `mcdm-encounteroftheweek`
+1. In a game with `mcdm-encounteroftheweek`
    installed, add a map `Encounter: Test` with a script document in its
    journal folder. Check the publish dialog: the type is offered, the script
    documents tick themselves, and the errors fire (rename the map, drop the

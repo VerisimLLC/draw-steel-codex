@@ -617,10 +617,9 @@ local function RailKey(rec)
     return "mapwindow:" .. rec.id
 end
 
---Docked on a rail that is actually showing (with the rail off, a docked
---window's button goes back on the table).
+--Docked on a rail: the window's button is there rather than on the table.
 local function IsDocked(rec)
-    return RailModeActive() and IconRailKeySlot(RailKey(rec)) ~= nil
+    return IconRailKeySlot(RailKey(rec)) ~= nil
 end
 
 --A caption control in the native style of the app's title bar: a
@@ -2986,6 +2985,28 @@ function g_card.Button(rec, ops, scale)
     return card
 end
 
+--Moves a minimized window's button or card in among the windows, where the
+--Director's Screen can lie over it (DirectorScreen KeepOnTop), or back onto
+--the button layer over them.
+--- @param under boolean
+function g_card.LayUnder(rec, under)
+    local button = rec.button
+    if button == nil or not button.valid then
+        return
+    end
+    local layer = g_buttonLayer
+    if under then
+        layer = DocumentsLayer()
+    end
+    if layer == nil or not layer.valid or button.parent == layer then
+        return
+    end
+    --the button layer's styles do not reach the documents layer.
+    button.styles = cond(under, MapButtons.Styles(), {})
+    button:Unparent()
+    layer:AddChild(button)
+end
+
 --Builds (or rebuilds) a minimized window's floating button on the table.
 --A docked window has no floating button: the rail draws it.
 --What the button shows and does comes from rec.buttonOps (a scene window
@@ -4950,7 +4971,9 @@ g_sharing.ScreenWindowItem = function(rec, store, share, apply, minimize, restor
         isMap = rec.sceneid == nil,
         maximized = rec.maximized == true and not rec.minimized,
         card = rec.minimized == true and rec.card == true,
-        onButtonLayer = rec.minimized == true,
+        layUnder = function(under)
+            g_card.LayUnder(rec, under)
+        end,
         --into a card at (x, y), on the screen: a window collapses into it, a
         --plain button becomes one.
         shrink = function(x, y)
@@ -7049,7 +7072,17 @@ local function BuildCard(card)
             if card.turned then
                 return
             end
-            ChatItemLinks.Dragging(function() return {ChatItemLinks.CharacterItem(card.charid)} end)
+            --a link for this card and each selected card dragged with it.
+            ChatItemLinks.Dragging(function()
+                local items = {ChatItemLinks.CharacterItem(card.charid)}
+                local group = g_cs.group
+                if group ~= nil and group.card == card then
+                    for _, m in ipairs(group.members) do
+                        items[#items+1] = ChatItemLinks.CharacterItem(m.card.charid)
+                    end
+                end
+                return items
+            end)
             --the other selected cards follow it while it is over the table.
             local overTable = dmhub.tabletopDragSurface ~= "map"
             g_cs.MoveCardGroup(card, element.xdrag - card.x, element.ydrag - card.y, overTable)
@@ -7100,14 +7133,31 @@ local function BuildCard(card)
             local drag = g_cardDrag
             --dropped on a scene, or on the bare table while a scene is its
             --background: the card moves into the scene (SceneElements.lua).
-            local intoScene = (toChat and SceneElements.TookCharacter(card.charid))
-                or (not toChat and dmhub.panelDropSurface == "table" and SceneElements.DropOnBackground({card.charid}))
+            local charids = {card.charid}
+            if group ~= nil then
+                for _, m in ipairs(group.members) do
+                    charids[#charids+1] = m.card.charid
+                end
+            end
+            local onBackground = not toChat and dmhub.panelDropSurface == "table" and SceneElements.DropOnBackground(charids)
+            local intoScene = (toChat and SceneElements.TookCharacter(card.charid)) or onBackground
             if intoScene then
                 if drag ~= nil and drag.card == card then
                     element:SetClass("tabletopCardOverMap", false)
                     EndCardDrag(drag, element)
                 end
                 CloseCard(card)
+            end
+            --the selected cards dragged with it go in too: all of them onto a
+            --background scene, and each a scene window took.
+            if group ~= nil and (toChat or onBackground) then
+                for _, m in ipairs(group.members) do
+                    if onBackground or SceneElements.TookCharacter(m.card.charid) then
+                        CloseCard(m.card)
+                    end
+                end
+            end
+            if intoScene then
                 return
             end
             if drag ~= nil and drag.card == card then
@@ -9305,11 +9355,6 @@ do
         end
     end
 
-    --The icon rail is the workspace's button bar ("New Experimental UI").
-    local function RailInUse()
-        return dmhub.GetSettingValue("iconrail") == true and rawget(_G, "IconRailKeyAdd") ~= nil
-    end
-
     --Turns a table item into a rail button: place(key) puts the entry's
     --rail key on a rail and says whether it did; then the item leaves the
     --table, as a minimized map window's button does when docked.
@@ -9519,7 +9564,7 @@ do
                         CustomDocument.OpenContent(CustomDocument.FindJournalEntry(item.entryid))
                     end),
                 }
-                if RailInUse() then
+                if rawget(_G, "IconRailKeyAdd") ~= nil then
                     entries[#entries+1] = GuardedEntry("Dock to Left Rail", function()
                         element.popup = nil
                         DockDocItem(item, function(key) return IconRailKeyAdd(key, "left") end)
@@ -13621,6 +13666,13 @@ ThemeEngine.OnThemeChanged(mod, function()
     if g_buttonLayer ~= nil and g_buttonLayer.valid then
         g_buttonLayer.styles = MapButtons.Styles()
         g_buttonLayer:UpdateStyle()
+        --buttons under the Director's Screen carry their own: the screen's
+        --next look puts them back under it with the new ones.
+        for _, item in ipairs(Tabletop.ScreenItems()) do
+            if item.layUnder ~= nil then
+                item.layUnder(false)
+            end
+        end
     end
 end)
 

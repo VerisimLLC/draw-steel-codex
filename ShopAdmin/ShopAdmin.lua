@@ -2,6 +2,37 @@ local mod = dmhub.GetModLoading()
 
 local ShowShopPanel
 
+--True if adding candidateId to bundleId's bundle would make bundleId contain itself:
+--candidateId is bundleId, or is a bundle that already holds bundleId at any depth.
+--Owning such a bundle used to crash the engine while it expanded the contents.
+---@param shopItems table<string, ShopItemLua>
+---@param bundleId string
+---@param candidateId string
+---@return boolean
+local function BundleWouldLoop(shopItems, bundleId, candidateId)
+    local visited = {}
+    local function Contains(itemId)
+        if itemId == bundleId then
+            return true
+        end
+        if visited[itemId] then
+            return false
+        end
+        visited[itemId] = true
+        local shopItem = shopItems[itemId]
+        if shopItem == nil then
+            return false
+        end
+        for childId,_ in pairs(shopItem.bundle) do
+            if Contains(childId) then
+                return true
+            end
+        end
+        return false
+    end
+    return Contains(candidateId)
+end
+
 Compendium.Register{
     section = "Assets",
     text = "Shop",
@@ -153,7 +184,8 @@ ShowShopPanel = function(parentPanel)
             local okPreview = true
             if m_dicePreview ~= nil or m_storedPreview then
                 okPreview = pcall(function()
-                    m_item.dicePreview = m_dicePreview
+                    --The stored form flips dieY (see ReadItemPreviewConfig).
+                    m_item.dicePreview = ShopDicePreview.StoredConfig(m_dicePreview)
                 end)
                 if okPreview then
                     m_storedPreview = m_dicePreview ~= nil
@@ -731,6 +763,175 @@ ShowShopPanel = function(parentPanel)
             },
         },
 
+        --Timed sale (see Codex Titlescreen/ShopSale.lua). Blank sale price =
+        --no sale. Dates are local YYYY-MM-DD, end date inclusive. Hidden on an
+        --engine without the sale fields, where the writes would do nothing.
+        gui.Panel{
+            flow = "vertical",
+            width = "auto",
+            height = "auto",
+            item = function(element, item)
+                element:SetClass("collapsed", not ShopSale.Supported(item))
+            end,
+
+            gui.Panel{
+                classes = {"formPanel"},
+
+                gui.Label{
+                    classes = {"formLabel"},
+                    text = "Sale Price (US cents):",
+                },
+
+                gui.Input{
+                    classes = {"formInput"},
+                    placeholderText = "No sale",
+                    item = function(element, item)
+                        local sale = ShopSale.Read(item)
+                        element.text = cond(sale ~= nil, string.format("%d", sale and sale.price or 0), "")
+                    end,
+                    change = function(element)
+                        local text = element.text or ""
+                        if string.match(text, "^%s*$") then
+                            m_item.salePrice = 0
+                            m_item:Upload()
+                        else
+                            local price = tonumber(text)
+                            if price ~= nil and price > 0 then
+                                m_item.salePrice = math.floor(price)
+                                --A new sale with no dates yet starts today and runs a week.
+                                if m_item.saleEnd <= 0 then
+                                    local today = ShopSale.ParseDate(ShopSale.FormatDate(os.time()))
+                                    if today ~= nil then
+                                        m_item.saleStart = today
+                                        local finish = today
+                                        for _=1,7 do
+                                            finish = ShopSale.NextDay(finish)
+                                        end
+                                        m_item.saleEnd = finish
+                                    end
+                                end
+                                m_item:Upload()
+                            end
+                        end
+
+                        element.parent.parent:FireEventTree("item", m_item)
+                    end,
+                },
+
+                gui.Label{
+                    classes = {"formLabel"},
+                    item = function(element, item)
+                        local sale = ShopSale.Read(item)
+                        if sale == nil then
+                            element.text = ""
+                        else
+                            element.text = ShopSale.FormatCents(sale.price)
+                        end
+                    end,
+                },
+            },
+
+            gui.Panel{
+                classes = {"formPanel"},
+                item = function(element, item)
+                    element:SetClass("collapsed", ShopSale.Read(item) == nil)
+                end,
+
+                gui.Label{
+                    classes = {"formLabel"},
+                    text = "Sale Dates:",
+                },
+
+                gui.Input{
+                    classes = {"formInput"},
+                    width = 140,
+                    placeholderText = "YYYY-MM-DD",
+                    item = function(element, item)
+                        --A real if, not cond(): cond evaluates both branches.
+                        local sale = ShopSale.Read(item)
+                        if sale ~= nil and sale.start > 0 then
+                            element.text = ShopSale.FormatDate(sale.start)
+                        else
+                            element.text = ""
+                        end
+                    end,
+                    change = function(element)
+                        local t = ShopSale.ParseDate(element.text)
+                        if t ~= nil then
+                            m_item.saleStart = t
+                            m_item:Upload()
+                        end
+                        element.parent.parent:FireEventTree("item", m_item)
+                    end,
+                },
+
+                gui.Label{
+                    classes = {"formLabel"},
+                    width = "auto",
+                    hmargin = 8,
+                    text = "to",
+                },
+
+                gui.Input{
+                    classes = {"formInput"},
+                    width = 140,
+                    placeholderText = "YYYY-MM-DD",
+                    item = function(element, item)
+                        --A real if, not cond(): cond would run PrevDay(0), which
+                        --os.time cannot represent on Windows (before 1970).
+                        local sale = ShopSale.Read(item)
+                        if sale ~= nil and sale.finish > 0 then
+                            element.text = ShopSale.FormatDate(ShopSale.PrevDay(sale.finish))
+                        else
+                            element.text = ""
+                        end
+                    end,
+                    change = function(element)
+                        local t = ShopSale.ParseDate(element.text)
+                        if t ~= nil then
+                            --Stored exclusive: the sale runs through the whole end date.
+                            m_item.saleEnd = ShopSale.NextDay(t)
+                            m_item:Upload()
+                        end
+                        element.parent.parent:FireEventTree("item", m_item)
+                    end,
+                },
+
+                --Whether the sale is running, and anything wrong with it.
+                gui.Label{
+                    classes = {"formLabel"},
+                    width = "auto",
+                    lmargin = 12,
+                    item = function(element, item)
+                        local sale = ShopSale.Read(item)
+                        if sale == nil then
+                            element.text = ""
+                            return
+                        end
+                        local now = os.time()
+                        local color = "#aaaaaaff"
+                        local text
+                        if sale.price >= item.price then
+                            text = "Sale price must be below the price"
+                            color = "red"
+                        elseif sale.finish <= sale.start then
+                            text = "End date is before the start date"
+                            color = "red"
+                        elseif now < sale.start then
+                            text = "Not started"
+                        elseif now >= sale.finish then
+                            text = "Ended"
+                        else
+                            text = "On sale now"
+                            color = "green"
+                        end
+                        element.selfStyle.color = color
+                        element.text = text
+                    end,
+                },
+            },
+        },
+
         gui.Panel{
             classes = {"formPanel"},
 
@@ -1157,14 +1358,22 @@ ShowShopPanel = function(parentPanel)
                 hasSearch = true,
                 lmargin = 10,
                 width = 320,
-                create = function(element)
+                --Rebuilt per item so the list never offers this bundle itself, or a bundle
+                --that already contains it: either would make the bundle contain itself.
+                item = function(element, item)
+                    if item.itemType ~= "Bundle" then
+                        return
+                    end
+
                     local options = {}
                     local shopItems = assets.shopItems
                     for k,v in pairs(shopItems) do
-                        options[#options+1] = {
-                            id = k,
-                            text = v.name,
-                        }
+                        if not BundleWouldLoop(shopItems, item.id, k) then
+                            options[#options+1] = {
+                                id = k,
+                                text = v.name,
+                            }
+                        end
                     end
 
                     table.sort(options, function(a,b) return a.text < b.text end)
@@ -1174,6 +1383,12 @@ ShowShopPanel = function(parentPanel)
 
                 change = function(element)
                     if element.idChosen == "none" then
+                        return
+                    end
+
+                    --Option ids are shop item ids, so always strings.
+                    if BundleWouldLoop(assets.shopItems, m_item.id, element.idChosen --[[@as string]]) then
+                        element.idChosen = "none"
                         return
                     end
 

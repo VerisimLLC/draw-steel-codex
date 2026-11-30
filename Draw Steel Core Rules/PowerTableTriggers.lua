@@ -252,8 +252,8 @@ CharacterModifier.TypeInfo.powertabletrigger = {
                     return
                 end
             else
-                local friends = token:IsFriend(triggerTarget)
-                if not friends then
+                --Allegiance, not just sides: under Memory Thief a creature's own side may not count as its allies.
+                if not IsAllyOf(token, triggerTarget) then
                     return
                 end
             end
@@ -269,7 +269,7 @@ CharacterModifier.TypeInfo.powertabletrigger = {
         if not selfIsTarget and self.range ~= "" then
             --range check (with Modify Abilities range mods applied).
             local effectiveRange = ComputeTriggerRange(self, token.properties)
-            local distance = token:Distance(triggerTarget)
+            local distance = TokenDistance3D(token, triggerTarget)
             if tonumber(distance) > ExecuteGoblinScript(effectiveRange, token.properties:LookupSymbol{}, 0) then
                 return
             end
@@ -395,8 +395,8 @@ CharacterModifier.TypeInfo.powertabletrigger = {
                     return false
                 end
             else
-                local friends = token:IsFriend(triggerTarget)
-                if not friends then
+                --Allegiance, not just sides: under Memory Thief a creature's own side may not count as its allies.
+                if not IsAllyOf(token, triggerTarget) then
                     return false
                 end
             end
@@ -412,7 +412,7 @@ CharacterModifier.TypeInfo.powertabletrigger = {
         if not selfIsTarget and self.range ~= "" then
             --range check (with Modify Abilities range mods applied).
             local effectiveRange = ComputeTriggerRange(self, token.properties)
-            local distance = token:Distance(triggerTarget)
+            local distance = TokenDistance3D(token, triggerTarget)
             if tonumber(distance) > ExecuteGoblinScript(effectiveRange, token.properties:LookupSymbol{}, 0) then
                 return false
             end

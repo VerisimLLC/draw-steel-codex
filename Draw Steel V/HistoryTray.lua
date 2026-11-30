@@ -561,6 +561,19 @@ local function Styles()
             borderColor = "@border",
         },
         {
+            --a roll made inside the action (a forced or granted strike): a faintly lighter
+            --panel with a rule down its left, so its lines are not read as the main roll's.
+            --Opacity here dims only this panel's own fill and rule, not the lines on it.
+            selectors = {"historyNested"},
+            bgcolor = "@bgRaised",
+            borderColor = "@fgMuted",
+            opacity = 0.35,
+        },
+        {
+            selectors = {"label", "historySmallCaps", "historySmallCapsStrong"},
+            color = "@fg",
+        },
+        {
             selectors = {"label", "historyWhyLead"},
             fontSize = 14,
             bold = true,
@@ -6343,11 +6356,14 @@ DockablePanel.Register{
 }
 
 --Puts the log this user sees (History, or the old Action Log if they chose it) directly
---below Chat, once; a button already on their rail stays where they put it. Not while the
---rail is off: any write to the layout would stop the first-entry View applying later.
+--below Chat, once; a button already on their rail stays where they put it.
 local function PlaceRailButton()
-    if not RailModeActive() then
-        return
+    --a folder is its owner's window, so one owned by the log this user doesn't see goes to
+    --the one they do.
+    if History.UsingOldLog() then
+        PanelDocument.RailSwapFolder("history", "action log")
+    else
+        PanelDocument.RailSwapFolder("action log", "history")
     end
     --either log filed in a folder already has its place there (a View from before History
     --keeps the old log in one); a button below Chat as well would leave a gap.

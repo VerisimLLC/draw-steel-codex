@@ -80,6 +80,9 @@ text("encounter.arrange.names_and", [[{names} and {last}]])
 --On the card of a hero who has won this encounter before, and so gets no
 --Victory for it this time.
 text("encounter.victory.already_completed", [[Already Completed]])
+--On the card of a hero who summoned their Famous Relative this encounter,
+--and so gets no Victory for it.
+text("encounter.victory.famous_relative", [[Helped by Famous Relative]])
 --On a living hero's card after a win: what they take home. {treasure} is
 --the items, like "Bastion Belt x2, Ward Token".
 text("encounter.victory.treasure_note", [[Treasure: {treasure}]])
@@ -152,6 +155,8 @@ text("encounter.series_next.host_fallback", [[The host]])
 text("encounter.test.mode_start", [[From the Start]])
 text("encounter.test.mode_montage", [[Montage]])
 text("encounter.test.mode_combat", [[Combat]])
+--A test that starts at one narrative section ("Narrative: The Crossroads").
+text("encounter.test.mode_section", [[Narrative: {section}]])
 
 --Why a test cannot start. Shown in the test dialog after "Part 2 cannot be
 --tested:", so they start lower-case.
@@ -159,6 +164,7 @@ text("encounter.test.unknown_mode", [[unknown test mode]])
 text("encounter.test.no_script", [[this map has no Encounter of the Week script]])
 text("encounter.test.no_montage_beat", [[this map's script has no # Montage beat]])
 text("encounter.test.no_encounter_beat", [[this map's script has no # Encounter beat]])
+text("encounter.test.no_section", [[this map's script no longer has that narrative section]])
 text("encounter.test.director_only", [[only the Director can test an encounter]])
 text("encounter.test.in_eotw_game", [[this is an Encounter of the Week game]])
 text("encounter.test.already_running", [[a test is already running]])
@@ -1230,6 +1236,36 @@ text("presence.exit.abandon_button_host", [[Abandon Encounter]])
 text("presence.exit.abandon_tooltip_host", [[Your progress will be lost]])
 --The abandon button after one click: a second click confirms.
 text("presence.exit.abandon_confirm", [[Really abandon?]])
+
+----------------------------------------------------------------------------
+-- CONCEDING: the Concede Defeat menu row (host or solo, during combat)
+----------------------------------------------------------------------------
+
+text("hud.concede.menu", [[Concede Defeat]])
+text("hud.concede.title", [[Concede Defeat]])
+text("hud.concede.message", [[Do you want to concede defeat in this encounter?]])
+text("hud.concede.cancel", [[Cancel]])
+text("hud.concede.confirm", [[Concede]])
+
+----------------------------------------------------------------------------
+-- GOING LIVE: the Codex menu's Go Live dialog (a host who streams the game)
+----------------------------------------------------------------------------
+
+text("hud.golive.menu", [[Go Live...]])
+text("hud.golive.menu_live", [[Live: {code}]])
+text("hud.golive.title", [[Go Live]])
+text("hud.golive.intro", [[Viewers can follow this fight on their phones: the encounter, the heroes' cards, and the foes as the heroes know them. They see only what the players see. Chat never changes the game.]])
+text("hud.golive.delay_label", [[Stream delay (seconds)]])
+text("hud.golive.delay_hint", [[Match the delay you set in your streaming software, so the page never runs ahead of your stream.]])
+text("hud.golive.status_off", [[Not live]])
+text("hud.golive.status_live", [[Live]])
+text("hud.golive.code_label", [[Viewer code]])
+text("hud.golive.link_hint", [[Share this link in your chat or panels. It is safe to show on stream.]])
+text("hud.golive.copy", [[Copy Link]])
+text("hud.golive.copied", [[Copied]])
+text("hud.golive.start", [[Go Live]])
+text("hud.golive.end", [[End Stream]])
+text("hud.golive.close", [[Close]])
 
 ----------------------------------------------------------------------------
 -- THE PLAYERS LIST: the popout under the title bar's players row

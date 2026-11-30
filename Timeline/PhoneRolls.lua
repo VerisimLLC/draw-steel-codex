@@ -1,0 +1,260 @@
+local mod = dmhub.GetModLoading()
+
+--Phone rolls: a player playing from the companion phone app sees the roll card
+--of their hero's rolls on the phone, makes its choices there and rolls the dice
+--there. The copy running the roll dialog (usually the Director's, since the
+--player has no DMHub open) keeps running the real dialog and the rules; the
+--phone only sends what a click would have done.
+--
+--Documents (this mod's):
+--  phoneLink      { version }: written on entering a game so the phone can find
+--                 this mod's documents.
+--  phonePresence  uid -> { charid, at, phoneDice }: written by the phone while
+--                 it shows a hero. `at` is the phone's clock in ms.
+--  phoneRolls     rollid -> { charid, userid, card, status, at }: the roll card,
+--                 written by the copy running the dialog.
+--  phoneInputs    rollid -> key -> { seq, userid, op, ... }: the player's
+--                 actions, written by the phone and applied once each, in seq
+--                 order.
+--Design: draw-steel-companion docs/superpowers/specs/2026-11-28-phone-rolls-and-actions-design.md
+
+PhoneRolls = {}
+
+local DOC_LINK = "phoneLink"
+local DOC_PRESENCE = "phonePresence"
+local DOC_ROLLS = "phoneRolls"
+local DOC_INPUTS = "phoneInputs"
+
+--A phone counts as present while its heartbeat (every 15s) is this fresh.
+local PRESENCE_FRESH_MS = 45000
+--Finished cards stay long enough for the phone to show the result.
+local CLOSED_KEEP_MS = 60000
+--A card left open this long (a crashed copy) is swept anyway.
+local OPEN_KEEP_MS = 30 * 60000
+
+if CreatureCache ~= nil and CreatureCache.RegisterRulesNeutralDocument ~= nil then
+    CreatureCache.RegisterRulesNeutralDocument(DOC_LINK)
+    CreatureCache.RegisterRulesNeutralDocument(DOC_PRESENCE)
+    CreatureCache.RegisterRulesNeutralDocument(DOC_ROLLS)
+    CreatureCache.RegisterRulesNeutralDocument(DOC_INPUTS)
+end
+
+local function NowMs()
+    return dmhub.serverTimeMilliseconds
+end
+
+---@return string
+function PhoneRolls.InputsDocPath()
+    return mod:GetDocumentPath(DOC_INPUTS)
+end
+
+--The phone player driving this creature's rolls: their uid, and whether they
+--roll the dice on the phone (false when they turned phone dice off). nil when
+--no phone shows this hero.
+---@param creature any
+---@return string|nil uid
+---@return boolean phoneDice
+function PhoneRolls.PhonePlayerFor(creature)
+    if creature == nil then
+        return nil, false
+    end
+    local tokenid = dmhub.LookupTokenId(creature)
+    if tokenid == nil then
+        return nil, false
+    end
+    local token = dmhub.GetTokenById(tokenid)
+    if token == nil or not token.valid then
+        return nil, false
+    end
+    local owner = token.ownerId
+    local presence = mod:GetDocumentSnapshot(DOC_PRESENCE).data or {}
+    local now = NowMs()
+    for uid, entry in pairs(presence) do
+        --a player rolling in their own DMHub copy has the full dialog there.
+        if type(entry) == "table" and entry.charid == tokenid and uid ~= dmhub.userid
+                and (uid == owner or owner == "PARTY") then
+            local at = tonumber(entry.at)
+            if at ~= nil and math.abs(now - at) < PRESENCE_FRESH_MS then
+                return uid, entry.phoneDice ~= false
+            end
+        end
+    end
+    return nil, false
+end
+
+--rollids this copy published a card for.
+local g_published = {}
+--rollids whose card this copy closed; the dialog keeps broadcasting after
+--Accept (its `complete`), which must not reopen the card.
+local g_closed = {}
+
+local function Sweep(data)
+    local now = NowMs()
+    local removed = {}
+    for rollid, entry in pairs(data) do
+        local at = type(entry) == "table" and tonumber(entry.at) or nil
+        local stale = at == nil
+            or (entry.status ~= "open" and now - at > CLOSED_KEEP_MS)
+            or now - at > OPEN_KEEP_MS
+        if stale then
+            data[rollid] = nil
+            removed[#removed + 1] = rollid
+        end
+    end
+    return removed
+end
+
+local function SweepInputs(rollids)
+    if #rollids == 0 then
+        return
+    end
+    local doc = mod:GetDocumentSnapshot(DOC_INPUTS)
+    local any = false
+    for _, rollid in ipairs(rollids) do
+        if doc.data[rollid] ~= nil then
+            any = true
+        end
+    end
+    if not any then
+        return
+    end
+    doc:BeginChange()
+    for _, rollid in ipairs(rollids) do
+        doc.data[rollid] = nil
+    end
+    doc:CompleteChange("Clear phone roll inputs", { undoable = false })
+end
+
+--Publish (or refresh) the roll card for a phone hero's roll. Does nothing for
+--a creature no phone shows; closes a card this copy published if the phone has
+--gone. Returns true when the card is on a phone.
+---@param rollid string|nil
+---@param creature any
+---@param card table
+---@return boolean
+function PhoneRolls.Publish(rollid, creature, card)
+    if rollid == nil or g_closed[rollid] then
+        return false
+    end
+    local uid, phoneDice = PhoneRolls.PhonePlayerFor(creature)
+    if uid == nil then
+        if g_published[rollid] then
+            PhoneRolls.Close(rollid, "closed")
+        end
+        return false
+    end
+    card.phoneDice = phoneDice
+    local doc = mod:GetDocumentSnapshot(DOC_ROLLS)
+    doc:BeginChange()
+    local removed = Sweep(doc.data)
+    doc.data[rollid] = {
+        charid = dmhub.LookupTokenId(creature),
+        userid = uid,
+        card = card,
+        status = "open",
+        at = NowMs(),
+    }
+    doc:CompleteChange("Phone roll card", { undoable = false })
+    g_published[rollid] = true
+    SweepInputs(removed)
+    return true
+end
+
+--Mark a published card finished: "done" (accepted) or "cancelled" / "closed".
+---@param rollid string|nil
+---@param status string
+function PhoneRolls.Close(rollid, status)
+    if rollid == nil or not g_published[rollid] then
+        return
+    end
+    g_published[rollid] = nil
+    g_closed[rollid] = true
+    local doc = mod:GetDocumentSnapshot(DOC_ROLLS)
+    local entry = doc.data[rollid]
+    if type(entry) ~= "table" then
+        return
+    end
+    doc:BeginChange()
+    entry.status = status
+    entry.at = NowMs()
+    doc:CompleteChange("Close phone roll card", { undoable = false })
+end
+
+---@param rollid string|nil
+---@return boolean
+function PhoneRolls.IsPublished(rollid)
+    return rollid ~= nil and g_published[rollid] == true
+end
+
+--The phone's new inputs for this roll, oldest first. `seen` (key -> true) is
+--the caller's record of what it already applied. Inputs from anyone but the
+--player the card was published for are dropped.
+---@param rollid string|nil
+---@param seen table
+---@return table[]
+function PhoneRolls.TakeInputs(rollid, seen)
+    local result = {}
+    if rollid == nil or not g_published[rollid] then
+        return result
+    end
+    local card = mod:GetDocumentSnapshot(DOC_ROLLS).data[rollid]
+    local userid = type(card) == "table" and card.userid or nil
+    local entries = mod:GetDocumentSnapshot(DOC_INPUTS).data[rollid]
+    if type(entries) ~= "table" then
+        return result
+    end
+    for key, input in pairs(entries) do
+        if not seen[key] and type(input) == "table" then
+            seen[key] = true
+            if input.userid == userid then
+                result[#result + 1] = input
+            end
+        end
+    end
+    table.sort(result, function(a, b)
+        return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0)
+    end)
+    return result
+end
+
+--Faces the phone sent, as dmhub.Roll forcedDice, or nil if malformed.
+---@param faces any
+---@return table|nil
+function PhoneRolls.ForcedDice(faces)
+    if type(faces) ~= "table" then
+        return nil
+    end
+    local out = {}
+    for _, face in pairs(faces) do
+        local sides = type(face) == "table" and tonumber(face.numFaces) or nil
+        local value = type(face) == "table" and tonumber(face.result) or nil
+        if sides == nil or value == nil or value < 1 or value > sides then
+            return nil
+        end
+        out[#out + 1] = { numFaces = sides, result = value }
+    end
+    if #out == 0 then
+        return nil
+    end
+    return out
+end
+
+local function EnsureLink()
+    if mod.unloaded or not dmhub.inGame or not dmhub.isDMOrPlayerHost then
+        return
+    end
+    local doc = mod:GetDocumentSnapshot(DOC_LINK)
+    if doc.data.version == 1 then
+        return
+    end
+    doc:BeginChange()
+    doc.data.version = 1
+    doc:CompleteChange("Phone link", { undoable = false })
+end
+
+dmhub.RegisterEventHandler("EnterGame", function()
+    EnsureLink()
+end)
+if dmhub.inGame then
+    EnsureLink()
+end

@@ -783,6 +783,7 @@ end
 --- @field PreviewArt nil|fun(id: nil|string) shows a picture on the big card (nil puts the look's back)
 --- @field MapShown nil|fun(shown: boolean) On the map's preview is on screen, or not
 --- @field MapReset nil|fun() the sheet closed: On the map opens in Daylight next time
+--- @field LookDiceShown nil|fun(shown: boolean) a lobby game's Look tab Dice (in On the map's place) is on screen, or not
 --- @field EffectsShown nil|fun(shown: boolean) the Effects tab (its night preview) is on screen, or not
 --- @field SummonsShown nil|fun(shown: boolean) the Summons tab (its map preview) is on screen, or not
 --- @field EditName nil|fun() starts typing the name on the card
@@ -994,9 +995,9 @@ local function BuildColumn(bus)
         eyeLabel.text = cond(private, "Name hidden", "Name shown")
         eyeIcon.bgimage = cond(private, "phosphor/eye-slash.png", "phosphor/eye.png")
         eyeButton.data.tip = cond(private, "Hidden from other players", "Visible to other players")
-        local hasTable, ancestry = HeroSheetCard.NameTable(token)
+        local hasTable, ancestry, formerLife = HeroSheetCard.NameTable(token)
         suggestButton:SetClass("heroSheetOff", not hasTable or not writable)
-        suggestButton.data.tip = cond(hasTable, nil, HeroSheetCard.NoNamesTip(ancestry))
+        suggestButton.data.tip = cond(hasTable, nil, HeroSheetCard.NoNamesTip(ancestry, formerLife))
         --a look other than the first carries its own name;
         --"Use <Hero>" needs the first look's name, which engines that report
         --it per look (GetVariationInfo's characterName) give.
@@ -6886,7 +6887,7 @@ local function AnthemWindow()
     local function AppendMGS(list)
         mgsLockedCount = 0
         local kinds = AnthemMGS.TAB_KINDS[tab]
-        if kinds == nil then
+        if kinds == nil or not MGSAudio.Enabled() then
             return
         end
         local state = MGSAudio.State()
@@ -8186,8 +8187,9 @@ end
 --- behind the die, and swapping children relays out the window.
 --- @param size number
 --- @param seq string keeps this die's live render apart from other dice of the same set
+--- @param face nil|boolean a still d10 shows its 10 face-on, numbers and all (the Dice window's grid)
 --- @return Panel die, fun(set: nil|string, geo: string) show, fun(on: boolean) spin, fun(set: string, geo: string): Panel preload
-local function Die(size, seq)
+local function Die(size, seq, face)
     local die = gui.Panel{
         width = size,
         height = size,
@@ -8281,7 +8283,7 @@ local function Die(size, seq)
     --- @param geo string
     --- @return Panel
     local function Preload(set, geo)
-        local image = string.format("#DiceIcon:%s:%s", set, geo)
+        local image = string.format("#DiceIcon:%s:%s%s", set, geo, cond(face and geo == "d10", ":face", ""))
         local layer = stills[image]
         if layer == nil then
             layer = Layer(image)
@@ -8317,12 +8319,14 @@ local function Die(size, seq)
     return die, Show, Spin, Preload
 end
 
---- One die spot on a tray: the set's die and its name; a click picks it.
---- @param args {size: number, width: number, seq: string, pick: fun(id: string), hover: nil|fun(spot: Panel, on: boolean)}
+--- One die spot on a tray: the set's die and its name (and its price, for a
+--- set in the store); a click picks it.
+--- @param args {size: number, width: number, seq: string, pick: fun(id: string), hover: nil|fun(spot: Panel, on: boolean), face: nil|boolean}
 --- hover replaces spinning the spot's own die (the Dice window spins its showcase instead).
+--- face: a d10 shows its 10 face-on (see Die).
 --- @return Panel
 local function DieSpot(args)
-    local die, showDie, spin = Die(args.size, args.seq)
+    local die, showDie, spin = Die(args.size, args.seq, args.face)
     --names run to two lines ("Circle of Spring Dice"), then end in "...".
     local name = Text{
         classes = {"heroSheetCardText"},
@@ -8338,6 +8342,18 @@ local function DieSpot(args)
         textOverflow = "ellipsis",
         interactable = false,
     }
+    local price = Text{
+        classes = {"heroSheetCardSub"},
+        text = "",
+        fontSize = 11,
+        width = args.width - 6,
+        height = "auto",
+        halign = "center",
+        textAlignment = "center",
+        textWrap = false,
+        interactable = false,
+    }
+    price:SetClass("collapsed", true)
     local spot = gui.Panel{
         classes = {"heroDiceSpot"},
         bgimage = "panels/square.png",
@@ -8376,6 +8392,7 @@ local function DieSpot(args)
         end,
         die,
         name,
+        price,
     }
     --- @param id nil|string the set it picks ("" inherits), nil to hide
     --- @param text string
@@ -8383,7 +8400,8 @@ local function DieSpot(args)
     --- @param geo string
     --- @param selected boolean
     --- @param writable boolean
-    spot.data.paint = function(id, text, shows, geo, selected, writable)
+    --- @param cost nil|string the set's store price, nil for a set you own
+    spot.data.paint = function(id, text, shows, geo, selected, writable, cost)
         spot:SetClass("collapsed", id == nil)
         spot.data.id = id
         spot.data.text = text
@@ -8395,6 +8413,8 @@ local function DieSpot(args)
         end
         showDie(shows, geo)
         name.text = text
+        price.text = cost or ""
+        price:SetClass("collapsed", cost == nil)
         spot:SetClass("selected", selected)
         spot:SetClass("heroSheetOff", not writable)
         --dimmed when it takes no clicks (a die following Dice, view only).
@@ -8531,6 +8551,226 @@ local function DiceLayout(args)
     return panel, api
 end
 
+--- A cage of real dice, like the shop's "try dice": they rest in the panel,
+--- grow and wobble when the pointer is on them, and a click or a drag throws
+--- them across the screen. The throw is for show: nothing networked, no chat.
+--- @param args {width: number, height: number, numDice: number, numFaces: number, restScale: number, spacing: nil|number}
+--- @return Panel panel
+--- @return {set: fun(sets: {model: string, model2: string, modelD6: string}), show: fun(on: boolean)}
+function HeroSheetAppearance.DiceCage(args)
+    --thrown: the dice left the cage, so a new set waits for the next seed.
+    local state = {shown = false, thrown = false, reseedPending = false, key = ""}
+    --- @type nil|{model: string, model2: string, modelD6: string}
+    local loadout = nil
+
+    --the cage anchors and draws the resting dice, so it takes no mouse: the
+    --hit panel over it does.
+    local cage = gui.DicePreview{
+        --room for the glow some sets have.
+        width = args.width + 48,
+        height = args.height + 48,
+        floating = true,
+        halign = "center",
+        valign = "center",
+        interactable = false,
+        bgimage = true,
+        bgcolor = "white",
+        styles = {gui.Style{opacity = 0}},
+        create = function(element)
+            ---@cast element DicePreview
+            element:SetAsDicePreviewPanel(true)
+            --resting dice draw inside the sheet, so a window over it covers them.
+            element.dicePreviewVirtual = true
+            element.dicePreviewHoverFx = true
+            element.dicePreviewScreenBounds = true
+            element.dicePreviewLiftDrop = true
+            element.dicePreviewRestScale = args.restScale
+            element.dicePreviewSpacing = args.spacing or 1
+            element:FireEvent("seedDice")
+        end,
+        destroy = function(element)
+            ---@cast element DicePreview
+            element:CancelDicePreviewRoll()
+            element:SetAsDicePreviewPanel(false)
+        end,
+        seedDice = function(element)
+            ---@cast element DicePreview
+            state.reseedPending = false
+            state.thrown = false
+            element:CancelDicePreviewRoll()
+            local seeded = loadout
+            if not state.shown or seeded == nil then
+                return
+            end
+            DiceSlots.WithRollLoadout(seeded, function()
+                dmhub.Roll{
+                    preview = true, ["local"] = true, silent = true,
+                    previewPanel = element,
+                    numDice = args.numDice, numFaces = args.numFaces, numKeep = 0,
+                    description = "Try Dice",
+                    complete = function()
+                        if element.valid then
+                            element:FireEvent("requestReseed")
+                        end
+                    end,
+                    --too weak a drag: the dice were put back.
+                    cancel = function()
+                        if element.valid then
+                            element:FireEvent("requestReseed")
+                        end
+                    end,
+                }
+            end)
+        end,
+        requestReseed = function(element)
+            if state.reseedPending then
+                return
+            end
+            state.reseedPending = true
+            element:ScheduleEvent("seedDice", 0.6)
+        end,
+    }
+    ---@cast cage DicePreview
+
+    local panel = gui.Panel{
+        width = args.width,
+        height = args.height,
+        halign = "center",
+        cage,
+        gui.Panel{
+            width = "100%",
+            height = "100%",
+            floating = true,
+            halign = "center",
+            valign = "center",
+            bgimage = "panels/square.png",
+            bgcolor = "clear",
+            draggable = true,
+            dragMove = false,
+            hover = function()
+                cage:DicePreviewMouseEnter()
+            end,
+            dehover = function()
+                cage:DicePreviewMouseLeave()
+            end,
+            dragging = function()
+                state.thrown = true
+                cage:DicePreviewDragThink()
+            end,
+            drag = function()
+                cage:DicePreviewDragEnd()
+            end,
+            click = function()
+                state.thrown = true
+                cage:DicePreviewClick()
+            end,
+        },
+    }
+
+    local api = {}
+    --- The sets the dice rest and roll in.
+    --- @param sets {model: string, model2: string, modelD6: string}
+    api.set = function(sets)
+        local key = string.format("%s|%s|%s", sets.model, sets.model2, sets.modelD6)
+        if key == state.key then
+            return
+        end
+        state.key = key
+        loadout = sets
+        --thrown dice keep their set; the next ones rest in the new one.
+        if cage.valid and not state.thrown then
+            cage:FireEvent("seedDice")
+        end
+    end
+    --- The dice exist only while the cage is on screen: they are real 3D dice,
+    --- which hiding the panel would not remove.
+    --- @param on boolean
+    api.show = function(on)
+        if on == state.shown then
+            return
+        end
+        state.shown = on
+        if cage.valid then
+            cage:FireEvent("seedDice")
+        end
+    end
+    return panel, api
+end
+
+--- The Effects tab's dice: the power roll pair over a rule, then the d6, each
+--- a cage to throw from. A sheet popped out into its own OS window shows them
+--- still instead: the real dice are drawn only in the app's window.
+--- @return Panel panel
+--- @return {paint: fun(sets: table<string, string>), show: fun(on: boolean)}
+function HeroSheetAppearance.ThrowDice()
+    --wider than the dice, so they are easy to grab.
+    local pair, pairApi = HeroSheetAppearance.DiceCage{width = 200, height = DICE_PAIR_DIE, numDice = 2, numFaces = 10,
+        restScale = 1, spacing = 0.85}
+    local small, smallApi = HeroSheetAppearance.DiceCage{width = 84, height = DICE_SMALL_DIE, numDice = 1, numFaces = 6,
+        restScale = 0.9}
+    local throw = gui.Panel{
+        width = "auto",
+        height = "auto",
+        halign = "center",
+        flow = "vertical",
+        pair,
+        gui.Panel{
+            classes = {"heroSheetDialogRule"},
+            bgimage = "panels/square.png",
+            width = math.floor((2 * DICE_PAIR_DIE + 12) * 1.4),
+            height = 1,
+            halign = "center",
+            vmargin = 8,
+        },
+        small,
+    }
+    local still, stillApi = DiceLayout{scale = 1, seq = "herosheettab"}
+    still:SetClass("collapsed", true)
+    local shown = false
+    local poppedOut = false
+    local function Sync()
+        throw:SetClass("collapsed", poppedOut)
+        still:SetClass("collapsed", not poppedOut)
+        pairApi.show(shown and not poppedOut)
+        smallApi.show(shown and not poppedOut)
+        if not shown then
+            --a hidden tab gets no dehover: stop any spinning die by hand.
+            stillApi.stop()
+        end
+    end
+    local panel = gui.Panel{
+        width = "auto",
+        height = "auto",
+        halign = "center",
+        flow = "vertical",
+        heroSheetWindowMode = function(element, data)
+            poppedOut = data.poppedOut == true
+            Sync()
+        end,
+        throw,
+        still,
+    }
+    local api = {}
+    --- @param sets table<string, string> a set for each die id
+    api.paint = function(sets)
+        local loadout = {model = sets.p1, model2 = sets.p2, modelD6 = sets.d6}
+        pairApi.set(loadout)
+        smallApi.set(loadout)
+        stillApi.paint(sets)
+    end
+    --- @param on boolean
+    api.show = function(on)
+        shown = on
+        if on then
+            --a tab first opened in a popped-out window heard no heroSheetWindowMode.
+            local root = panel.root
+            poppedOut = root ~= nil and root.valid and root.data ~= nil and root.data.nativeWindowRoot == true
+        end
+        Sync()
+    end
+    return panel, api
+end
+
 --- A Hero's dice for the person viewing the sheet. The sheet's Dice is the
 --- shop's class dice slot: the same account setting, set from another place.
 ---   key: the viewer's class dice slot ("class:<id>" or "class:<id>:<subclassid>"),
@@ -8575,7 +8815,9 @@ function HeroSheetAppearance.DiceSource(token)
     end
     --a Director's class dice mean nothing to the player who rolls their Hero,
     --so a Director changes them only on a Hero with no owner or owned by them.
-    local controls = token.canControlAsUser and (not dmhub.isDM or token.ownerId == nil or token.ownerId == dmhub.userid)
+    --A party Hero (every lobby / EotW Hero) has no one player, so it counts as unowned.
+    local owner = token.ownerId
+    local controls = token.canControlAsUser and (not dmhub.isDM or owner == nil or owner == "PARTY" or owner == dmhub.userid)
     if not controls then
         result.reason = "player"
     elseif key == nil then
@@ -8586,42 +8828,100 @@ function HeroSheetAppearance.DiceSource(token)
     return result
 end
 
---- Change dice: the Hero's dice over a slot switch and a
---- grid of every set you own. A pick saves at once; hovering a set shows it
---- in the slot's dice first.
+--- Change dice: the Hero's dice, real ones to throw, over a slot switch and
+--- two grids: Your Dice, every set you own, where a pick saves at once; and
+--- From Store, the sets you could buy, which only show in the dice above
+--- and turn Done into View in Store.
 local function DiceWindow()
     local token = Token()
     if token == nil then
         return
     end
-    local sets = OwnedDice()
-    local slot = DICE_SLOTS[1]
-    --- @type nil|string the set the pointer is on in the grid ("" the inherit spot)
-    local hovered = nil
-    local spots = {}
-    local switch = {}
-    local Paint
-
-    local showcase, showcaseApi = DiceLayout{
-        scale = DICE_SHOWCASE_SCALE,
-        seq = "herosheetshowcase",
-        click = function(id)
-            local live = Token()
-            if live == nil then
-                return
-            end
-            --a die picks the slot that changes it; the two extras need a set first.
-            local key = cond(id == "p2", "model2", cond(id == "d6", "modelD6", "model"))
-            if key ~= "model" and HeroSheetAppearance.DiceSource(live).slot == nil then
-                return
-            end
-            for _, candidate in ipairs(DICE_SLOTS) do
-                if candidate.key == key then
-                    slot = candidate
+    --- Dice sets in the store this account does not own yet, by name: each
+    --- one's set id, its shop item and its price as the store shows it.
+    --- @return {id: string, text: string, item: string, price: string}[]
+    local function StoreDice()
+        local owned = {}
+        for _, set in ipairs(OwnedDice()) do
+            owned[set.id] = true
+        end
+        local sets = {}
+        local codexShop = rawget(_G, "CodexShop")
+        local shopSale = rawget(_G, "ShopSale")
+        if codexShop == nil then
+            return sets
+        end
+        pcall(function()
+            for _, item in pairs(assets.shopItems) do
+                local id = item.assetid
+                if item.itemType == "Dice" and id ~= nil and id ~= "" and not owned[id] and codexShop.ItemVisibleInShop(item) then
+                    local price = "Free"
+                    if item.price ~= nil and item.price > 0 then
+                        --what it costs now, sale included, as the store shows it.
+                        if shopSale ~= nil then
+                            price = shopSale.PriceText(item, {plain = true})
+                        else
+                            price = string.format("$%.2f", item.price / 100)
+                        end
+                    end
+                    sets[#sets+1] = {id = id, text = item.name, item = item.id, price = price}
+                    --one spot per set, though two items might sell it.
+                    owned[id] = true
                 end
             end
-            Paint()
-        end,
+        end)
+        table.sort(sets, function(left, right) return left.text < right.text end)
+        return sets
+    end
+
+    --- A heading over one of the Dice window's grids.
+    --- @param text string
+    --- @return Panel
+    local function DiceGridHeading(text)
+        return Text{
+            classes = {"heroSheetCardStrong"},
+            text = string.upper(text),
+            fontSize = 13,
+            bold = true,
+            width = "100%",
+            height = "auto",
+            halign = "left",
+            bmargin = 8,
+            textWrap = false,
+        }
+    end
+
+    local sets = OwnedDice()
+    local storeSets = StoreDice()
+    local slot = DICE_SLOTS[1]
+    --- @type nil|{id: string, text: string, item: string, price: string} the store set being looked at
+    local storePick = nil
+    local spots = {}
+    local storeSpots = {}
+    local switch = {}
+    --- @type nil|Panel the footer's Done, which says View in Store while a store set is picked
+    local doneButton = nil
+    local Paint
+
+    local showcase, showcaseApi = HeroSheetAppearance.ThrowDice()
+    local showName = Text{
+        classes = {"heroSheetCardText"},
+        text = "",
+        fontSize = 14,
+        width = "auto",
+        height = "auto",
+        valign = "center",
+        textWrap = false,
+    }
+    local showPrice = Text{
+        classes = {"heroSheetCardSub"},
+        text = "",
+        fontSize = 14,
+        width = "auto",
+        height = "auto",
+        lmargin = 8,
+        valign = "center",
+        textWrap = false,
     }
 
     --- The set a grid spot puts in the current slot ("" inherits).
@@ -8653,16 +8953,38 @@ local function DiceWindow()
         if slot.key ~= "model" and not hasSet then
             slot = DICE_SLOTS[1]
         end
+        --a store set shows in the slot's dice; the dice you own stay as they are.
         local shown = DiceSets(source.loadout)
-        if hovered ~= nil then
-            local set = Becomes(hovered, current)
+        local pick = storePick
+        if pick ~= nil then
             for id in pairs(slot.dice) do
-                shown[id] = set
+                shown[id] = pick.id
             end
         end
         showcaseApi.paint(shown)
-        showcaseApi.dim(cond(slot.key == "model", nil, slot.dice))
-        showcaseApi.spin(slot.dice, hovered ~= nil)
+
+        --the slot's set under the dice, with its price while it is the store's.
+        if pick ~= nil then
+            showName.text = pick.text
+            showPrice.text = pick.price
+        else
+            local named = shown.p1
+            if slot.key == "model2" then
+                named = shown.p2
+            elseif slot.key == "modelD6" then
+                named = shown.d6
+            end
+            showName.text = DiceName(named)
+            showPrice.text = ""
+        end
+        showPrice:SetClass("collapsed", pick == nil)
+
+        if doneButton ~= nil and doneButton.valid then
+            local label = doneButton.children[1]
+            if label ~= nil then
+                label.text = cond(pick ~= nil, "View in Store", "Done")
+            end
+        end
 
         for i, pill in ipairs(switch) do
             local candidate = DICE_SLOTS[i]
@@ -8682,7 +9004,11 @@ local function DiceWindow()
             pill.data.tip = cond(open or not writable, tip, "Choose a set for All dice first.")
         end
 
-        local chosen = current[slot.key] or ""
+        --while a store set is picked, it is the one marked.
+        local chosen = nil
+        if pick == nil then
+            chosen = current[slot.key] or ""
+        end
         for i, spot in ipairs(spots) do
             if i == 1 then
                 spot.data.paint("", slot.inherit, Becomes("", current), slot.geo, chosen == "", writable)
@@ -8690,6 +9016,11 @@ local function DiceWindow()
                 local set = sets[i - 1]
                 spot.data.paint(set.id, set.text, set.id, slot.geo, chosen == set.id, writable)
             end
+        end
+        for i, spot in ipairs(storeSpots) do
+            local set = storeSets[i]
+            --anyone may look at a store set, even on a sheet they cannot change.
+            spot.data.paint(set.id, set.text, set.id, slot.geo, pick ~= nil and pick.id == set.id, true, set.price)
         end
     end
 
@@ -8736,6 +9067,7 @@ local function DiceWindow()
             size = DICE_SPOT_DIE,
             width = DICE_SPOT_W,
             seq = "herosheetspot" .. i,
+            face = true,
             pick = function(id)
                 local key = slot.key
                 local live = Token()
@@ -8747,6 +9079,7 @@ local function DiceWindow()
                 if not source.writable or source.key == nil or diceSlots == nil then
                     return
                 end
+                storePick = nil
                 --the viewer's class slot, an account setting (no undo, as in the shop).
                 local current = source.slot
                 if key == "model" then
@@ -8769,35 +9102,63 @@ local function DiceWindow()
                 HeroSheetRefresh.Changed()
                 Paint()
             end,
-            hover = function(spot, on)
-                if on then
-                    hovered = spot.data.id
-                elseif hovered == spot.data.id then
-                    hovered = nil
-                end
-                Paint()
-            end,
         }
         spots[i].selfStyle.rmargin = DICE_SPOT_GAP
         spots[i].selfStyle.bmargin = DICE_SPOT_GAP
     end
-    Paint()
 
-    local grid = gui.Panel{
+    for i, set in ipairs(storeSets) do
+        local entry = set
+        storeSpots[i] = DieSpot{
+            size = DICE_SPOT_DIE,
+            width = DICE_SPOT_W,
+            seq = "herosheetstore" .. i,
+            face = true,
+            pick = function()
+                storePick = entry
+                Paint()
+            end,
+        }
+        storeSpots[i].selfStyle.rmargin = DICE_SPOT_GAP
+        storeSpots[i].selfStyle.bmargin = DICE_SPOT_GAP
+    end
+
+    local storeHeading = DiceGridHeading("From Store")
+    storeHeading.selfStyle.tmargin = 8
+    local storeGrid = gui.Panel{
         width = "100%",
         height = "auto",
         flow = "horizontal",
         wrap = true,
         valign = "top",
-        children = spots,
+        children = storeSpots,
     }
+    storeHeading:SetClass("collapsed", #storeSets == 0)
+    storeGrid:SetClass("collapsed", #storeSets == 0)
+
     local scroller = gui.Panel{
         width = "100%",
         height = DICE_GRID_H,
         tmargin = 12,
         flow = "vertical",
         vscroll = true,
-        grid,
+        gui.Panel{
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            valign = "top",
+            DiceGridHeading("Your Dice"),
+            gui.Panel{
+                width = "100%",
+                height = "auto",
+                flow = "horizontal",
+                wrap = true,
+                valign = "top",
+                children = spots,
+            },
+            storeHeading,
+            storeGrid,
+        },
     }
     local holder = gui.Panel{
         width = "100%",
@@ -8809,7 +9170,22 @@ local function DiceWindow()
             --16 margin) below leave.
             height = DICE_WINDOW_H - DICE_GRID_H - 12 - 26 - 16,
             flow = "vertical",
-            showcase,
+            gui.Panel{
+                width = "100%",
+                height = "auto",
+                valign = "center",
+                flow = "vertical",
+                showcase,
+                gui.Panel{
+                    width = "auto",
+                    height = "auto",
+                    halign = "center",
+                    tmargin = 8,
+                    flow = "horizontal",
+                    showName,
+                    showPrice,
+                },
+            },
         },
         gui.Panel{
             width = "100%",
@@ -8832,19 +9208,104 @@ local function DiceWindow()
         width = DICE_WINDOW_W,
         bodyHeight = DICE_WINDOW_H,
         body = holder,
-        onDone = function() end,
-    }
-    --each set's showcase dice are built a few frames apart after opening:
-    --building one on its first hover stalls that frame.
-    for i, set in ipairs(sets) do
-        local id = set.id
-        dmhub.Schedule(0.05 + 0.03 * i, function()
-            if mod.unloaded or not showcase.valid then
-                return
+        doneButton = function(button)
+            doneButton = button
+        end,
+        onDone = function()
+            local pick = storePick
+            local codexShop = rawget(_G, "CodexShop")
+            if pick ~= nil and codexShop ~= nil and codexShop.OpenItem ~= nil then
+                codexShop.OpenItem(pick.item)
             end
-            showcaseApi.preload(id)
-        end)
+        end,
+    }
+    Paint()
+    --the dice are real 3D dice, made once the window is on screen; closing it
+    --destroys their cages, which takes the dice away.
+    showcaseApi.show(true)
+end
+
+--- The Dice plate: the Hero's dice to pick up and throw, the sets' names,
+--- and Change dice, which opens the window where they are picked. The
+--- Effects tab has one; a lobby game's Look tab has a second in On the map's
+--- place, since the lobby has no map to preview on.
+--- @return Panel plate
+--- @return {paint: fun(token: CharacterToken), show: fun(on: boolean)}
+function HeroSheetAppearance.DiceBlock()
+    local diceLayout, diceApi = HeroSheetAppearance.ThrowDice()
+    local changeDice = SmallButton{
+        text = "Change dice",
+        click = function()
+            DiceWindow()
+        end,
+    }
+    changeDice.selfStyle.halign = "right"
+    --the sets' names under the dice, centred on the button's row; the button
+    --is about 100 wide, so the name keeps clear of it on both sides.
+    local diceName = Text{
+        classes = {"heroSheetCardText"},
+        text = "",
+        fontSize = 14,
+        width = "100%-240",
+        height = "auto",
+        floating = true,
+        halign = "center",
+        valign = "center",
+        textAlignment = "center",
+        textWrap = false,
+        textOverflow = "ellipsis",
+    }
+    local plate, diceHint = Block("Dice", "", gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        diceLayout,
+        gui.Panel{
+            width = "100%",
+            height = "auto",
+            tmargin = 10,
+            diceName,
+            changeDice,
+        },
+    })
+
+    local api = {}
+    --- @param token CharacterToken
+    api.paint = function(token)
+        local name = token.name or "this Hero"
+        local diceSource = HeroSheetAppearance.DiceSource(token)
+        if diceSource.writable and diceSource.label ~= nil then
+            local label = diceSource.label
+            diceHint.text = string.format("Your %s dice: every %s you play rolls them.", label, label)
+        else
+            diceHint.text = string.format("The dice you roll for %s.", name)
+        end
+        --a Director on a player's Hero, or a Hero with no class: the dice are a
+        --class slot of the player who plays it, so the button says why it is off.
+        changeDice:SetClass("heroSheetOff", diceSource.reason ~= nil)
+        if diceSource.reason == "player" then
+            changeDice.data.tip = string.format("Only %s's player can change their dice.", name)
+        elseif diceSource.reason == "class" then
+            changeDice.data.tip = "Choose a class first: Hero dice are set for each class."
+        else
+            changeDice.data.tip = nil
+        end
+
+        local sets = DiceSets(diceSource.loadout)
+        diceApi.paint(sets)
+        --each set once, in the order the dice show them.
+        local names = {}
+        local seen = {}
+        for _, id in ipairs({"p1", "p2", "d6"}) do
+            if sets[id] ~= nil and not seen[sets[id]] then
+                seen[sets[id]] = true
+                names[#names+1] = DiceName(sets[id])
+            end
+        end
+        diceName.text = table.concat(names, ", ")
     end
+    api.show = diceApi.show
+    return plate, api
 end
 
 --- @param bus HeroAppearanceBus
@@ -8858,7 +9319,6 @@ local function BuildEffects(bus, Row, Half)
     local footHint, footPills, paintFoot
     local bloodHint, bloodNote, bloodPills, paintBlood
     local teleportRow, teleportHint, teleportPills, paintTeleport
-    local diceHint
 
     local function RefreshSheet()
         local token = Token()
@@ -8988,61 +9448,7 @@ local function BuildEffects(bus, Row, Half)
     local bloodBlock
     bloodBlock, bloodHint = Block("Blood", "", bloodPills, {panel = bloodNote, width = 190})
 
-    --the Hero's dice as the Dice panel shows them: a preview only; Change
-    --dice opens the window where they are picked.
-    local diceLayout, diceApi = DiceLayout{scale = 1, seq = "herosheettab"}
-    local changeDice = SmallButton{
-        text = "Change dice",
-        click = function()
-            DiceWindow()
-        end,
-    }
-    changeDice.selfStyle.halign = "right"
-    --the sets' names under the dice, centred on the button's row; the button
-    --is about 100 wide, so the name keeps clear of it on both sides.
-    local diceName = Text{
-        classes = {"heroSheetCardText"},
-        text = "",
-        fontSize = 14,
-        width = "100%-240",
-        height = "auto",
-        floating = true,
-        halign = "center",
-        valign = "center",
-        textAlignment = "center",
-        textWrap = false,
-        textOverflow = "ellipsis",
-    }
-    local diceBlock
-    diceBlock, diceHint = Block("Dice", "", gui.Panel{
-        width = "100%",
-        height = "auto",
-        flow = "vertical",
-        diceLayout,
-        gui.Panel{
-            width = "100%",
-            height = "auto",
-            tmargin = 10,
-            diceName,
-            changeDice,
-        },
-    })
-
-    --- @param token CharacterToken
-    local function PaintDice(token)
-        local sets = DiceSets(HeroSheetAppearance.DiceSource(token).loadout)
-        diceApi.paint(sets)
-        --each set once, in the order the dice show them.
-        local names = {}
-        local seen = {}
-        for _, id in ipairs({"p1", "p2", "d6"}) do
-            if sets[id] ~= nil and not seen[sets[id]] then
-                seen[sets[id]] = true
-                names[#names+1] = DiceName(sets[id])
-            end
-        end
-        diceName.text = table.concat(names, ", ")
-    end
+    local diceBlock, diceApi = HeroSheetAppearance.DiceBlock()
 
     local teleportBlock
     teleportBlock, teleportHint = Block("Teleport", "", teleportPills, {
@@ -9084,24 +9490,7 @@ local function BuildEffects(bus, Row, Half)
         local bloodAncestry = AncestryTrait(props, "bloodColor", BloodSpatter.defaultColor)
         paintBlood(MarkAncestry(BloodSpatter.GetColorOptions(), bloodAncestry), BloodSpatter.GetNaturalColorId(props), writable)
 
-        local diceSource = HeroSheetAppearance.DiceSource(token)
-        if diceSource.writable and diceSource.label ~= nil then
-            local label = diceSource.label
-            diceHint.text = string.format("Your %s dice: every %s you play rolls them.", label, label)
-        else
-            diceHint.text = string.format("The dice you roll for %s.", name)
-        end
-        --a Director on a player's Hero, or a Hero with no class: the dice are a
-        --class slot of the player who plays it, so the button says why it is off.
-        changeDice:SetClass("heroSheetOff", diceSource.reason ~= nil)
-        if diceSource.reason == "player" then
-            changeDice.data.tip = string.format("Only %s's player can change their dice.", name)
-        elseif diceSource.reason == "class" then
-            changeDice.data.tip = "Choose a class first: Hero dice are set for each class."
-        else
-            changeDice.data.tip = nil
-        end
-        PaintDice(token)
+        diceApi.paint(token)
 
         local developer = dmhub.GetSettingValue("dev:customizeteleport") == true
         teleportRow:SetClass("collapsed", not developer)
@@ -9128,10 +9517,7 @@ local function BuildEffects(bus, Row, Half)
 
     bus.EffectsShown = function(shown)
         preview.setShown(shown)
-        --a hidden tab gets no dehover: stop any spinning die by hand.
-        if not shown then
-            diceApi.stop()
-        end
+        diceApi.show(shown)
         local token = Token()
         if shown and token ~= nil then
             Paint(token)
@@ -10779,6 +11165,9 @@ local function BuildBody(state, bus)
         if bus.MapShown ~= nil then
             bus.MapShown(shown and state.subtab == "look")
         end
+        if bus.LookDiceShown ~= nil then
+            bus.LookDiceShown(shown and state.subtab == "look")
+        end
         if bus.EffectsShown ~= nil then
             bus.EffectsShown(shown and state.subtab == "effects")
         end
@@ -11024,7 +11413,42 @@ local function BuildBody(state, bus)
     local chooseArt, chooseArtPlate = BuildChooseArt()
     local suggested, suggestedPlate = BuildSuggested(bus)
     local fitIt, fitItPlate = BuildFitIt()
-    local onMap, onMapPlate = BuildMap(bus)
+    --beside Fit it: On the map, or in a lobby game (no map to preview on) the
+    --Hero's Dice, so players find them; the Effects tab keeps its own.
+    local onMap, onMapPlate
+    if dmhub.isLobbyGame then
+        local dicePlate, diceApi = HeroSheetAppearance.DiceBlock()
+        bus.LookDiceShown = diceApi.show
+        onMapPlate = dicePlate
+        onMap = HeroSheetRefresh.Block({
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            --the player's dice are settings, not the Hero: a change repaints at once.
+            multimonitor = {"diceslotsequipped", "diceslotextras", "diceequipped", "diceequipped2", "diceequippedd6"},
+            monitor = function(element)
+                local token = Token()
+                if token ~= nil then
+                    diceApi.paint(token)
+                end
+            end,
+            dicePlate,
+        }, {
+            name = "appearance look dice",
+            signature = function(token)
+                return table.concat({
+                    json(HeroSheetAppearance.DiceSource(token)), json(token.properties:GetDiceLoadout()),
+                    tostring(dmhub.GetSettingValue("diceequipped")), tostring(dmhub.GetSettingValue("diceequipped2")),
+                    tostring(dmhub.GetSettingValue("diceequippedd6")), tostring(token.name), tostring(HeroSheetWrite.CanWrite()),
+                }, "|")
+            end,
+            refresh = function(panel, token)
+                diceApi.paint(token)
+            end,
+        })
+    else
+        onMap, onMapPlate = BuildMap(bus)
+    end
     local looksRow = Row(looks, looksPlate, anthem, anthemPlate, true, 480)
     panes.look = gui.Panel{
         width = "100%",
@@ -11035,7 +11459,7 @@ local function BuildBody(state, bus)
         looksRow,
         --Choose the art beside Suggested.
         Row(chooseArt, chooseArtPlate, suggested, suggestedPlate, true),
-        --2 Fit it beside 3 On the map.
+        --2 Fit it beside 3 On the map (Dice in a lobby game).
         Row(fitIt, fitItPlate, onMap, onMapPlate, true),
     }
     panes.description = gui.Panel{

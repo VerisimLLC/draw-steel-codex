@@ -5672,6 +5672,12 @@ function EncounterOfTheWeekGame.IsBystander(token, names)
     return false
 end
 
+--- The script's bystander names, for a caller checking many tokens at once
+--- (EncounterOfTheWeekGame.IsBystander reads the map's script each time it
+--- is called without them).
+--- @return string[]
+EncounterOfTheWeekGame.BystanderNames = BystanderNames
+
 --The Monster AI's "eotw" behavior source, kept in its own block because this
 --file is near Lua's 200-local ceiling.
 do

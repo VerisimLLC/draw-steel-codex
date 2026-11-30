@@ -710,6 +710,9 @@ end
 --not the script's bystanders, not dead. `who` narrows it (see IsKind).
 function EncounterReinforcements.LivingEnemies(who)
     local result = {}
+    --read once: each read looks the map's script up again.
+    local bystanderNames = nil
+    pcall(function() bystanderNames = EncounterOfTheWeekGame.BystanderNames() end)
     for _, token in ipairs(dmhub.allTokens) do
         if token.valid and token.properties ~= nil and not Encounter.FightsForHeroes(token) then
             local isMonster, isHero, dead = false, false, false
@@ -720,7 +723,7 @@ function EncounterReinforcements.LivingEnemies(who)
             end)
             if isMonster and not isHero and not dead and IsKind(token, who) then
                 local bystander = false
-                pcall(function() bystander = EncounterOfTheWeekGame.IsBystander(token) end)
+                pcall(function() bystander = EncounterOfTheWeekGame.IsBystander(token, bystanderNames) end)
                 if not bystander then
                     result[#result + 1] = token
                 end

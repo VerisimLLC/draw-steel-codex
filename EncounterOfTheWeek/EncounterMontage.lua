@@ -1400,7 +1400,13 @@ function EncounterMontage.FindMapScript(force)
     local candidates = CachedMapScriptCandidates(mapid, force)
     local part = ActivePart()
 
-    if m_scriptCache ~= nil and not force and m_scriptCache.docid ~= nil and m_scriptCache.mapid == mapid
+    --a map with no script document is cached only until the game data next
+    --changes: its stand-in comes from the map's encounters, and looking them
+    --up again on every call was the slow part (the stream overlay asks
+    --several times a build).
+    if m_scriptCache ~= nil and not force
+        and (m_scriptCache.docid ~= nil or m_scriptCache.update == dmhub.ngameupdate)
+        and m_scriptCache.mapid == mapid
         and m_scriptCache.part == part
         and m_scriptCache.signature == ScriptSignature(candidates, m_scriptCache.allIncluded) then
         if m_scriptCache.docid ~= nil then
@@ -1437,6 +1443,7 @@ function EncounterMontage.FindMapScript(force)
     best.seriesParts = PartSummaries(parts)
     best.allIncluded = allIncluded
     best.signature = ScriptSignature(candidates, allIncluded)
+    best.update = dmhub.ngameupdate
     m_scriptCache = best
     InjectAssassins(best)
     InjectGauntletEvents(best)

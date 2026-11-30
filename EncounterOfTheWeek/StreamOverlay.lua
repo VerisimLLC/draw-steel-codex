@@ -332,6 +332,10 @@ local function MonsterSummary(q)
 
     local bystanders = nil
     local eotw = rawget(_G, "EncounterOfTheWeekGame")
+    --read once: each read looks the map's script up again.
+    if eotw ~= nil and eotw.BystanderNames ~= nil then
+        pcall(function() bystanders = eotw.BystanderNames() end)
+    end
 
     local groups = {}
     local groupOrder = {}
@@ -1791,12 +1795,17 @@ local function BuildViewerRaw(summary, q, activeTokenIds)
     end
 
     local eotw = rawget(_G, "EncounterOfTheWeekGame")
+    --read once: each read looks the map's script up again.
+    local bystanderNames = nil
+    if eotw ~= nil and eotw.BystanderNames ~= nil then
+        pcall(function() bystanderNames = eotw.BystanderNames() end)
+    end
     for _, token in ipairs(dmhub.GetTokens{unaffiliated = true}) do
         if token.valid and token.properties ~= nil and not token.isObject then
             local shown = IsShownToPlayers(token)
             local bystander = false
             if shown and eotw ~= nil then
-                pcall(function() bystander = eotw.IsBystander(token) end)
+                pcall(function() bystander = eotw.IsBystander(token, bystanderNames) end)
             end
             if not shown then
                 --kept only as an id, so events and turn names that mention

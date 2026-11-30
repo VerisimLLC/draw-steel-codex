@@ -133,7 +133,7 @@ local function FadeParticles(ctx, systems)
         local left = math.max(0, 1 - elapsed / FADE_SECONDS)
         for i, system in ipairs(systems) do
             local options = layers[i]
-            if system.alive and options ~= nil then
+            if system.alive and options ~= nil and type(options.rate) == "number" then
                 system:Set{ rate = options.rate * left }
             end
         end

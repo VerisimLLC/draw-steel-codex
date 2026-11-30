@@ -41,6 +41,39 @@ local function AbilityOwnsDisplayedCard(ability)
     return false
 end
 
+--The TriggeredAbility a trigger prompt was raised for, found on the creature by the
+--guid the prompt recorded, with a name fallback (a compendium re-import can change
+--guids). Same lookup as ActivateOrphanedTrigger. nil for prompts with neither, such
+--as power-roll modifiers and ability invocations.
+---@param c creature
+---@param trigger ActiveTrigger
+---@return TriggeredAbility|nil
+local function FindPromptTriggeredAbility(c, trigger)
+    local guid = trigger.abilityGuid
+    local name = trigger.abilityName
+    if guid == false and name == false then
+        return nil
+    end
+
+    local entries = nil
+    pcall(function() entries = c:GetTriggeredAbilities() end)
+
+    local nameMatch = nil
+    for _,entry in ipairs(entries or {}) do
+        local triggered = entry.ability
+        if triggered ~= nil then
+            if guid ~= false and triggered:try_get("guid") == guid then
+                return triggered
+            end
+            if nameMatch == nil and name ~= false and triggered.name == name then
+                nameMatch = triggered
+            end
+        end
+    end
+
+    return nameMatch
+end
+
 --- Trigger roll stack. When an accepted trigger's before-action has to roll
 --- while the roll it is reacting to is still open on this same client (one
 --- player running both creatures), the interrupted card is collapsed and the
@@ -2027,6 +2060,25 @@ function GameHud:InitAbilityDisplayPanel(abilityDisplayPanel)
         interactable = false,
 
         showAbility = function(element, token, ability, symbols, displayOptions)
+            displayOptions = displayOptions or {}
+
+            --A trigger prompt draws its trigger display card, or failing that the
+            --TriggeredAbility it came from (an ongoing effect's trigger, e.g. Fool's
+            --Guard, has no display). Resolved before any state changes, so a prompt
+            --with neither leaves the card on screen and its ownership alone.
+            local triggerDisplay = nil
+            local promptAbility = nil
+            if ability.typeName == "ActiveTrigger" and not displayOptions.renderAsAbility then
+                ---@cast ability ActiveTrigger
+                triggerDisplay = token.properties:GetTriggeredActionInfo(ability:GetText())
+                if triggerDisplay == nil then
+                    promptAbility = FindPromptTriggeredAbility(token.properties, ability)
+                    if promptAbility == nil then
+                        return
+                    end
+                end
+            end
+
             g_displayedAbility = ability
             --A fresh card owns itself; any sub-abilities folded into the previous
             --card are no longer relevant.
@@ -2044,23 +2096,20 @@ function GameHud:InitAbilityDisplayPanel(abilityDisplayPanel)
             -- that the ability is being actively used (targeting has
             -- begun) rather than just previewed on hover.
 
-            displayOptions = displayOptions or {}
-
             local panel
 
             local needParent = true
 
-            if not displayOptions.renderAsAbility then
-                if ability.typeName == "ActiveTrigger" then
-                    local triggerInfo = token.properties:GetTriggeredActionInfo(ability:GetText())
-                    if triggerInfo ~= nil then
-                        panel = triggerInfo:Render { width = 340, valign = "center" }
-                        panel:SetClass("hidden", false)
-                        panel:SetClass("collapsed", false)
-                    else
-                        --cannot render an active trigger without a display.
-                        return
-                    end
+            --The ability whose rules the generic card shows.
+            local cardAbility = promptAbility or ability
+
+            --promptAbility skips this: it takes the generic ability card below, and
+            --an ActiveTrigger raises on the categorization read.
+            if (not displayOptions.renderAsAbility) and promptAbility == nil then
+                if triggerDisplay ~= nil then
+                    panel = triggerDisplay:Render { width = 340, valign = "center" }
+                    panel:SetClass("hidden", false)
+                    panel:SetClass("collapsed", false)
                 elseif ability.typeName == "TriggeredAbilityDisplay" then
                     panel = ability:Render { width = 340, valign = "center" }
                 elseif ability.categorization == "Trigger" then
@@ -2071,7 +2120,7 @@ function GameHud:InitAbilityDisplayPanel(abilityDisplayPanel)
                 end
             end
 
-            if panel == nil and ability.typeName ~= "ActiveTrigger" then
+            if panel == nil and cardAbility.typeName ~= "ActiveTrigger" then
                 needParent = false
                 --The card grows with the ability's text, and this sidebar is
                 --height 100% / valign center, so a long enough ability runs off
@@ -2084,7 +2133,7 @@ function GameHud:InitAbilityDisplayPanel(abilityDisplayPanel)
                     availableHeight = dmhub.screenDimensionsBelowTitlebar.y
                 end
 
-                panel = CreateAbilityTooltip(ability:GetActiveVariation(token),
+                panel = CreateAbilityTooltip(cardAbility:GetActiveVariation(token),
                     { token = token, symbols = symbols, width = 346,
                       maxHeight = math.max(200, availableHeight - 60), })
                 if panel == nil then
@@ -2990,12 +3039,17 @@ function CharacterPanel.DisplayAbility(token, ability, symbols, options)
 
     options = options or {}
 
+    --options.preview: a hover preview (an invoke prompt's choice chip, a trigger
+    --card). It gets a card of its own like any other ability, even when Hidden:
+    --hovering chip to chip used to alias Hidden chip B onto chip A's card, and A's
+    --dehover then hid it. A locked roll dialog is still protected below.
+
     -- Hidden-category abilities are almost always invoked sub-abilities / sub-layers
     -- of a parent ability. When a parent ability card is already on screen, retain it
     -- instead of replacing it with the hidden sub-ability's tooltip. Returning true
     -- (without firing showAbility, so g_displayedAbility stays the parent) lets callers
     -- such as AcquireAbilityRollDialog proceed to embed the roll into the parent card.
-    if ability ~= nil and ability:try_get("categorization") == "Hidden"
+    if ability ~= nil and (not options.preview) and ability:try_get("categorization") == "Hidden"
         and g_displayedAbility ~= nil then
         --The card on screen is hosting a roll that is still in flight (its cast
         --holds the display lock). This sub-ability is NOT that cast's child, so it

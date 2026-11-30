@@ -5048,7 +5048,10 @@ local function AbilityHeading(args)
                 menu:FireEvent("showability", m_ability, CasterToken())
             else
                 print("MENU:: DIRECT ABILITY")
-                m_showingAbility = CharacterPanel.DisplayAbility(CasterToken(), m_ability)
+                --preview: a choice chip's option is usually Hidden, and must get its
+                --own card rather than ride on the previous chip's (moving chip to chip
+                --fires this hover before that chip's dehover).
+                m_showingAbility = CharacterPanel.DisplayAbility(CasterToken(), m_ability, nil, { preview = true })
             end
 
             if m_sightlineFilter then
@@ -5060,6 +5063,7 @@ local function AbilityHeading(args)
             if m_showingAbility then
                 print("MENU:: DEHOVER")
                 CharacterPanel.HideAbility(m_ability)
+                m_showingAbility = false
             end
 
             if g_filterSightlines.owner == element then

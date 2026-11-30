@@ -209,6 +209,12 @@ end
 --- @param symbols nil|table
 --- @return nil|string
 function ActivatedAbility:ObjectTargetingReason(casterToken, targetToken, symbols)
+    --A hidden object (a concealed trap) gets no reason: an "invalid" marker on it
+    --would show players where it is. TargetPassesFilter then refuses it silently.
+    if ActivatedAbility.ObjectHiddenFromLocalPlayer(targetToken) then
+        return nil
+    end
+
     local treatAsObject = (not targetToken.isObject) and targetToken.properties ~= nil
         and targetToken.properties:try_get("treatAsObject", false)
     local attackableObject = targetToken.isObject and targetToken.isAttackableObject

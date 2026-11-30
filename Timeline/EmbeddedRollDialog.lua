@@ -3989,7 +3989,7 @@ function GameHud.CreateEmbeddedRollDialog()
 
 
     local multitokenContainer = gui.Panel {
-        styles = {
+        styles = ThemeEngine.MergeTokens{
             {
                 selectors = { "tokenContainer" },
                 bgimage = "panels/square.png",
@@ -4018,20 +4018,12 @@ function GameHud.CreateEmbeddedRollDialog()
                 bgcolor = "white",
             },
 
+            --Target names and boon notes sit on the dialog's dark surface in every
+            --roll state, so one theme text colour covers them all.
             {
                 selectors = {"label"},
                 priority = 5,
-                color = "black",
-            },
-            {
-                selectors = {"label","rolling"},
-                priority = 5,
-                color = Styles.textColor,
-            },
-            {
-                selectors = {"label","finishedRolling"},
-                priority = 5,
-                color = Styles.textColor,
+                color = "@fgStrong",
             },
         },
         width = "auto",
@@ -4193,6 +4185,24 @@ function GameHud.CreateEmbeddedRollDialog()
                     }
                 end
 
+                --Hovering a portrait shows which creature it is on the map with the amber
+                --"locate" ring (styled in TokenUI.lua; the action bar's cast prompt uses it
+                --for hovered choices). The engine pulse alone is too brief to see.
+                local targetid = target.token.charid
+                local function SetLocateRing(element, on)
+                    element.data.locating = on
+                    local tok = dmhub.GetTokenById(targetid)
+                    if tok == nil or not tok.valid then
+                        return
+                    end
+                    if on then
+                        dmhub.PulseHighlightToken(targetid)
+                    end
+                    if tok.bottomsheet ~= nil and tok.bottomsheet.valid then
+                        tok.bottomsheet:SetClassTree("locate", on)
+                    end
+                end
+
                 local tokenPanel = gui.Panel {
                     classes = { "tokenContainer", "hideWhenMinimized", cond(targetCreature == target.token.properties, "selected") },
                     width = 80,
@@ -4201,6 +4211,23 @@ function GameHud.CreateEmbeddedRollDialog()
                     height = "auto",
                     flow = "vertical",
                     halign = "center",
+                    data = { locating = false },
+
+                    hover = function(element)
+                        SetLocateRing(element, true)
+                    end,
+
+                    dehover = function(element)
+                        SetLocateRing(element, false)
+                    end,
+
+                    --The row is rebuilt on every prepare and the dialog can close under the
+                    --pointer, so a portrait that goes away while hovered takes its ring with it.
+                    destroy = function(element)
+                        if element.data.locating then
+                            SetLocateRing(element, false)
+                        end
+                    end,
 
                     press = function(element)
                         for i, child in ipairs(element.parent.children) do

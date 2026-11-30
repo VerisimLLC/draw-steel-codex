@@ -1690,6 +1690,16 @@ function ActivatedAbility.FormatFilterReason(reasonedFilter, symbols)
 	return string.format("%s (%s)%s", reason, sourceName, terminator)
 end
 
+--- True when targetToken is an object hidden from players (a concealed Snare Trap)
+--- and the local user is not in the Director experience. Such an object is no
+--- target and must get no targeting marker or reason either: any of those would
+--- give its position away. Revealing the object, or being the Director, makes it false.
+--- @param targetToken CharacterToken
+--- @return boolean
+function ActivatedAbility.ObjectHiddenFromLocalPlayer(targetToken)
+	return targetToken.isObject and targetToken.objectInvisibleToPlayers and not dmhub.isDM
+end
+
 --- @param casterToken CharacterToken
 --- @param targetToken CharacterToken
 --- @param symbols table
@@ -1747,7 +1757,7 @@ function ActivatedAbility:TargetPassesFilter(casterToken, targetToken, symbols, 
 	--An object hidden from players (a concealed Snare Trap) is not a target
 	--outside the Director experience, like an invisible creature. Targeting it
 	--would reveal it.
-	if targetToken.isObject and targetToken.objectInvisibleToPlayers and not dmhub.isDM then
+	if ActivatedAbility.ObjectHiddenFromLocalPlayer(targetToken) then
 		return false
 	end
 

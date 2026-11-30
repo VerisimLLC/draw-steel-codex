@@ -23,6 +23,44 @@ local mod = dmhub.GetModLoading()
 
 local T = UIText.T
 
+--The two settings (ids and meaning in BlockEditor.lua). Declared here because
+--their words come from BlockEditorText.lua, which loads after BlockEditor.lua.
+setting{
+    id = BlockEditor.SETTING_ID,
+    section = "dev",
+    text = T("blockeditor.setting.dev"),
+    description = T("blockeditor.setting.dev_help"),
+    storage = "preference",
+    editor = "check",
+    default = false,
+}
+setting{
+    id = BlockEditor.SIMPLE_SETTING_ID,
+    section = "General",
+    description = T("blockeditor.setting.simple"),
+    help = T("blockeditor.setting.simple_help"),
+    storage = "preference",
+    editor = "check",
+    default = false,
+}
+
+--The Simple tab in Edit Ability. Registered from here so its name comes from
+--the text file; the Ability Editor (an earlier mod) draws whatever views exist.
+local abilityEditor = rawget(_G, "AbilityEditor")
+if abilityEditor ~= nil and abilityEditor.RegisterView ~= nil then
+    abilityEditor.RegisterView{
+        id = "blockeditor",
+        label = T("blockeditor.tab.simple"),
+        tooltip = T("blockeditor.tab.simple_tooltip"),
+        available = function(record)
+            return not mod.unloaded and BlockEditor.CanOpen(record)
+        end,
+        create = function(record, options)
+            return BlockEditor.CreatePanel(record, { embedded = true, changed = options.changed, showAdvanced = options.showAdvanced })
+        end,
+    }
+end
+
 local _fireControllerEvent = BlockEditor._fireControllerEvent
 local _getState = BlockEditor._getState
 

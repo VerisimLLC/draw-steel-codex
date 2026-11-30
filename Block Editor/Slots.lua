@@ -784,12 +784,12 @@ local function _testPieces(text)
             left[#left + 1] = "l"
             right[#right + 1] = "r"
             Walk(node.l, left)
-            pieces[#pieces + 1] = { text = node.k, edit = "join", path = path }
+            pieces[#pieces + 1] = { text = T("blockeditor.join." .. node.k), edit = "join", path = path }
             Walk(node.r, right)
         elseif node.k == "not" and node.a ~= nil then
             local inner = { table.unpack(path) }
             inner[#inner + 1] = "a"
-            pieces[#pieces + 1] = { text = "not", edit = "join", path = path }
+            pieces[#pieces + 1] = { text = T("blockeditor.join.not"), edit = "join", path = path }
             Walk(node.a, inner)
         else
             local copy = DeepCopy(node)

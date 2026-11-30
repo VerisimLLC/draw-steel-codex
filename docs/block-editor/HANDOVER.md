@@ -515,3 +515,12 @@ target differently / variations, design 4n); add a requirement; drop-slot precis
 - **Content fix, not editor work:** 15 monster abilities roll `2d6 + ...` where Draw Steel rolls
   2d10 (Fire Giant Chief x3, Scyza, Harpy x2, Hobgoblin Incendiarist, Shieldscale Dragonlin,
   Uraxxinoth x4, Angulotl Seer, Kobold Venator x2). They stay Advanced so the mistake stays visible.
+
+## 24. Phase 2 done; phase 3 design note (2026-11-29)
+
+Phase 2 is closed. Before any phase 3 (triggered ability editor) code, read
+[`PHASE3_DESIGN.md`](PHASE3_DESIGN.md). It covers the records the trigger host claims (Triggered
+Abilities and Power Roll Triggers in one model), trigger symbols read from
+`TriggeredAbility.triggers`, scoping the test picker to an event, the "This is" switch, the Simple
+tab hook for `TriggeredAbility:GenerateEditor`, round-trip targets and a seven-step build order.
+It ends with three open questions for the owner.

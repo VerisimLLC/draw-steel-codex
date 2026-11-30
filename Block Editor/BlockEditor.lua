@@ -150,30 +150,13 @@ BlockEditor.UNDO_LIMIT = 100
 
 --The developer setting the editor sits behind until a record type round-trips
 --(plan section 7); then it becomes the Simple tab beside the Advanced editor.
+--The setting itself is declared in MainPanel.lua, after the text file its words are in.
 BlockEditor.SETTING_ID = "blockeditor:enabled"
-setting{
-    id = BlockEditor.SETTING_ID,
-    section = "dev",
-    text = "Block Editor (in development)",
-    description = "Turns on the Block Editor's developer commands: /blockeditor, /blockroundtrip and /blockproofs. Needs developer mode.",
-    storage = "preference",
-    editor = "check",
-    default = false,
-}
 
 --The player-facing switch for the Simple editor: the Simple tab beside the
 --Advanced editor, and the Edit Ability window that moves and minimizes.
 --Off by default while it is a preview; developers with the setting above get it too.
 BlockEditor.SIMPLE_SETTING_ID = "blockeditor:simple"
-setting{
-    id = BlockEditor.SIMPLE_SETTING_ID,
-    section = "General",
-    description = "Simple ability editor (preview)",
-    help = "Adds a Simple tab to Edit Ability, where an ability is edited as blocks, and makes the Edit Ability window movable, resizable and minimizable.",
-    storage = "preference",
-    editor = "check",
-    default = false,
-}
 
 --Seconds after the last change to a record before it uploads.
 BlockEditor.UPLOAD_DELAY = 2

@@ -33,9 +33,19 @@ text("blockeditor.title", [[Edit {name}]])
 --The two editor tabs. "Advanced editor" is the name of today's form editor
 --everywhere; do not reword it in one place only.
 text("blockeditor.tab.simple", [[Simple]])
+text("blockeditor.tab.simple_tooltip", [[Edit this ability as blocks (in development).]])
 text("blockeditor.tab.advanced", [[Advanced editor]])
 --Its tooltip while the tab is not connected yet.
 text("blockeditor.tab.advanced_tooltip", [[Opens today's editor on the same record. Not connected yet.]])
+--The two settings: the developer one (Settings > Developer) and the player one (Settings > General).
+text("blockeditor.setting.dev", [[Block Editor (in development)]])
+text("blockeditor.setting.dev_help", [[Turns on the Block Editor's developer commands: /blockeditor, /blockroundtrip and /blockproofs. Needs developer mode.]])
+text("blockeditor.setting.simple", [[Simple ability editor (preview)]])
+text("blockeditor.setting.simple_help", [[Adds a Simple tab to Edit Ability, where an ability is edited as blocks, and makes the Edit Ability window movable, resizable and minimizable.]])
+--The words joining the parts of a test ("prone and winded"). Short: they sit between the parts.
+text("blockeditor.join.and", [[and]])
+text("blockeditor.join.or", [[or]])
+text("blockeditor.join.not", [[not]])
 --The Undo button. Short: a button.
 text("blockeditor.undo", [[Undo]])
 text("blockeditor.minimize", [[Minimize]])

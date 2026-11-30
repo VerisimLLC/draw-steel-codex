@@ -565,6 +565,39 @@ function RollUtils.EffectiveRollForTarget(rollResult, target)
     return rollInfo
 end
 
+--- Copy each target's live surge count into the roll's own target rows
+--- (rollProperties.multitargets), adding a row for a target that has none yet.
+--- The "surges" roll requirement (CharacterModifier:CheckRollRequirement) reads
+--- those rows, but the roll dialogs rewrite them only once every target has been
+--- recalculated. Call this before that check, or a surge click is judged on the old count.
+--- @param rollProperties RollProperties
+--- @param multitargets table[] the roll dialog's target rows ({token, surges, ...})
+function RollUtils.SyncMultitargetSurges(rollProperties, multitargets)
+    local rows = rollProperties:try_get("multitargets", {})
+    rollProperties.multitargets = rows
+
+    --a creature targeted twice has two rows; both get the higher of its two surge counts.
+    local surgesByTokenId = {}
+    for _, target in ipairs(multitargets) do
+        local tokenid = target.token.charid
+        surgesByTokenId[tokenid] = math.max(surgesByTokenId[tokenid] or 0, target.surges or 0)
+    end
+    local hasRow = {}
+    for _, row in ipairs(rows) do
+        if row.tokenid ~= nil then
+            --a creature no longer targeted (a trigger redirected the strike) keeps its row
+            --until the dialog next rebuilds every target's row, but its surges no longer count.
+            row.surges = surgesByTokenId[row.tokenid] or 0
+            hasRow[row.tokenid] = true
+        end
+    end
+    for tokenid, surges in pairs(surgesByTokenId) do
+        if not hasRow[tokenid] then
+            rows[#rows + 1] = { tokenid = tokenid, surges = surges }
+        end
+    end
+end
+
 -- Local alias so existing call sites in this file keep working.
 local DiceResultToTier = RollUtils.DiceResultToTier
 

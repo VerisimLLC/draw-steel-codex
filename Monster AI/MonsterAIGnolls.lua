@@ -1331,9 +1331,29 @@ MonsterAI:RegisterMove{
     category = "Main Actions",
     monsters = {"Gnoll Marauder"},
     abilities = {"Fury Flail"},
-    description = "Signature melee strike.",
-    score = StrikeScore(1, DefaultTargetScore),
-    execute = StrikeExecute(DefaultTargetScore),
+    description = "Signature melee strike. Spends 2 Malice for each extra enemy it can reach from where it strikes.",
+    score = function(self, ai, token, ability)
+        --plan as if every affordable extra target were bought.
+        local channel = MonsterAI.ChannelTargetPlan(token, ability)
+        local planAbility = channel ~= nil and channel.planAbility or ability
+        local info, reason = StrikeScore(1, DefaultTargetScore)(self, ai, token, planAbility)
+        if info ~= nil then
+            info.channel = channel
+        end
+        return info, reason
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        MoveCinematically(ai, token, scoringInfo.loc)
+        local channel = scoringInfo.channel
+        local targets = SortedStrikeTargets(ai, token, channel ~= nil and channel.planAbility or ability,
+            scoringInfo.loc, DefaultTargetScore)
+        --pay only for the extra targets actually there.
+        local charges = channel ~= nil and channel.ChargesFor(#targets) or 0
+        ai:ExecuteAbility(token, ability, targets, {
+            sleep = abilityPause,
+            channelCharges = charges > 0 and charges or nil,
+        })
+    end,
 }
 
 MonsterAI:RegisterMove{
@@ -1531,8 +1551,9 @@ MonsterAI:RegisterMove{
 -- Gnoll Carnage villain actions.
 --------------------------------------------------------------------------------
 
---The data names these villain actions with a trailing space; register both
---spellings so a later data fix does not silently drop them.
+--The bestiary Carnage's names were trimmed on 2026-11-29, but Carnage tokens
+--placed before that, and Last Laugh (similar to the Carnage), still carry a
+--trailing space, so both spellings stay registered.
 local function VillainActionNames(name)
     return {name, name .. " "}
 end

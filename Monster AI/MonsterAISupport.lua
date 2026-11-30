@@ -375,8 +375,13 @@ function MonsterAI.AssessSupport(props)
     local present = {}
     local allAbilities = {}
     pcall(function() allAbilities = props:GetActivatedAbilities() end)
+    --the same names with surrounding spaces trimmed. A band may register a
+    --villain action under both "Edacity" and "Edacity " for tokens placed
+    --before a data fix; only one spelling can match, and the other is not stale.
+    local presentTrimmed = {}
     for _, ability in ipairs(allAbilities) do
         present[ability.name] = true
+        presentTrimmed[string.match(ability.name, "^%s*(.-)%s*$")] = true
     end
 
     ---@type MonsterAISupportAssessment
@@ -463,7 +468,8 @@ function MonsterAI.AssessSupport(props)
             local name = (action.abilities or {})[1]
             if name ~= nil and present[name] then
                 villainFor[name] = action
-            elseif name ~= nil and ListsMonsterType(action, ownTypeOnly) then
+            elseif name ~= nil and ListsMonsterType(action, ownTypeOnly)
+                and not presentTrimmed[string.match(name, "^%s*(.-)%s*$")] then
                 result.stale[#result.stale + 1] = { kind = "Villain Action", id = action.id or "?", missing = name }
             end
         end

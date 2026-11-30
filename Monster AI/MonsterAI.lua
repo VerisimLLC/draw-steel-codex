@@ -10552,6 +10552,88 @@ function MonsterAI:StrikePairIsLegal(ability, actor, target, symbols)
         and actor:GetLineOfSight(target, actor.properties:GetPierceWalls()) > 0
 end
 
+--The most channel steps the AI considers for one ability; each costs a
+--GetCost call while planning.
+MonsterAI.maxChannelCharges = 5
+
+--- The most channel steps the creature can pay for now without its resource
+--- going below zero. Malice may go negative in the rules engine, so
+--- GetCost alone would let the AI spend into debt.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param mode? integer
+--- @return integer
+function MonsterAI.AffordableChannelCharges(token, ability, mode)
+    local resourceid = ability:try_get("channeledResource", "none")
+    if resourceid == "none" or token == nil or token.properties == nil then
+        return 0
+    end
+    local info = dmhub.GetTable(CharacterResource.tableName)[resourceid]
+    if info == nil then
+        return 0
+    end
+    local creature = token.properties
+    local spendable = (creature:GetResources()[resourceid] or 0)
+        - creature:GetResourceUsage(resourceid, info.usageLimit)
+    --the ability's own cost may come out of the same resource.
+    for _, detail in ipairs(ability:GetCost(token, {charges = 0, mode = mode or 1}).details or {}) do
+        if detail.cost == resourceid then
+            spendable = spendable - (detail.quantity or 0)
+        end
+    end
+    local limit = math.min(MonsterAI.maxChannelCharges, ability:MaxChannel(creature))
+    return math.max(0, math.min(limit, math.floor(spendable / ability:ChannelIncrement())))
+end
+
+--- @class MonsterAIChannelTargetPlan
+--- @field maxCharges integer The most channel steps the creature can afford now.
+--- @field maxTargets integer The target count those steps give.
+--- @field planAbility ActivatedAbility A clone allowing maxTargets targets, for the strike planners.
+--- @field ChargesFor fun(numTargets: integer): integer The fewest steps that allow numTargets targets.
+
+--- For an ability that buys extra targets with a channeled resource ("2+
+--- Malice: one more target for every 2 Malice spent", numTargets "1 +
+--- Charges"): what the creature can afford now. Plan the strike with
+--- planAbility, then cast the real ability with
+--- `ExecuteAbility(token, ability, targets, {channelCharges = plan.ChargesFor(#targets)})`,
+--- so Malice is only spent on targets the strike actually has.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @return MonsterAIChannelTargetPlan|nil plan nil when channeling would add no target.
+function MonsterAI.ChannelTargetPlan(token, ability)
+    if ability:try_get("channeledResource", "none") == "none" or ability.targetType ~= "target"
+        or token == nil or token.properties == nil then
+        return nil
+    end
+    local function TargetsFor(charges)
+        return ability:GetNumTargets(token, {mode = 1, charges = charges})
+    end
+    local baseTargets = TargetsFor(0)
+    local maxCharges = MonsterAI.AffordableChannelCharges(token, ability, 1)
+    local maxTargets = TargetsFor(maxCharges)
+    if maxCharges == 0 or maxTargets <= baseTargets then
+        return nil
+    end
+
+    --DeepCopy, not MakeTemporaryClone: the abilities the AI holds are already
+    --temporary clones, for which MakeTemporaryClone returns the same object.
+    local planAbility = DeepCopy(ability)
+    planAbility.numTargets = maxTargets
+    return {
+        maxCharges = maxCharges,
+        maxTargets = maxTargets,
+        planAbility = planAbility,
+        ChargesFor = function(numTargets)
+            for charges = 0, maxCharges do
+                if TargetsFor(charges) >= numTargets then
+                    return charges
+                end
+            end
+            return maxCharges
+        end,
+    }
+end
+
 function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     --the board is about to change; forget planning answers (see PlanningMemo).
     self._tmp_planningMemo = nil
@@ -10592,6 +10674,27 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     local symbols = options.symbols or {}
     symbols.mode = symbols.mode or 1
 
+    --options.channelCharges: extra Malice (or other channeled resource) to put
+    --into the ability, in channel steps ("2+ Malice: one more target per 2").
+    --ExecuteInvoke prices it into the cast; {Charges} reads it.
+    if options.channelCharges ~= nil then
+        local charges = options.channelCharges
+        if ability:try_get("channeledResource", "none") == "none" or charges <= 0 then
+            options.channelCharges = nil
+        elseif charges > MonsterAI.AffordableChannelCharges(casterToken, ability, symbols.mode)
+            or not ability:GetCost(casterToken, {charges = charges, mode = symbols.mode}).canAfford then
+            self:LogDecision("CHANNEL DROPPED", {
+                actor = self.TokenLogName(casterToken),
+                ability = ability.name,
+                charges = charges,
+                reason = "cannot afford the channeled cost",
+            })
+            options.channelCharges = nil
+        else
+            symbols.charges = charges
+        end
+    end
+
     --Target filters read the symbols while cast behaviors read the options.
     --Keep both views on the exact area the AI selected.
     local targetArea = options.targetArea or symbols.targetArea
@@ -10622,7 +10725,8 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     elseif not hasTargetArea then
         --Placed areas already supply every creature inside the shape. Area
         --abilities report one target, so resizing would discard valid targets.
-        local numTargets = ability:GetNumTargets(casterToken)
+        --The symbols carry any channeled charges ("1 + Charges" targets).
+        local numTargets = ability:GetNumTargets(casterToken, symbols)
         --A charge strikes every target from one landing. When a band's target
         --list plans different landings, keep the targets one landing reaches,
         --in the order the caller ranked them.

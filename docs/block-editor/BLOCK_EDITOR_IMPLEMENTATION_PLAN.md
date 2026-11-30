@@ -191,8 +191,8 @@ reused after it.
 |---|---|---|
 | 0 | Module skeleton; `DMHub Utils/Block.lua` registries with **stub** block registrations; **proofs in the app**: a drag ghost via `transferDragTo` with pointer-based drop slots, one sentence label with many link words at 80-140% font size, fixed-colour blocks with hover/selected and glyphs, the book card fonts, panel counts for a large ability | The empty editor opens from a developer command; the proofs pass; type check clean |
 | 1 | **Ability editor UI**: sections, stack, shelf, drop slots, amount and test pickers, the book-style card, checks, the Advanced editor link, undo/redo with uploads (section 12). Blocks come from the stub registrations, never written into the UI | It looks and behaves like the mockup; edits upload and undo; no real blocks needed |
-| 2 | **Ability blocks**: real declarations beside each behaviour (replacing the stubs, no UI change); reader, writer and claims; one GoblinScript parser for tests and formulas | The 1,019 core abilities open and save back unchanged in the app |
-| 3 | **Triggered editor**, UI then logic: the trigger card, "when", trigger conditions, Test Trigger, on the phase 1-2 pieces | Core triggered abilities round-trip |
+| 2 | **Ability blocks**: real declarations beside each behaviour (replacing the stubs, no UI change); reader, writer and claims; one GoblinScript parser for tests and formulas | Every ability opens and saves back unchanged in the app (done 2026-11-29: 748 top-level class abilities, 2,819 across every table; the "1,019" first counted nested abilities too) |
+| 3 | **Triggered editor**, built in the order of [`PHASE3_DESIGN.md`](PHASE3_DESIGN.md) section 9: a host on the trigger modifiers (both kinds, one model), events from the engine, the page and the Simple tab in the triggered editor, scoped condition tests, the trigger's card, "Change the roll" as its own list, starters, then the "This is an ability / a triggered ability" switch ([`STEP8_KIND_SWITCH.md`](STEP8_KIND_SWITCH.md)) and the Save button (section 12). Converting between the two trigger kinds is later (step 9) | Every Triggered Ability and Power Roll Trigger (1,772 in the live app) and its card save back unchanged, plain and forced; the kind switch round-trips an ability through a trigger and back |
 | 4 | **Class and subclass editor**: the page from the host declaration, gain lines, level tabs, subclass pills, embedding the phase 2-3 editors | All 11 classes and 45 subclasses round-trip |
 | later | Titles, perks, kits, items, monsters with the same stack | Each round-trips its table |
 
@@ -350,7 +350,7 @@ are different tests ("You are winded", "There are at least [1] enemies within [1
 Stats come from one list (`Block.RegisterStat`, or the trigger's own `symbols`), so a new stat
 appears in every picker at once.
 
-## 12. Undo, redo and saving to the server (decided 2026-11-26)
+## 12. Undo, redo and saving to the server (decided 2026-11-26; saving changed 2026-11-30)
 
 **How saving works today.** Compendium editors keep the record in memory, mark it changed, and
 upload the whole record with `dmhub.SetAndUploadTableItem(tableName, record)`. The class editor
@@ -371,29 +371,52 @@ compendium records has to be the editor's.
    subclass record). So the editor keeps one undo stack and one redo stack; each entry lists the
    records it touched. Undoing an entry for a tab that isn't shown first switches to that tab and
    flashes the change, so nothing changes out of sight. Limit: 100 entries.
-3. **Uploads follow the model, not the stack.** A dirty record is compiled (the claims writer) and
-   uploaded:
-   - 2 seconds after the last change to it (a short debounce, so a burst of clicks is one upload);
-   - when the author switches tab or opens a different record;
-   - when the editor closes (`destroy`), and on an explicit Save.
-   The timer is a `think` handler that runs only while something is dirty (`thinkTime` set when a
-   record turns dirty, cleared when all are clean), and checks `mod.unloaded` first.
-4. **Undo and redo are ordinary changes to the server.** Undo restores the copied model, marks
-   those records dirty, and the same upload path sends the earlier state. Nothing special is sent
-   for an undo, so it works the same before and after an upload.
+3. **The Simple editor saves on Save** (changed 2026-11-30, ledger; this replaces the 2-second
+   upload). Edits stay in the editor's model until the author saves, in every Simple surface: the
+   Simple tab inside the Edit Ability dialog, the "Edit as blocks" window for power roll triggers,
+   and the floating `/blockeditor` window.
+   - **Save** compiles each dirty record (the claims writer) and writes it. In the floating window
+     Save uploads the whole record (`SetAndUploadTableItem`, through the host's `upload`). Inside
+     the dialog Save writes into the record and the dialog uploads it as it always has, so the mark
+     there says "Applied", not "Saved". Ctrl+S saves.
+   - **The marks:** the Save button is highlighted and reads "Unsaved changes" while anything is
+     pending, "Saved" (or "Applied") otherwise; the unsaved mark also shows as text in the Simple
+     tab's label and the minimized window's title.
+   - **Asking:** X, Escape, Close and switching to the Advanced tab with unsaved changes ask
+     "Save your changes?" with Save / Discard Simple editor changes / Keep editing (Escape = Keep
+     editing, Enter = Save).
+   - **A close that cannot ask keeps the edits:** Delete, the outer editor closing and a reload
+     write them into the record in the dialog, and upload them from the floating window (its
+     `destroy`). **Check in the app** whether `destroy` runs when DMHub quits; if it does not,
+     held edits are lost on quit, and the floating window needs its own answer.
+   - **A kind switch** ("This is an ability / a triggered ability") is applied on Save, never as
+     the author clicks, and a kind-changing Save uploads at once so sheets and the action bar
+     follow (`STEP8_KIND_SWITCH.md` section 6).
+   - **The Advanced tab is unchanged:** it writes into the record as it goes, and closing the
+     dialog saves.
+   - A failed write stays pending and is offered again on the next Save; one that fails the same
+     way twice shows as a red check (ledger 2026-11-29).
+4. **Undo and redo change the model, and Save sends the result.** Undo restores the copied model
+   and marks those records unsaved; the next Save writes the earlier state. Undo works step by step
+   until a Save; after a kind-changing Save the editor is bound to a different record, so the stack
+   cannot reach back across it: switching the kind back is how that is reversed (the before-Save
+   line says so).
 5. **Deleting is reversible.** Deleting a subclass (or any record) sets it hidden (soft delete, as
    `unhidden_pairs` expects) and uploads; undo clears the flag. Records are never obliterated from
    the editor.
 6. **Other people's changes.** The editor watches its tables (`monitorAssets`, `refreshAssets`).
-   When a record changes on the server: if it matches what this editor last uploaded (a hash of the
-   record), it is our own echo and is ignored; if this editor has no unsaved change to it, the
-   model is reloaded from the new record and that record's entries are dropped from the undo stack,
-   with a toast ("Updated by someone else"); if it has unsaved changes, the editor keeps them and
-   offers "Reload theirs / Keep mine" (ledger: last save wins).
+   When a record changes on the server: if it matches what this editor last wrote, it is our own
+   echo and is ignored; if this editor has no unsaved change to it, the model is reloaded from the
+   new record and that record's entries are dropped from the undo stack, with a note ("Updated by
+   someone else"); if it has unsaved changes, the editor keeps them, holds them, and offers "Use
+   theirs / Keep mine" (built 2026-11-28; last save wins). **With Save, edits are held longer**, so
+   Save itself also compares the live record with what this editor last saw and runs the same
+   choice if someone else changed it meanwhile.
 7. **The ability editor inside the class builder** keeps its own stacks while it is open; **Done**
    commits one entry to the class editor's stack ("Edit Out of the Way!"), **Cancel** discards.
 8. **What undo does not cover:** changes outside the editor, and history after the editor closes
-   (it uploads anything pending, then the stacks are dropped, as in other DMHub editors).
+   (a close that asks saves or discards as the author chose; one that cannot ask keeps the edits,
+   item 3; then the stacks are dropped, as in other DMHub editors).
 9. **Controls:** Undo and Redo buttons in the title bar with the step's description as their
    tooltip, and the keys through the panel's `keybinds` (Definitions/Panel.lua:122) while the
    editor has focus. **Check in phase 0** that the bind strings for Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z)

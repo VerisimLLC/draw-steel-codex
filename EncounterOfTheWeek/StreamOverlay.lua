@@ -1557,10 +1557,23 @@ local function UpdateBoxScore(raw, q)
                     local taken = math.max(0, fx.taken or 0)
                     --a squad hit's damage, from its deaths line, unless the hit
                     --itself already counted damage to that squad.
-                    local squadKey = type(fx.who.squad) == "string" and ((e.cause or e.id or "") .. "|" .. fx.who.squad) or nil
+                    --(damage with no cast: History's damage line, then a deaths line with no cause.)
+                    local squadKey = nil
+                    if type(fx.who.squad) == "string" then
+                        local hit = e.cause
+                        if hit == nil and not (e.kind == "line" and e.family == "minions") then
+                            hit = e.id
+                        end
+                        if hit == nil or (e.kind == "line" and e.family == "damage") then
+                            hit = "nocast"
+                        end
+                        squadKey = hit .. "|" .. fx.who.squad
+                    end
                     if fx.squadDamage ~= nil then
-                        if not squadTaken[squadKey] then
+                        if squadKey == nil or not squadTaken[squadKey] then
                             taken = taken + math.max(0, fx.squadDamage)
+                        else
+                            squadTaken[squadKey] = nil
                         end
                     elseif squadKey ~= nil and taken > 0 then
                         squadTaken[squadKey] = true

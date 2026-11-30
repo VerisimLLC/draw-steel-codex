@@ -7133,6 +7133,19 @@ function creature.TakeDamage(self, amount, note, info)
                 end
             end
         end
+        --History records a hit on a squad like any other: the damage the shared
+        --pool took, on the cast's row or as a damage line of its own. Without
+        --this, a hit that killed no minion left no record at all.
+        GameSystem.NotifyPlayObservers("damage", self, {
+            landed = amount,
+            lost = amount,
+            raw = eventArg.rawdamage,
+            damagetype = eventArg.damagetype,
+            source = info.sourcedescription or note,
+            cast = info.cast,
+            startofturn = info.startofturn,
+        })
+
         if (not info.doesNotTrigger) and amount > 0 then
             print("LOSEHITPOINTS:: DO LOSE", info.doesNotTrigger)
             self:DispatchEvent("losehitpoints", eventArg)

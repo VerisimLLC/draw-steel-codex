@@ -2503,6 +2503,38 @@ function GameHud.CreateEmbeddedRollDialog()
         return roll
     end
 
+    local m_lastCalculationOptions = nil
+
+    --Surges the roller can put on multitarget row `row` (or on the roll when
+    --there are no rows): the same sum the surge icons show, capped as a press is.
+    local function PhoneSurgesAvailable(row)
+        if creature == nil then
+            return 0
+        end
+        local available = creature:GetAvailableSurges()
+        if rollProperties ~= nil then
+            available = available + rollProperties:try_get("surges", 0)
+        end
+        for i, target in ipairs(m_multitargets or {}) do
+            if i ~= row then
+                available = available - (target.surges or 0)
+            end
+        end
+        return math.min(available, creature:GetMaxSurgeCount())
+    end
+
+    --Surges on the roll for a single-target card.
+    local function PhoneMainSurges()
+        local current = GetCurrentMultiTarget()
+        if current ~= nil and m_multitargets ~= nil then
+            return m_multitargets[current].surges or 0
+        end
+        if m_lastCalculationOptions ~= nil and m_lastCalculationOptions.surges ~= nil then
+            return m_lastCalculationOptions.surges
+        end
+        return rollProperties ~= nil and rollProperties:try_get("surges", 0) or 0
+    end
+
     --The roll card for a phone player (PhoneRolls.lua): the broadcast state plus
     --what the phone needs to offer the same choices -- each modifier's index in
     --m_options.modifiers and whether the roller may toggle it, and which buttons
@@ -2583,6 +2615,47 @@ function GameHud.CreateEmbeddedRollDialog()
         if finished and m_rerollGhost ~= nil and m_rerollGhost.visible and rollAgainButton ~= nil
                 and not rollAgainButton:HasClass("collapsed") then
             card.reroll = { text = m_rerollGhost.text, enabled = m_rerollGhost.enabled }
+        end
+
+        --surges, as the surge icons offer them; per target on a multitarget roll.
+        local surgesUsable = m_surgeDamageAllowed and rollProperties ~= nil
+            and rollProperties.typeName == "RollPropertiesPowerTable" and dialogState.rollState ~= "rolling"
+        local multi = m_multitargets ~= nil and #m_multitargets > 1
+        if surgesUsable and not multi then
+            local value = PhoneMainSurges()
+            local most = PhoneSurgesAvailable(GetCurrentMultiTarget())
+            if most > 0 or value > 0 then
+                card.surges = { value = value, max = math.max(most, value) }
+            end
+        end
+        if multi then
+            local current = GetCurrentMultiTarget()
+            local targets = {}
+            for i, target in ipairs(m_multitargets or {}) do
+                if target.token ~= nil and target.token.valid then
+                    local entry = {
+                        key = i,
+                        name = _G.creature.TokenDisplayName(target.token) or "",
+                        current = i == current,
+                    }
+                    if surgesUsable then
+                        entry.surges = target.surges or 0
+                        entry.maxSurges = math.max(PhoneSurgesAvailable(i), entry.surges)
+                    end
+                    if finished then
+                        local roll = EffectiveRollForTarget(target)
+                        if roll ~= nil then
+                            entry.tier = RollUtils.DiceResultToTier(roll)
+                            local tiers = target.rollProperties ~= nil and target.rollProperties:try_get("tiers") or nil
+                            if tiers ~= nil and tiers[entry.tier] ~= nil then
+                                entry.result = tiers[entry.tier]
+                            end
+                        end
+                    end
+                    targets[#targets + 1] = entry
+                end
+            end
+            card.targets = targets
         end
 
         if m_phoneOverridden then
@@ -3915,8 +3988,6 @@ function GameHud.CreateEmbeddedRollDialog()
     }
 
 
-    local m_lastCalculationOptions = nil
-
     local multitokenContainer = gui.Panel {
         styles = {
             {
@@ -4391,8 +4462,12 @@ function GameHud.CreateEmbeddedRollDialog()
     end
 
 
+    --The main row's surge icons by count, pressed for a phone player.
+    local m_surgeIcons = {}
+
     local CreateSurgeIcon = function(index)
-        return gui.Panel {
+        local icon
+        icon = gui.Panel {
             classes = { "icon", "surges" },
             --Surges a modifier grants for this roll only (e.g. Trained Assassin) are lost if
             --unused; say so when hovering one of those icons.
@@ -4497,6 +4572,8 @@ function GameHud.CreateEmbeddedRollDialog()
                 RecalculateMultiTargets()
             end,
         }
+        m_surgeIcons[index] = icon
+        return icon
     end
 
     surgesBar = gui.Panel {
@@ -5971,6 +6048,41 @@ function GameHud.CreateEmbeddedRollDialog()
         elseif op == "accept" then
             if finished and m_acceptBound and proceedAfterRollButton ~= nil and not proceedAfterRollButton:HasClass("collapsed") then
                 proceedAfterRollButton:FireEvent("press")
+            end
+        elseif op == "target" then
+            --the target tile a click would press: shows that target's modifiers.
+            local tile = multitokenContainer.children[tonumber(input.key) or 0]
+            if tile ~= nil and m_multitargets ~= nil and #m_multitargets > 1 then
+                tile:FireEvent("press")
+            end
+        elseif op == "surges" then
+            local value = tonumber(input.value)
+            if value == nil or m_rerolling or resultPanel:HasClass("rolling") or not m_surgeDamageAllowed then
+                return
+            end
+            value = math.floor(value)
+            local row = tonumber(input.key)
+            if row ~= nil and m_multitargets ~= nil and #m_multitargets > 1 then
+                local target = m_multitargets[row]
+                if target == nil or value < 0 or value > PhoneSurgesAvailable(row) then
+                    return
+                end
+                --what a target tile's surge icon does.
+                target.surges = value
+                RecalculateMultiTargets()
+            else
+                --press the main row's icon: an unlit one lights up to its count,
+                --a lit one goes out down to one below it.
+                local now = PhoneMainSurges()
+                local icon = nil
+                if value > now then
+                    icon = m_surgeIcons[value]
+                elseif value < now then
+                    icon = m_surgeIcons[value + 1]
+                end
+                if icon ~= nil and icon.valid and not icon:HasClass("collapsed") then
+                    icon:FireEvent("press")
+                end
             end
         elseif op == "cancel" then
             if preparing and resultPanel.data.Cancel ~= nil then

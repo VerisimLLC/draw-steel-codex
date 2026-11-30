@@ -4253,6 +4253,111 @@ local function CreateArrangePanel()
     return panel
 end
 
+--Tiles of room kept round the heroes when the view frames them.
+EncounterOfTheWeekGame.HERO_FRAME_MARGIN = 3
+
+--- The view that shows every hero on this map, zoomed out, and none of the
+--- black past the map's edge (David, 2026-11-29): the heroes' squares plus a
+--- margin, widened to the screen's shape, then shrunk and slid until the
+--- whole screen (not just the part between the docks; in a map window on
+--- the table, the window) is on the map. If the
+--- heroes spread wider than the map allows, the map's edge wins. World units,
+--- the shape dmhub.FrameMapArea{world} takes; nil when there are no heroes
+--- here or the view cannot be read. A pure function of its arguments.
+--- @param heroes {x: number, y: number, size: number}[] tile locs (size in tiles)
+--- @param map {x1: number, y1: number, x2: number, y2: number} the area to stay inside (the encounter's region, else the map's dimensions) in tiles, x2/y2 exclusive
+--- @param usable {x1: number, y1: number, x2: number, y2: number} dmhub.cameraUsableBounds
+--- @param full {x1: number, y1: number, x2: number, y2: number} dmhub.cameraBounds
+--- @param margin number tiles round the heroes
+--- @return nil|{x1: number, y1: number, x2: number, y2: number}
+function EncounterOfTheWeekGame.HeroFrame(heroes, map, usable, full, margin)
+    if #heroes == 0 then
+        return nil
+    end
+    local uw, uh = usable.x2 - usable.x1, usable.y2 - usable.y1
+    if uw <= 0 or uh <= 0 then
+        return nil
+    end
+    --a tile's square in world units runs from x - 0.5 to x + 0.5.
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    for _, h in ipairs(heroes) do
+        local s = math.max(1, h.size or 1)
+        x1 = math.min(x1, h.x - 0.5)
+        y1 = math.min(y1, h.y - 0.5)
+        x2 = math.max(x2, h.x - 0.5 + s)
+        y2 = math.max(y2, h.y - 0.5 + s)
+    end
+    x1, y1, x2, y2 = x1 - margin, y1 - margin, x2 + margin, y2 + margin
+    --widen the short side to the usable view's shape, about the middle.
+    local aspect = uw / uh
+    local cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    local w, h = x2 - x1, y2 - y1
+    if w / h < aspect then w = h * aspect else h = w / aspect end
+    --the whole screen round that usable view, as fractions of it.
+    local left, right = (usable.x1 - full.x1) / uw, (full.x2 - usable.x2) / uw
+    local below, above = (usable.y1 - full.y1) / uh, (full.y2 - usable.y2) / uh
+    local mx1, my1, mx2, my2 = map.x1 - 0.5, map.y1 - 0.5, map.x2 - 0.5, map.y2 - 0.5
+    local fw, fh = w * (1 + left + right), h * (1 + below + above)
+    local shrink = math.min(1, (mx2 - mx1) / fw, (my2 - my1) / fh)
+    w, h, fw, fh = w * shrink, h * shrink, fw * shrink, fh * shrink
+    --slide the whole screen onto the map.
+    local fx1 = cx - w / 2 - left * w
+    local fy1 = cy - h / 2 - below * h
+    fx1 = math.max(mx1, math.min(fx1, mx2 - fw))
+    fy1 = math.max(my1, math.min(fy1, my2 - fh))
+    local ux1, uy1 = fx1 + left * w, fy1 + below * h
+    return { x1 = ux1, y1 = uy1, x2 = ux1 + w, y2 = uy1 + h }
+end
+
+--- Frame every hero on this map (EncounterOfTheWeekGame.HeroFrame). Falls
+--- back to centring on the start area when there are no heroes to frame.
+--- @param anchor nil|{x: number, y: number} the start area, for the fallback
+function EncounterOfTheWeekGame.FrameHeroes(anchor)
+    local framed = false
+    pcall(function()
+        local heroes = {}
+        for _, token in ipairs(dmhub.allTokens) do
+            local ok = false
+            pcall(function()
+                ok = token.valid and not token.despawned and token.properties ~= nil and token.properties:IsHero()
+            end)
+            if ok then
+                local loc = token.loc
+                heroes[#heroes + 1] = { x = loc.x, y = loc.y, size = token.tileSize or 1 }
+            end
+        end
+        --in a map window on the table only the window shows the map, and
+        --the table covers the rest of the camera's view.
+        local usable = dmhub.cameraUsableBounds
+        local full = dmhub.cameraBounds
+        local windowed = false
+        pcall(function() windowed = Tabletop.LiveWindowId() ~= nil end)
+        if windowed then
+            full = usable
+        end
+        --a map's dimensions can run well past its art into empty black, so
+        --keep to the encounter's region where it has one.
+        local bounds = game.currentMap.dimensions
+        pcall(function()
+            local r = EncounterOfTheWeekGame.PlayArea().region
+            if r ~= nil then
+                --regions are inclusive tile ranges.
+                bounds = { x1 = math.min(r.x1, r.x2), y1 = math.min(r.y1, r.y2),
+                    x2 = math.max(r.x1, r.x2) + 1, y2 = math.max(r.y1, r.y2) + 1 }
+            end
+        end)
+        local frame = EncounterOfTheWeekGame.HeroFrame(heroes, bounds,
+            usable, full, EncounterOfTheWeekGame.HERO_FRAME_MARGIN)
+        if frame ~= nil then
+            dmhub.FrameMapArea{ world = frame }
+            framed = true
+        end
+    end)
+    if not framed and anchor ~= nil then
+        dmhub.CenterOnLoc{ x = anchor.x, y = anchor.y, smooth = true }
+    end
+end
+
 --Show the arrangement panel to every player with heroes while the heroes
 --are arranging, and take it down when the arrangement ends or combat is
 --already running (Y8US7UC9, EZ5XMXFA: the panel blocked the action bar).
@@ -4269,12 +4374,9 @@ local function UpdateArrangePanel()
         if GameHud.instance ~= nil and GameHud.instance.parentPanel ~= nil then
             m_arrangePanel = CreateArrangePanel()
             GameHud.instance.parentPanel:AddChild(m_arrangePanel)
-            --bring the starting area into view: that is where the moving happens.
+            --bring the heroes into view: that is where the moving happens.
             pcall(function()
-                local anchor = StartZoneAnchor()
-                if anchor ~= nil then
-                    dmhub.CenterOnLoc{ x = anchor.x, y = anchor.y, smooth = true }
-                end
+                EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor())
             end)
         end
     elseif not want and shown then
@@ -8945,10 +9047,7 @@ function Series.OnNewPart(data)
         if mod.unloaded then
             return
         end
-        local anchor = StartZoneAnchor()
-        if anchor ~= nil then
-            dmhub.CenterOnLoc{ x = anchor.x, y = anchor.y, smooth = true }
-        end
+        EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor())
     end)
 end
 

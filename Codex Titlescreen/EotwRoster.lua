@@ -915,6 +915,20 @@ local function ResetToNewHeroLevel(props)
     end
 end
 
+--A recruited hero also arrives as if fresh from a respite: no conditions or
+--ongoing effects, full Stamina, Recoveries refilled. Effects go first, since
+--one (e.g. Cannot Regain Stamina) can block healing. Call after
+--ResetToNewHeroLevel (Victories 0, so Rest banks no XP; keepLevel holds the
+--Level), inside a ModifyProperties.
+---@param props character
+local function ResetToFreshFromRespite(props)
+    props.inflictedConditions = {}
+    props.ongoingEffects = {}
+    props.temporary_hitpoints = 0
+    props.damage_taken = 0
+    props:Rest("long", true, true)
+end
+
 --Import one hero's record from the city into its working copy.
 local function FetchAndImport(hero)
     local heroid = hero.heroid
@@ -2110,6 +2124,7 @@ function EotwRoster.RecruitPregen(pregenId, name, onDone)
             undoable = false,
             execute = function()
                 ResetToNewHeroLevel(tok.properties --[[@as character]])
+                ResetToFreshFromRespite(tok.properties --[[@as character]])
             end,
         }
         JoinRoster(tok, onDone, "pregen")
@@ -2176,6 +2191,7 @@ function EotwRoster.RecruitTitlescreenHero(source, name, onDone)
                 --saves this stripped copy over the original's char-cache.
                 props.originalid = charid
                 ResetToNewHeroLevel(props)
+                ResetToFreshFromRespite(props)
                 --no items: the pack and every equipment slot.
                 props.inventory = {}
                 props.equipment = {}

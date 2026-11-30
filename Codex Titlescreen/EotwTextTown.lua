@@ -461,6 +461,8 @@ text("eotw.party.horn_full", [[The horn has sounded and the party is full.]])
 text("eotw.party.join_button", [[Join Game]])
 text("eotw.party.begin_button", [[Begin]])
 text("eotw.party.rejoin_button", [[Re-join]])
+--Re-join pressed, but the game no longer lists this player.
+text("eotw.party.rejoin_removed", [[You are no longer in this party's game.]])
 text("eotw.party.invite_button", [[Invite Friends]])
 text("eotw.party.invite_tooltip", [[Invite Steam friends to join this party.]])
 text("eotw.party.invite_tooltip_discord", [[Invite Discord friends to join this party.]])

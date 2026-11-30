@@ -349,6 +349,7 @@ local g_heroCardRules = {
         height = PLAYER_HEIGHT,
         textAlignment = "left",
         textWrap = false,
+        textOverflow = "ellipsis",
         tmargin = -3,
         bmargin = 3,
     },

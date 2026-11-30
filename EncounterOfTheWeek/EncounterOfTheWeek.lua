@@ -4555,6 +4555,25 @@ EncounterOfTheWeekGame.FindMapEncounter = FindMapEncounter
 
 ---@type EotwPlayArea|nil
 local m_playArea = nil
+
+--Log, once per map and part, when every hero start tile of the encounter is
+--on a floor this map does not have, so they are used on the current floor
+--instead. A table field, not a local: this file is at Lua's 200-local limit.
+do
+    local logged = {}
+    function EncounterOfTheWeekGame.LogOrphanedStartLocs(mapid, part, startLocs)
+        local key = tostring(mapid) .. "|" .. tostring(part)
+        if logged[key] or #startLocs == 0 then
+            return
+        end
+        if Encounter.CountStartLocsOffMap(startLocs) < #startLocs then
+            return
+        end
+        logged[key] = true
+        printf("EotW: all %d hero start tiles are on floors this map does not have (floor %s); using them on the current floor", #startLocs, tostring(startLocs[1].floor))
+    end
+end
+
 local PLAY_AREA_CACHE_SECONDS = 2
 
 --- @return EotwPlayArea
@@ -4576,7 +4595,8 @@ function EncounterOfTheWeekGame.PlayArea()
         end
         area.encounter = entry.encounter
         area.region = entry.encounter:GetRegion()
-        area.startLocs = Encounter.StartLocsOnCurrentMap(entry.encounter:GetHeroStartLocs())
+        area.startLocs = Encounter.StartLocsOnCurrentMap(entry.encounter:GetHeroStartLocs(), game.currentFloorIndex)
+        EncounterOfTheWeekGame.LogOrphanedStartLocs(mapid, part, entry.encounter:GetHeroStartLocs())
     end)
     --A member cannot read the map's journal folder, where the encounter
     --lives, so it uses the copy the host shared (Series.SharePlayArea).
@@ -4589,7 +4609,7 @@ function EncounterOfTheWeekGame.PlayArea()
                 if type(stamp.region) == "table" and stamp.region.x1 ~= nil then
                     area.region = { x1 = stamp.region.x1, y1 = stamp.region.y1, x2 = stamp.region.x2, y2 = stamp.region.y2 }
                 end
-                area.startLocs = Encounter.StartLocsOnCurrentMap(stamp.startLocs)
+                area.startLocs = Encounter.StartLocsOnCurrentMap(stamp.startLocs, game.currentFloorIndex)
             end
         end)
     end
@@ -5328,17 +5348,36 @@ local function PlaceMyHeroes(heroes, clipboardIds)
     end
 
     local anchor = StartZoneAnchor()
-    if anchor == nil then
-        printf("EotW: no hero start tiles in the encounter and no Start zone on this map; placing heroes at the camera")
-        --the paste APIs need a Loc (a Vector2 fails the engine's cast); world
-        --coordinates map 1:1 to tile coordinates.
-        local cam = dmhub.cameraPosition
-        anchor = core.Loc{ x = round(cam.x), y = round(cam.y), floorIndex = game.currentFloorIndex }
-    end
 
     --the paste stands each hero on the ground under its tile, which reads as
     --altitude 0 until the map's terrain arrives.
     EncounterOfTheWeekGame.WaitForMapTerrain()
+
+    if anchor == nil then
+        --No start tiles and no Start zone. The camera can be anywhere, even
+        --outside the walls (HKF2PSU4), so first ask the engine for open ground
+        --(it needs the terrain, hence after the wait), then the region's centre.
+        local floor = game.currentFloorIndex
+        local spot = nil
+        pcall(function() spot = game.FindOpenArea(floor) end)
+        local area = nil
+        pcall(function() area = EncounterOfTheWeekGame.PlayArea() end)
+        local region = area ~= nil and area.region or nil
+        if spot ~= nil then
+            printf("EotW: no hero start tiles and no Start zone; placing heroes at the most open ground (clearance %d)", spot.clearance or 0)
+            --square grids put a tile's centre at its x,y in world units.
+            anchor = core.Loc{ x = round(spot.x), y = round(spot.y), floorIndex = floor }
+        elseif region ~= nil then
+            printf("EotW: no hero start tiles, no Start zone and no open ground found; placing heroes at the centre of the encounter's region")
+            anchor = core.Loc{ x = math.floor((region.x1 + region.x2) / 2), y = math.floor((region.y1 + region.y2) / 2), floorIndex = floor }
+        else
+            printf("EotW: no hero start tiles in the encounter and no Start zone on this map; placing heroes at the camera")
+            --the paste APIs need a Loc (a Vector2 fails the engine's cast); world
+            --coordinates map 1:1 to tile coordinates.
+            local cam = dmhub.cameraPosition
+            anchor = core.Loc{ x = round(cam.x), y = round(cam.y), floorIndex = floor }
+        end
+    end
 
     local changed = false
     --every hero this call put on the map, for the stacking repair below.
@@ -8814,9 +8853,35 @@ end
 function Series.PartyGoingOn(key)
     local going = {}
     local expected = {}
-    pcall(function() expected = mod:GetDocumentSnapshot(STATE_DOC_ID).data.expectedUsers or {} end)
-    local presence = rawget(_G, "EncounterPresence")
+    local placedHeroes = {}
+    pcall(function()
+        local data = mod:GetDocumentSnapshot(STATE_DOC_ID).data
+        expected = data.expectedUsers or {}
+        placedHeroes = data.placedHeroes or {}
+    end)
+    --expectedUsers is the launch roster only; a late joiner is known by the
+    --heroes they placed. Leaving them out deleted their heroes (EYGAUEM8).
+    local candidates = {}
+    local seen = {}
     for _, userid in ipairs(expected) do
+        if not seen[userid] then
+            seen[userid] = true
+            candidates[#candidates + 1] = userid
+        end
+    end
+    local latecomers = {}
+    for userid, _ in pairs(placedHeroes) do
+        if type(userid) == "string" and not seen[userid] then
+            seen[userid] = true
+            latecomers[#latecomers + 1] = userid
+        end
+    end
+    table.sort(latecomers)
+    for _, userid in ipairs(latecomers) do
+        candidates[#candidates + 1] = userid
+    end
+    local presence = rawget(_G, "EncounterPresence")
+    for _, userid in ipairs(candidates) do
         local here = userid == dmhub.loginUserid
         if not here and presence ~= nil then
             pcall(function() here = presence.IsOnline(userid) and not presence.HasAbandoned(userid) end)

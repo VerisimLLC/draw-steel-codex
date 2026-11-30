@@ -4168,7 +4168,164 @@ local g_victoryIconStyles = {
         selectors = {"objectiveVisibilityIcon", "shown"},
         bgimage = "ui-icons/eye.png",
     },
+    --marks an objective that has a custom rules document (hover shows it).
+    {
+        selectors = {"objectiveDocIcon"},
+        valign = "center",
+        width = 14,
+        height = 14,
+        lmargin = 6,
+        bgimage = "phosphor/book-open.png",
+        bgcolor = "@fgStrong",
+    },
+    {
+        selectors = {"objectiveDocIcon", "hover"},
+        brightness = 1.5,
+    },
 }
+
+local OBJECTIVE_DOC_WIDTH = 420
+local OBJECTIVE_DOC_MAX_HEIGHT = 560
+
+--True when the objective strip has something to show for this live encounter:
+--monsters to track, the "Destroy the Thing!" objective (which tracks objects,
+--not monsters, so it can have no onset monsters at all), or an encounter
+--script's victory/defeat condition or status (which need not involve monsters).
+--- @param liveEncounter LiveEncounter
+--- @param status table the script status entries (LiveEncounter:GetScriptStatus)
+--- @return boolean
+local function EncounterHasObjective(liveEncounter, status)
+    return liveEncounter:try_get("onsetMonsterCount", 0) > 0 or
+        (liveEncounter:try_get("victoryCondition") == "destroy_thing" and
+         liveEncounter:try_get("onsetDestroyObjectCount", 0) > 0) or
+        liveEncounter:ScriptVictoryText() ~= nil or
+        liveEncounter:ScriptDefeatText() ~= nil or
+        #status > 0
+end
+
+--The objective rules tip: in an EotW combat whose encounter links a custom
+--objective document, the tip banner asks the player to hover the objective and
+--a frame blinks around it until they do; there is no Dismiss. Hovering ends it
+--for this app session; after three sessions it is learned for good (the Tip
+--registry's sessions field). holdsMonsterAI: the Monster AI plays no monster
+--turn while this client still has the tip to learn.
+--Registered by direct insert so this file does not depend on GameHud.lua having
+--loaded first; GameHud.lua keeps an existing Tip.registry.
+local OBJECTIVE_TIP_ID = "eotw-objective-rules"
+Tip.registry = Tip.registry or {}
+Tip.registry[OBJECTIVE_TIP_ID] = {
+    id = OBJECTIVE_TIP_ID,
+    --above the first-session tips (camera 100): the monsters wait on this one.
+    priority = 200,
+    target = "all",
+    sessions = 3,
+    holdsMonsterAI = true,
+    noDismiss = true,
+    text = "Hover over the encounter objectives to see the encounter rules",
+    eligible = function()
+        if mod.unloaded or not IsEotwGame() then
+            return false
+        end
+        local q = dmhub.initiativeQueue
+        if q == nil or q.hidden then
+            return false
+        end
+        local liveEncounter = q:try_get("liveEncounter")
+        if type(liveEncounter) ~= "table" or liveEncounter:ObjectiveDocument() == nil then
+            return false
+        end
+        return EncounterHasObjective(liveEncounter, liveEncounter:GetScriptStatus())
+            and not liveEncounter:CheckVictory()
+    end,
+}
+
+--True while the tip banner is showing the objective rules tip.
+--- @return boolean
+local function ObjectiveTipShowing()
+    local gh = GameHud.instance
+    if not gh then
+        return false
+    end
+    local activeTipId = gh:try_get("activeTipId")
+    --- @type Panel|nil
+    local banner = gh:try_get("tipBanner")
+    if activeTipId ~= OBJECTIVE_TIP_ID or banner == nil or not banner.valid then
+        return false
+    end
+    return banner:HasClass("visible")
+end
+
+--The player hovered the objective: the tip is done for this session, whether
+--or not the banner had come up yet.
+local function CompleteObjectiveTip()
+    if Tip.IsPending ~= nil and Tip.IsPending(OBJECTIVE_TIP_ID) then
+        Tip.Clear(OBJECTIVE_TIP_ID)
+    end
+end
+
+--Show an encounter's custom objective document as element's tooltip, followed
+--by any live lines its scripts' objective functions supplied.
+local function ShowObjectiveDocTooltip(element, liveEncounter, doc)
+    --- @type Panel[]
+    local children = {}
+
+    --the document as it reads. pcall: a document type's read panel is its own
+    --code, and a tooltip that fails should fall back to the lines alone.
+    local readPanel = nil
+    pcall(function()
+        readPanel = doc:DisplayPanel{
+            width = "100%",
+            height = "auto",
+            vscroll = false,
+            noninteractive = true,
+        }
+    end)
+    if readPanel ~= nil then
+        local page = readPanel --[[@as Panel]]
+        --sized to the document from its first layout, capped and clipped for a
+        --long one. The engine places a tooltip once, at the size it has then,
+        --so a box that resized afterwards would jump and leave a gap.
+        children[#children + 1] = gui.Panel{
+            width = "100%",
+            height = "auto",
+            maxHeight = OBJECTIVE_DOC_MAX_HEIGHT,
+            valign = "top",
+            bgimage = "panels/square.png",
+            clip = true,
+            clipHidden = true,
+            flow = "vertical",
+            page,
+        }
+    end
+
+    for i, line in ipairs(liveEncounter:GetScriptObjectiveLines()) do
+        children[#children + 1] = gui.Label{
+            text = line,
+            fontSize = 14,
+            color = "#f2ede1",
+            width = "100%",
+            height = "auto",
+            textWrap = true,
+            --a gap between the document and the first live line.
+            tmargin = cond(i == 1, 10, 2),
+        }
+    end
+
+    if #children == 0 then
+        return
+    end
+
+    local tooltip = gui.TooltipFrame(gui.Panel{
+        flow = "vertical",
+        width = OBJECTIVE_DOC_WIDTH,
+        height = "auto",
+        children = children,
+    }, {
+        interactable = false,
+    })
+    element.tooltip = tooltip
+    tooltip:MakeNonInteractiveRecursive()
+end
 
 -- Boss bar styles: a wide Stamina bar shown below the combat tracker for a Solo
 -- creature (see LiveEncounter:GetBossToken). The frame is a dark rounded slab; the fill
@@ -4361,16 +4518,84 @@ local function CreateAwardVictoryStrip(self, info)
         end,
     }
 
+    --The objective rules tip (OBJECTIVE_TIP_ID): while the tip banner shows it,
+    --a frame blinks around the objective row. The strip's refresh turns it on
+    --and off; a hover turns it off at once.
+    local tipActive = false
+    local objectiveTipFrame = gui.Panel{
+        classes = {"collapsed"},
+        floating = true,
+        interactable = false,
+        --sized in pixels from the row in think: a percentage on a floating
+        --child of an auto-sized row does not measure against the row.
+        width = 1,
+        height = 1,
+        halign = "center",
+        valign = "center",
+        bgimage = "panels/square.png",
+        bgcolor = "#00000000",
+        border = 2,
+        borderColor = "#ffffffff",
+        cornerRadius = 4,
+        opacity = 0,
+        --selfStyle is write-mostly: keep the last opacity written in data and
+        --only write when it changes.
+        data = { opacity = 0, w = 0, h = 0 },
+        thinkTime = 0.05,
+        think = function(element)
+            local row = element.parent
+            if row ~= nil and row.valid then
+                local w = math.floor((row.renderedWidth or 0) + 6)
+                local h = math.floor((row.renderedHeight or 0) + 6)
+                if w ~= element.data.w or h ~= element.data.h then
+                    element.data.w = w
+                    element.data.h = h
+                    element.selfStyle.width = w
+                    element.selfStyle.height = h
+                end
+            end
+            --the same pulse as the EotW feature-unlock blink.
+            local alpha = 0.2 + 0.8 * ((math.sin(dmhub.Time() * 2 * math.pi / 0.9) + 1) / 2)
+            if math.abs(alpha - element.data.opacity) > 0.01 then
+                element.data.opacity = alpha
+                element.selfStyle.opacity = alpha
+            end
+        end,
+    }
+
+    local function SetObjectiveTip(active)
+        if active == tipActive then return end
+        tipActive = active
+        objectiveTipFrame:SetClass("collapsed", not active)
+    end
+
+    --The objective's tooltip: the encounter's custom objective document when it
+    --links one, else the generated explanation.
+    local function ShowObjectiveTooltip(element)
+        local q = info.initiativeQueue
+        local liveEncounter = q and q:try_get("liveEncounter")
+        if type(liveEncounter) ~= "table" then return end
+        local doc = liveEncounter:ObjectiveDocument()
+        if doc ~= nil then
+            CompleteObjectiveTip()
+            SetObjectiveTip(false)
+            ShowObjectiveDocTooltip(element, liveEncounter, doc)
+            return
+        end
+        gui.Tooltip{ text = liveEncounter:GetObjectiveTooltip() }(element)
+    end
+
     -- Shown while the encounter is in progress: the current objective + progress.
     local objectiveLabel = gui.Label{
         classes = {"vaStripSubHeader"},
         text = "Objective:",
-        hover = function(element)
-            local q = info.initiativeQueue
-            local liveEncounter = q and q:try_get("liveEncounter")
-            if type(liveEncounter) ~= "table" then return end
-            gui.Tooltip{ text = liveEncounter:GetObjectiveTooltip() }(element)
-        end,
+        hover = ShowObjectiveTooltip,
+    }
+
+    -- Book icon: shown when the encounter links a custom objective document.
+    local objectiveDocIcon = gui.Panel{
+        classes = {"objectiveDocIcon", "collapsed"},
+        hover = ShowObjectiveTooltip,
     }
 
     -- Shown beneath the objective when an attached encounter script declares a
@@ -4444,7 +4669,9 @@ local function CreateAwardVictoryStrip(self, info)
     local objectivePanel = gui.Panel{
         classes = {"vaStripLabelRow"},
         objectiveLabel,
+        objectiveDocIcon,
         visibilityIcon,
+        objectiveTipFrame,
     }
 
     -- Shown to the director once victory is achieved.
@@ -4569,18 +4796,7 @@ local function CreateAwardVictoryStrip(self, info)
                 return
             end
             local status = liveEncounter:GetScriptStatus()
-            --the objective strip is relevant when there are monsters to track, for the
-            --"Destroy the Thing!" objective (which tracks objects, not monsters, so it can
-            --have no onset monsters at all), or when an encounter script sets a
-            --victory/defeat condition or a status (which need not involve monsters at all).
-            local hasObjective =
-                liveEncounter:try_get("onsetMonsterCount", 0) > 0 or
-                (liveEncounter:try_get("victoryCondition") == "destroy_thing" and
-                 liveEncounter:try_get("onsetDestroyObjectCount", 0) > 0) or
-                liveEncounter:ScriptVictoryText() ~= nil or
-                liveEncounter:ScriptDefeatText() ~= nil or
-                #status > 0
-            if not hasObjective then
+            if not EncounterHasObjective(liveEncounter, status) then
                 element:SetClass("collapsed", true)
                 return
             end
@@ -4592,6 +4808,9 @@ local function CreateAwardVictoryStrip(self, info)
             local won = liveEncounter:CheckVictory()
             local lost = (not won) and liveEncounter:CheckDefeat()
             local defeatText = liveEncounter:GetDefeatText()
+            local hasDoc = liveEncounter:ObjectiveDocument() ~= nil
+            objectiveDocIcon:SetClass("collapsed", not hasDoc)
+            local tipShowing = ObjectiveTipShowing()
 
             if not isDM then
                 --players only ever see the objective/defeat labels, and only when
@@ -4602,6 +4821,7 @@ local function CreateAwardVictoryStrip(self, info)
                 end
                 element:SetClass("collapsed", false)
                 objectivePanel:SetClass("collapsed", false)
+                SetObjectiveTip(tipShowing)
                 defeatRow:SetClass("collapsed", defeatText == nil)
                 RefreshStatus(status)
                 victoryPanel:SetClass("collapsed", true)
@@ -4618,6 +4838,7 @@ local function CreateAwardVictoryStrip(self, info)
             --defeat progress line while the objective stays visible above it.
             element:SetClass("collapsed", false)
             objectivePanel:SetClass("collapsed", won)
+            SetObjectiveTip(tipShowing and not won)
             defeatRow:SetClass("collapsed", won or lost or defeatText == nil)
             RefreshStatus(won and {} or status)
             victoryPanel:SetClass("collapsed", not won)
@@ -7010,7 +7231,13 @@ function GameHud:NextInitiative(oncomplete)
                 if tok.properties:IsTurnSkipped(tok) then
                     -- Suppress EndTurn: save-ends and end-of-turn effects do not trigger.
                 else
-				    tok.properties:EndTurn(tok)
+                    --a throw here would skip clearing g_betweenTurnTransitionInProgress
+                    --below and leave End Turn dead on this client until a reload
+                    --(XSDSMXVD). The rest of that creature's end-of-turn work is lost.
+                    local ok, err = pcall(tok.properties.EndTurn, tok.properties, tok)
+                    if not ok then
+                        dmhub.Error(string.format("ENDTURN:: EndTurn threw for %s: %s", tostring(tok.charid), tostring(err)))
+                    end
                 end
 			end
 		end

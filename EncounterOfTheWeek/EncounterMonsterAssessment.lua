@@ -43,7 +43,8 @@ local g_statusText = {
 --How much an unused entry of each kind hurts, for ranking the issues.
 local g_unusedSeverity = {
     ["Signature Ability"] = 100,
-    ["Villain Action"] = 60,
+    --a villain without its villain actions loses a third of what makes it a boss.
+    ["Villain Action"] = 90,
     ["Heroic Ability"] = 50,
     ["Main Action"] = 45,
     ["Triggered Action"] = 40,
@@ -174,6 +175,11 @@ function EotwMonsterAssessment.Assess(monsterid, fresh)
         end
     end
 
+    --not a fault, but its author should check the match.
+    if support.similarFromKit then
+        Issue(20, string.format("The AI plays it as <b>%s</b>, whose abilities it shares. Change this with Similar to in its Monster AI tab.",
+            support.similarTo))
+    end
     if not hasAttack then
         Issue(99, "It has no actions of its own the AI can use: it will only make free strikes and move.")
     elseif not support.signatureUsable then
@@ -669,16 +675,19 @@ local function HandWrittenMonsterTypes()
 end
 
 --Dropdown options: none, then every bestiary monster type except its own.
---current is kept even when no bestiary entry has that type any more.
+--current is kept even when no bestiary entry has that type any more. With a
+--kit match (matched), the unset choice is that match and "None" stores
+--MonsterAI.similarToOwnAI to keep its own AI.
 --- @param ownType string
 --- @param current string|nil
+--- @param matched string|nil
 --- @return table[]
-local function SimilarToOptions(ownType, current)
+local function SimilarToOptions(ownType, current, matched)
     local handWritten = HandWrittenMonsterTypes()
     local seen = {}
     local names = {}
     local function Add(name)
-        if type(name) == "string" and name ~= "" and name ~= ownType and not seen[name] then
+        if type(name) == "string" and name ~= "" and name ~= ownType and name ~= MonsterAI.similarToOwnAI and not seen[name] then
             seen[name] = true
             names[#names + 1] = name
         end
@@ -692,6 +701,12 @@ local function SimilarToOptions(ownType, current)
     table.sort(names)
 
     local options = { { id = "", text = "None (its own AI)" } }
+    if matched ~= nil then
+        options = {
+            { id = "", text = string.format("%s (matched by its abilities)", matched) },
+            { id = MonsterAI.similarToOwnAI, text = "None (its own AI)" },
+        }
+    end
     for _, name in ipairs(names) do
         local text = name
         if handWritten[name] then
@@ -853,7 +868,9 @@ local function CreateMonsterAITab()
         end
         local summary = string.format("AI support: <b>%s</b> (%d%% of its kit).",
             support.level, math.floor(support.coverage * 100 + 0.5))
-        if support.similarTo ~= nil then
+        if support.similarFromKit then
+            summary = string.format("%s It plays like a <b>%s</b>, matched by its abilities.", summary, support.similarTo)
+        elseif support.similarTo ~= nil then
             summary = string.format("%s It plays like a <b>%s</b>.", summary, support.similarTo)
         end
         summaryLabel.text = summary
@@ -904,8 +921,13 @@ local function CreateMonsterAITab()
                 return
             end
             local ownType = props:try_get("monster_type", "")
-            local current = MonsterAI.SimilarMonsterType(props)
-            dropdown.options = SimilarToOptions(ownType, current)
+            local current = MonsterAI.ChosenSimilarMonsterType(props)
+            local matched = MonsterAI.SuggestSimilarMonsterType(props)
+            dropdown.options = SimilarToOptions(ownType, current, matched)
+            if current == MonsterAI.similarToOwnAI and matched == nil then
+                --nothing matches now, so its own AI is the unset choice.
+                current = nil
+            end
             dropdown.idChosen = current or ""
             RefreshKit()
         end,

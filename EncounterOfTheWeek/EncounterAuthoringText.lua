@@ -1148,6 +1148,7 @@ text("author.validator.report.part_later", [[Part {number} of a series: the town
 text("author.validator.report.part_later_titled", [[Part {number}: {title} of a series: the town offers it once Part {previous} is won]])
 text("author.validator.report.no_watermark", [[this map has no watermark chosen and is not from a map pack: if the art is a partner's (e.g. Czepeku), pick them in Map Settings > Display > Watermark so it carries their credit; if not, pick None]])
 text("author.validator.report.part_no_region", [[this part's encounter has no region, so heroes can walk into the other parts' areas: draw one in the encounter builder, then load it into the island]])
+text("author.validator.report.start_tiles_missing_floor", [[{count} hero start tiles are on a floor this map no longer has: redraw them in the encounter builder]])
 --{count} is the builder's "Victories awarded", {challenge} the Challenge Mode total, {limit} the warning threshold.
 text("author.validator.report.victories.one", [[winning is worth {count} Victory ({challenge} in Challenge Mode)]])
 text("author.validator.report.victories.other", [[winning is worth {count} Victories ({challenge} in Challenge Mode)]])

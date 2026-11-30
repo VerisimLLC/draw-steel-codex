@@ -1062,6 +1062,16 @@ function EncounterScriptValidator.BuildReport(docid, partyid)
             end
         end)
     end
+    --hero start tiles on a floor the encounter's map no longer has: the game
+    --cannot show them, and only guesses where the heroes go (HKF2PSU4).
+    pcall(function()
+        local doc = (dmhub.GetTable("documents") or {})[docid]
+        local encounter = doc:try_get("annotations")["encounter"].encounter
+        local off = Encounter.CountStartLocsOffMap(encounter:GetHeroStartLocs(), game.GetMap(encounter.mapid))
+        if off > 0 then
+            problems[#problems + 1] = T("author.validator.report.start_tiles_missing_floor", { count = off })
+        end
+    end)
 
     children[#children + 1] = gui.Label{
         classes = {"eotwValSummary"},

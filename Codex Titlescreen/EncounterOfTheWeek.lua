@@ -6810,10 +6810,51 @@ CreateScreen = function(args)
                 height = 44,
                 hmargin = 6,
                 click = function()
-                    if not m_enteringWorld then
-                        m_enteringWorld = true
-                        EnterWorld(gameid)
+                    if m_enteringWorld then
+                        return
                     end
+                    m_enteringWorld = true
+                    --The town roster can still list us after the game itself
+                    --dropped us; entering then bounced straight back to the
+                    --title screen with no message (K45PAPZE). Check the game.
+                    --A lookup that fails or never answers enters as before;
+                    --only a record that leaves us out stops the Re-join.
+                    local decided = false
+                    dmhub.Schedule(8, function()
+                        if mod.unloaded or decided then
+                            return
+                        end
+                        decided = true
+                        EnterWorld(gameid)
+                    end)
+                    lobby:LookupGame(gameid, function(gameinfo)
+                        if mod.unloaded or decided then
+                            return
+                        end
+                        decided = true
+                        if gameinfo == nil then
+                            EnterWorld(gameid)
+                            return
+                        end
+                        local me = dmhub.loginUserid
+                        local listed = false
+                        pcall(function() listed = gameinfo:IsOwner(nil) == true end)
+                        for _,userid in ipairs(gameinfo.players or {}) do
+                            if userid == me then listed = true end
+                        end
+                        for _,userid in ipairs(gameinfo.dm or {}) do
+                            if userid == me then listed = true end
+                        end
+                        if not listed then
+                            m_enteringWorld = false
+                            printf("EotW: Re-join refused, %s no longer lists this player", gameid)
+                            --drop the stale roster entry so Re-join stops being offered.
+                            CityLeaves.Leave(gameid)
+                            ShowGamesError(T("eotw.party.rejoin_removed"))
+                            return
+                        end
+                        EnterWorld(gameid)
+                    end)
                 end,
             }
         end

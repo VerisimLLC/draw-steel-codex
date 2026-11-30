@@ -122,6 +122,7 @@ local mod = dmhub.GetModLoading()
 --- @field immediate? boolean save after every change instead of after a pause (an editor inside another, which uploads)
 --- @field track? fun(model: BERecordModel, record: table) names the live record a model saves into
 --- @field changedElsewhere? fun(id: string): table|nil the record's newer version when someone else changed it since this editor last saw or wrote it
+--- @field changedInPlace? fun(id: string): table|nil the live record when another editor changed it in place since this one last saw or wrote it (checked on Save)
 --- @field adopt? fun(id: string, current: table) takes a newer version as the record this editor saves into
 
 --- Where a shelf click adds: after a block (afterUid), or at the end of a list.

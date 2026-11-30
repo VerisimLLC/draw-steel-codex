@@ -5343,6 +5343,7 @@ end
 --- @class AbilityEditorView
 --- @field id string unique; re-registering an id replaces it
 --- @field label string the tab's name
+--- @field labelFor? fun(record: table): string the tab's name as it is now (the Simple tab says when it has unsaved changes)
 --- @field tooltip? string
 --- @field available fun(ability: table): boolean whether the view can show this ability
 --- @field create fun(ability: table, options: {changed: fun(), showAdvanced: fun()}): Panel|nil builds the view; changed is called after it writes into the ability; showAdvanced switches this dialog to the Advanced editor tab
@@ -5422,7 +5423,7 @@ end
 local function _viewTabs(record, views, currentId, getRoot, regenerate)
     local entries = {}
     for _, view in ipairs(views) do
-        entries[#entries + 1] = { id = view.id, label = view.label, tooltip = view.tooltip }
+        entries[#entries + 1] = { id = view.id, label = view.label, labelFor = view.labelFor, tooltip = view.tooltip }
     end
     entries[#entries + 1] = { id = "advanced", label = "Advanced editor" }
     local tabs = {}
@@ -5437,14 +5438,31 @@ local function _viewTabs(record, views, currentId, getRoot, regenerate)
             linger = entry.tooltip ~= nil and function(element)
                 gui.Tooltip(entry.tooltip)(element)
             end or nil,
+            --a view whose name changes with its state (unsaved changes) is checked now and then.
+            thinkTime = entry.labelFor ~= nil and 0.5 or nil,
+            think = entry.labelFor ~= nil and function(element)
+                local ok, text = pcall(entry.labelFor, record)
+                if ok and type(text) == "string" and element.text ~= text then
+                    element.text = text
+                end
+            end or nil,
             press = function(element)
                 if entry.id == currentId then
                     return
                 end
-                g_chosenView[record] = entry.id
                 local root = getRoot()
+                --the tab being left may have unsaved changes: it asks before the switch.
+                local ask = { handled = false, proceed = function()
+                    g_chosenView[record] = entry.id
+                    if root ~= nil and root.valid then
+                        _rebuildInPlace(root, regenerate)
+                    end
+                end }
                 if root ~= nil and root.valid then
-                    _rebuildInPlace(root, regenerate)
+                    root:FireEventTree("beforeClose", ask)
+                end
+                if not ask.handled then
+                    ask.proceed()
                 end
             end,
         }

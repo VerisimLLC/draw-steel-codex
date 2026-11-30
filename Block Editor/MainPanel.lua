@@ -51,6 +51,9 @@ if abilityEditor ~= nil and abilityEditor.RegisterView ~= nil then
     abilityEditor.RegisterView{
         id = "blockeditor",
         label = T("blockeditor.tab.simple"),
+        labelFor = function(record)
+            return BlockEditor.HasUnsaved(record) and T("blockeditor.tab.simple_unsaved") or T("blockeditor.tab.simple")
+        end,
         tooltip = T("blockeditor.tab.simple_tooltip"),
         available = function(record)
             return not mod.unloaded and BlockEditor.CanOpen(record)
@@ -60,6 +63,12 @@ if abilityEditor ~= nil and abilityEditor.RegisterView ~= nil then
         end,
     }
 end
+
+--the "Save your changes?" prompt (defined below CanOpen) and the open editors.
+--- @type fun(controller: Panel, proceed: fun())
+local _askToSave
+--- @type table<Panel, {state: BEState, record: table|nil}>
+local g_open
 
 local _fireControllerEvent = BlockEditor._fireControllerEvent
 local _getState = BlockEditor._getState
@@ -83,10 +92,13 @@ end
 
 --- Copies a saved record into the live one in place, so everything that
 --- holds the live record (its class row, an open editor) sees the change.
---- Values are copied, so later edits never share tables with the editor.
---- @param live table
---- @param saved table
-local function _writeInto(live, saved)
+--- A part of the same type is written into in place too (a trigger's inner
+--- ability), so an editor holding that part, such as the Advanced tab, keeps
+--- the object the record holds. Values are copied, so later edits never share
+--- tables with the editor.
+--- @type fun(live: table, saved: table)
+local _writeInto
+_writeInto = function(live, saved)
     local stale = {}
     for key, _ in pairs(live) do
         if type(key) ~= "string" or not string.starts_with(key, "_tmp_") then
@@ -100,7 +112,12 @@ local function _writeInto(live, saved)
     end
     for key, value in pairs(saved) do
         if type(key) ~= "string" or not string.starts_with(key, "_tmp_") then
-            live[key] = DeepCopy(value)
+            local current = rawget(live, key)
+            if type(value) == "table" and type(current) == "table" and getmetatable(current) == getmetatable(value) then
+                _writeInto(current, value)
+            else
+                live[key] = DeepCopy(value)
+            end
         end
     end
 end
@@ -142,6 +159,18 @@ local function _recordHost(decl, options)
                 return nil
             end
             return current
+        end,
+        --- The live record when something else changed it in place since this
+        --- editor last saw or wrote it (another editor on the same record): Save
+        --- checks this first, since held edits wait longer. Nil when unchanged.
+        --- @param id string
+        --- @return table|nil
+        changedInPlace = function(id)
+            local record = live[id]
+            if record == nil or known[id] == nil or dmhub.DeepEqual(record, known[id]) then
+                return nil
+            end
+            return record
         end,
         --- Takes a newer version as the record this editor saves into.
         --- @param id string
@@ -265,7 +294,7 @@ end
 --- @param decl BlockHost
 --- @param embedded boolean inside another editor: no title, tabs or Close (that editor has its own)
 --- @return Panel
-local function _titleBar(decl, embedded)
+local function _titleBar(decl, embedded, writesOnly)
     local tools = {}
     local toolbar = decl.toolbar
     if toolbar ~= nil then
@@ -368,6 +397,45 @@ local function _titleBar(decl, embedded)
         [STATUS_EVENT] = function(element, state)
             --- @cast state BEState
             element:SetClass("disabled", not state:CanRedo())
+        end,
+    }
+    --Save and its mark: "Unsaved changes" while anything is unsaved; "Saved" after a
+    --save ("Applied" where Save only writes into the record and the editor around it uploads).
+    tools[#tools + 1] = gui.Label{
+        classes = {"beSaveMark"},
+        text = "",
+        interactable = false,
+        [STATUS_EVENT] = function(element, state)
+            --- @cast state BEState
+            local unsaved = state:HasUnsaved()
+            element:SetClass("beUnsaved", unsaved)
+            if unsaved then
+                element.text = T("blockeditor.save.unsaved")
+            elseif (state.saves or 0) > 0 then
+                element.text = T(writesOnly and "blockeditor.save.applied" or "blockeditor.save.saved")
+            else
+                element.text = ""
+            end
+        end,
+    }
+    tools[#tools + 1] = gui.Button{
+        classes = {"sizeS", "beSaveButton"},
+        width = "auto",
+        hpad = 14,
+        valign = "center",
+        rmargin = 12,
+        text = T("blockeditor.save"),
+        click = function(element)
+            _fireControllerEvent(element, "editorSave")
+        end,
+        linger = function(element)
+            gui.Tooltip(T(writesOnly and "blockeditor.save.tooltip_applied" or "blockeditor.save.tooltip"))(element)
+        end,
+        [STATUS_EVENT] = function(element, state)
+            --- @cast state BEState
+            local unsaved = state:HasUnsaved()
+            element:SetClass("beSaveUnsaved", unsaved)
+            element:SetClass("disabled", not unsaved)
         end,
     }
     if not embedded then
@@ -633,6 +701,72 @@ local function _reloadRecord(state, host, decl, id, current)
     host.adopt(id, current)
 end
 
+--- The editors open now, with what each edits (weak keys: a closed one goes).
+--- @type table<Panel, {state: BEState, record: table|nil}>
+g_open = setmetatable({}, { __mode = "k" })
+
+--- Whether an open Simple editor on this record has unsaved changes (the
+--- Simple tab's label says so).
+--- @param record table
+--- @return boolean
+function BlockEditor.HasUnsaved(record)
+    for panel, entry in pairs(g_open) do
+        if panel.valid and entry.record == record and entry.state:HasUnsaved() then
+            return true
+        end
+    end
+    return false
+end
+
+--- Asks "Save your changes?" before a close: Save, Discard Simple editor
+--- changes, or Keep editing (Escape). Enter saves.
+--- @param controller Panel the editor's controller
+--- @param proceed fun() closes (or switches) once the author has saved or discarded
+_askToSave = function(controller, proceed)
+    local dialog = nil
+    local function Save()
+        controller:FireEvent("editorSave", proceed)
+    end
+    dialog = gamehud:ModalDialog{
+        title = T("blockeditor.ask.title"),
+        width = 620,
+        height = 240,
+        flow = "vertical",
+        buttonsHalign = "center",
+        inputEvents = {"enter"},
+        enter = function()
+            if dialog ~= nil then
+                dialog:FireEvent("close")
+            end
+            Save()
+        end,
+        buttons = {
+            { text = T("blockeditor.ask.save"), click = Save },
+            {
+                text = T("blockeditor.ask.discard"),
+                click = function()
+                    local state = controller.valid and controller.data.state or nil
+                    if state ~= nil then
+                        state:Discard()
+                    end
+                    proceed()
+                end,
+            },
+            { text = T("blockeditor.ask.keep"), escapeActivates = true },
+        },
+        children = {
+            gui.Label{
+                width = 560,
+                height = "auto",
+                halign = "center",
+                valign = "center",
+                textAlignment = "center",
+                text = T("blockeditor.ask.body"),
+            },
+        },
+    }
+end
+
 --- Whether the Block Editor can open this record as blocks: a registered
 --- host reads it, and the Simple editor setting (or the developer one) is on.
 --- @param record table|nil
@@ -720,6 +854,9 @@ function BlockEditor.CreatePanel(record, options)
                 local model = state:Model()
                 --the name as typed in the editor, else as it was opened.
                 local name = model ~= nil and tostring((model.values or {}).name or model.name or "") or ""
+                if on and name ~= "" and state:HasUnsaved() then
+                    name = T("blockeditor.title_unsaved", { name = name })
+                end
                 titleLabel.text = (on and name ~= "") and name or (decl.title or T("blockeditor.title", { name = "" }))
                 if not on then
                     for _, panel in ipairs(hiddenByMinimize) do
@@ -787,10 +924,13 @@ function BlockEditor.CreatePanel(record, options)
         end,
 
         --Ctrl+Z / Ctrl+Y while the editor is open, as the initiative bar's
-        --Turn History takes them (MCDMInitiativeBar.lua, CreateUndoListener).
-        inputEvents = {"undo", "redo"},
+        --Turn History takes them (MCDMInitiativeBar.lua, CreateUndoListener); Ctrl+S saves.
+        inputEvents = {"undo", "redo", "save"},
         undo = function(element)
             element:FireEvent("editorUndo")
+        end,
+        save = function(element)
+            element:FireEvent("editorSave")
         end,
         redo = function(element)
             element:FireEvent("editorRedo")
@@ -806,9 +946,13 @@ function BlockEditor.CreatePanel(record, options)
         end,
 
         destroy = function(element)
-            --closing uploads whatever is pending (plan 12.3), then the stacks go.
-            --A record held for a conflict is not uploaded: their version stays.
-            state:UploadDirty(true)
+            --a close that could not ask (the editor around it closing, a reload)
+            --keeps the edits: they are written, unless the author chose Discard.
+            --A record held for a conflict is not written: their version stays.
+            g_open[element] = nil
+            if not state.discarded then
+                state:UploadDirty(true)
+            end
             element.inputEvents = nil
             if themeSub ~= nil then
                 themeSub:Deregister()
@@ -847,16 +991,46 @@ function BlockEditor.CreatePanel(record, options)
         --- Redraws after a change and starts the upload timer if needed.
         --- @param changedIds? string[] the records that changed; everything when absent
         editorRefresh = function(element, changedIds)
-            --an embedded editor writes into its record at once: nothing goes
-            --over the network, and the editor around it may read it any time.
-            if host.immediate and state:IsDirty() then
-                state:UploadDirty(true)
-            end
+            --nothing is written here: the author saves (ledger 2026-11-30).
             element:FireEventTree(BlockEditor.REFRESH_EVENT, state, changedIds)
             element:FireEventTree(STATUS_EVENT, state)
-            if state:IsDirty() then
-                element.thinkTime = BlockEditor.UPLOAD_THINK_TIME
+        end,
+
+        --- Writes what is unsaved (the Save button, Ctrl+S). If another editor
+        --- changed a record in place meanwhile, it asks whose to keep instead.
+        --- @param after? fun() called once the save is done
+        editorSave = function(element, after)
+            if host.changedInPlace ~= nil then
+                for id, _ in pairs(state.dirty) do
+                    local current = host.changedInPlace(id)
+                    if current ~= nil and not state.held[id] then
+                        local model = state:Model(id)
+                        conflicts[id] = DeepCopy(current)
+                        state:Hold(id)
+                        element:FireEventTree("editorNotice", "conflict", id, model ~= nil and model.name or "")
+                        return
+                    end
+                end
             end
+            state:Save()
+            element:FireEventTree(STATUS_EVENT, state)
+            --a record that just turned out unsaveable shows as a check.
+            element:FireEventTree(BlockEditor.REFRESH_EVENT, state)
+            if after ~= nil and not state:IsDirty() then
+                after()
+            end
+        end,
+
+        --- The editor around this one is closing or switching tabs: with unsaved
+        --- changes, ask first. ask.proceed carries on once the author chooses;
+        --- ask.handled tells the caller to wait.
+        --- @param ask {handled: boolean, proceed: fun()}
+        beforeClose = function(element, ask)
+            if ask.handled or not state:HasUnsaved() then
+                return
+            end
+            ask.handled = true
+            _askToSave(element, ask.proceed)
         end,
 
         --- Sets or clears the insertion cursor (BECursor): where a shelf click adds.
@@ -892,12 +1066,21 @@ function BlockEditor.CreatePanel(record, options)
             end
         end,
 
-        --- A conflict still waiting stops the close and says so (ledger 2026-11-28).
+        --- A conflict still waiting stops the close and says so (ledger 2026-11-28);
+        --- unsaved changes ask first.
         editorClose = function(element)
             local held = next(state.held)
             if held ~= nil then
                 local model = state:Model(held)
                 element:FireEventTree("editorNotice", "closing", held, model ~= nil and model.name or "")
+                return
+            end
+            if state:HasUnsaved() then
+                _askToSave(element, function()
+                    if element.valid then
+                        element:DestroySelf()
+                    end
+                end)
                 return
             end
             element:DestroySelf()
@@ -956,7 +1139,7 @@ function BlockEditor.CreatePanel(record, options)
             if id == nil then
                 return
             end
-            local current = host.changedElsewhere(id)
+            local current = host.changedElsewhere(id) or (host.changedInPlace ~= nil and host.changedInPlace(id) or nil)
             conflicts[id] = nil
             state:Release(id)
             BESlots.CancelEdit()
@@ -975,18 +1158,18 @@ function BlockEditor.CreatePanel(record, options)
             if id == nil then
                 return
             end
-            local current = host.changedElsewhere(id)
+            local current = host.changedElsewhere(id) or (host.changedInPlace ~= nil and host.changedInPlace(id) or nil)
             conflicts[id] = nil
             state:Release(id)
             if current ~= nil then
                 host.adopt(id, current)
             end
-            state.dirty[id] = dmhub.Time() - BlockEditor.UPLOAD_DELAY
+            --still unsaved: the author's next Save writes it over theirs.
             element:FireEvent("editorRefresh")
             element:FireEvent("editorNextConflict")
         end,
 
-        _titleBar(decl, embedded),
+        _titleBar(decl, embedded, embedded or options.inPlace == true),
         _noticeBar(),
         _sectionStrip(decl),
         gui.Panel{
@@ -1006,6 +1189,8 @@ function BlockEditor.CreatePanel(record, options)
         }))
     end
 
+    --known while it is open, so the Simple tab can say it has unsaved changes.
+    g_open[controller] = { state = state, record = record }
     return controller
 end
 

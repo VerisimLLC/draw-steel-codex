@@ -478,5 +478,19 @@ TriggerBlocks.Fields.whoPrt.changed(mirrored, "self")
 Check(mirrored.who == "enemy", "changing a power roll trigger's who changes the slot the rows read")
 Check(mBlankPrt.values.whoPrt == mBlankPrt.values.who, "a starter sets every slot that shows the same field")
 
+-- "It asks the player first / happens automatically" (mandatory).
+local optional = Copy(ta)
+optional.triggeredAbility.mandatory = false
+local mopt = BERecordCache.Open(optional, host) --[[@as table]]
+Check(mopt.values.askFirst == "ask" and mta.values.askFirst == "auto", "a trigger that prompts reads as asking first; an unset one as automatic")
+Check(BERecordCache.SavesUnchanged(mopt, optional, host, true), "and saves back identical when forced")
+mopt.values.askFirst = "auto"
+Check(BERecordCache.Save(mopt, optional, host).triggeredAbility.mandatory == true, "choosing automatic saves mandatory true")
+local remote = Copy(ta)
+remote.triggeredAbility.mandatory = "prompt_remote"
+local mrem = BERecordCache.Open(remote, host) --[[@as table]]
+Check(mrem.values.askFirst == "prompt_remote" and BERecordCache.SavesUnchanged(mrem, remote, host, true), "another setting is kept as it is")
+Check(mcost.values.askFirst == nil, "a power roll trigger has no ask-first setting")
+
 Check(#g_errors == 0, "no errors reported: " .. table.concat(g_errors, "; "))
 print("block_trigger_test: " .. g_checks .. " checks passed")

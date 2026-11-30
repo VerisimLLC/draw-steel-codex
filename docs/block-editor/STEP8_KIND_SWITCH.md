@@ -1,6 +1,6 @@
 # Step 8 brief: "This is an ability / a triggered ability"
 
-Status: **LOCKED** (2026-11-30): all decisions made, critique round folded in. Copy rows 11-13 are drafts to confirm. Decisions are added to the ledger at the end as they
+Status: **LOCKED** (2026-11-30): all decisions made, critique round folded in. All copy is signed off. Decisions are added to the ledger at the end as they
 are made; where the text and the ledger disagree, the ledger wins. Supersedes the "drop step 8"
 recommendation in [`PHASE3_DESIGN.md`](PHASE3_DESIGN.md) ("Starting a new trigger"), which rested
 on an assumption the evidence below disproves.
@@ -147,11 +147,14 @@ written until Save. Phase 1 switches between an ability and a triggered ability 
 
 **What carries over** (R1, replacing the prototype's rule). One model holds both kinds' parts while
 the editor is open, and each kind keeps its own action.
-- To a triggered ability: every ability field is kept (a TriggeredAbility is an ActivatedAbility):
-  name, keywords, cost, category, flavor, description, modes, steps, distance, targets, target
-  filter, requirements, usage limit. It starts on "asks the player first" (R2).
+- To a triggered ability: every ability field is kept (a TriggeredAbility is an ActivatedAbility)
+  except its category: name, keywords, cost, flavor, description, modes, steps, distance,
+  targets, target filter, requirements, usage limit. Its category is dropped, since a triggered
+  ability's is always "Triggered Ability" (`TriggeredAbility.lua:8`, `:33`); a Signature or
+  Heroic Ability stops being one (copy 12). It starts on "asks the player first" (R2).
 - To an ability: the trigger's own parts go (event, who sets it off and its range, condition, ask
-  first); a trigger-only target type (`subject`, `attacker`, `departedcreature`) becomes "creatures
+  first). It starts as a plain "Ability", unless it was switched back before Save, when the editor
+  still holds its old category. A trigger-only target type (`subject`, `attacker`, `departedcreature`) becomes "creatures
   you target", said before Save (copy 13).
 - Usage limits move explicitly: an ability's `usageLimitOptions` to the modifier's
   `resourceRefreshType` / `numCharges` and the trigger's copy, and back.
@@ -175,7 +178,8 @@ so the mark there says "Applied". A kind is changed on Save. Undo works until Sa
 kind-changing Save, switching back is the way to reverse it.
 
 **Before Save** (D2, D7). A saved record whose kind was switched shows what will happen (copy 3-5),
-and warnings when other abilities use it by name (copy 11) or it is a Signature Ability (copy 12).
+and warnings when other abilities use it by name (copy 11) or it has a category that other pages
+pick from, such as Signature or Heroic Ability (copy 12).
 
 **Safety in the code.** The activated "Edit Ability" button passes `owner` too; the dialog re-binds
 to the new ability after a kind-changing Save; `_uploadOwner` refuses an object whose type differs
@@ -186,7 +190,7 @@ compared with what this editor last saw, and the conflict flow runs if another e
 **Later:** monsters' ability lists (most hand-used triggered actions, 73 of about 100, are there);
 switching to or from a power roll trigger (step 9); the class builder honouring the returned kind.
 
-## 7. Copy manifest (signed off 2026-11-30; rows 11-13 drafted after sign-off, to confirm)
+## 7. Copy manifest (all rows signed off 2026-11-30)
 
 | # | Where | Words |
 |---|---|---|
@@ -200,9 +204,9 @@ switching to or from a power roll trigger (step 9); the class builder honouring 
 | 8 | Close or Advanced tab with unsaved changes | **Save your changes?** You have changes you haven't saved. [Save] [Discard Simple editor changes] [Keep editing] |
 | 9 | Trigger page, What sets it off | It [asks the player first \| happens automatically] |
 | 10 | Hint under the switch | A triggered ability fires by itself when something happens. If a player uses it by hand, even as a triggered action, keep it an ability. |
-| 11 | Warning before Save (draft) | {names} use this ability by name. As a triggered ability, they won't find it. |
-| 12 | Warning before Save (draft) | This is a Signature Ability. As a triggered ability, it won't count when something picks a signature ability. |
-| 13 | Before Save, a trigger-only target (draft) | Its steps affected {who}. As an ability, they affect creatures you target. |
+| 11 | Warning before Save | {names} use this ability by name. As a triggered ability, they won't find it. |
+| 12 | Warning before Save, when the ability has a category other pages pick from (signed off 2026-11-30) | It will no longer be a {category}, so anything that offers a choice of {category}s won't list it. |
+| 13 | Before Save, a trigger-only target | Its steps affected {who}. As an ability, they affect creatures you target. |
 
 ## 8. Critique round (2026-11-30): what it found (folded into sections 6 and 7)
 
@@ -283,3 +287,6 @@ key engine claims were re-checked: the direct "Edit Ability" buttons pass no sav
 | 2026-11-30 | **Save model: the Simple editor holds edits until Save,** highlighted while unsaved; Close or the Advanced tab with unsaved changes asks Save / Discard / Keep editing; the same in every Simple editor surface. **D5: a kind switch is applied on Save.** | Owner, 2026-11-30; matches the prototype's Done / Cancel and the plan's explicit Save; the switch then needs no special timing. |
 | 2026-11-30 | **D6: links follow the modifier type** (action bar for `activated`, triggered actions drawer for `triggerdisplay`); guids unchanged. **D7: a switched saved record says what will happen before Save; undo reverses a switch.** **D8: copy manifest rows 1-8 signed off.** | Owner sign-off; `FeatureCache.lua:1959`. |
 | 2026-11-30 | **Critique round folded in (R1-R6 signed off).** R1: a switch to a trigger keeps every ability field; to an ability drops only the trigger's own parts; limits and category move explicitly. R2: a converted ability starts on "asks the player first". R3: cards are reused, never deleted while another modifier matches them. R4: phase 1 is ability <-> triggered ability only. R5: undo until Save; switch back to reverse. R6: X, Escape, Close and the Advanced tab ask; closes that cannot ask keep the edits; "Applied" in the dialog; Ctrl+S. Copy changes signed off. | Real data (75 triggers with targets, 647 optional triggers, repeated card names) and the engine (no inner ability on a power roll trigger, no save function on the direct buttons). |
+| 2026-11-30 | **Category on a switch (corrects R1's "the category is kept").** To a triggered ability the category is dropped: a triggered ability's is always "Triggered Ability", so a Signature or Heroic Ability stops being one, and the editor warns before Save (copy row 12, revised and signed off). To an ability it starts as a plain "Ability", or the category it had if switched back before Save. | Owner, 2026-11-30: "If it's a triggered ability, it can't be a signature ability." Engine: `TriggeredAbility.lua:8`, `:33`; content: 1,599 of 1,611 triggers leave the category at that default. |
+| 2026-11-30 | **Copy rows 11 and 13 signed off as drafted.** The copy manifest is complete. | Owner, 2026-11-30. |
+| 2026-11-30 | **Built: the Save model and the ask-first row (the kind switch itself is next).** The Simple editor holds edits until Save (`BEState:Save` / `Discard` / `HasUnsaved`; nothing written on a timer). The title bar has Save and its mark ("Unsaved changes", then "Saved", or "Applied" inside the dialog and the "Edit as blocks" window); Ctrl+S saves. X, Escape, Close and the Advanced tab ask through a `beforeClose` event the dialog (`askClose`) and the tab strip fire; Enter saves, Escape keeps editing; a close that cannot ask writes the edits; Discard writes nothing. Save checks for a change made in place by another editor first (`changedInPlace`) and runs the conflict flow. The Simple tab reads "Simple (unsaved)" (`AbilityEditorView.labelFor`), and a minimized window "{name} (unsaved)". **Fixed on the way:** saving wrote a new copy of a trigger's inner ability, so the dialog's Advanced tab edited an orphan; `_writeInto` now writes parts of the same type in place. The trigger page has "It [asks the player first / happens automatically]" (`mandatory`), with words for the engine's three other settings ("happens automatically, on this machine only", "asks a player on another machine first, and happens automatically here", "follows the Automated Heroic Resource Gains setting"). Checked live on in-memory triggers (nothing stored); 1,772 triggers still save back identical, plain and forced. | Build order: the save model first, because the switch applies on Save. |

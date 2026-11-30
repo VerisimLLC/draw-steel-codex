@@ -551,4 +551,5 @@ and "Steps 2 and 3 done" sections.
   picks its kind; a blank one now gets "Start from" starters of its kind in the Simple editor.
 - Step 8 designed (same day): [`STEP8_KIND_SWITCH.md`](STEP8_KIND_SWITCH.md) is the locked brief for
   the "This is an ability / a triggered ability" switch and the Simple editor's new Save model
-  (edits held until Save). Not built yet. Copy rows 11-13 are drafts to confirm.
+  (edits held until Save). All its copy is signed off. **Built so far:** the Save model and the
+  ask-first row (see the brief's ledger); **next:** the kind switch itself.

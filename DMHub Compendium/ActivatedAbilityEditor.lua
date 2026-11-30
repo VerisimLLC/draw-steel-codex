@@ -4174,7 +4174,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			text = 'Close',
 			events = {
 				click = function(element)
-					resultPanel.data.close()
+					resultPanel.data.askClose()
 				end,
 			},
 		})
@@ -4335,8 +4335,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		local closeButton = Control("window-chrome/chrome-close.png", options.add ~= nil and "Cancel" or "Close", function(element)
 			if options.add ~= nil then
 				resultPanel:FireEvent("cancel")
+				resultPanel.data.close()
+				return
 			end
-			resultPanel.data.close()
+			resultPanel.data.askClose()
 		end, true)
 		local barArgs = {
 			classes = {"abilityWindowHeader"},
@@ -4469,7 +4471,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		captureEscape = true,
 		escapePriority = EscapePriority.EXIT_MODAL_DIALOG,
 		escape = function(element)
-			element.data.close()
+			element.data.askClose()
 		end,
 
 		data = {
@@ -4490,6 +4492,19 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			close = function()
 				resultPanel:FireEvent("close")
 				resultPanel:DestroySelf()
+			end,
+			--Closes, but first lets an editor inside with unsaved changes (the
+			--Simple tab) ask "Save your changes?"; it closes once the author chooses.
+			askClose = function()
+				local ask = { handled = false, proceed = function()
+					if resultPanel ~= nil and resultPanel.valid then
+						resultPanel.data.close()
+					end
+				end }
+				resultPanel:FireEventTree("beforeClose", ask)
+				if not ask.handled then
+					ask.proceed()
+				end
 			end,
 		},
 

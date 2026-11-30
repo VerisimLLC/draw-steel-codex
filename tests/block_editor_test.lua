@@ -190,23 +190,28 @@ for _ = 1, 120 do
 end
 Check(#state.undoStack == 100, "the undo stack is limited to 100")
 
---uploads: two seconds after the last change, or at once when forced.
+--saving: nothing is written as the author goes; Save writes (ledger 2026-11-30).
 uploads = {}
 state.dirty = {}
 Add()
-g_now = g_now + 1
-Check(state:Think() == true and #uploads == 0, "nothing uploads before the delay")
-g_now = g_now + 1.5
-Check(state:Think() == false and #uploads == 1, "the record uploads after the delay, and the timer can stop")
+g_now = g_now + 10
+Check(state:Think() == true and #uploads == 0 and state:HasUnsaved(), "nothing is written on a timer: the change waits for Save")
+Check(state:Save() == 1 and #uploads == 1 and not state:IsDirty() and state.saves == 1, "Save writes it")
 Add()
-Check(state:UploadDirty(true) == 1 and #uploads == 2 and not state:IsDirty(), "a forced upload sends at once")
+Check(state:UploadDirty(true) == 1 and #uploads == 2 and not state:IsDirty(), "a forced write (a close that cannot ask) sends at once")
 state:Undo()
-Check(state:IsDirty(), "undo marks the record dirty, so the earlier state uploads too")
+Check(state:IsDirty(), "undo marks the record unsaved, so the next Save writes the earlier state")
 g_failUpload = true
-Check(state:UploadDirty(true) == 0 and state:IsDirty() and state.failedUploads == 1, "a failed upload keeps the record dirty")
+Check(state:Save() == 0 and state:IsDirty() and state.failedUploads == 1, "a failed save keeps the change unsaved")
 g_failUpload = false
-g_now = g_now + 3
-Check(state:Think() == false and #uploads == 3, "the failed record is sent again after the delay")
+Check(state:Save() == 1 and #uploads == 3, "and the next Save sends it")
+Add()
+state:Discard()
+Check(not state:HasUnsaved() and not state:IsDirty() and state.discarded, "Discard drops what is unsaved, so the close writes nothing")
+Add()
+Check(state:HasUnsaved() == false, "after Discard nothing more counts as unsaved (the editor is closing)")
+state:Save()
+Check(state.discarded == nil, "a later Save clears the discard")
 
 --a record held for "Use theirs / Keep mine" uploads nothing until released,
 --whatever happens meanwhile: edits, undo, redo or a forced upload (closing).

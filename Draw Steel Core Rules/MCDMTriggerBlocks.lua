@@ -575,6 +575,33 @@ end, AbilityBlocks.Fields.keywords)
 FIELDS.prtResource = _within(_powerModifier, AbilityBlocks.PlainField("resourceCostType", "none"))
 FIELDS.prtCost = _within(_powerModifier, AbilityBlocks.PlainField("resourceCostAmount", "1"))
 
+--Whether a triggered ability asks the player first (`mandatory`). The engine
+--stores true / false or a setting id; the editor's choices are strings, so
+--true reads as "auto" and false as "ask", and any other value as itself.
+FIELDS.askFirst = _within(_taOnly, {
+    touches = { "mandatory" },
+    read = function(ability)
+        local value = Block.FieldValue(ability, "mandatory")
+        if value == nil or value == true then
+            return "auto"
+        elseif value == false then
+            return "ask"
+        end
+        return tostring(value)
+    end,
+    write = function(ability, value)
+        local saved = value
+        if value == "auto" then
+            saved = true
+        elseif value == "ask" then
+            saved = false
+        end
+        if Block.FieldValue(ability, "mandatory") ~= saved then
+            ability.mandatory = saved
+        end
+    end,
+})
+
 --the same record field as event / who / condition, shown by a row for one kind or one wording.
 FIELDS.eventYou = FIELDS.event
 FIELDS.whoPrt = FIELDS.who
@@ -1028,6 +1055,20 @@ local SLOTS = {
         kind = "testFormula", style = "formula", default = "", empty = "+ test",
         who = "Checked as the roll is made: a plain name and Triggerer are yours; Caster is the creature rolling, Target the creature it targets.",
     },
+    --copy row 9 of STEP8_KIND_SWITCH.md, and words for the engine's other settings.
+    askFirst = {
+        kind = "choice",
+        default = "auto",
+        options = function(value)
+            return _withCurrent({
+                { id = "ask", text = "asks the player first" },
+                { id = "auto", text = "happens automatically" },
+                { id = "local", text = "happens automatically, on this machine only" },
+                { id = "prompt_remote", text = "asks a player on another machine first, and happens automatically here" },
+                { id = "game:heroicresourcetriggers", text = "follows the Automated Heroic Resource Gains setting" },
+            }, value)
+        end,
+    },
     affects = {
         kind = "choice",
         default = "subject",
@@ -1207,6 +1248,7 @@ local SECTIONS = {
             { id = "whenprt", sentence = { "When ", { slot = "whoPrt" }, " ", { slot = "eventPrtYou" } }, slots = SLOTS, when = _for("prt", _byYou) },
             { id = "whenprtother", sentence = { "When ", { slot = "whoPrt" }, " within ", { slot = "range" }, " squares ", { slot = "eventPrt" } }, slots = SLOTS, when = _for("prt", function(values) return not _byYou(values) end) },
             { id = "after", sentence = { "It happens after the event, so it cannot change the roll." }, when = _for("ta") },
+            { id = "askfirst", sentence = { "It ", { slot = "askFirst" } }, slots = SLOTS, when = _for("ta") },
             { id = "during", sentence = { "It happens during the roll, and can change it." }, when = _for("prt") },
             { id = "cond", sentence = { "Only triggers if ", { slot = "condition" } }, slots = SLOTS, when = _for("ta") },
             { id = "condprt", sentence = { "Only triggers if ", { slot = "conditionPrt" } }, slots = SLOTS, when = _for("prt") },

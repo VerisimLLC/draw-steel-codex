@@ -12,10 +12,12 @@ local mod = dmhub.GetModLoading()
     entry. Typing in a field is one step when it is committed, not per key.
   * One undo stack and one redo stack for the whole editor, across records
     (a class and its subclasses are separate records). Limit: 100 entries.
-  * A changed record is "dirty" until it uploads: two seconds after the last
-    change to it, and at once on tab switch, close or Save (UploadDirty(true)).
-  * Undo and redo are ordinary changes: they restore the model, mark the
-    records dirty, and the same upload path sends the earlier state.
+  * A changed record is "dirty" (unsaved) until the author saves: the Save
+    button or Ctrl+S (state:Save), or a close that cannot ask first. Nothing
+    is written as the author goes (ledger 2026-11-30, the Save model).
+  * Discard drops what is unsaved; the close that follows writes nothing.
+  * Undo and redo are ordinary changes: they restore the model and mark the
+    records dirty; the next Save writes the earlier state.
 
  Not saved anywhere: the stacks are dropped when the editor closes.
 ]]
@@ -58,6 +60,8 @@ local mod = dmhub.GetModLoading()
 --- @field dirty table<string, number> record id -> dmhub.Time() of its last change
 --- @field held table<string, boolean> records whose uploads wait for the author to choose (BEState:Hold)
 --- @field uploads number how many uploads this editor has sent, for the debug readout
+--- @field saves? number how many times the author has saved
+--- @field discarded? boolean the author chose Discard: closing writes nothing
 --- @field failedUploads? integer how many uploads failed (each is retried)
 --- @field lastUploadError table<string, string> record id -> why its last upload failed
 --- @field cannotSave table<string, string> record id -> why it cannot be saved: an upload that failed the same way twice, which is not retried until the record changes again
@@ -349,13 +353,33 @@ function BEState:UploadDirty(force)
     return uploaded
 end
 
---- The controller's think handler calls this while anything is dirty.
---- @return boolean stillDirty false once every record is clean, so the caller can stop its timer
+--- Writes every unsaved record now (the Save button, Ctrl+S).
+--- @return number count how many records were written
+function BEState:Save()
+    self.discarded = nil
+    self.saves = (self.saves or 0) + 1
+    return self:UploadDirty(true)
+end
+
+--- Drops what is unsaved, so the close that follows writes nothing.
+function BEState:Discard()
+    self.dirty = {}
+    self.discarded = true
+end
+
+--- Whether the author has changes not yet saved.
+--- @return boolean
+function BEState:HasUnsaved()
+    return self:IsDirty() and not self.discarded
+end
+
+--- The controller's think handler. Nothing is written on a timer any more
+--- (the author saves), so it only reports whether anything is unsaved.
+--- @return boolean stillDirty
 function BEState:Think()
     if mod.unloaded then
         return false
     end
-    self:UploadDirty(false)
     return self:IsDirty()
 end
 

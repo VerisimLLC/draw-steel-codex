@@ -34,6 +34,24 @@ text("blockeditor.title", [[Edit {name}]])
 --everywhere; do not reword it in one place only.
 text("blockeditor.tab.simple", [[Simple]])
 text("blockeditor.tab.simple_tooltip", [[Edit this ability as blocks (in development).]])
+--The Simple tab's name while it has changes not yet saved.
+text("blockeditor.tab.simple_unsaved", [[Simple (unsaved)]])
+--The Save button, and the mark beside it. "Applied" is used where Save writes into
+--the record and the editor around it uploads (inside the Edit Ability dialog).
+text("blockeditor.save", [[Save]])
+text("blockeditor.save.unsaved", [[Unsaved changes]])
+text("blockeditor.save.saved", [[Saved]])
+text("blockeditor.save.applied", [[Applied]])
+text("blockeditor.save.tooltip", [[Save your changes (Ctrl+S).]])
+text("blockeditor.save.tooltip_applied", [[Apply your changes to this ability (Ctrl+S). The editor around this one saves it.]])
+--A minimized window's title while it has unsaved changes.
+text("blockeditor.title_unsaved", [[{name} (unsaved)]])
+--Asked when closing, or switching to the Advanced editor, with unsaved changes.
+text("blockeditor.ask.title", [[Save your changes?]])
+text("blockeditor.ask.body", [[You have changes you haven't saved.]])
+text("blockeditor.ask.save", [[Save]])
+text("blockeditor.ask.discard", [[Discard Simple editor changes]])
+text("blockeditor.ask.keep", [[Keep editing]])
 text("blockeditor.tab.advanced", [[Advanced editor]])
 --Its tooltip while the tab is not connected yet.
 text("blockeditor.tab.advanced_tooltip", [[Opens today's editor on the same record. Not connected yet.]])
@@ -49,7 +67,7 @@ text("blockeditor.join.not", [[not]])
 --The button in a power roll trigger's form that opens it in the Simple editor.
 text("blockeditor.edit_as_blocks", [[Edit as blocks]])
 --Its tooltip.
-text("blockeditor.edit_as_blocks_tooltip", [[Opens this trigger in the Simple editor. Changes are written into this form, which saves them as usual.]])
+text("blockeditor.edit_as_blocks_tooltip", [[Opens this trigger in the Simple editor. Save there writes your changes into this form, which saves them as usual.]])
 --The Undo button. Short: a button.
 text("blockeditor.undo", [[Undo]])
 text("blockeditor.minimize", [[Minimize]])
@@ -198,7 +216,7 @@ text("blockeditor.amount.change", [[Change what it is based on...]])
 text("blockeditor.check.ready", [[Ready to save. The Advanced editor can open it too.]])
 text("blockeditor.check.to_fix_one", [[1 thing to fix before saving.]])
 text("blockeditor.check.to_fix", [[{count} things to fix before saving.]])
-text("blockeditor.check.cannot_save", [[Changes here cannot be saved, and will be lost when the window closes: {reason}]])
+text("blockeditor.check.cannot_save", [[Changes here cannot be saved: {reason}]])
 text("blockeditor.check.unsaveable", [[{count} added blocks cannot be saved yet and will be left out: remove them, or use the Advanced editor.]])
 --Under the card in the side column.
 text("blockeditor.card_hint", [[How the ability reads in the book. Change it with the blocks on the left.]])

@@ -379,6 +379,27 @@ local function _editorChromeStyles()
         --a later rule, so its padding wins over the title bar's.
         -- The window's minimize button, beside its close button.
         {
+            --the mark beside Save: muted when saved, the accent while unsaved.
+            selectors = {"label", "beSaveMark"},
+            width = "auto",
+            height = "auto",
+            valign = "center",
+            rmargin = 8,
+            fontSize = 13,
+            color = "@fgMuted",
+        },
+        {
+            selectors = {"label", "beSaveMark", "beUnsaved"},
+            color = "@accent",
+            bold = true,
+        },
+        {
+            --Save stands out while there is something to save (a steady mark, not a flash).
+            selectors = {"beSaveButton", "beSaveUnsaved"},
+            borderColor = "@accent",
+            borderWidth = 2,
+        },
+        {
             selectors = {"beMinimize"},
             width = 18,
             height = 18,

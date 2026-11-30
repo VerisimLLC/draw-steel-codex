@@ -7245,6 +7245,7 @@ function GameHud.CreateEmbeddedRollDialog()
     --Override the rolled result to point at a different row. No-op until the
     --original roll has completed. Mirrors the power-roll tier override.
     OverrideToRow = function(rowIndex)
+        if m_strictRolls then return end
         local last = m_tableRoll_state.lastRollInfo
         local t = m_tableRoll_state.table
         if last == nil or t == nil then return end
@@ -7749,7 +7750,7 @@ function GameHud.CreateEmbeddedRollDialog()
             ShowTableDiceFaces(rollInfoArg)
             --Highlight result immediately and enable click-to-override.
             m_tableRoll_table:FireEvent("completeRollHighlight", rollInfoArg)
-            m_tableRoll_table:SetClass("rollComplete", true)
+            m_tableRoll_table:SetClass("rollComplete", not m_strictRolls)
         end
         SetProceedForRollInfo(rollInfoArg)
     end

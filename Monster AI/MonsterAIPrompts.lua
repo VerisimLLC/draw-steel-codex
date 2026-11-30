@@ -13,29 +13,83 @@ MonsterAI:RegisterPrompt{
             return {targets = {{loc = planned}}}
         end
 
-        local range = abilityClone:GetRange(casterToken.properties)
-        local paths = casterToken:CalculatePathfindingArea(range*10, {"shift"})
-        local bestLoc = nil
-        local bestScore = nil
-        for _,info in pairs(paths) do
-            local score = math.random()
-            if bestScore == nil or score > bestScore then
-                bestScore = score
-                bestLoc = info.loc
-            end
+        local bestLoc = MonsterAI.BestShiftDestination(ai, casterToken, abilityClone)
+        if bestLoc == nil then
+            --Nowhere to go but its own square: turn the shift down rather than
+            --"shift" in place (which the engine refuses) or ask a Director.
+            return {decline = true, reason = "no reachable square to shift to"}
         end
 
-        if bestLoc ~= nil then
-            casterToken:MarkMovementArrow(bestLoc, {straightline = true, ignorecreatures = false})
-            MonsterAI.Sleep(1)
-            casterToken:ClearMovementArrow()
+        casterToken:MarkMovementArrow(bestLoc, {straightline = true, ignorecreatures = false})
+        MonsterAI.Sleep(1)
+        casterToken:ClearMovementArrow()
 
-            return {
-                targets = { {loc = bestLoc } }
-            }
-        end
+        return {
+            targets = { {loc = bestLoc } }
+        }
     end,
 }
+
+--Penalties used to rank shift squares (see BestShiftDestination).
+MonsterAI.shiftDropPenalty = 10
+MonsterAI.shiftAdjacentEnemyPenalty = 0.3
+
+--- The square a creature should take for a "you may shift" it was offered with
+--- no plan of its own (the generic Shift prompt). Never its own square. Prefers,
+--- in order: not dropping down (off a ledge, or into a hole that opened under
+--- it), then fewer adjacent enemies; ties are broken at random. nil when no
+--- other square is reachable.
+--- @param ai MonsterAI
+--- @param casterToken CharacterToken the creature shifting
+--- @param abilityClone ActivatedAbility the shift being cast
+--- @return Loc|nil
+function MonsterAI.BestShiftDestination(ai, casterToken, abilityClone)
+    local range = abilityClone:GetRange(casterToken.properties)
+    local paths = casterToken:CalculatePathfindingArea(range*10, {"shift"})
+    local here = casterToken.loc
+    local hereKey = here.xyfloorOnly.str
+
+    local enemies = {}
+    for _,token in ipairs(dmhub.allTokens) do
+        if token.valid and not token.isObject and token.properties ~= nil
+            and not token.properties:IsDead() and not dmhub.TokensAreFriendly(casterToken, token) then
+            enemies[#enemies+1] = token
+        end
+    end
+
+    local bestLoc = nil
+    local bestScore = nil
+    for _,info in pairs(paths) do
+        local loc = info.loc
+        if loc.xyfloorOnly.str ~= hereKey then
+            local score = math.random()*0.01
+            --Ending 2 or more squares below where it stands is a fall (a step down a
+            --stair or slope is not).
+            if here.altitude - loc.altitude >= 2 then
+                score = score - MonsterAI.shiftDropPenalty
+            end
+            for _,enemy in ipairs(enemies) do
+                local distance = ai:TargetDistanceFromLoc(casterToken, enemy, loc)
+                if distance ~= nil and distance <= 1 then
+                    score = score - MonsterAI.shiftAdjacentEnemyPenalty
+                end
+            end
+            if bestScore == nil or score > bestScore then
+                bestScore = score
+                bestLoc = loc
+            end
+        end
+    end
+
+    if bestLoc ~= nil then
+        ai:LogDecision("SHIFT DESTINATION", {
+            actor = ai.TokenLogName(casterToken),
+            loc = MonsterAI.LocLogName(bestLoc),
+            score = bestScore,
+        })
+    end
+    return bestLoc
+end
 
 --Granted free strikes arrive through augmented-ability wrappers. A creature
 --can have both melee and ranged synthesized choices, so resolution requires a

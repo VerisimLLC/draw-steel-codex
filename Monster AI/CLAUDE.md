@@ -439,6 +439,11 @@ Fodder Run's runners are moved by the ability's own Shift prompts. The AI puts
 each runner's square in `MonsterAI.plannedShiftDestinations[charid]` before the
 cast and clears it after; the generic `Shift` prompt (`MonsterAIPrompts.lua`)
 uses a planned square when one is set, so it works for any caster type.
+With no planned square it takes `MonsterAI.BestShiftDestination`: never its own
+square, then no drop of 2+ squares, then fewest adjacent enemies (random ties),
+and declines the shift when nothing else is reachable (`SHIFT DESTINATION` in
+the log). This is what answers "the target can shift" results on heroes'
+abilities, such as Instantaneous Excavation's tier 1.
 
 ### "AI is running" status for every client
 

@@ -6239,6 +6239,36 @@ function DamageModifierChatMessage.Render(self, message)
     }
 end
 
+--- The single immunity or weakness entry that matches this damage type (or "all"): the largest
+--- immunity, or the worst weakness. Stacking entries are not added up, so others counts every other
+--- matching entry; when it is above 0 the hit was changed by more than this one entry.
+--- @param damageType string The hit's damage type ("fire", "magic fire", "untyped").
+--- @param immunity boolean True to find an immunity, false a weakness.
+--- @return ResistanceEntry|nil entry
+--- @return integer others
+function creature:DamageResistanceEntry(damageType, immunity)
+    local dt = string.lower(damageType or "")
+    if string.startswith(dt, "magic ") then dt = string.sub(dt, 7)
+    elseif string.startswith(dt, "magical ") then dt = string.sub(dt, 9) end
+
+    local bestEntry = nil
+    local matching = 0
+    for _, entry in ipairs(self:CalculateResistances()) do
+        if entry.apply == "Damage Reduction" and (entry.damageType == dt or entry.damageType == "all") then
+            local dr = entry:try_get("dr", 0)
+            if dr ~= 0 then
+                matching = matching + 1
+            end
+            if immunity and dr > 0 then
+                if bestEntry == nil or dr > bestEntry:try_get("dr", 0) then bestEntry = entry end
+            elseif (not immunity) and dr < 0 then
+                if bestEntry == nil or dr < bestEntry:try_get("dr", 0) then bestEntry = entry end
+            end
+        end
+    end
+    return bestEntry, bestEntry ~= nil and matching - 1 or matching
+end
+
 -- Per-encounter hero stat tracking hangs off the central attack-damage path. The base
 -- creature.InflictDamageInstance (DMHub Game Rules/Creature.lua) is the single choke
 -- point that knows the victim (self), the attacker (symbols.attacker), and the actual
@@ -6292,24 +6322,8 @@ function creature.InflictDamageInstance(self, amount, damageType, keywords, sour
         if victimToken ~= nil then
             local immunity = immunityPrevented > 0
 
-            -- Find the resistance entry that drove this modification so we can name its
-            -- source. Mirror DamageResistance's selection: the matching damage type (or
-            -- "all") with the largest immunity / worst weakness.
-            local dt = string.lower(damageType)
-            if string.startswith(dt, "magic ") then dt = string.sub(dt, 7)
-            elseif string.startswith(dt, "magical ") then dt = string.sub(dt, 9) end
-
-            local bestEntry = nil
-            for _, entry in ipairs(self:CalculateResistances()) do
-                if entry.apply == "Damage Reduction" and (entry.damageType == dt or entry.damageType == "all") then
-                    local dr = entry:try_get("dr", 0)
-                    if immunity and dr > 0 then
-                        if bestEntry == nil or dr > bestEntry:try_get("dr", 0) then bestEntry = entry end
-                    elseif (not immunity) and dr < 0 then
-                        if bestEntry == nil or dr < bestEntry:try_get("dr", 0) then bestEntry = entry end
-                    end
-                end
-            end
+            -- Find the resistance entry that drove this modification so we can name its source.
+            local bestEntry = self:DamageResistanceEntry(damageType, immunity)
 
             -- Name + description of the source. Modifier-sourced entries carry e.source
             -- (the ability name, e.g. "Defiant Anger"); innate resistances do not, so we
@@ -7008,6 +7022,8 @@ function creature.TakeDamage(self, amount, note, info)
     end
 
     if self.minion then
+        --The damage before the squad rules below reduce it. History must not count those reductions as immunity.
+        local minionDamageBeforeSquadRules = amount
         if info ~= nil and info.cast ~= nil and info.keywords ~= nil and info.keywords:Has("Strike")
             and (self:CalculateNamedCustomAttribute("Minion Multi Target") or 0) > 0 then
             --"Strikes with Multiple Targets" rule: when a single Strike damages multiple minions in this squad,
@@ -7101,6 +7117,19 @@ function creature.TakeDamage(self, amount, note, info)
         self:SetCurrentHitpoints(self:CurrentHitpoints() - amount, note)
 
         self.minionDamageTime = ServerTimestamp()
+
+        --Tell History about the hit, as the regular path below does. History shows any gap
+        --between raw and landed as immunity, so the squad rules' reductions come off raw too.
+        local squadCut = minionDamageBeforeSquadRules - amount
+        GameSystem.NotifyPlayObservers("damage", self, {
+            landed = amount,
+            lost = amount,
+            raw = (info.rawdamage or minionDamageBeforeSquadRules) - squadCut,
+            damagetype = info.damagetype or "untyped",
+            source = info.sourcedescription or note,
+            cast = info.cast,
+            startofturn = info.startofturn,
+        })
 
         local eventArg = shallow_copy_table(info)
         if eventArg.attacker == self then

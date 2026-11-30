@@ -39,6 +39,7 @@ end
 --- @field _tmp_boundCaster nil|creature The creature a temporary clone was generated for.
 --- @field _tmp_partOfAbility nil|string On the clone of an invoked Custom Ability: the name of the ability that invoked it, whose step it is.
 --- @field _tmp_usedAsAbility nil|boolean On the clone of an invoked ability that is one of the creature's own (named, or chosen from a list), used as part of the invoker.
+--- @field _tmp_pickedChoice nil|boolean On a choice the action bar offers from a list (Practical Magic's options), when the player picks it as their own action rather than inside an invoked ability.
 --- @field _tmp_forcedMoveStability nil|{requested: number, stability: number, ignored: boolean} On a forced-movement clone: the push before stability and what stability took off, for play observers (see ActivatedAbilityInvokeAbilityBehavior.NoteStability).
 --- @field forcedMovementStraightUp boolean A forced-movement clone that moves its creature straight up ("vertical push straight up N").
 --- @field promptDeciderId nil|string Charid of the creature who picks the answer to this ability's prompt, when that is not the invoker (Behold the Face of Justice!'s push). Usually unset: read with try_get.

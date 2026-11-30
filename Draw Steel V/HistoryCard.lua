@@ -713,6 +713,10 @@ local function FooterWords(entry)
         return nil
     end
     local time = string.lower(dmhub.FormatTimestamp(entry.t, "h:mm tt"))
+    --a feature that fired by itself (Tooth and Claw) has nobody behind it, only a time.
+    if entry.ability ~= nil and entry.ability.action == "automatic" then
+        return time
+    end
     if entry.player == nil then
         return T("history.director") .. History.DOT .. time
     end
@@ -762,42 +766,9 @@ local function ModifierLink(text, name, hover)
     return HoverLink(text, string.format("m|%s|%s|%s", g_linkMap, hover, name), {kind = "modifier", map = g_linkMap, hover = hover, name = name})
 end
 
---- The rules text of an automatic trigger: its own description, else the description of the
---- feature it comes from, else its modifier's. Nil when the content has none of these.
---- @param creature creature The trigger's owner.
---- @param ability table The triggered ability.
---- @param modifier table|nil The modifier that grants it.
---- @return string|nil
-local function AutomaticTriggerText(creature, ability, modifier)
-    local function NonBlank(value)
-        if type(value) ~= "string" or string.find(value, "%S") == nil then
-            return nil
-        end
-        return trim(value)
-    end
-    local text = NonBlank(ability:try_get("description"))
-    if text == nil and modifier ~= nil then
-        local guid = modifier:try_get("sourceguid")
-        if guid ~= nil then
-            for _, feature in ipairs(creature:GetFeatures() or {}) do
-                if feature.guid == guid then
-                    text = NonBlank(feature:try_get("description"))
-                    break
-                end
-            end
-        end
-        text = text or NonBlank(modifier:try_get("description"))
-    end
-    if text ~= nil then
-        --StringInterpolateGoblinScript returns nil only when given nil, so text stays a string.
-        text = StringInterpolateGoblinScript(text, creature) --[[@as string]]
-    end
-    return text
-end
-
 --- The card for a creature's trigger as it is now, or nil when it can't be found. A
 --- triggered action shows the card its owner's panel shows; an automatic one, its rules text
---- (AutomaticTriggerText), or its ability card when the content has no text for it.
+--- (History.AutomaticTriggerText), or its ability card when the content has no text for it.
 --- @param ownerid string Token id.
 --- @param name string
 --- @param side nil|"left"|"right" Which side of the name the card opens on.
@@ -817,7 +788,7 @@ local function TriggerCard(ownerid, name, side)
         local ability = triggered.ability
         if ability ~= nil and ability.name == name then
             return function()
-                local text = AutomaticTriggerText(token.properties, ability, triggered.modifier)
+                local text = History.AutomaticTriggerText(token.properties, ability, triggered.modifier)
                 if text ~= nil then
                     return CreateTooltipPanel{
                         text = string.format("<b>%s</b>\n%s", ability.name, text),
@@ -2072,14 +2043,39 @@ local function AddEdgeLines(rows, width, edges, banes, forTarget, sources, flat)
     AddTierSourceLines(rows, width, sources)
 end
 
---"Damage immunity 2", "Fire immunity 3", "Fire weakness 3".
+--True when this viewer may read the immunity's own value. A monster's stat block immunity
+--waits for Monster Info to reveal it; one with no Monster Info key is the Director's alone.
+--- @param immunity HistoryImmunity
+--- @return boolean
+local function RatingShown(immunity)
+    if immunity.rating == nil then
+        return false
+    end
+    if immunity.mk == nil or not MonsterKnowledge.Enabled() or MonsterKnowledge.LocalUserSeesAll() then
+        return true
+    end
+    if immunity.mk == "" then
+        return false
+    end
+    return MonsterKnowledge.IsResistanceRevealed(immunity.mk, immunity.entrytype or immunity.damagetype)
+end
+
+--"Fire immunity 6", "Damage immunity 2", "Fire weakness 3": the entry's own value, or just
+--"Fire immunity" while this viewer may not know it (and on entries from before it was kept).
+--- @param immunity HistoryImmunity
+--- @return string
 local function ResistWords(immunity)
     local typeWord = immunity.damagetype == "damage" and T("history.numbers.damage_word")
         or (string.upper(string.sub(immunity.damagetype, 1, 1)) .. string.sub(immunity.damagetype, 2))
-    if immunity.amount > 0 then
-        return T("history.numbers.immunity", {type = typeWord, amount = Int(immunity.amount)})
+    local weak = immunity.amount < 0
+    if not RatingShown(immunity) then
+        return T(weak and "history.numbers.weakness_unrated" or "history.numbers.immunity_unrated", {type = typeWord})
     end
-    return T("history.numbers.weakness", {type = typeWord, amount = Int(-immunity.amount)})
+    --the value belongs to the entry: a damage immunity that stopped fire is "Damage immunity 5".
+    if immunity.entrytype == "all" then
+        typeWord = T("history.numbers.damage_word")
+    end
+    return T(weak and "history.numbers.weakness" or "history.numbers.immunity", {type = typeWord, amount = Int(immunity.rating)})
 end
 
 --One thing besides the tier that made a target's damage: a kit, a roll dialog modifier
@@ -2369,7 +2365,10 @@ local function ReceiptKey(who, own)
         types[#types + 1] = name .. amount
     end
     table.sort(types)
-    local immunity = who.immunity ~= nil and (who.immunity.damagetype .. who.immunity.amount) or ""
+    --the receipt's label shows the immunity's own value, so targets share it only when that matches too.
+    local resist = who.immunity
+    local immunity = resist ~= nil and string.format("%s%s/%s/%s/%s", resist.damagetype, tostring(resist.amount),
+        tostring(resist.rating), resist.entrytype or "", resist.mk or "") or ""
     local roll = ""
     if who.roll ~= nil then
         local names = {}
@@ -3360,9 +3359,11 @@ local function DamageBits(who, actor)
     --immunity records what it took off; weakness is the same with a negative amount.
     local immunity = who.immunity
     if immunity ~= nil and immunity.amount ~= 0 then
-        local words = string.lower(ResistWords(immunity))
+        --the target's own immunity: "Chimera's fire immunity 6 took 2 off".
+        local words = T("history.possessive", {owner = History.ShownName(who), name = string.lower(ResistWords(immunity))})
         bits[#bits + 1] = {
-            key = string.format("immunity|%s|%d", immunity.damagetype, immunity.amount),
+            --the clause names the target, so only that target can share it.
+            key = string.format("immunity|%s|%s|%d", who.id or "", immunity.damagetype, immunity.amount),
             amount = -immunity.amount,
             order = 3,
             clause = immunity.amount > 0 and T("history.why.damage.took_off", {name = words, amount = Int(immunity.amount)})
@@ -3708,7 +3709,25 @@ function History.Why(entry, kids, nested)
 
     --how many minions the damage killed, and why that many.
     for _, kid in ipairs(kids or {}) do
-        if kid.family == "minions" and (kid.killed or 0) > 0 and kid.each ~= nil and (kid.damage or 0) > 0 then
+        local squadDamage = 0
+        if kid.family == "minions" then
+            --add up what this row did to the squad. The deaths entry carries only the damage of
+            --hits that killed, so a first hit that killed nobody would be missing from it.
+            --Deaths a nested trigger caused (Collision) are that trigger's, not this row's.
+            if kid.cause == entry.id then
+                for _, who in ipairs(targets) do
+                    if who.squad ~= nil and who.squad == kid.name then
+                        squadDamage = squadDamage + (who.taken or 0)
+                    end
+                end
+            end
+            --deaths this row did not cause, or an older entry with no squad on its targets: use
+            --the deaths entry's own damage.
+            if squadDamage <= 0 then
+                squadDamage = kid.damage or 0
+            end
+        end
+        if kid.family == "minions" and (kid.killed or 0) > 0 and kid.each ~= nil and squadDamage > 0 then
             local killed = kid.killed
             local count = killed == 1 and T("history.why.minion_number.1") or (MINION_WORDS[killed] or tostring(killed))
             local known = dmhub.isDM
@@ -3718,10 +3737,10 @@ function History.Why(entry, kids, nested)
             end
             local text
             if known then
-                text = T("history.why.minions_known", {stamina = Int(kid.each), amount = Int(kid.damage), count = count})
+                text = T("history.why.minions_known", {stamina = Int(kid.each), amount = Int(squadDamage), count = count})
             else
-                text = killed == 1 and T("history.why.minions_unknown.one", {amount = Int(kid.damage), number = count})
-                    or T("history.why.minions_unknown.other", {amount = Int(kid.damage), number = count})
+                text = killed == 1 and T("history.why.minions_unknown.one", {amount = Int(squadDamage), number = count})
+                    or T("history.why.minions_unknown.other", {amount = Int(squadDamage), number = count})
             end
             Add("minions|" .. tostring(kid.id), function()
                 return {lead = T("history.why.lead.minions"), text = text}

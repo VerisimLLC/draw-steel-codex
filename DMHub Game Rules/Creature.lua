@@ -8167,9 +8167,7 @@ function creature.IsPhantomMove(path)
     --a 0-step path that ends on another square or at another height is still a real move
     --(a creature carried along, or lifted straight up)
     local origin, destination = path.origin, path.destination
-    return origin ~= nil and destination ~= nil and origin.x == destination.x
-        and origin.y == destination.y and origin.floor == destination.floor
-        and origin.altitude == destination.altitude
+    return origin ~= nil and destination ~= nil and origin:Equals(destination)
 end
 
 --called by dmhub when the creature moves.

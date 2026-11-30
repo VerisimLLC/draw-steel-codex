@@ -62,7 +62,7 @@ EotwPlayerTagDefs = {
         --Given by hand (admin-grant-tag), never by a rule: an in-joke about devils' hoofprints pointing the wrong way.
         { id = "devil-podiatrist", name = "Devil Podiatrist", description = "Knows which way a devil's hoofprints should point.", style = "special", hidden = true, rule = { manual = true } },
         --Given by hand (admin-grant-tag) to streamers who play Encounter of the Week on stream.
-        { id = "bard-of-blackbottom", name = "Bard of Blackbottom", description = "Shares the joys of Blackbottom's battles with the world.", style = "violet", hidden = true, rule = { manual = true } },
+        { id = "bard-of-blackbottom", name = "Bard of Blackbottom", description = "Blackbottom Bards, you make the rockin' world go round", style = "violet", hidden = true, rule = { manual = true } },
         { id = "deathdefier", name = "Deathdefier", description = "Won in Deadly Mode and lived to tell it.", style = "slate", hidden = true, steam = "EOTW_DEATHDEFIER", rule = { counter = "deadlyWins", atLeast = 1 } },
     },
 }

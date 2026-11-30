@@ -123,8 +123,10 @@ name; 233 hold only the trigger and 151 the trigger and its card.
 Raised by the owner with D5: "Should we have a Save button instead of constantly updating? Then
 the save button can flash/highlight when they need to save any changes."
 
-Today: inside the Edit Ability dialog both tabs write into the record as you edit, and Close saves
-(the dialog's `destroy` uploads); nothing can be discarded. The floating window uploads 2 seconds
+Today: inside the Edit Ability dialog both tabs write into the record as you edit; the dialog
+itself uploads nothing (the "Edit Ability" buttons pass it no save function,
+`CharacterModifier.lua:2125`), and the editor around it uploads the record. Nothing can be
+discarded. (Corrected 2026-11-30: this first said the dialog's `destroy` uploads.) The floating window uploads 2 seconds
 after the last change. The implementation plan (section 12, items 3 and 7) planned autosave plus an
 explicit Save, and Done / Cancel for the editor inside the class builder; the prototype's embedded
 mode has Done and Cancel.
@@ -134,8 +136,8 @@ tab, the "Edit as blocks" window, the floating window). Save is highlighted, wit
 changes", while anything is pending, and "Saved" otherwise. Save writes the record, and a kind
 switch is applied then (the record's type changes on Save, never as the author clicks). Closing, or
 going to the Advanced tab, with unsaved changes asks "Save your changes?" (Save / Discard / Keep
-editing). Undo keeps working step by step. The Advanced tab is unchanged (it still writes as it
-goes and Close saves).
+editing). Undo keeps working step by step. The Advanced tab is unchanged (it still writes into
+the record as it goes, and the editor around the dialog uploads it).
 
 ## 6. The decided design, in one place (locked 2026-11-30, after the critique round)
 

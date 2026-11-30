@@ -371,22 +371,25 @@ compendium records has to be the editor's.
    subclass record). So the editor keeps one undo stack and one redo stack; each entry lists the
    records it touched. Undoing an entry for a tab that isn't shown first switches to that tab and
    flashes the change, so nothing changes out of sight. Limit: 100 entries.
-3. **The Simple editor saves on Save** (changed 2026-11-30, ledger; this replaces the 2-second
-   upload). Edits stay in the editor's model until the author saves, in every Simple surface: the
+3. **The Simple editor will save on Save** (decided 2026-11-30, ledger; **not built yet**: today
+   it writes into the record as it goes, and the floating window uploads 2 seconds after the last
+   change. This replaces that 2-second upload). Edits stay in the editor's model until the author saves, in every Simple surface: the
    Simple tab inside the Edit Ability dialog, the "Edit as blocks" window for power roll triggers,
    and the floating `/blockeditor` window.
    - **Save** compiles each dirty record (the claims writer) and writes it. In the floating window
      Save uploads the whole record (`SetAndUploadTableItem`, through the host's `upload`). Inside
-     the dialog Save writes into the record and the dialog uploads it as it always has, so the mark
-     there says "Applied", not "Saved". Ctrl+S saves.
+     the dialog Save writes into the record, and the editor around the dialog uploads it: the
+     dialog uploads nothing itself, since both "Edit Ability" buttons open it with no save function
+     (`CharacterModifier.lua:2125`, `fn(element, modifier)`). So the mark there says "Applied", not
+     "Saved". Ctrl+S saves.
    - **The marks:** the Save button is highlighted and reads "Unsaved changes" while anything is
      pending, "Saved" (or "Applied") otherwise; the unsaved mark also shows as text in the Simple
      tab's label and the minimized window's title.
    - **Asking:** X, Escape, Close and switching to the Advanced tab with unsaved changes ask
      "Save your changes?" with Save / Discard Simple editor changes / Keep editing (Escape = Keep
      editing, Enter = Save).
-   - **A close that cannot ask keeps the edits:** Delete, the outer editor closing and a reload
-     write them into the record in the dialog, and upload them from the floating window (its
+   - **A close that cannot ask keeps the edits:** the outer editor closing and a reload write
+     them into the record in the dialog (Delete removes the record, so there is nothing to keep), and upload them from the floating window (its
      `destroy`). **Check in the app** whether `destroy` runs when DMHub quits; if it does not,
      held edits are lost on quit, and the floating window needs its own answer.
    - **A kind switch** ("This is an ability / a triggered ability") is applied on Save, never as

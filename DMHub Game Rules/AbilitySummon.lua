@@ -3082,7 +3082,7 @@ function ActivatedAbilitySummonBehavior:CastSummons(ability, casterToken, target
 
             token.properties.summonPersistsAfterCombat = SummonPersistsAfterCombat(
                 self:try_get("persistAfterCombat", false), self.replaceCaster,
-                casterToken.summonerid ~= nil and casterToken.summonerid ~= "")
+                casterToken.valid and casterToken.summonerid ~= nil and casterToken.summonerid ~= "")
 
             if self.shareSurgesWithSummoner then
                 token.properties.sharesSurgesWithSummoner = true
@@ -3204,7 +3204,7 @@ function ActivatedAbilitySummonBehavior:CastSummons(ability, casterToken, target
             --named like an encounter spawn ("Demon Ruinant 3"); the spawn skips
             --OnCreateFromBestiary, so it would otherwise have no name. Hero
             --summons keep their old unnamed behavior.
-            if not casterToken.playerControlled and (token.name or "") == "" then
+            if not (casterToken.valid and casterToken.playerControlled) and (token.name or "") == "" then
                 pcall(function()
                     if token.properties:IsMonster() then
                         monster.AssignGeneratedName(token.properties --[[@as monster]], token)

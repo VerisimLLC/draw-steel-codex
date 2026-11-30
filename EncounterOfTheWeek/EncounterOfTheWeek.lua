@@ -9660,16 +9660,23 @@ local function ObjectsWithKeyword(keyword)
     return result
 end
 
---Every token already on the map when a test starts (bystanders, authored
---monsters, heroes left standing there), as full character records, so End
---Test can put each back exactly: position, conditions, stamina -- whatever
---the fight or the map's own scripts did to it (a hostage script that frees
---and walks the Civilians). Kept in its own document: the records are big and
---eotwstate is watched by every client.
+--What was on the map when a test starts, so End Test can put it back as it
+--was. Kept in its own document: the records are big and eotwstate is watched
+--by every client.
+--  * every token (bystanders, authored monsters, heroes left standing there),
+--    as full character records: position, conditions, stamina -- whatever the
+--    fight or the map's own scripts did to it (a hostage script that frees and
+--    walks the Civilians).
+--  * every object and markup zone: an object destroyed at 0 Stamina (Aixco
+--    Hollow's Ritual Basin) comes back under its old id, a damaged one is
+--    mended, and a zone an object's trigger removed (the basin's ward) returns.
 --  data.records = { [charid] = ExportCharacter record (JSON text) }
+--  data.floors = { [floorid] = { objects = { [objid] = obj:ToJson() text },
+--                                zones = { [zoneid] = markup zone record } } }
 local SNAPSHOT_DOC_ID = "eotwtestsnapshot"
 
-local function SnapshotMapTokens()
+--Returns how many tokens were noted.
+local function SnapshotMap()
     local records = {}
     local n = 0
     local function Add(tok)
@@ -9688,31 +9695,83 @@ local function SnapshotMapTokens()
     for _, tok in ipairs(dmhub.despawnedTokens or {}) do
         Add(tok)
     end
+
+    local floors = {}
+    local map = game.currentMap
+    for _, floor in ipairs((map and map.floors) or {}) do
+        local entry = { objects = {}, zones = {} }
+        for objid, obj in pairs(floor.objects or {}) do
+            entry.objects[objid] = obj:ToJson()
+        end
+        for zoneid, record in pairs(floor.markupZones or {}) do
+            entry.zones[zoneid] = dmhub.DeepCopy(record)
+        end
+        floors[floor.floorid] = entry
+    end
+
     local doc = mod:GetDocumentSnapshot(SNAPSHOT_DOC_ID)
     doc:BeginChange()
     doc.data.records = records
-    doc:CompleteChange("Encounter test: map tokens noted", {undoable = false})
+    doc.data.floors = floors
+    doc:CompleteChange("Encounter test: map noted", {undoable = false})
     return n
 end
 
 --Write every noted record back over its character (re-creating any the test
---deleted), then forget them. Returns how many were restored.
-local function RestoreMapTokens()
+--deleted); put back every noted object and zone that is missing or changed,
+--and remove the zones the test added; then forget the notes. Objects the test
+--added are left to the corpse and ability-made object cleanup. Returns how
+--many tokens, objects and zones were restored (or, for zones, removed).
+local function RestoreMap()
     local doc = mod:GetDocumentSnapshot(SNAPSHOT_DOC_ID)
+    local ntokens, nobjects, nzones = 0, 0, 0
+
     local records = doc.data.records
-    if type(records) ~= "table" then
-        return 0
-    end
-    local n = 0
-    for charid, record in pairs(records) do
-        if type(record) == "string" and dmhub.ImportCharacter{ record = record, charid = charid } ~= nil then
-            n = n + 1
+    if type(records) == "table" then
+        for charid, record in pairs(records) do
+            if type(record) == "string" and dmhub.ImportCharacter{ record = record, charid = charid } ~= nil then
+                ntokens = ntokens + 1
+            end
         end
     end
+
+    local floors = doc.data.floors
+    local map = game.currentMap
+    if type(floors) == "table" then
+        for _, floor in ipairs((map and map.floors) or {}) do
+            local entry = floors[floor.floorid]
+            if type(entry) == "table" then
+                for objid, json in pairs(entry.objects or {}) do
+                    local current = floor.objects[objid]
+                    if current == nil or current:ToJson() ~= json then
+                        floor:CreateObject(json, objid)
+                        nobjects = nobjects + 1
+                    end
+                end
+                --a floor with no zones comes back from the document with no zones key.
+                local saved = entry.zones or {}
+                local live = floor.markupZones or {}
+                for zoneid, record in pairs(saved) do
+                    if live[zoneid] == nil or not dmhub.DeepEqual(live[zoneid], record) then
+                        floor:SetMarkupZone(zoneid, dmhub.DeepCopy(record))
+                        nzones = nzones + 1
+                    end
+                end
+                for zoneid, _ in pairs(live) do
+                    if saved[zoneid] == nil then
+                        floor:RemoveMarkupZone(zoneid)
+                        nzones = nzones + 1
+                    end
+                end
+            end
+        end
+    end
+
     doc:BeginChange()
     doc.data.records = nil
-    doc:CompleteChange("Encounter test: map tokens restored", {undoable = false})
-    return n
+    doc.data.floors = nil
+    doc:CompleteChange("Encounter test: map restored", {undoable = false})
+    return ntokens, nobjects, nzones
 end
 
 --The state-doc keys a real arrival and its combat write. A test starts and
@@ -9779,7 +9838,7 @@ local function TestArrival(pending)
     end
     --after the clean-slate reset (so a previous run's leftovers are not
     --noted) and before the hero copies arrive.
-    saved.tokens = SnapshotMapTokens()
+    saved.tokens = SnapshotMap()
 
     WriteTest(function(data)
         ClearTestArrival(data)
@@ -10085,10 +10144,11 @@ local function TestTeardown()
                 printf("EotW test: removed %d map auras", #leftover)
             end
         end
-        --the tokens that were on the map before the test, exactly as they were.
-        local restored = RestoreMapTokens()
-        if restored > 0 then
-            printf("EotW test: restored %d map tokens", restored)
+        --the tokens, objects and zones that were on the map before the test,
+        --exactly as they were.
+        local tokensRestored, objectsRestored, zonesRestored = RestoreMap()
+        if tokensRestored + objectsRestored + zonesRestored > 0 then
+            printf("EotW test: restored %d map tokens, %d map objects and %d zones", tokensRestored, objectsRestored, zonesRestored)
         end
         if type(saved) == "table" then
             for id, value in pairs(saved.settings or {}) do

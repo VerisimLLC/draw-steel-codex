@@ -94,6 +94,10 @@ function LuaObjectInstance:ConstructComponent(doc) end
 --- @return any
 function LuaObjectInstance:ComponentToJson(key) end
 
+--- The whole object record as JSON text, or nil if the object no longer exists. Pass it to floor:CreateObject(json, objid) to put the object back as it is now, under the same id.
+--- @return any
+function LuaObjectInstance:ToJson() end
+
 --- RemoveComponent
 --- @param key? string
 function LuaObjectInstance:RemoveComponent(key) end

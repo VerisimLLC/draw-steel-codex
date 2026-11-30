@@ -2473,10 +2473,28 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
         }
     end
 
-    --Allow modifiers to modify the casting of the power roll.
-    --Limited to cost changes
-    for _, mod in ipairs(modifiersApplied or {}) do
-        mod.modifier:ModifyPowerRollCasting(mod.context, caster, ability, options)
+    --Let modifiers change what this cast costs, such as the Shadow's Insight discount.
+    --Only modifiers the roll actually used on some target count: one the player
+    --unticked, or one whose requirement failed (the discount needs an edge), does not.
+    local usedModifierGuids = {}
+    local usedRows = m_rollInfo ~= nil and m_rollInfo.properties ~= nil and m_rollInfo.properties:try_get("multitargets") or nil
+    for _, row in ipairs(usedRows or {}) do
+        for _, usedMod in ipairs(row.modifiersUsed or {}) do
+            local guid = usedMod:try_get("guid")
+            if guid ~= nil then
+                usedModifierGuids[guid] = true
+            end
+        end
+    end
+    for _, row in ipairs(multitargets or {}) do
+        for _, mod in ipairs(row.modifiers or {}) do
+            local guid = mod.modifier:try_get("guid")
+            if guid ~= nil and usedModifierGuids[guid] then
+                --once per modifier, however many targets used it.
+                usedModifierGuids[guid] = nil
+                mod.modifier:ModifyPowerRollCasting(mod.context, caster, ability, options)
+            end
+        end
     end
 
     ability:CommitToPaying(casterToken, options)

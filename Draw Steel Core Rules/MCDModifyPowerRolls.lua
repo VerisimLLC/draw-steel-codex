@@ -1482,8 +1482,61 @@ CharacterModifier.TypeInfo.power = {
 
             tempCopy.resourceNumber = ExecuteGoblinScript(self:try_get("resourceCostAmount", "1"), creature:LookupSymbol(costSymbols), 0, "Override Resource Cost")
             local tok = dmhub.LookupToken(creature)
-            local costInfo = tempCopy:GetCost(tok)
-            
+            if tok == nil then
+                return options
+            end
+
+            --Re-price only the ability's own cost lines (resource and channeled). Start from the
+            --cost the cast already has, so improvement costs the player picked stay, and an action
+            --already paid for by an immediate-action grant is not charged again.
+            local symbols = options.symbols or {}
+            local costOptions = {charges = symbols.charges, mode = symbols.mode}
+            local repriced = tempCopy:GetCost(tok, table.shallow_copy(costOptions))
+            if ability.usesSpellSlots then
+                --Spell.GetCost sets no abilityResourceCost lines, so there is nothing to swap: use
+                --the re-priced cost whole.
+                options.costOverride = repriced
+                return options
+            end
+            local current = options.costOverride or ability:GetCost(tok, table.shallow_copy(costOptions))
+
+            --the re-priced ability lines. A new price of 0 has no resource line, so only the
+            --channeled one (if any) comes over.
+            local newEntries = {}
+            for _,entry in ipairs(repriced.details or {}) do
+                if entry.abilityResourceCost then
+                    newEntries[#newEntries+1] = entry
+                end
+            end
+
+            --Put the new lines where the old ones were; when there were none (the ability was
+            --free before the modifier), add them at the end.
+            local details = {}
+            local placed = false
+            for _,entry in ipairs(current.details or {}) do
+                if not entry.abilityResourceCost then
+                    details[#details+1] = entry
+                elseif not placed then
+                    for _,newEntry in ipairs(newEntries) do
+                        details[#details+1] = newEntry
+                    end
+                    placed = true
+                end
+            end
+            if not placed then
+                for _,newEntry in ipairs(newEntries) do
+                    details[#details+1] = newEntry
+                end
+            end
+
+            local costInfo = table.shallow_copy(current)
+            costInfo.details = details
+            --work out affordability again from the merged lines, the way GetCost does.
+            costInfo.canAfford = not (costInfo.outOfAmmo or costInfo.cannotMove)
+            for _,entry in ipairs(details) do
+                costInfo.canAfford = costInfo.canAfford and entry.canAfford ~= false
+            end
+
             options.costOverride = costInfo
 
             return options

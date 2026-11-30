@@ -1628,6 +1628,36 @@ function HeroBuild.Create(options)
     ---@field left integer picks still open
     ---@field choices integer how many choices
 
+    --- The build data a step's status and the Level up pages read, as one
+    --- string. The Builder and the Hero sheet card both cache their answers
+    --- under it, so they agree on when a Hero changed. Add a field
+    --- here when a step starts reading it.
+    ---@param hero character
+    ---@return string
+    function Build.hero.BuildKey(hero)
+        return table.concat({
+            dmhub.ToJson(hero:GetLevelChoices() or {}),
+            dmhub.ToJson(hero:try_get("classes", {})),
+            tostring(hero:try_get("raceid")), tostring(hero:try_get("subraceid")), tostring(hero:try_get("backgroundid")),
+            dmhub.ToJson(hero:try_get("complications", {})),
+            tostring(hero:try_get(Build.NO_COMPLICATION_FIELD)),
+            tostring(hero:try_get("kitid")), tostring(hero:try_get("kitid2")),
+            dmhub.ToJson(hero:try_get("culture") or {}),
+            dmhub.ToJson(hero:try_get("attributeBuild") or {}),
+            tostring(hero:CharacterLevel()), dmhub.ToJson(hero:try_get("extraLevelInfo") or {}),
+            --how far the Hero has got through the slow start and Level up,
+            --which decides the pages Level up opens.
+            tostring(hero:try_get("rungSeen")), tostring(hero:try_get("levelUpSeen")),
+            --not built in the Builder, but they offer choices (Titles and Other
+            --choices) and make skills and languages known.
+            dmhub.ToJson(hero:try_get("titles", {})), dmhub.ToJson(hero:try_get("characterFeatures", {})),
+            dmhub.ToJson(hero:try_get("creatureFeats", {})), dmhub.ToJson(hero:try_get("creatureTemplates", {})),
+            tostring(hero:try_get("chartypeid")), dmhub.ToJson(hero:try_get("innateLanguages", {})),
+            --a treasure pick (Amnesia's, Secret Twin's) is stored here, not in levelChoices.
+            dmhub.ToJson(hero:try_get("treasureGrants", {})),
+        }, "|")
+    end
+
     --The pages Level up shows: every Level above the last one
     --the Hero finished there (Rest notes it), choices or not, and any Level
     --from the 2nd with a choice still open. levelUpSeen is nil for a Hero who
@@ -3986,7 +4016,7 @@ function HeroBuild.Create(options)
         FirstLevelPages = true, PageFeatures = true, LevelsWaiting = true, HasDependentPicks = true,
         RowOptions = true, AllRowOptions = true, LevelUnseen = true, Pools = true, PoolTable = true,
         StepGrants = true, LevelRows = true, PoolPages = true, ManualLevel = true,
-        PrerequisitesMet = true,
+        PrerequisitesMet = true, BuildKey = true,
     }
     for name, fn in pairs(Build.hero) do
         if not READERS[name] and type(fn) == "function" then

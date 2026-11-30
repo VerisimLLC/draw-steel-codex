@@ -1383,6 +1383,9 @@ local function BoxEffects(entry, full)
             e.ended = entry.names
         elseif f == "minions" then
             e.minionsDied = tonumber(entry.killed)
+            --a squad's shared pool takes damage without a damage line or a
+            --target's taken; the deaths line carries the damage behind them.
+            e.squadDamage = tonumber(entry.damage)
         else
             return list
         end
@@ -1492,6 +1495,7 @@ local function UpdateBoxScore(raw, q)
     local turns = {}      --round -> list of { n, a, s, dealt, downs }
     local turnOf = {}     --"round/turn number" -> { index, turn }
     local rowOfEntry = {} --entry id -> { round, ti, turn }, for minions lines
+    local squadTaken = {} --"<entry id>|<squad>" -> true when that hit counted the squad's damage itself
     local maxRound = 0
     local function Cell(row, key)
         local cell = row.r[key]
@@ -1507,7 +1511,9 @@ local function UpdateBoxScore(raw, q)
         --the full entry only stands in for a hand edit players get no line for.
         local effects = BoxEffects(entry, full)
         local e = entry or (#effects > 0 and full or nil)
-        if e ~= nil and e.encounter == combat and e.reverted == nil then
+        --a Revert Turn's own line opens no turn: the turn it undid is gone.
+        if e ~= nil and e.encounter == combat and e.reverted == nil
+            and not (e.kind == "line" and e.family == "reverted") then
             local round = math.max(1, math.min(tonumber(e.round) or 1, BOX_MAX_ROUNDS))
             maxRound = math.max(maxRound, round)
             turns[round] = turns[round] or {}
@@ -1549,6 +1555,16 @@ local function UpdateBoxScore(raw, q)
                         cells[2] = Cell(row, "r" .. at.round .. "t" .. at.ti)
                     end
                     local taken = math.max(0, fx.taken or 0)
+                    --a squad hit's damage, from its deaths line, unless the hit
+                    --itself already counted damage to that squad.
+                    local squadKey = type(fx.who.squad) == "string" and ((e.cause or e.id or "") .. "|" .. fx.who.squad) or nil
+                    if fx.squadDamage ~= nil then
+                        if not squadTaken[squadKey] then
+                            taken = taken + math.max(0, fx.squadDamage)
+                        end
+                    elseif squadKey ~= nil and taken > 0 then
+                        squadTaken[squadKey] = true
+                    end
                     local healed = row.side == "hero" and math.max(0, fx.healed or 0) or 0
                     --a hero is down when dying; a foe when killed; a squad by its minions line.
                     local down = fx.minionsDied or 0

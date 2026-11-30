@@ -36,19 +36,28 @@ local mod = dmhub.GetModLoading()
 --tests/uitext_check.lua checks the text files against the code that uses
 --them: every id exists, the placeholders match, nothing is defined twice.
 
-UIText = {}
+--The tables of text live on across a Lua reload. A reload can run a mod's
+--text files before this file runs again (Encounter of the Week reloads before
+--DMHub Utils), and starting the tables afresh then lost all of that mod's
+--text until a restart.
+local g_store = rawget(_G, "UIText") ~= nil and rawget(_G, "UIText")._store or nil
+if type(g_store) ~= "table" then
+    g_store = { text = {}, source = {}, override = {}, overrideSource = {} }
+end
+
+UIText = { _store = g_store }
 
 --Set true (e.g. over MCP) to prefix every looked-up string with its id, so a
 --reviewer can see which entry is which on screen. Rebuild the UI after.
 UIText.showIds = false
 
 --id -> text, and id -> the name of the file that defined it.
-local g_text = {}
-local g_source = {}
+local g_text = g_store.text
+local g_source = g_store.source
 
 --id -> this white label's override text, and id -> the file that defined it.
-local g_override = {}
-local g_overrideSource = {}
+local g_override = g_store.override
+local g_overrideSource = g_store.overrideSource
 
 --ids already reported missing or broken, so each is reported once.
 local g_reported = {}

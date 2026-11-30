@@ -7258,16 +7258,14 @@ to it is `EOTW_MONTAGE_KNACKS.md` at the dmhub repo root. Decisions:
 
 ## Branching scripts (phase 1 BUILT 2026-11-24, not run in the app)
 
-The design is `BRANCHING_DESIGN.md` in this folder (LOCKED; decisions B1-B24),
-and the build `BRANCHING_PHASE1_PLAN.md` (work packages WP1-WP8, each with
-what was built). The authoring grammar is in the /eotw skill's
-`script-reference.md`, "Branching between beats". In short:
+The authoring grammar is in the /eotw skill's `script-reference.md`,
+"Branching between beats". In short:
 
 - **Parser** (`EncounterScript.lua`): named beat headings, `Only if:` (beat
   and journal header, using include spans from `ExpandIncludes`), beat and
   offer exits, quoted names in conditions, the remembered-part conditions,
   the start-only clause; `NextBeat`, `BeatExits`, `BeatPaths`,
-  `CheckBranches` (V1-V16; `parse.errors`).
+  `CheckBranches` (its errors go in `parse.errors`).
 - **Memory** (`EncounterMontage.lua`): `data.path`, `choices`,
   `beatResults`, `deals`, `fought` in the script document, through
   `Story()`; cleared by `ResetTest`.
@@ -7280,7 +7278,7 @@ what was built). The authoring grammar is in the /eotw skill's
   zone replaces the Start zone and heroes are moved into it.
 - **Endings without a fight**: `scriptEnding` in the script document,
   `HostFinishScriptEnding`, and every client's Conclusion watcher; a full
-  victory in town (B23).
+  victory in town.
 - **Authoring**: validator errors first and a Paths list; `/eotwstartat`.
 
 Not built (phase 2-3): the builder's "leads to" lines, Paths tab, goes-to

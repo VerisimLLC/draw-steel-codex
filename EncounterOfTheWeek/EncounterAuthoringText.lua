@@ -1495,8 +1495,6 @@ text("author.script.narrative.event_body", [[custom event point '{section}' take
 text("author.script.narrative.event_options", [[custom event point '{section}' cannot have options; the game writes the event that plays there]])
 text("author.script.narrative.goto_empty", [['Go to:' names no section]])
 text("author.script.narrative.goto_twice", [[a second 'Go to:' for '{section}'; the first one counts]])
-text("author.script.narrative.goto_unknown", [['Go to {target}' names no section of this narrative (nor 'End')]])
-text("author.script.narrative.goto_outside", [['Go to: {target}' only works in a narrative; ignored]])
 
 --branching between beats: "Go to:" naming another beat, and "Only if:" lines.
 text("author.script.branch.only_if_problem", [['Only if: {condition}': {problem}; ignored]])

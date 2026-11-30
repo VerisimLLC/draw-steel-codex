@@ -1031,7 +1031,7 @@ still reads well from a fresh start.
 A script can fork: a choice, a montage's result or a deal decides which
 Narrative, Montage, Negotiation or fight comes next, and a choice made earlier
 can pay off later. A script that uses none of this plays top to bottom as
-always. Design: `EncounterOfTheWeek/BRANCHING_DESIGN.md`.
+always.
 
 ### Naming beats
 

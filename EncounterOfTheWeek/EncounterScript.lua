@@ -1238,14 +1238,19 @@ function EncounterScript.ParseLoseConsumableClause(lc)
     return nil
 end
 
+--"start zone" / "start area" / "starting zone" at the end of a lowered
+--clause all mean a starting area, so the start-zone patterns only need one.
+local function NormalizeStartArea(lc)
+    lc = trim(lc)
+    lc = string.gsub(lc, "start zone$", "starting area")
+    lc = string.gsub(lc, "start area$", "starting area")
+    return (string.gsub(lc, "starting zone$", "starting area"))
+end
+
 --"The heroes start only in the Ridge zone" / "the Ridge zone is the only
 --starting area" (lowered). Returns the zone keyword name, or nil.
 function EncounterScript.ParseStartZoneOnlyClause(lc)
-    lc = trim(lc)
-    --"start zone" / "start area" / "starting zone" all mean a starting area.
-    lc = string.gsub(lc, "start zone$", "starting area")
-    lc = string.gsub(lc, "start area$", "starting area")
-    lc = string.gsub(lc, "starting zone$", "starting area")
+    lc = NormalizeStartArea(lc)
     for _, pattern in ipairs({
         "^the heroes start only in the (%S+) zones?$",
         "^the party starts only in the (%S+) zones?$",
@@ -1266,10 +1271,7 @@ end
 --  "the start2 zone is added to the starting area"
 --  "you may also start in the start2 zone" / "unlock the start2 starting area"
 function EncounterScript.ParseStartZoneClause(lc)
-    lc = trim(lc)
-    lc = string.gsub(lc, "start zone$", "starting area")
-    lc = string.gsub(lc, "start area$", "starting area")
-    lc = string.gsub(lc, "starting zone$", "starting area")
+    lc = NormalizeStartArea(lc)
     for _, p in ipairs({
         "^the (%S+) zones? becomes? an? starting area$",
         "^the (%S+) zones? becomes? an? additional starting area$",

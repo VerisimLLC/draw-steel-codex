@@ -409,7 +409,124 @@ local function _amountKinds(slot, query)
     return result
 end
 
---- Opens the amount picker at the pointer.
+----------------------------------------------------------------------------
+-- The pickers' shared parts, as the prototype draws them: a header (the box's
+-- name and kind, a help line, what it is now, a search), rows of a coloured
+-- chip with an example beside it, and "Type a formula instead" folded at the
+-- foot, checked as it is typed.
+----------------------------------------------------------------------------
+
+--- A picker's header.
+--- @param args {title: string, badge: string, help?: string, who?: string, now?: string, placeholder?: string, onSearch?: fun(query: string)}
+--- @return Panel
+local function _pickerHead(args)
+    local children = {
+        gui.Panel{
+            classes = {"bePickTitleRow"},
+            gui.Label{ classes = {"bePickTitle"}, text = args.title, interactable = false },
+            gui.Label{ classes = {"bePickBadge"}, text = args.badge, interactable = false },
+        },
+    }
+    if args.help ~= nil and args.help ~= "" then
+        children[#children + 1] = gui.Label{ classes = {"bePickHelp"}, text = args.help, interactable = false }
+    end
+    --whose numbers a plain name reads, in a box as the prototype draws it.
+    if args.who ~= nil and args.who ~= "" then
+        children[#children + 1] = gui.Label{ classes = {"bePickWho"}, text = T("blockeditor.picker.who", { who = _escape(args.who) }), interactable = false }
+    end
+    if args.now ~= nil and args.now ~= "" then
+        children[#children + 1] = gui.Label{ classes = {"beAmountNow"}, text = T("blockeditor.amount.now", { value = _escape(args.now) }), interactable = false }
+    end
+    if args.onSearch ~= nil then
+        local onSearch = args.onSearch --[[@as fun(query: string)]]
+        children[#children + 1] = gui.SearchInput{
+            classes = {"searchInput", "beAmountSearch"},
+            placeholderText = args.placeholder,
+            search = function(element, text)
+                onSearch(string.lower(trim(text or "")))
+            end,
+        }
+    end
+    return gui.Panel{ classes = {"bePickHead"}, children = children }
+end
+
+--- One choice: a chip in a group's colour with its name, and its example beside it.
+--- @param name string
+--- @param desc string|nil
+--- @param group string the colour group of the chip ("numbers", "tests")
+--- @param press fun(element: Panel)
+--- @return Panel
+local function _pickerRow(name, desc, group, press)
+    return gui.Panel{
+        classes = {"bePickRow"},
+        press = press,
+        gui.Label{ classes = {"bePickChip", BEStyles.GroupClass(group)}, text = _escape(name), interactable = false },
+        desc ~= nil and desc ~= "" and gui.Label{ classes = {"bePickDesc"}, text = _escape(desc), interactable = false } or nil,
+    }
+end
+
+--- "Type a formula instead", folded at a picker's foot: a box checked as it is
+--- typed, and "Use this formula", which only takes a formula that reads.
+--- @param word Panel the clicked word (its popup closes on use)
+--- @param value any what the box starts with
+--- @param use fun(text: string)
+--- @return Panel
+local function _formulaFoot(word, value, use)
+    --- @type Input
+    local input
+    --- @type Label
+    local result
+    local function Check()
+        local text = trim(input.text or "")
+        local good = text ~= "" and Block.ParseFormula(text) ~= nil
+        result.text = text == "" and "" or T(good and "blockeditor.formula.ok" or "blockeditor.formula.bad")
+        result:SetClass("bePickBad", text ~= "" and not good)
+        return good
+    end
+    input = gui.Input{
+        classes = {"bePickFormula"},
+        text = value ~= nil and tostring(value) or "",
+        lineType = "MultiLineNewLine",
+        editlag = 0.2,
+        edit = function()
+            Check()
+        end,
+    }
+    result = gui.Label{ classes = {"bePickResult"}, text = "", interactable = false }
+    local body = gui.Panel{
+        classes = {"bePickFootBody", "collapsed"},
+        input,
+        result,
+        gui.Button{
+            classes = {"sizeS"},
+            width = "auto",
+            hpad = 12,
+            halign = "left",
+            text = T("blockeditor.formula.use"),
+            click = function(element)
+                if Check() then
+                    word.popup = nil
+                    use(trim(input.text or ""))
+                end
+            end,
+        },
+    }
+    return gui.Panel{
+        classes = {"bePickFoot"},
+        gui.Label{
+            classes = {"bePickFootToggle"},
+            text = "+ " .. T("blockeditor.formula.instead"),
+            press = function(element)
+                local open = body:HasClass("collapsed")
+                body:SetClass("collapsed", not open)
+                element.text = (open and "- " or "+ ") .. T("blockeditor.formula.instead")
+            end,
+        },
+        body,
+    }
+end
+
+--- Opens the amount picker at the pointer, as the prototype draws it.
 --- @param word Panel the clicked word
 --- @param slot BlockSlot
 --- @param value any the current value
@@ -434,57 +551,27 @@ local function _openAmountPicker(word, slot, value, commit)
                 shown = string.find(string.lower(kind.name) .. " " .. kind.words, query, 1, true) ~= nil
             end
             if shown then
-                rows[#rows + 1] = gui.Panel{
-                    classes = {"beAmountRow"},
-                    press = function(element)
-                        word.popup = nil
-                        if kind.action == "number" then
-                            --the box starts at 1 for an amount that is not a number yet.
-                            local number = tonumber(current) ~= nil and current or "1"
-                            _editInPlace(word, current, commit, number)
-                        elseif kind.value ~= current then
-                            commit(kind.value)
-                        end
-                    end,
-                    gui.Label{ classes = {"beAmountName"}, text = kind.name, interactable = false },
-                    gui.Label{ classes = {"beAmountExample"}, text = _escape(kind.example), interactable = false },
-                }
+                rows[#rows + 1] = _pickerRow(kind.name, kind.example, "numbers", function(element)
+                    word.popup = nil
+                    if kind.action == "number" then
+                        --the box starts at 1 for an amount that is not a number yet.
+                        local number = tonumber(current) ~= nil and current or "1"
+                        _editInPlace(word, current, commit, number)
+                    elseif kind.value ~= current then
+                        commit(kind.value)
+                    end
+                end)
             end
         end
-        rows[#rows + 1] = gui.Panel{
-            classes = {"beAmountRow"},
-            press = function(element)
-                word.popup = nil
-                _editInPlace(word, value, commit)
-            end,
-            gui.Label{ classes = {"beAmountName"}, text = T("blockeditor.menu.formula"), interactable = false },
-        }
+        if #rows == 0 then
+            rows[#rows + 1] = gui.Label{ classes = {"bePickNote"}, text = T("blockeditor.amount.nothing"), interactable = false }
+        elseif query == "" and slot.kinds == nil then
+            rows[#rows + 1] = gui.Label{ classes = {"bePickNote"}, text = T("blockeditor.amount.note"), interactable = false }
+        end
         list.children = rows
     end
 
-    list = gui.Panel{
-        classes = {"beAmountList"},
-    }
-    local children = {
-        gui.Label{ classes = {"beAmountTitle"}, text = T("blockeditor.amount.title"), interactable = false },
-    }
-    if current ~= "" then
-        children[#children + 1] = gui.Label{
-            classes = {"beAmountNow"},
-            text = T("blockeditor.amount.now", { value = _escape(current) }),
-            interactable = false,
-        }
-    end
-    if slot.kinds == nil then
-        children[#children + 1] = gui.SearchInput{
-            classes = {"searchInput", "beAmountSearch"},
-            placeholderText = T("blockeditor.amount.search"),
-            search = function(element, text)
-                Fill(string.lower(trim(text or "")))
-            end,
-        }
-    end
-    children[#children + 1] = list
+    list = gui.Panel{ classes = {"beAmountList", "bePickList"} }
     Fill("")
 
     word.popupsInheritStyles = true
@@ -493,7 +580,17 @@ local function _openAmountPicker(word, slot, value, commit)
         classes = {"framedPanel", "beAmountPicker"},
         interactable = true,
         swallowPress = true,
-        children = children,
+        _pickerHead{
+            title = slot.title or T("blockeditor.amount.title"),
+            badge = T(slot.dice and "blockeditor.amount.badge_dice" or "blockeditor.amount.badge"),
+            help = slot.help,
+            who = slot.who,
+            now = current,
+            placeholder = T("blockeditor.amount.search"),
+            onSearch = slot.kinds == nil and Fill or nil,
+        },
+        list,
+        _formulaFoot(word, value, function(text) commit(text) end),
     }
 end
 
@@ -718,7 +815,7 @@ end
 
 --- The picker's groups of tests, in the order the tests' order gives them.
 --- @param query string lower case
---- @return {title: string, tests: BlockTest[]}[]
+--- @return {title: string, help?: string, tests: BlockTest[]}[]
 local function _testGroups(query)
     local groups = {}
     local byTitle = {}
@@ -733,6 +830,8 @@ local function _testGroups(query)
                     byTitle[test.group] = group
                     groups[#groups + 1] = group
                 end
+                --the group's line under its title: the first test that gives one.
+                group.help = group.help or test.groupHelp
                 group.tests[#group.tests + 1] = test
             end
         end
@@ -746,19 +845,15 @@ end
 --- @param current BlockFormulaNode|nil the part being replaced (nil for an empty test)
 --- @param put fun(node: BlockFormulaNode) puts a new part in its place
 --- @param typeInstead fun() types the part over in place
-local function _openTestPicker(word, current, put, typeInstead)
+--- @param who? string the slot's "Who:" line
+local function _openTestPicker(word, current, put, typeInstead, who)
     --- @type Panel
     local list
     local function Row(name, example, pick)
-        return gui.Panel{
-            classes = {"beAmountRow"},
-            press = function(element)
-                word.popup = nil
-                pick()
-            end,
-            gui.Label{ classes = {"beAmountName"}, text = name, interactable = false },
-            example ~= nil and gui.Label{ classes = {"beAmountExample"}, text = _escape(example), interactable = false } or nil,
-        }
+        return _pickerRow(name, example, "tests", function(element)
+            word.popup = nil
+            pick()
+        end)
     end
     local function Fill(query)
         local rows = {}
@@ -771,12 +866,16 @@ local function _openTestPicker(word, current, put, typeInstead)
         local combineShown = query == "" or string.find("combine all any not and or both either", query, 1, true) ~= nil
         if combineShown then
             rows[#rows + 1] = gui.Label{ classes = {"beTestGroup"}, text = T("blockeditor.test.combine"), interactable = false }
+            rows[#rows + 1] = gui.Label{ classes = {"beTestGroupHelp"}, text = T("blockeditor.test.combine_help"), interactable = false }
             for _, entry in ipairs(combine) do
                 rows[#rows + 1] = Row(entry[1], nil, entry[2])
             end
         end
         for _, group in ipairs(_testGroups(query)) do
             rows[#rows + 1] = gui.Label{ classes = {"beTestGroup"}, text = group.title, interactable = false }
+            if group.help ~= nil then
+                rows[#rows + 1] = gui.Label{ classes = {"beTestGroupHelp"}, text = _escape(group.help), interactable = false }
+            end
             for _, test in ipairs(group.tests) do
                 rows[#rows + 1] = Row(test.label, test.example, function()
                     local ok, node = pcall(test.make)
@@ -786,20 +885,25 @@ local function _openTestPicker(word, current, put, typeInstead)
                 end)
             end
         end
-        rows[#rows + 1] = Row(T("blockeditor.menu.formula"), nil, typeInstead)
         list.children = rows
     end
-    list = gui.Panel{ classes = {"beAmountList", "beTestList"} }
+    list = gui.Panel{ classes = {"beAmountList", "bePickList"} }
     local children = {
-        gui.Label{ classes = {"beAmountTitle"}, text = T("blockeditor.test.title"), interactable = false },
-        gui.SearchInput{
-            classes = {"searchInput", "beAmountSearch"},
-            placeholderText = T("blockeditor.test.search"),
-            search = function(element, text)
-                Fill(string.lower(trim(text or "")))
-            end,
+        _pickerHead{
+            title = T("blockeditor.test.title"),
+            badge = T("blockeditor.test.badge"),
+            who = who,
+            placeholder = T("blockeditor.test.search"),
+            onSearch = Fill,
         },
         list,
+        --a typed formula replaces this part; one that does not read is not used.
+        _formulaFoot(word, current ~= nil and Block.PrintFormula(current) or "", function(text)
+            local node = Block.ParseFormula(text)
+            if node ~= nil then
+                put(node)
+            end
+        end),
     }
     Fill("")
     word.popupsInheritStyles = true
@@ -1146,7 +1250,7 @@ function BESlots.SentenceRow(args)
                                             CommitNode(_replaced(testAst, piece.path, node), element)
                                         end, function()
                                             TypePart(element, piece.path, current ~= nil and Block.PrintFormula(current) or "")
-                                        end)
+                                        end, slot.who)
                                     elseif piece.edit == "slot" then
                                         _editTestSlot(element, piece, testAst, function(node, source) CommitNode(node, source or element) end)
                                     elseif piece.edit == "join" then
@@ -1233,7 +1337,7 @@ function BESlots.SentenceRow(args)
                                 if empty then
                                     _openTestPicker(element, nil, function(node) Done(Block.PrintFormula(node), element) end, function()
                                         _editInPlace(element, "", Done)
-                                    end)
+                                    end, slot.who)
                                 else
                                     _editInPlace(element, value, Done)
                                 end

@@ -278,7 +278,7 @@ Block.RegisterBehaviorBlock{
     sentence = { "Give ", { slot = "who" }, " ", { slot = "amount" }, " temporary Stamina" },
     slots = {
         who = Block.WhoSlot(),
-        amount = { kind = "formula", style = "formula", default = "5", amount = true },
+        amount = { kind = "formula", style = "formula", default = "5", amount = true, title = "Temporary Stamina", help = "How much temporary Stamina each target gains.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
     },
     fits = { "step" },
     order = 210,

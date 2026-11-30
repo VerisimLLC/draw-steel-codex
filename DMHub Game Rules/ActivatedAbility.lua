@@ -7723,7 +7723,7 @@ Block.RegisterBehaviorBlock{
     sentence = { "Heal ", { slot = "who" }, " for ", { slot = "amount" }, "." },
     slots = {
         who = Block.WhoSlot(),
-        amount = { kind = "formula", style = "formula", default = "1", amount = true, dice = true, names = { "Recovery Value" } },
+        amount = { kind = "formula", style = "formula", default = "1", amount = true, dice = true, names = { "Recovery Value" }, title = "Healing", help = "How much Stamina each target regains.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
     },
     fits = { "step" },
     order = 200,

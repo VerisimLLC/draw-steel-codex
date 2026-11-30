@@ -622,7 +622,7 @@ Block.RegisterBehaviorBlock{
     desc = "Deal damage to each target, or to you.",
     sentence = { "Deal ", { slot = "amount" }, " ", { slot = "damageType" }, " damage to ", { slot = "who" } },
     slots = {
-        amount = { kind = "formula", style = "formula", default = "2", amount = true, dice = true },
+        amount = { kind = "formula", style = "formula", default = "2", amount = true, dice = true, title = "Damage", help = "How much damage each target takes.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
         damageType = {
             kind = "choice",
             default = "",

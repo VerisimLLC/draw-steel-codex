@@ -4561,8 +4561,10 @@ local g_abilitySourceCache = {}
 
 --Turns a cached source record back into the stored ability and the top-level
 --compendium entry holding it. Returns nil if the compendium has changed such
---that the record no longer points at this ability.
-local function ResolveAbilitySource(source, abilityGuid)
+--that the record no longer points at this ability. With a name, the stored
+--ability must also be called that: some content shares one guid between
+--different abilities (the free strikes carry Ray of Wrath's).
+local function ResolveAbilitySource(source, abilityGuid, abilityName)
 	if source == nil then
 		return nil, nil
 	end
@@ -4585,6 +4587,9 @@ local function ResolveAbilitySource(source, abilityGuid)
 	if not matches then
 		return nil, nil
 	end
+	if abilityName ~= nil and rawget(ability, "name") ~= abilityName then
+		return nil, nil
+	end
 
 	return ability, item
 end
@@ -4598,25 +4603,35 @@ function ActivatedAbility:FindCompendiumSource()
 	if guid == nil then
 		return nil
 	end
+	local name = self:try_get("name")
 
-	local cached = g_abilitySourceCache[guid]
+	--cached per guid and name: two abilities sharing a guid each find their own.
+	local cacheKey = guid .. "|" .. tostring(name)
+	local cached = g_abilitySourceCache[cacheKey]
 	if cached ~= nil then
 		if cached == false then
 			return nil
 		end
-		if ResolveAbilitySource(cached, guid) ~= nil then
+		if ResolveAbilitySource(cached, guid, name) ~= nil then
 			return cached
 		end
 	end
 
+	--the usual case: the first entry holding the guid holds this very ability.
+	local source = nil
 	local item, tableid, key, path = FindCompendiumItemOwningGuid(guid)
-	if item == nil then
-		g_abilitySourceCache[guid] = false
-		return nil
+	if item ~= nil then
+		local candidate = { tableid = tableid, key = key, path = path }
+		if ResolveAbilitySource(candidate, guid, name) ~= nil then
+			source = candidate
+		end
+	end
+	--otherwise another ability shares the guid: look at every holder of it for one with this name.
+	if source == nil and item ~= nil then
+		source = FindCompendiumSourceByGuidAndName(guid, name)
 	end
 
-	local source = { tableid = tableid, key = key, path = path }
-	g_abilitySourceCache[guid] = source
+	g_abilitySourceCache[cacheKey] = source or false
 	return source
 end
 
@@ -4628,7 +4643,7 @@ end
 function ActivatedAbility:ShowEditCompendiumSourceDialog(parentElement)
 	local guid = self:try_get("guid")
 	local source = self:FindCompendiumSource()
-	local original, item = ResolveAbilitySource(source, guid)
+	local original, item = ResolveAbilitySource(source, guid, self:try_get("name"))
 
 	if original == nil then
 		gui.ModalMessage{

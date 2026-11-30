@@ -36,6 +36,9 @@ local mod = dmhub.GetModLoading()
 --- @field options? {id: string, text: string, group?: integer}[]|fun(value?: any): {id: string, text: string, group?: integer}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time with the slot's value, for lists read from data tables or choices that build on the value. A change of group draws a line in the menu
 --- @field style? string how its word looks: "formula" draws it in the mono font
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
+--- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
+--- @field help? string one line in the amount picker on what this box is for
+--- @field who? string the picker's "Who:" line: whose numbers a plain name in this box reads ("Might is yours")
 --- @field empty? string shown faintly when the value reads as nothing (an optional part: "+ duration")
 --- @field amount? boolean a "formula" slot that holds an amount: its picker lists the kinds of amount (a number, a stat, a stat with math, more as you level, depends on a test), and each number, stat and sign is changed on the block
 --- @field dice? boolean an amount that may be a dice roll: the picker adds "A dice roll"
@@ -201,6 +204,7 @@ local mod = dmhub.GetModLoading()
 --- @field slots? table<string, BlockSlot> those slots, by id (a choice, a number, a name)
 --- @field write? fun(values: table, node: BlockFormulaNode|nil): BlockFormulaNode the formula for changed values; node is the one it was read from
 --- @field order? number the picker lists groups by their first test's order, and tests within a group by order
+--- @field groupHelp? string one line under the group's title in the picker; the first test of a group that has one gives it
 --- @field prose? string a stub's words ("you are winded")
 --- @field toScript? fun(values: table): string a stub's GoblinScript
 --- @field stub? boolean

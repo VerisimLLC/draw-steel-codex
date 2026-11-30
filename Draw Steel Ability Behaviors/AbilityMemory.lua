@@ -138,7 +138,7 @@ Block.RegisterBehaviorBlock{
     desc = "Note a number now, such as the damage dealt so far or the target's Stamina, to use in a later step.",
     sentence = { "Remember ", { slot = "calculation" }, " as ", { slot = "name" } },
     slots = {
-        calculation = { kind = "formula", style = "formula", default = "0", amount = true },
+        calculation = { kind = "formula", style = "formula", default = "0", amount = true, title = "Value to remember", help = "Worked out now, and kept for later steps.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
         name = { kind = "text", default = "value" },
     },
     fits = { "step" },

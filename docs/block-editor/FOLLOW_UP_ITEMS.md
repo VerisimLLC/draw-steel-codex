@@ -34,6 +34,7 @@ Content fixes, not editor work. Details in
 | F12 | **Elementalist:** the 7th-level mantles for Fire, Green and Void lack `suppressOthers` (Earth has it), so a hero may see two; Green's mantle is named "Burning Ground" (copied from Fire). |
 | F13 | **Fury:** a 10th-level skill choice has no name; the Berserker's Growing Ferocity holds a record named "Vuken Growing Ferocity". **Conduit:** "Burgeoning Saint" holds a power modifier that changes nothing. |
 | F19 | **15 monster power rolls use 2d6** where Draw Steel rolls 2d10: Fire Giant Chief (Roiling Fist, Sweltering Heat, All to Cinders), Scyza (Sandstorm), Harpy (Talons, Alluring Song), Hobgoblin Incendiarist (Fireball Volley), Shieldscale Dragonlin (Fiery Claws), Uraxxinoth (Fiery Bite, Claw, Spit Fire, and its villain-action note), Angulotl Seer (Refulgent Beams), Kobold Venator (Dolabra Smash, Spiked Net). The block editor leaves them as Advanced blocks so the mistake stays visible. Found 2026-11-28. |
+| F20 | **The free strikes share Ray of Wrath's guid**: the Free Strikes global rule (`globalrulemods/free-strikes.yaml`) gives both Melee and Ranged Free Strike `c9c0cae5-3426-474c-9770-640d79c43788`, the Conduit's Ray of Wrath. Edit Ability opened Ray of Wrath for a free strike. The lookup now also matches by name (`FindCompendiumSourceByGuidAndName`, 2026-11-29), but each should get its own guid. 36 class abilities share guids too (Censor / Conduit). |
 
 ## Engine events the editors need
 | # | Item | Where | Note |

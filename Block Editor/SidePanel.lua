@@ -450,18 +450,23 @@ function BESidePanel.Create(host)
             end
             if tooltip ~= nil then
                 --the host's text lines (flavor, effect text) are typed over on the card itself.
+                local parts = {}
                 local links = {}
                 if host.cardLines ~= nil and saved ~= nil then
                     local ok, entries = pcall(host.cardLines, saved)
                     if ok and type(entries) == "table" then
                         links = _editableCard(tooltip, entries)
-                        --say so, as the prototype's card does.
-                        links[#links + 1] = gui.Label{
-                            classes = {"beCardHint"},
-                            text = T("blockeditor.card.hint_edit"),
-                            interactable = false,
+                        --said above the card, with a pencil, so it is read before the card is.
+                        parts[#parts + 1] = gui.Panel{
+                            classes = {"beCardEditHint"},
+                            gui.Panel{ classes = {"beCardEditIcon"}, interactable = false },
+                            gui.Label{ classes = {"beCardEditText"}, text = T("blockeditor.card.hint_edit"), interactable = false },
                         }
                     end
+                end
+                parts[#parts + 1] = tooltip
+                for _, link in ipairs(links) do
+                    parts[#parts + 1] = link
                 end
                 children[#children + 1] = gui.Panel{
                     width = "100%",
@@ -469,8 +474,7 @@ function BESidePanel.Create(host)
                     valign = "top",
                     flow = "vertical",
                     bmargin = 12,
-                    tooltip,
-                    children = links,
+                    children = parts,
                 }
             elseif host.card ~= nil then
                 local ok, card = pcall(host.card, model, record)

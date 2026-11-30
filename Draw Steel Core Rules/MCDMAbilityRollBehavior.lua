@@ -4910,7 +4910,7 @@ Block.RegisterBlock{
     desc = "Deal damage to each target, or to you.",
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage" },
     slots = {
-        amount = { kind = "formula", style = "formula", default = "2 + M", kinds = DAMAGE_KINDS_OF_AMOUNT },
+        amount = { kind = "formula", style = "formula", default = "2 + M", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Damage", help = "How much damage this result deals.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
         damageType = { kind = "choice", default = "untyped", options = _damageTypeOptions, empty = "+ type" },
     },
     fits = { "tier" },
@@ -4931,7 +4931,7 @@ Block.RegisterBlock{
     desc = "Damage added to the ability's damage on this tier.",
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage (added)" },
     slots = {
-        amount = { kind = "formula", style = "formula", default = "2", kinds = DAMAGE_KINDS_OF_AMOUNT },
+        amount = { kind = "formula", style = "formula", default = "2", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Extra damage", help = "How much damage this result adds.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
         damageType = { kind = "choice", default = "untyped", options = _damageTypeOptions, empty = "+ type" },
     },
     fits = { "tier" },

@@ -237,7 +237,7 @@ local SLOTS = {
             { id = "5", text = "five times" },
         },
     },
-    filter = { kind = "testFormula", style = "formula", default = "", empty = "+ test" },
+    filter = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ test" },
 }
 
 --- The record's own fields, by the header slot that shows them.
@@ -1211,7 +1211,7 @@ Block.RegisterBlock{
     label = "Only if",
     desc = "Steps inside only happen to targets that pass a test, such as \"only if the target is prone\". In a tier, use it for results like \"if already slowed, restrained instead\".",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ":" },
-    slots = { test = { kind = "testFormula", style = "formula", default = "Target.Winded", empty = "+ test" } },
+    slots = { test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "Target.Winded", empty = "+ test" } },
     bodies = { { id = "steps", fits = "step" } },
     fits = { "step" },
     order = 76,
@@ -1269,7 +1269,7 @@ Block.RegisterBlock{
     desc = "The ability can only be used on a target that passes this test; otherwise the player is told why.",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ", otherwise the player is told: ", { slot = "reason" } },
     slots = {
-        test = { kind = "testFormula", style = "formula", default = "", empty = "+ test" },
+        test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ test" },
         reason = { kind = "text", default = "", empty = "+ reason" },
     },
     fits = { "requirement" },
@@ -1447,7 +1447,7 @@ end
 
 --- A yes/no fact about the target or you ("the target is winded", "you are
 --- Strained"): one test per picker group, each reading its own facts.
---- @param spec {id: string, group: string, label: string, example?: string, search?: string, order: number, facts: {id: string, text: string}[], who: string}
+--- @param spec {id: string, group: string, groupHelp?: string, label: string, example?: string, search?: string, order: number, facts: {id: string, text: string}[], who: string}
 local function _factTest(spec)
     local isTarget, isYou = _yesNoSlots("is")
     local known = {}
@@ -1457,6 +1457,7 @@ local function _factTest(spec)
     Block.RegisterTest{
         id = spec.id,
         group = spec.group,
+        groupHelp = spec.groupHelp,
         label = spec.label,
         example = spec.example,
         search = spec.search,
@@ -1493,12 +1494,13 @@ local function _factTest(spec)
 end
 
 --- "the target has the X condition / keyword / effect": a has test on one list.
---- @param spec {id: string, group: string, label: string, example?: string, search?: string, order: number, list: string, noun: string, value: BlockSlot, default: string}
+--- @param spec {id: string, group: string, groupHelp?: string, label: string, example?: string, search?: string, order: number, list: string, noun: string, value: BlockSlot, default: string}
 local function _hasTest(spec)
     local hasTarget, hasYou = _yesNoSlots("has")
     Block.RegisterTest{
         id = spec.id,
         group = spec.group,
+        groupHelp = spec.groupHelp,
         label = spec.label,
         example = spec.example,
         search = spec.search,
@@ -1538,7 +1540,7 @@ end
 
 Block.RegisterTest{
     id = "ds.enemy",
-    group = "Check what kind of creature",
+    group = "Check what kind of creature", groupHelp = "Enemy, minion, hero, keywords, size.",
     label = "The target is an enemy, or an ally",
     example = "Enemy",
     search = "enemy ally friend foe hostile side",
@@ -1598,7 +1600,7 @@ _hasTest{
 }
 Block.RegisterTest{
     id = "ds.compare",
-    group = "Compare a number",
+    group = "Compare a number", groupHelp = "Level, characteristics, speed, round number...",
     label = "The target's [Level] is at least [ ]",
     example = "a characteristic, Stamina, size, speed...",
     search = "level might agility reason intuition presence characteristic stamina size speed heroic resource compare number",
@@ -1634,14 +1636,14 @@ Block.RegisterTest{
     end,
 }
 _hasTest{
-    id = "ds.condition", group = "Check a condition", label = "The target has a condition",
+    id = "ds.condition", group = "Check a condition", groupHelp = "Prone, slowed, grabbed, and so on: pick which in the block.", label = "The target has a condition",
     search = "condition prone slowed grabbed restrained frightened taunted dazed weakened bleeding", order = 30,
     list = "Conditions", noun = "condition",
     value = { kind = "choice", default = "Prone", options = _conditionOptions }, default = "Prone",
 }
 Block.RegisterTest{
     id = "ds.potency",
-    group = "Check potency",
+    group = "Check potency", groupHelp = "As on a card: M < STRONG means the effect lands if the target's Might is below the potency. Change M after.",
     label = "The target fails a potency check (M < strong)",
     example = "the effect lands if the target's characteristic is below the potency",
     search = "potency might agility reason intuition presence fails passes resist",
@@ -1695,18 +1697,18 @@ Block.RegisterTest{
     end,
 }
 _factTest{
-    id = "ds.health", group = "Check health", label = "The target is winded, dying or dead",
+    id = "ds.health", group = "Check health", groupHelp = "Winded, or how much Stamina is left.", label = "The target is winded, dying or dead",
     search = "winded bloodied half health stamina dying dead", order = 50, who = "target",
     facts = { { id = "Winded", text = "winded" }, { id = "Dying", text = "dying" }, { id = "Dead", text = "dead" } },
 }
 _hasTest{
-    id = "ds.effect", group = "Check effects", label = "The target has an ongoing effect",
+    id = "ds.effect", group = "Check effects", groupHelp = "Ongoing effects and effects a saving throw can end.", label = "The target has an ongoing effect",
     search = "ongoing effect buff marker", order = 60, list = "Ongoing Effects", noun = "effect",
     value = { kind = "text", default = "", empty = "+ effect name" }, default = "",
 }
 Block.RegisterTest{
     id = "ds.distance",
-    group = "Check what's nearby",
+    group = "Check what's nearby", groupHelp = "Distance, and creatures close by.",
     label = "The target is within [1] square of you",
     search = "distance range adjacent near within squares",
     order = 70,
@@ -1736,7 +1738,7 @@ Block.RegisterTest{
     end,
 }
 _factTest{
-    id = "ds.strained", group = "Strained (Talent)", label = "You are Strained",
+    id = "ds.strained", group = "Strained (Talent)", groupHelp = "Steps that only happen when you are, or are not, Strained. The card labels them 'Strained:'.", label = "You are Strained",
     search = "strained strain talent psionic", order = 80, who = "you",
     facts = { { id = "Strained", text = "Strained" } },
 }

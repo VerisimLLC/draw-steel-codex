@@ -3529,7 +3529,7 @@ end
 function RollPropertiesPowerTable.DamageByType(tier)
     local result = {}
     --the optional dice part keeps "3 + 1d6 damage" reading as 3, as ModifyDamage does.
-    for _, match in ipairs(regex.MatchAll(tier or "", "(\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)?" .. g_tierDamageTypes .. "damage")) do
+    for _, match in ipairs(regex.MatchAll(tier or "", "(?<![\\dd])(\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage")) do
         local typeName = string.lower(trim(match[3] or ""))
         if typeName == "" then
             typeName = "untyped"
@@ -3603,7 +3603,7 @@ function RollPropertiesPowerTable:ModifyDamage(damage)
 
     for i,tier in ipairs(self.tiers) do
         --account for damage dice possibility as well as damage type.
-        local match = regex.MatchGroups(tier, "(?<damage>\\d+)\\s+(\\+\\s*\\d+d\\d+\\s+)?" .. g_tierDamageTypes .. "damage", {indexes = true})
+        local match = regex.MatchGroups(tier, "(?<![\\dd])(?<damage>\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage", {indexes = true})
         if match ~= nil then
             local index = match.damage.index
             local length = match.damage.length
@@ -3668,7 +3668,7 @@ end
 --regex rewrite in ModifyDamage but for one tier (so per-tier deltas can differ).
 --Returns the tier unchanged if it contains no damage number.
 local function AddDamageToTierText(tier, amount)
-    local match = regex.MatchGroups(tier, "(?<damage>\\d+)\\s+(\\+\\s*\\d+d\\d+\\s+)?" .. g_tierDamageTypes .. "damage", {indexes = true})
+    local match = regex.MatchGroups(tier, "(?<![\\dd])(?<damage>\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage", {indexes = true})
     if match == nil then
         return tier
     end

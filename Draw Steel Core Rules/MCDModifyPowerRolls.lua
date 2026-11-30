@@ -1199,8 +1199,18 @@ CharacterModifier.TypeInfo.power = {
 
                 for i,tier in ipairs(rollProperties.tiers) do
                     if damageModifierType == "none" then
-                        --add to existing damage
-                        local match = regex.MatchGroups(tier, "(?<damage>\\d+)\\s+" .. g_tierDamageTypes .. "damage", {indexes = true})
+                        --add to existing damage. The flat number may be followed by dice
+                        --terms ("20 + 9d6 damage"); skip over them, and never treat a die
+                        --size as the flat number, or +3 would turn 9d6 into 9d9.
+                        local match = regex.MatchGroups(tier, "(?<![\\dd])(?<damage>\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage", {indexes = true})
+                        if match == nil then
+                            --dice-only damage ("9d6 damage"): put the bonus in front of the dice.
+                            local diceMatch = regex.MatchGroups(tier, "(?<![\\dd])(?<dice>\\d+d\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage", {indexes = true})
+                            if diceMatch ~= nil then
+                                local diceIndex = diceMatch.dice.index
+                                tier = string.format("%s%s + %s", string.sub(tier, 1, diceIndex-1), damage, string.sub(tier, diceIndex))
+                            end
+                        end
                         if match ~= nil then
                             local index = match.damage.index
                             local length = match.damage.length
@@ -1263,7 +1273,7 @@ CharacterModifier.TypeInfo.power = {
             reduction = tonumber(reduction) or 0
             if reduction > 0 then
                 for i,tier in ipairs(rollProperties.tiers) do
-                    local match = regex.MatchGroups(tier, "(?<damage>\\d+)\\s+(\\+\\s*\\d+d\\d+\\s+)?" .. g_tierDamageTypes .. "damage", {indexes = true})
+                    local match = regex.MatchGroups(tier, "(?<![\\dd])(?<damage>\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage", {indexes = true})
                     if match ~= nil then
                         local index = match.damage.index
                         local length = match.damage.length

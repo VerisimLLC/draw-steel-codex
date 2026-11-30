@@ -492,6 +492,21 @@ CharacterModifier.TypeInfo.powertabletrigger = {
 
 			local children = {}
 
+            --the Simple editor (Block Editor), when it is turned on and can open this trigger.
+            local blockEditor = rawget(_G, "BlockEditor")
+            if blockEditor ~= nil and blockEditor.CanOpen(modifier) then
+                children[#children+1] = gui.Button{
+                    classes = {"sizeL"},
+                    width = 200,
+                    text = UIText.T("blockeditor.edit_as_blocks"),
+                    linger = gui.Tooltip(UIText.T("blockeditor.edit_as_blocks_tooltip")),
+                    click = function(element)
+                        --writes into this modifier; this form saves it as it saves its own changes.
+                        blockEditor.Open(modifier, { inPlace = true, changed = function() Refresh() end })
+                    end,
+                }
+            end
+
             children[#children+1] = gui.Panel{
                 classes = {"formPanel"},
                 gui.Label{

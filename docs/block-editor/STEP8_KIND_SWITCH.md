@@ -1,0 +1,283 @@
+# Step 8 brief: "This is an ability / a triggered ability"
+
+Status: **LOCKED** (2026-11-30): all decisions made, critique round folded in. Copy rows 11-13 are drafts to confirm. Decisions are added to the ledger at the end as they
+are made; where the text and the ledger disagree, the ledger wins. Supersedes the "drop step 8"
+recommendation in [`PHASE3_DESIGN.md`](PHASE3_DESIGN.md) ("Starting a new trigger"), which rested
+on an assumption the evidence below disproves.
+
+## 1. Frame
+
+**Problem.** An author who has built something as an ability and realises it should fire by
+itself when something happens (or the other way round) has to rebuild it from scratch. The
+Advanced editor's modifier type dropdown discards the ability when the type changes
+(`CharacterModifier.lua` ~3219: `init` makes a fresh one). The prototype answers this with a
+switch at the top of the page: "This is [an ability | a triggered ability]".
+
+**For whom.**
+- The set-and-forget author (most homebrewers): reads a card in a book and wants it working. They
+  do not know that "triggered action" in the rules can be built two ways in DMHub, and should not
+  have to.
+- The power author (content team): knows the engine, wants to convert existing content
+  (a monster's hand-used trigger made automatic) without losing work.
+
+**Done looks like.** In the Simple editor an author can turn an ability into a triggered ability
+and back, keeping everything both share, with the change saved in the right place for the record
+and the editors around it showing the result.
+
+**Standing decisions to respect** (ledger, `ABILITY_BLOCKS_DESIGN.md` 4h and the framework):
+- 2026-11-21 (exploring): the author never picks between a Triggered Ability and a Power Roll
+  Trigger; storage follows whether a "Change the roll" step exists, and switches silently, shown
+  only by the timing chip. Phase 3 step 7 kept an opened trigger's kind fixed instead; this brief
+  reopens that.
+- One model holds both kinds' parts (design section 6).
+- Saving never changes what the author did not change (round trip rule).
+
+## 2. Evidence
+
+**Where abilities and triggers live** (draw-steel-data, 2026-11-30):
+
+| Owner | Abilities | Triggers |
+|---|---|---|
+| Classes, subclasses, gear, templates, kits | `CharacterModifier` behavior `activated` (`.activatedAbility`) in a feature's `modifiers` list: classes 434, subclasses 207, gear 54, templates 89 | `trigger` / `powertabletrigger` modifiers **in the same lists**: classes 160, subclasses 77, gear 75 |
+| Monsters | `info.properties.innateActivatedAbilities` (1,473), plus 78 `activated` modifiers in features | modifiers in `characterFeatures[].modifiers` (641 `trigger`, 64 `powertabletrigger`) |
+| Ongoing effects, condition riders | `activated` modifiers (45) | `trigger` modifiers (285 + 49) |
+| Standard abilities | rows of their own table (140) | none |
+
+So for every owner except monsters' innate list, switching is **a change of modifier type within
+one list**, not a move between containers. Monsters' innate abilities are the exception.
+
+**A third shape.** 109 abilities use the Trigger or Free Triggered Action but are used by hand
+(mostly monsters': 46 signature, 25 heroic, 15 trigger category). In the rules these are
+triggered actions; in DMHub they are ordinary abilities the player clicks when the trigger
+happens. An automatic trigger and a hand-used one are both "triggered actions" to the reader.
+
+**Engine facts.**
+- `TriggeredAbility` is registered as a subclass of `ActivatedAbility`
+  (`TriggeredAbility.lua:19`); `TriggeredAbility.Create` is `ActivatedAbility.StandardArgs()` plus
+  `trigger = "losehitpoints"` (`:1006`). Every ability field exists on a trigger.
+- Both "Edit Ability" buttons (`CharacterModifier.lua` ~2113 trigger, ~2250 activated) go through
+  `editCompendiumFeature` with `destroy = savefn`. The trigger one also passes `reopen` (re-opens
+  the dialog) and `owner` (step 4).
+- The modifier type dropdown (`CharacterModifier.lua` ~3210) sets `behavior`, deletes a leftover
+  `triggeredAbility`, runs the new type's `init` (a fresh ability) and rebuilds its panel.
+- The Simple editor today: abilities open through the ability host (records typed
+  `ActivatedAbility`), triggers through the trigger host (the modifier). Neither knows the other's
+  record shape.
+
+## 2b. What the prototype and design already settle
+
+Read from `ui-mockup/ability-blocks-stack.html` (`kindBar`, `newAbility`, `compileAbility`,
+`compileTriggered`, `STARTERS`, the embedded mode) and `ui-mockup/class-builder/app.js`, and from
+`ABILITY_BLOCKS_DESIGN.md` (4h, 4i, 4j, 4q, ledger 2026-11-21).
+
+- **One model holds both kinds** (prototype `newAbility`): the ability's parts (distance, target
+  count and kind, target filter, requirements, its action) and the trigger's (`trig`: event, who,
+  range, its own action, who its steps affect; the condition) live side by side. The switch only
+  flips `kind`, so switching back loses nothing while the editor is open. Shared: name, keywords,
+  cost, flavor, the steps and their modes, the card overrides.
+- **The two kinds keep separate actions**: an ability's "Main action" and a trigger's "Triggered
+  action" are different fields, so a switch shows the one the other kind last had (or its default).
+- **What each kind saves** (`compileTriggered` / `compileAbility`): a trigger saves name, keywords,
+  cost, modes, steps, event, who, range, action, who its steps affect and condition; it does not
+  save distance, target count, target filter or requirements. An ability saves its own parts and
+  none of the trigger's.
+- **Power roll trigger or triggered ability** (ledger 2026-11-21, `compileTriggered`): an opened
+  trigger keeps its kind; a new one is a power roll trigger exactly when it has a "Change the roll"
+  step and its event has a power roll form. "Change the roll" in an ability is dimmed: "Changing the
+  roll only works in a triggered ability."
+- **The card** (4q, `compileTriggered`): a trigger shows a card or not; a new one defaults by action
+  (triggered and free triggered: card; no action: none). A trigger whose card would go reports
+  "This trigger's card (its Triggered Ability Display) will be removed when you save." An ability
+  has no Triggered Ability Display: its card is generated from the ability.
+- **Starters per kind** (`STARTERS`): the "Start from" row offers the current kind's starters.
+- **Feedback** (4i problem 4, ledger 2026-11-21 "smaller fixes"): a change that alters the rules
+  is never silent: the timing chip shows during/after, and a toast says when timing flips.
+- **Who places the record** (embedded mode): the editor returns `{kind, rec, display}` and the
+  page that opened it (the class builder) stores it. **Gap:** the class builder ignores `kind`: its
+  "Gain an ability" sentence wraps any returned record in an `activated` modifier, so a flipped
+  kind is not handled. The design never said what the opener does when the kind changes.
+- **Not covered anywhere:** monsters (the prototype has no monster owner), when a switch takes
+  effect inside a dialog that edits the record as it goes, and phasing.
+
+**From the content** (2026-11-30): a monster's trigger is almost always its own feature named
+after it: 587 of the 609 monster features holding a trigger carry a trigger with the feature's
+name; 233 hold only the trigger and 151 the trigger and its card.
+
+## 3. Decision map
+
+| # | Decision | Status |
+|---|---|---|
+| D1 | What the switch chooses between (two kinds, three, or the timing as well) | **decided** |
+| D2 | Which records it works on (new only, or any opened record) | **decided** |
+| D3 | How each owner stores the change (modifier type in place; monsters' innate list) | **decided** |
+| D4 | What carries over, what is kept aside while switching, what is dropped on save | **from the prototype** |
+| D5 | When it takes effect (at once, or on save) and how the editors around it follow | **decided** (with the save model) |
+| D6 | Links and side effects: the card, `sourceguid`, the action bar, the builder, category | **decided** |
+| D7 | Safety: confirmation, undo, what is said before saving | **decided** |
+| D8 | Copy: the switch's words and every message | **decided** (copy manifest) |
+| D9 | Power roll trigger vs triggered ability: chosen by steps (ledger 2026-11-21) or fixed | **from the prototype** |
+| D10 | Phasing: what ships first | **decided** |
+
+## 5. Decided: how the Simple editor saves
+
+Raised by the owner with D5: "Should we have a Save button instead of constantly updating? Then
+the save button can flash/highlight when they need to save any changes."
+
+Today: inside the Edit Ability dialog both tabs write into the record as you edit, and Close saves
+(the dialog's `destroy` uploads); nothing can be discarded. The floating window uploads 2 seconds
+after the last change. The implementation plan (section 12, items 3 and 7) planned autosave plus an
+explicit Save, and Done / Cancel for the editor inside the class builder; the prototype's embedded
+mode has Done and Cancel.
+
+**Decided (2026-11-30):** the Simple editor holds its edits until **Save**, everywhere (the Simple
+tab, the "Edit as blocks" window, the floating window). Save is highlighted, with "Unsaved
+changes", while anything is pending, and "Saved" otherwise. Save writes the record, and a kind
+switch is applied then (the record's type changes on Save, never as the author clicks). Closing, or
+going to the Advanced tab, with unsaved changes asks "Save your changes?" (Save / Discard / Keep
+editing). Undo keeps working step by step. The Advanced tab is unchanged (it still writes as it
+goes and Close saves).
+
+## 6. The decided design, in one place (locked 2026-11-30, after the critique round)
+
+**The switch.** At the top of the page: "This is [an ability | a triggered ability]", with a hint
+under it (copy 10). The page, the shelf and the starters follow the choice at once; nothing is
+written until Save. Phase 1 switches between an ability and a triggered ability only (R4).
+
+**What carries over** (R1, replacing the prototype's rule). One model holds both kinds' parts while
+the editor is open, and each kind keeps its own action.
+- To a triggered ability: every ability field is kept (a TriggeredAbility is an ActivatedAbility):
+  name, keywords, cost, category, flavor, description, modes, steps, distance, targets, target
+  filter, requirements, usage limit. It starts on "asks the player first" (R2).
+- To an ability: the trigger's own parts go (event, who sets it off and its range, condition, ask
+  first); a trigger-only target type (`subject`, `attacker`, `departedcreature`) becomes "creatures
+  you target", said before Save (copy 13).
+- Usage limits move explicitly: an ability's `usageLimitOptions` to the modifier's
+  `resourceRefreshType` / `numCharges` and the trigger's copy, and back.
+
+**Where it is saved** (D3). In a feature's modifier list the modifier's type changes in place
+(`activated` <-> `trigger`), keeping the modifier's guid and the inner ability's guid. The
+conversion is a modifier-level step: build the new inner ability from the kept fields, replace the
+sub-key, delete the other kind's key, call `SetDomains`. A monster's ability list does not switch
+yet (copy 6).
+
+**The card** (R3). Switching to a triggered ability reuses a card with the same name if one exists,
+else adds one when the action calls for it (triggered, free triggered: on; no action: off).
+Switching to an ability never removes a card another modifier still matches.
+
+**Saving** (section 5, R5, R6). The Simple editor holds edits until Save, highlighted while
+unsaved; the mark is text ("Unsaved changes") and also shows in the Simple tab's label and the
+minimized title. Ctrl+S saves. X, Escape, Close and the Advanced tab ask (copy 8; Escape = Keep
+editing, Enter = Save); a close that cannot ask (Delete, the outer editor closing, a reload,
+quitting) keeps the edits. In the dialog, Save writes into the record and the outer editor uploads,
+so the mark there says "Applied". A kind is changed on Save. Undo works until Save; after a
+kind-changing Save, switching back is the way to reverse it.
+
+**Before Save** (D2, D7). A saved record whose kind was switched shows what will happen (copy 3-5),
+and warnings when other abilities use it by name (copy 11) or it is a Signature Ability (copy 12).
+
+**Safety in the code.** The activated "Edit Ability" button passes `owner` too; the dialog re-binds
+to the new ability after a kind-changing Save; `_uploadOwner` refuses an object whose type differs
+from what is stored; caches by guid are cleared; a kind-changing Save uploads at once so sheets and
+the action bar follow, and the modifier editor rebuilds its panel; on Save the live record is
+compared with what this editor last saw, and the conflict flow runs if another editor changed it.
+
+**Later:** monsters' ability lists (most hand-used triggered actions, 73 of about 100, are there);
+switching to or from a power roll trigger (step 9); the class builder honouring the returned kind.
+
+## 7. Copy manifest (signed off 2026-11-30; rows 11-13 drafted after sign-off, to confirm)
+
+| # | Where | Words |
+|---|---|---|
+| 1 | The switch | This is [an ability \| a triggered ability] |
+| 2 | (dropped: no toast after switching) | |
+| 3 | Before Save, ability to trigger, card on | When you save, this becomes a triggered ability. It leaves the action bar and appears with its card among the triggered actions. You can switch it back later. |
+| 4 | Before Save, ability to trigger, card off | When you save, this becomes a triggered ability. It leaves the action bar and is listed with the feature, with no card. You can switch it back later. |
+| 5 | Before Save, trigger to ability | When you save, this becomes an ability. It moves to the action bar, and what sets it off and its condition are removed. You can switch it back later. |
+| 6 | Switch turned off on a monster's ability list | A monster's abilities can't become triggered abilities here yet. Add a trigger to one of the monster's features instead. |
+| 7 | Save button and marks | Save · Unsaved changes · Saved (in the dialog: Applied) |
+| 8 | Close or Advanced tab with unsaved changes | **Save your changes?** You have changes you haven't saved. [Save] [Discard Simple editor changes] [Keep editing] |
+| 9 | Trigger page, What sets it off | It [asks the player first \| happens automatically] |
+| 10 | Hint under the switch | A triggered ability fires by itself when something happens. If a player uses it by hand, even as a triggered action, keep it an ability. |
+| 11 | Warning before Save (draft) | {names} use this ability by name. As a triggered ability, they won't find it. |
+| 12 | Warning before Save (draft) | This is a Signature Ability. As a triggered ability, it won't count when something picks a signature ability. |
+| 13 | Before Save, a trigger-only target (draft) | Its steps affected {who}. As an ability, they affect creatures you target. |
+
+## 8. Critique round (2026-11-30): what it found (folded into sections 6 and 7)
+
+Three independent reviews (usability, a content author checking real data, engine risk). Their
+key engine claims were re-checked: the direct "Edit Ability" buttons pass no save function
+(`CharacterModifier.lua:2125`), triggers have a `mandatory` setting (`TriggeredAbility.lua:56-85`;
+647 `mandatory: false` in content) and target types including `target`, `all`, `attacker`
+(`TriggeredAbility.lua:146-200`).
+
+**Findings that overturn a decision (proposed revisions, for sign-off):**
+- **R1, D4 was wrong: triggers do have distance, targets and a target filter.** 75 triggers target
+  creatures with their own range, 71 have a target filter (Beastheart "Death and Violence", Land's
+  Guardian). Since a TriggeredAbility *is* an ActivatedAbility, **a switch to a trigger keeps every
+  ability field**; a switch to an ability drops only the trigger's own (event, who, range of who,
+  condition, ask-first) and maps trigger-only target types (`subject`, `attacker`,
+  `departedcreature`) to "creatures you target", said before Save. Usage limits move explicitly both
+  ways (the modifier's `resourceRefreshType`/`numCharges` and `usageLimitOptions`); the category is
+  kept. The prototype's `compileTriggered` dropped these; the data says it should not.
+- **R2, optional triggers.** A converted ability must not fire by itself without asking: the trigger
+  page gains "It [asks the player first / happens automatically]" (`mandatory`), and an ability
+  switched to a trigger starts on "asks the player first" (it was used by choice).
+- **R3, D6 card rules.** Cards link by name and names repeat (Censor "Wrath" x4; 15 cards match no
+  trigger; 22 hand-used abilities already have a card). Revised: switching to a trigger **reuses**
+  a same-named card if one exists, else adds one; switching to an ability **never removes a card
+  another modifier still matches**, and keeps it when the ability already had one before.
+- **R4, D9 for phase 1.** A power roll trigger has no inner ability (steps live in
+  `powerRollModifier.customTrigger`), so a switch cannot land on one without losing steps. Phase 1
+  switches between an ability and a triggered ability only; "Change the roll" stays dimmed on a
+  switched record until it is saved as a triggered ability.
+- **R5, D7 undo.** An editor is bound to one record and host for its life, so undo cannot reach
+  back across a kind-changing Save. Revised: undo works until Save; the before-Save line says "You
+  can switch it back later", and switching back is the way to reverse it.
+- **R6, the save model's close paths.** The dialog has several ways to close that cannot ask
+  (Delete, the outer editor closing, a reload, quitting); X, Escape, Close and the tab switch close
+  at once today. Proposed: X, Escape, Close and the Advanced tab ask (a close guard is added to
+  the dialog); **any close that cannot ask keeps the edits** (today's behaviour). Escape in the
+  prompt = Keep editing, Enter = Save; Ctrl+S saves. In the dialog, Save writes into the record and
+  the outer editor uploads, so the mark says "Applied" there, not "Saved". The unsaved mark also
+  shows in the Simple tab's label and the minimized title, as text, not a flash.
+
+**Findings that only add to the design (folded in, no decision changes):**
+- Warn before Save when the ability is **used by name** by other abilities (Censor "Judgment" is
+  invoked by name three times) or is a **Signature Ability** (Rival picks index them).
+- The conversion is a modifier-level step: build the new inner ability from the kept fields,
+  replace the sub-key, delete the other kind's key, call `SetDomains`; the activated "Edit Ability"
+  button passes `owner` too; the dialog re-binds to the new ability; `_uploadOwner` refuses an
+  object whose type differs from what is stored; caches by guid are cleared; a kind-changing Save
+  uploads at once so sheets and the action bar follow; the modifier editor rebuilds its panel.
+- On Save, compare the live record with what this editor last saw and run the conflict flow if
+  another editor changed it meanwhile (held edits widen that window).
+- The class builder (not built in DMHub yet) must honour the returned kind.
+- **Phasing honesty:** most hand-used triggered actions (73 of about 100) are in monsters' ability
+  lists, which ship later; phase 1's value is hero, gear and ongoing-effect content.
+
+**Copy changes proposed:**
+- Row 2 (toast): drop it; the switch itself shows the state (the prototype's switch has no toast).
+- Rows 3-5 add what is dropped and that it can be switched back; row 4 is wrong ("works in the
+  background": a trigger with no card is listed with the feature's text): "...It leaves the
+  action bar and is listed with the feature, with no card."
+- Row 7 in the dialog: "Save · Unsaved changes · Applied".
+- Row 8: "Discard" becomes "Discard Simple editor changes" (Advanced tab edits are already in).
+- New: the ask-first row; the used-by-name and Signature warnings; a hint under the switch: "A
+  triggered ability fires by itself when something happens. If a player uses it by hand, even as a
+  triggered action, keep it an ability."
+
+## 4. Decision ledger
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-11-30 | **D1: two kinds, "an ability / a triggered ability".** A power roll trigger is not a third choice (its storage is D9). An ability used by hand with the Trigger action stays an ability. | Matches the rules (no third kind) and the prototype; the engine split stays hidden. Wording left to D8. |
+| 2026-11-30 | **D2: any record can switch; a saved one says what will change before it saves**, and undo restores it. A new record switches freely. | The pain is a saved ability built as the wrong kind; new-only would not reach it. Saved records can be linked elsewhere, so the change is never silent. |
+| 2026-11-30 | **D4 (from the prototype): one model holds both kinds' parts.** Switching keeps both while the editor is open; saving writes only the chosen kind's parts. A trigger keeps name, keywords, cost, modes and steps, and drops distance, targets, target filter and requirements; an ability drops event, who, condition and who its steps affect. Each kind keeps its own action. | Prototype `newAbility` / `compileTriggered` / `compileAbility`. |
+| 2026-11-30 | **D9 (from the prototype and ledger 2026-11-21): an opened trigger keeps its kind; a switched or new one is a power roll trigger exactly when it has a "Change the roll" step** (and its event has a power roll form), else a triggered ability. | Prototype `compileTriggered`; matches phase 3 step 7. |
+| 2026-11-30 | **D6, the card (from 4q):** switching to a trigger turns its card on or off by its action (triggered, free triggered: on; no action: off); switching a trigger to an ability removes its card, said before saving. | 4q and the prototype's removal note. |
+| 2026-11-30 | **D3: in a feature's modifier list (heroes, gear, templates, ongoing effects, monster features) the switch changes the modifier's type in place,** keeping its guid and converting the inner ability. **A monster's ability list does not switch yet:** the switch shows there but is turned off, saying why. | Heroes' abilities and triggers share lists, so it is a type change; moving a monster's ability into a feature is later work. |
+| 2026-11-30 | **D10: feature lists ship first;** monsters' ability list later. | Follows D3. |
+| 2026-11-30 | **D5 (leaning): the record's type changes when the dialog closes,** not as the author switches, so the editors around it never show a stale form. The owner asked whether the Simple editor should save with a Save button rather than writing as it goes; see section 5. | Owner, 2026-11-30. |
+| 2026-11-30 | **Save model: the Simple editor holds edits until Save,** highlighted while unsaved; Close or the Advanced tab with unsaved changes asks Save / Discard / Keep editing; the same in every Simple editor surface. **D5: a kind switch is applied on Save.** | Owner, 2026-11-30; matches the prototype's Done / Cancel and the plan's explicit Save; the switch then needs no special timing. |
+| 2026-11-30 | **D6: links follow the modifier type** (action bar for `activated`, triggered actions drawer for `triggerdisplay`); guids unchanged. **D7: a switched saved record says what will happen before Save; undo reverses a switch.** **D8: copy manifest rows 1-8 signed off.** | Owner sign-off; `FeatureCache.lua:1959`. |
+| 2026-11-30 | **Critique round folded in (R1-R6 signed off).** R1: a switch to a trigger keeps every ability field; to an ability drops only the trigger's own parts; limits and category move explicitly. R2: a converted ability starts on "asks the player first". R3: cards are reused, never deleted while another modifier matches them. R4: phase 1 is ability <-> triggered ability only. R5: undo until Save; switch back to reverse. R6: X, Escape, Close and the Advanced tab ask; closes that cannot ask keep the edits; "Applied" in the dialog; Ctrl+S. Copy changes signed off. | Real data (75 triggers with targets, 647 optional triggers, repeated card names) and the engine (no inner ability on a power roll trigger, no save function on the direct buttons). |

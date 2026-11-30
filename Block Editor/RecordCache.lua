@@ -452,11 +452,114 @@ function BERecordCache.CountUnsaveable(list)
     return _countUnsaveable(list, false)
 end
 
+--- The table holding a record's steps: the record itself, or the ability
+--- inside it when the host says so (a trigger modifier's inner ability).
+--- @param record table
+--- @param host BlockHost
+--- @return table|nil
+function BERecordCache.StepsOwner(record, host)
+    if host.stepsOwner == nil then
+        return record
+    end
+    local ok, owner = pcall(host.stepsOwner, record)
+    if ok and type(owner) == "table" then
+        return owner
+    end
+    return nil
+end
+
+--- The partner record beside a live record, when the host has one (its card).
+--- @param record table the live record, not a copy: the partner is found beside it
+--- @param host BlockHost
+--- @return table|nil
+function BERecordCache.FindPartner(record, host)
+    if host.partner == nil or record == nil then
+        return nil
+    end
+    local ok, partner = pcall(host.partner.find, record)
+    if ok and type(partner) == "table" then
+        return partner
+    end
+    return nil
+end
+
+--- Reads the partner's slots into a model (and the toggle: whether there is one).
+--- @param model BERecordModel
+--- @param host BlockHost
+--- @param partner table|nil a copy of the partner record
+local function _openPartner(model, host, partner)
+    local spec = host.partner
+    if spec == nil then
+        return
+    end
+    model.partnerSource = partner
+    if spec.toggle ~= nil then
+        model.values[spec.toggle] = partner ~= nil and "on" or "off"
+    end
+    for slotId, field in pairs(spec.fields) do
+        if (host.fields or {})[slotId] == nil then
+            local value = nil
+            if partner ~= nil then
+                local ok, read = pcall(field.read, partner)
+                if ok then
+                    value = read
+                else
+                    model.locked[slotId] = true
+                end
+            end
+            model.values[slotId] = value
+        end
+    end
+    model.openValues = DeepCopy(model.values)
+end
+
+--- Saves a model's partner slots into a copy of the partner it was opened with
+--- (or a new partner, for one the toggle just added).
+--- @param model BERecordModel
+--- @param host BlockHost
+--- @param partner table the partner to write into (not changed)
+--- @param forced? boolean write every slot, as for a partner just added
+--- @return table saved
+function BERecordCache.SavePartner(model, partner, host, forced)
+    local result = DeepCopy(partner)
+    local openValues = model.openValues or {}
+    local slotIds = {}
+    for slotId, _ in pairs((host.partner or {}).fields or {}) do
+        slotIds[#slotIds + 1] = slotId
+    end
+    table.sort(slotIds)
+    for _, slotId in ipairs(slotIds) do
+        local field = host.partner.fields[slotId]
+        local value = model.values[slotId]
+        if not (model.locked or {})[slotId] and value ~= nil then
+            local ok, current = pcall(field.read, result)
+            local readsSame = ok and current ~= nil and _same(current, value)
+            if not readsSame and (forced or not _same(value, openValues[slotId])) then
+                field.write(result, value, openValues[slotId])
+            end
+        end
+    end
+    return result
+end
+
+--- Whether saving wants the record to have a partner (the toggle is not "off").
+--- @param model BERecordModel
+--- @param host BlockHost
+--- @return boolean
+function BERecordCache.WantsPartner(model, host)
+    local toggle = host.partner ~= nil and host.partner.toggle or nil
+    if toggle == nil then
+        return model.partnerSource ~= nil
+    end
+    return model.values[toggle] ~= "off"
+end
+
 --- Opens a record into a model for the editor.
 --- @param record table the engine record the host edits
 --- @param host BlockHost
+--- @param partner? table its partner (BERecordCache.FindPartner on the live record); copied
 --- @return BERecordModel
-function BERecordCache.Open(record, host)
+function BERecordCache.Open(record, host, partner)
     local values, locked = {}, {}
     for slotId, field in pairs(host.fields or {}) do
         local ok, value = pcall(field.read, record)
@@ -481,8 +584,9 @@ function BERecordCache.Open(record, host)
         end
     end
 
-    local source = host.stepsField ~= nil and rawget(record, host.stepsField) or nil
-    local steps = BERecordCache.OpenSteps(source, host, _context(host, record))
+    local owner = BERecordCache.StepsOwner(record, host)
+    local source = host.stepsField ~= nil and owner ~= nil and rawget(owner, host.stepsField) or nil
+    local steps = BERecordCache.OpenSteps(source, host, _context(host, owner or record))
 
     local id, name = nil, nil
     pcall(function() id = record.guid end)
@@ -496,6 +600,7 @@ function BERecordCache.Open(record, host)
         locked = locked,
         blocks = steps,
     }
+    _openPartner(model, host, partner ~= nil and DeepCopy(partner) or nil)
     for field, list in pairs(host.lists or {}) do
         local ok, instances = pcall(list.read, record)
         if not ok or type(instances) ~= "table" then
@@ -566,11 +671,18 @@ function BERecordCache.Save(model, record, host, forced)
     end
 
     if host.stepsField ~= nil then
-        local source = rawget(record, host.stepsField) or {}
-        local out, untouched = BERecordCache.SaveSteps(model.blocks, source, host, _context(host, record, forced, result))
-        --only a list that changed is replaced, so an untouched one keeps its own form.
-        if not untouched then
-            result[host.stepsField] = out
+        local owner = BERecordCache.StepsOwner(record, host)
+        local ownerResult = BERecordCache.StepsOwner(result, host)
+        if owner ~= nil and ownerResult ~= nil then
+            local source = rawget(owner, host.stepsField) or {}
+            local out, untouched = BERecordCache.SaveSteps(model.blocks, source, host, _context(host, owner, forced, ownerResult))
+            --only a list that changed is replaced, so an untouched one keeps its own form.
+            if not untouched then
+                ownerResult[host.stepsField] = out
+            end
+        elseif #(model.blocks or {}) > 0 then
+            --the record has nowhere to keep steps yet (a power roll trigger with no follow-up).
+            dmhub.Error("BlockEditor: this record has no place for its steps yet, so they were not saved.")
         end
     end
 
@@ -596,8 +708,19 @@ end
 --- @return boolean same, table|nil diff
 function BERecordCache.SavesUnchanged(model, record, host, forced)
     local saved = BERecordCache.Save(model, record, host, forced)
-    if dmhub.DeepEqual(saved, record) then
-        return true, nil
+    if not dmhub.DeepEqual(saved, record) then
+        return false, dmhub.GetDiff(record, saved)
     end
-    return false, dmhub.GetDiff(record, saved)
+    --the partner too: kept, and saved back as it was.
+    local partner = model.partnerSource
+    if host.partner ~= nil and BERecordCache.WantsPartner(model, host) ~= (partner ~= nil) then
+        return false, { partner = "added or removed" }
+    end
+    if partner ~= nil then
+        local savedPartner = BERecordCache.SavePartner(model, partner, host, forced)
+        if not dmhub.DeepEqual(savedPartner, partner) then
+            return false, { partner = dmhub.GetDiff(partner, savedPartner) }
+        end
+    end
+    return true, nil
 end

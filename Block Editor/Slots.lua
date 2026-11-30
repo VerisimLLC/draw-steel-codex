@@ -761,18 +761,19 @@ end
 --- piece.edit: "test" (a test's own words), "slot" (one of its values),
 --- "join" (and / or / not), "formula" (a part no test reads); nil for plain text.
 --- @param text string
+--- @param scope? BlockTestScope what the formula's names mean (nil: as the tests expect)
 --- @return BlockFormulaNode|nil ast, {text: string, edit?: string, path: string[], test?: BlockTest, values?: table, slotId?: string}[]|nil pieces
-local function _testPieces(text)
+local function _testPieces(text, scope)
     local ast = Block.ParseFormula(text)
     if ast == nil then
         return nil, nil
     end
     local pieces = {}
     local function Walk(node, path)
-        local test, values = Block.ReadTest(node)
+        local test, values = Block.ReadTest(node, scope)
         if test ~= nil and values ~= nil and test.words ~= nil then
             local pseudo = { id = test.id, family = "test", group = "", label = "", sentence = {}, slots = test.slots or {} }
-            for _, word in ipairs(test.words(values)) do
+            for _, word in ipairs(test.words(values, scope)) do
                 if type(word) == "table" and word.slot ~= nil then
                     pieces[#pieces + 1] = { text = Block.SlotText(pseudo --[[@as BlockDecl]], word.slot, values[word.slot]), edit = "slot", path = path, test = test, values = values, slotId = word.slot }
                 else
@@ -802,32 +803,45 @@ local function _testPieces(text)
 end
 
 --- A new test for "combine" to add beside the one there: the first test the picker lists.
+--- @param scope? BlockTestScope
 --- @return BlockFormulaNode
-local function _defaultTest()
-    for _, test in ipairs(Block.All("test")) do
-        --- @cast test BlockTest
-        if not test.stub and test.make ~= nil then
-            return test.make()
+local function _defaultTest(scope)
+    for _, test in ipairs(Block.TestsFor(scope)) do
+        if test.make ~= nil then
+            local ok, node = pcall(test.make, scope)
+            if ok and node ~= nil then
+                return node
+            end
         end
     end
     return { k = "id", path = { "Enemy" } }
 end
 
---- The picker's groups of tests, in the order the tests' order gives them.
+--- The picker's groups of tests, in the order the tests' order gives them; a
+--- scope's own tests come first, under its own heading.
 --- @param query string lower case
+--- @param scope? BlockTestScope
 --- @return {title: string, help?: string, tests: BlockTest[]}[]
-local function _testGroups(query)
+local function _testGroups(query, scope)
     local groups = {}
     local byTitle = {}
-    for _, test in ipairs(Block.All("test")) do
-        --- @cast test BlockTest
-        if not test.stub and test.group ~= nil and test.label ~= nil then
-            local words = string.lower(test.group .. " " .. test.label .. " " .. (test.search or ""))
+    local own = {}
+    for _, test in ipairs(scope ~= nil and scope.tests or {}) do
+        own[test] = true
+    end
+    for _, test in ipairs(Block.TestsFor(scope)) do
+        --a scope's own tests share its heading, whatever group they name.
+        local title = own[test] and scope ~= nil and scope.testsTitle or test.group
+        if title ~= nil and test.label ~= nil then
+            local words = string.lower(title .. " " .. test.label .. " " .. (test.search or ""))
             if query == "" or string.find(words, query, 1, true) ~= nil then
-                local group = byTitle[test.group]
+                local group = byTitle[title]
                 if group == nil then
-                    group = { title = test.group, tests = {} }
-                    byTitle[test.group] = group
+                    group = { title = title, tests = {} }
+                    if own[test] and scope ~= nil then
+                        group.help = scope.testsHelp
+                    end
+                    byTitle[title] = group
                     groups[#groups + 1] = group
                 end
                 --the group's line under its title: the first test that gives one.
@@ -846,7 +860,8 @@ end
 --- @param put fun(node: BlockFormulaNode) puts a new part in its place
 --- @param typeInstead fun() types the part over in place
 --- @param who? string the slot's "Who:" line
-local function _openTestPicker(word, current, put, typeInstead, who)
+--- @param scope? BlockTestScope what the formula's names mean
+local function _openTestPicker(word, current, put, typeInstead, who, scope)
     --- @type Panel
     local list
     local function Row(name, example, pick)
@@ -859,9 +874,9 @@ local function _openTestPicker(word, current, put, typeInstead, who)
         local rows = {}
         --combining leads every test picker (4z): it keeps the test that is there.
         local combine = {
-            { T("blockeditor.test.all"), function() put({ k = "and", l = current ~= nil and DeepCopy(current) or _defaultTest(), r = _defaultTest() }) end },
-            { T("blockeditor.test.any"), function() put({ k = "or", l = current ~= nil and DeepCopy(current) or _defaultTest(), r = _defaultTest() }) end },
-            { T("blockeditor.test.not"), function() put({ k = "not", a = current ~= nil and DeepCopy(current) or _defaultTest() }) end },
+            { T("blockeditor.test.all"), function() put({ k = "and", l = current ~= nil and DeepCopy(current) or _defaultTest(scope), r = _defaultTest(scope) }) end },
+            { T("blockeditor.test.any"), function() put({ k = "or", l = current ~= nil and DeepCopy(current) or _defaultTest(scope), r = _defaultTest(scope) }) end },
+            { T("blockeditor.test.not"), function() put({ k = "not", a = current ~= nil and DeepCopy(current) or _defaultTest(scope) }) end },
         }
         local combineShown = query == "" or string.find("combine all any not and or both either", query, 1, true) ~= nil
         if combineShown then
@@ -871,14 +886,21 @@ local function _openTestPicker(word, current, put, typeInstead, who)
                 rows[#rows + 1] = Row(entry[1], nil, entry[2])
             end
         end
-        for _, group in ipairs(_testGroups(query)) do
+        for _, group in ipairs(_testGroups(query, scope)) do
             rows[#rows + 1] = gui.Label{ classes = {"beTestGroup"}, text = group.title, interactable = false }
             if group.help ~= nil then
                 rows[#rows + 1] = gui.Label{ classes = {"beTestGroupHelp"}, text = _escape(group.help), interactable = false }
             end
             for _, test in ipairs(group.tests) do
-                rows[#rows + 1] = Row(test.label, test.example, function()
-                    local ok, node = pcall(test.make)
+                --the label names the scope's own creatures where the scope asks.
+                local label = tostring(test.label)
+                for _, swap in ipairs(scope ~= nil and scope.labelWords or {}) do
+                    local from = string.gsub(swap.from, "%p", "%%%0")
+                    local to = string.gsub(swap.to, "%%", "%%%%")
+                    label = string.gsub(label, from, to)
+                end
+                rows[#rows + 1] = Row(label, test.example, function()
+                    local ok, node = pcall(test.make, scope)
                     if ok and node ~= nil then
                         put(node)
                     end
@@ -962,13 +984,14 @@ end
 --- @param piece table a "slot" piece
 --- @param ast BlockFormulaNode
 --- @param commit fun(node: BlockFormulaNode, source?: Panel)
-local function _editTestSlot(word, piece, ast, commit)
+--- @param scope? BlockTestScope
+local function _editTestSlot(word, piece, ast, commit, scope)
     local test = piece.test --[[@as BlockTest]]
     local slot = (test.slots or {})[piece.slotId] or { kind = "text" }
     local function Put(value, source)
         local values = DeepCopy(piece.values)
         values[piece.slotId] = value
-        local ok, node = pcall(test.write, values, _nodeAt(ast, piece.path))
+        local ok, node = pcall(test.write, values, _nodeAt(ast, piece.path), scope)
         if ok and node ~= nil then
             commit(_replaced(ast, piece.path, node), source)
         else
@@ -1001,6 +1024,7 @@ end
 --For tests/block_test_picker_test.lua: the reading of a test formula without drawing it.
 BESlots._testPieces = _testPieces
 BESlots._testGroups = _testGroups
+BESlots._testPieces = _testPieces
 
 --For tests/block_amount_test.lua: the picker's logic without drawing it.
 BESlots._amountKinds = _amountKinds
@@ -1203,8 +1227,16 @@ function BESlots.SentenceRow(args)
                 end
                 --a test reads as words: each test's own words open the test picker,
                 --its values change one at a time, "and" / "or" / "not" join the parts.
+                --what the formula's names mean, from the row's other values (a trigger's event).
+                local scope = nil
+                if slot.kind == "testFormula" and slot.scope ~= nil then
+                    local ok, result = pcall(slot.scope, values)
+                    if ok then
+                        scope = result
+                    end
+                end
                 if slot.kind == "testFormula" and not empty and value ~= nil then
-                    local testAst, testPieces = _testPieces(tostring(value))
+                    local testAst, testPieces = _testPieces(tostring(value), scope)
                     if testAst ~= nil and testPieces ~= nil then
                         --- @param node BlockFormulaNode the whole new formula
                         --- @param source Panel
@@ -1250,9 +1282,9 @@ function BESlots.SentenceRow(args)
                                             CommitNode(_replaced(testAst, piece.path, node), element)
                                         end, function()
                                             TypePart(element, piece.path, current ~= nil and Block.PrintFormula(current) or "")
-                                        end, slot.who)
+                                        end, slot.who, scope)
                                     elseif piece.edit == "slot" then
-                                        _editTestSlot(element, piece, testAst, function(node, source) CommitNode(node, source or element) end)
+                                        _editTestSlot(element, piece, testAst, function(node, source) CommitNode(node, source or element) end, scope)
                                     elseif piece.edit == "join" then
                                         _openJoinMenu(element, testAst, piece.path, function(node) CommitNode(node, element) end)
                                     else
@@ -1337,7 +1369,7 @@ function BESlots.SentenceRow(args)
                                 if empty then
                                     _openTestPicker(element, nil, function(node) Done(Block.PrintFormula(node), element) end, function()
                                         _editInPlace(element, "", Done)
-                                    end, slot.who)
+                                    end, slot.who, scope)
                                 else
                                     _editInPlace(element, value, Done)
                                 end

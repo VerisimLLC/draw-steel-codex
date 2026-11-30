@@ -103,7 +103,7 @@ function BERoundTrip._check(host, entry, forced, report)
         report.groups[groupId] = group
     end
     group.total = group.total + 1
-    local ok, model = pcall(BERecordCache.Open, ability, host)
+    local ok, model = pcall(BERecordCache.Open, ability, host, BERecordCache.FindPartner(ability, host))
     local same, diff = false, nil
     if ok then
         local saveOk, result, resultDiff = pcall(BERecordCache.SavesUnchanged, model, ability, host, forced)

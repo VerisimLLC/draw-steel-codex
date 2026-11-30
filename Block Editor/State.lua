@@ -34,6 +34,7 @@ local mod = dmhub.GetModLoading()
 --- @field hidden? boolean soft-deleted; undo clears it
 --- @field lists? string[] the model fields holding the host's other lists of blocks (BlockHost.lists)
 --- @field listCounts? table<string, integer> how many blocks each of those lists held when opened
+--- @field partnerSource? table a copy of the partner record as opened (BlockHost.partner: a trigger's card)
 
 --- Where a list of blocks lives in a model: the record's own list (owner nil),
 --- or one body of a placed block.

@@ -43,6 +43,7 @@ local mod = dmhub.GetModLoading()
 --- @field amount? boolean a "formula" slot that holds an amount: its picker lists the kinds of amount (a number, a stat, a stat with math, more as you level, depends on a test), and each number, stat and sign is changed on the block
 --- @field dice? boolean an amount that may be a dice roll: the picker adds "A dice roll"
 --- @field names? string[] extra names an amount can be based on, beside the stats and Level ("Recovery Value")
+--- @field scope? fun(values: table): BlockTestScope|nil a "testFormula" slot whose names read differently from an ability's (a trigger's condition, where a bare name is yours): given the row's values, the scope its test picker and words use
 --- @field kinds? {name: string, example: string, value: string}[] the kinds a "formula" slot's picker lists when they are not the GoblinScript amounts (a tier's "3 + M"): one entry per kind, never one per value
 
 --- A colour group: what kind of block this is. Colours are fixed (never theme tokens).
@@ -108,6 +109,7 @@ local mod = dmhub.GetModLoading()
 --- @field stack? string the model field holding this section's list of blocks ("blocks")
 --- @field fits? string the kind of list the stack is ("step")
 --- @field stackAddText? string the "add" row under the stack
+--- @field when? fun(values: table): boolean shows the section only while this is true (a power roll trigger's "Change the roll")
 
 --- A book-style card, as a host describes it from a model.
 --- @class BlockCard
@@ -146,13 +148,16 @@ local mod = dmhub.GetModLoading()
 --- @field listNames? table<string, string> what a kind of list is called, by kind ("tier" -> "a power roll"), for the shelf's "Only inside ..." toggle
 --- @field shelfCategories? {title: string, group: string, blocks: string[]}[] every block by category, in order: each category's blocks in order (most used first); a block not listed joins the category of its colour group
 --- @field addTexts? table<string, string> the "+ add" row's words at the end of each inner list, by the kind of list ("step" -> "add step"); "add" when absent
---- @field templates? {label: string, items: {text: string, apply?: fun(model: table)}[], paste?: fun(model: table, text: string): string} "Start from:" above the page while the record has no steps: each item fills the model; paste reads text the author pastes and says what it read
+--- @field templates? BlockTemplates "Start from:" above the page while the record is blank
+--- @field preview? fun(saved: table, options: table, model: table): Panel|nil the game's own card for the saved copy, drawn in the side panel; the ability tooltip when absent
 --- @field card? fun(model: table, record?: table): BlockCard the book-style card for the side panel; record is the one opened, when there is one
---- @field cardLines? fun(saved: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
+--- @field cardLines? fun(saved: table, model?: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
 --- @field checks? fun(model: table, record?: table): BlockCheck[] problems and notes about the record
 --- @field demo? table a ready-made model, opened when the editor has no record (developers)
 --- @field fields? table<string, BlockField> the record's own fields, by the header slot that shows them
 --- @field stepsField? string the record field holding its list of steps ("behaviors")
+--- @field partner? BlockPartner a second record edited with this one (a trigger's card)
+--- @field stepsOwner? fun(record: table): table|nil the table inside the record that holds stepsField and whose fields the steps read (a trigger's inner ability); the record itself when absent, nil when the record has none yet
 --- @field lists? table<string, BlockList> more lists of blocks than the steps, by the model field a section's stack names ("requirements")
 --- @field advancedBlock? string the block a step opens as when no block reads it
 --- @field related? {tableName: string, field: string, label: string} records shown as pills beside this one
@@ -162,6 +167,24 @@ local mod = dmhub.GetModLoading()
 --- @field stepName? fun(step: table): string how a step no block reads is named on its Advanced block; its typeName split into words when absent
 --- @field order? number
 --- @field stub? boolean
+
+--- A second record a host edits with its own, kept beside it rather than
+--- inside it (a trigger's card, the Triggered Ability Display). Its slots join
+--- the model's values; saving writes them into the partner.
+--- @class BlockPartner
+--- @field find fun(record: table): table|nil the partner of a live record (not a copy: it is found beside it), nil when it has none
+--- @field fields table<string, BlockField> the slots it holds, by slot id; a slot the host's own fields also hold is read from the record and written to both
+--- @field toggle? string a slot whose value "off" means the record should have no partner: saving removes it, and "on" adds one
+--- @field create? fun(record: table): table|nil adds a new partner beside the live record and returns it
+--- @field remove? fun(record: table, partner: table) takes the partner away from beside the live record
+
+--- "Start from:" above a blank record's page: common shapes to begin from.
+--- @class BlockTemplates
+--- @field label string the section's title
+--- @field items {text: string, apply?: fun(model: table), when?: fun(values: table): boolean}[] each fills the model; when limits it to some records (a power roll trigger's starters)
+--- @field paste? fun(model: table, text: string): string reads text the author pastes and says what it read
+--- @field hint? string the line under the title; the editor's own when absent
+--- @field blank? fun(model: table): boolean whether the record is still blank, so the starters show; "has no steps" when absent
 
 --- A list of blocks a host keeps in one record field, besides its steps (an
 --- ability's requirements). The editor writes it only when the author changed it.
@@ -188,6 +211,26 @@ local mod = dmhub.GetModLoading()
 --- @field order? number
 --- @field stub? boolean
 
+--- One creature (or other thing) a test formula can name, and how it is worded.
+--- @class BlockTestRole
+--- @field id string
+--- @field prefixes string[] the names that mean it, compared as Block.NormName ("subject"); "" for a bare name
+--- @field write string the prefix a new test writes ("Subject"); "" writes a bare name
+--- @field name string "the attacker", "you"
+--- @field whose string "the attacker's", "your"
+--- @field plural? boolean worded as "you": "are" / "have" instead of "is" / "has"
+--- @field ability? boolean names an ability, not a creature (the ability used)
+
+--- What a test formula's names mean, and the tests made for it alone. With no
+--- scope a formula reads as the host's tests expect (an ability's).
+--- @class BlockTestScope
+--- @field id string the kind of formula ("trigger"); a test that lists scopes is offered only in those
+--- @field roles BlockTestRole[] whose names it reads; the first is the one a new test is about
+--- @field tests? BlockTest[] tests for this formula only (an event's values): read first, and listed first
+--- @field testsTitle? string the picker's heading for those tests
+--- @field testsHelp? string the line under that heading
+--- @field labelWords? {from: string, to: string}[] words swapped in the picker's test labels, in order ("The target" -> "The triggering creature"), so the labels name this formula's creatures
+
 --- A test offered in the test picker.
 --- A test (a true/false formula) the test picker offers and reads back as
 --- words. Its saved form stays the formula text: a test is only how one part
@@ -198,11 +241,12 @@ local mod = dmhub.GetModLoading()
 --- @field label? string its picker entry, one per kind ("The target has a condition")
 --- @field example? string a line under the entry
 --- @field search? string extra words the picker's search finds it by ("prone slowed grabbed")
---- @field make? fun(): BlockFormulaNode a new test's formula, as the picker adds it
---- @field read? fun(node: BlockFormulaNode): table|nil this test's values when the formula part is this test, else nil
---- @field words? fun(values: table): ((string|{slot: string})[]) how it reads: plain words, and the slots that can be changed
+--- @field make? fun(scope?: BlockTestScope): BlockFormulaNode a new test's formula, as the picker adds it
+--- @field read? fun(node: BlockFormulaNode, scope?: BlockTestScope): table|nil this test's values when the formula part is this test, else nil
+--- @field words? fun(values: table, scope?: BlockTestScope): ((string|{slot: string})[]) how it reads: plain words, and the slots that can be changed
 --- @field slots? table<string, BlockSlot> those slots, by id (a choice, a number, a name)
---- @field write? fun(values: table, node: BlockFormulaNode|nil): BlockFormulaNode the formula for changed values; node is the one it was read from
+--- @field write? fun(values: table, node: BlockFormulaNode|nil, scope?: BlockTestScope): BlockFormulaNode the formula for changed values; node is the one it was read from
+--- @field scopes? string[] the scopes it is offered and read in ("default" is a formula with no scope); every scope when absent
 --- @field order? number the picker lists groups by their first test's order, and tests within a group by order
 --- @field groupHelp? string one line under the group's title in the picker; the first test of a group that has one gives it
 --- @field prose? string a stub's words ("you are winded")
@@ -210,9 +254,17 @@ local mod = dmhub.GetModLoading()
 --- @field stub? boolean
 
 --- Wording for an engine trigger.
+--- One event a trigger can be set off by, as the trigger editor lists it.
+--- A game system may store one event under two record kinds (Draw Steel: a
+--- triggered ability and a power roll trigger), so an entry names each.
 --- @class BlockTrigger
---- @field id string the engine trigger's id
---- @field words string
+--- @field id string the editor's own id for the event ("damaged"); saved data never holds it
+--- @field you string the event after "When you" ("take damage")
+--- @field other string the event after "When an ally" ("takes damage")
+--- @field ta? string the triggered ability event id it saves as ("losehitpoints")
+--- @field prt? string the power roll trigger event id it saves as ("takedamage")
+--- @field common? boolean listed first in the event menu
+--- @field symbols? table<string, {name: string, type: string, desc?: string, prose?: string, options?: string}> what the event provides to formulas, by symbol id
 --- @field order? number
 
 --- How a tier block maps to the tier grammar's segments (BlockTiers.lua).
@@ -398,15 +450,49 @@ function Block.RegisterTest(entry)
     end
 end
 
---- The registered test a formula part is, with its values; nil when no test
---- reads it. Stubs never match.
---- @param node BlockFormulaNode
---- @return BlockTest|nil, table|nil
-function Block.ReadTest(node)
+--- Whether a test is offered in a scope (nil: a formula with no scope).
+--- @param test BlockTest
+--- @param scope BlockTestScope|nil
+--- @return boolean
+function Block.TestFitsScope(test, scope)
+    if test.scopes == nil then
+        return true
+    end
+    local id = scope ~= nil and scope.id or "default"
+    for _, scopeId in ipairs(test.scopes) do
+        if scopeId == id then
+            return true
+        end
+    end
+    return false
+end
+
+--- The tests a scope offers, its own first, then the registered ones that fit it.
+--- @param scope BlockTestScope|nil
+--- @return BlockTest[]
+function Block.TestsFor(scope)
+    local result = {}
+    for _, test in ipairs(scope ~= nil and scope.tests or {}) do
+        result[#result + 1] = test
+    end
     for _, test in ipairs(Block.All("test")) do
         --- @cast test BlockTest
-        if not test.stub and test.read ~= nil then
-            local ok, values = pcall(test.read, node)
+        if not test.stub and Block.TestFitsScope(test, scope) then
+            result[#result + 1] = test
+        end
+    end
+    return result
+end
+
+--- The test a formula part is, with its values; nil when no test reads it.
+--- A scope's own tests are tried first. Stubs never match.
+--- @param node BlockFormulaNode
+--- @param scope? BlockTestScope
+--- @return BlockTest|nil, table|nil
+function Block.ReadTest(node, scope)
+    for _, test in ipairs(Block.TestsFor(scope)) do
+        if test.read ~= nil then
+            local ok, values = pcall(test.read, node, scope)
             if ok and type(values) == "table" then
                 return test, values
             end
@@ -425,7 +511,7 @@ end
 
 --- @param entry BlockTrigger
 function Block.RegisterTrigger(entry)
-    if Validate("trigger", entry, { words = "string" }) then
+    if Validate("trigger", entry, { you = "string", other = "string" }) then
         Store("trigger", entry)
     end
 end

@@ -108,7 +108,7 @@ end
 --- The host an editor saves through. Its records are tracked by model id;
 --- the demo (no record) has nothing to save and only logs.
 --- @param decl BlockHost
---- @param options {embedded?: boolean, changed?: fun(record: table)}
+--- @param options {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table)}
 --- @return BlockEditorHost
 local function _recordHost(decl, options)
     --- @type table<string, table> the live record of each model, by model id
@@ -119,7 +119,7 @@ local function _recordHost(decl, options)
     return {
         id = decl.id,
         decl = decl,
-        immediate = options.embedded == true,
+        immediate = options.embedded == true or options.inPlace == true,
         canWrite = function()
             return true
         end,
@@ -158,8 +158,26 @@ local function _recordHost(decl, options)
             end
             _writeInto(record, BERecordCache.Save(model, source, decl))
             known[model.id] = DeepCopy(record)
-            if options.embedded then
-                --the editor around this one uploads the record when it closes.
+            --the partner record beside it (a trigger's card): written, added or taken away.
+            local spec = decl.partner
+            if spec ~= nil then
+                local live = BERecordCache.FindPartner(record, decl)
+                local wanted = BERecordCache.WantsPartner(model, decl)
+                local added = false
+                if wanted and live == nil and spec.create ~= nil then
+                    live = spec.create(record)
+                    added = live ~= nil
+                elseif not wanted and live ~= nil and spec.remove ~= nil then
+                    spec.remove(record, live)
+                    live = nil
+                end
+                if live ~= nil then
+                    local base = (not added and model.partnerSource ~= nil) and model.partnerSource or DeepCopy(live)
+                    _writeInto(live, BERecordCache.SavePartner(model, base, decl, added))
+                end
+            end
+            if options.embedded or options.inPlace then
+                --the editor around (or behind) this one uploads the record.
                 if options.changed ~= nil then
                     options.changed(record)
                 end
@@ -526,10 +544,18 @@ local function _sectionStrip(decl)
                 end,
             }
         end
+        local when = section.when
         children[#children + 1] = gui.Panel{
             classes = {"beNavRow", cond(i == 1, "selected")},
             data = { section = section.id },
             children = rowChildren,
+            --a section shown only for some records leaves the strip with it.
+            [BlockEditor.REFRESH_EVENT] = when ~= nil and function(element, state)
+                --- @cast state BEState
+                local model = state:Model()
+                local ok, shown = pcall(when, model ~= nil and model.values or {})
+                element:SetClass("collapsed", ok and shown == false)
+            end or nil,
             press = function(element)
                 element.parent:FireEventTree("selectSection", element.data.section)
                 local controller = BlockEditor._getController(element)
@@ -601,7 +627,7 @@ end
 --- @param current table
 local function _reloadRecord(state, host, decl, id, current)
     local source = DeepCopy(current)
-    local model = BERecordCache.Open(source, decl)
+    local model = BERecordCache.Open(source, decl, BERecordCache.FindPartner(current, decl))
     model.savesUnchanged = BERecordCache.SavesUnchanged(model, source, decl)
     state:ReplaceRecord(model, source)
     host.adopt(id, current)
@@ -624,7 +650,7 @@ end
 --- record (the developer command) it opens the stub ability host's demo.
 --- The record is read from a copy; every save writes into the record itself.
 --- @param record? table the record to edit (class, feature, ability, ...)
---- @param options? {embedded?: boolean, changed?: fun(record: table), showAdvanced?: fun()} embedded: a panel inside another editor, which uploads the record itself; changed: called after each write into the record; showAdvanced: switches that editor to its Advanced tab
+--- @param options? {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table), showAdvanced?: fun()} embedded: a panel inside another editor, which uploads the record itself; inPlace: a window that writes into the record and leaves uploading to the editor that opened it; changed: called after each write into the record; showAdvanced: switches that editor to its Advanced tab
 --- @return Panel|nil controller the editor's root panel
 function BlockEditor.CreatePanel(record, options)
     options = options or {}
@@ -640,7 +666,7 @@ function BlockEditor.CreatePanel(record, options)
         decl = Block.FindHost(record)
         if decl ~= nil and decl.fields ~= nil then
             source = DeepCopy(record)
-            model = BERecordCache.Open(source, decl)
+            model = BERecordCache.Open(source, decl, BERecordCache.FindPartner(record, decl))
             model.savesUnchanged = BERecordCache.SavesUnchanged(model, source, decl)
         else
             model = _emptyModel(record)
@@ -897,7 +923,7 @@ function BlockEditor.CreatePanel(record, options)
 
         --Other people's changes (plan 12.6). The window watches the game's
         --tables; inside another editor, that editor owns the record.
-        monitorAssets = (not embedded) and decl.locate ~= nil or nil,
+        monitorAssets = (not embedded and not options.inPlace) and decl.locate ~= nil or nil,
         refreshAssets = function(element)
             if mod.unloaded then
                 return
@@ -986,9 +1012,10 @@ end
 --- Opens the editor on a record, as a modal window. With no record (the
 --- developer command) it opens the stub ability host's demo record.
 --- @param record? table the record to edit (class, feature, ability, ...)
+--- @param options? {inPlace?: boolean, changed?: fun(record: table)} inPlace: write into the record and let the editor that opened this window save it
 --- @return Panel|nil controller the editor's root panel
-function BlockEditor.Open(record)
-    local controller = BlockEditor.CreatePanel(record)
+function BlockEditor.Open(record, options)
+    local controller = BlockEditor.CreatePanel(record, options)
     if controller ~= nil then
         gamehud.parentPanel:AddChild(controller)
     end

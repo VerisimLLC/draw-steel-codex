@@ -138,4 +138,35 @@ end
 Check(table.concat(titles, " | ") == "Kind of creature | Check a condition", "the picker lists groups by order: " .. table.concat(titles, " | "))
 Check(#BESlots._testGroups("grab") == 0 and #BESlots._testGroups("condition") == 1, "the search finds tests by their words")
 
+-- A scope: its own tests come first under its heading; a test for other scopes is not offered.
+Block.RegisterTest{
+    id = "t.abilityonly", group = "Ability only", label = "Only in an ability", order = 5, scopes = { "default" },
+    make = function() return { k = "id", path = { "Only" } } end,
+    read = function(node) if node.k == "id" and node.path[1] == "Only" then return {} end return nil end,
+    words = function() return { "only" } end,
+    write = function() return { k = "id", path = { "Only" } } end,
+}
+local scope = {
+    id = "trigger",
+    roles = {},
+    testsTitle = "About this event",
+    tests = { {
+        id = "t.event", label = "There is an attacker",
+        make = function() return { k = "id", path = { "HasAttacker" } } end,
+        read = function(node) if node.k == "id" and node.path[1] == "HasAttacker" then return {} end return nil end,
+        words = function() return { "there is an attacker" } end,
+    } },
+}
+titles = {}
+for _, group in ipairs(BESlots._testGroups("", scope)) do
+    titles[#titles + 1] = group.title
+end
+Check(titles[1] == "About this event" and table.concat(titles, "|"):find("Ability only") == nil, "a scope lists its own tests first and hides tests for other scopes: " .. table.concat(titles, " | "))
+local _, scoped = BESlots._testPieces("HasAttacker and Only", scope)
+scoped = scoped or {}
+Check(scoped[1].text == "there is an attacker" and scoped[3].edit == "formula", "a scope's test reads its part; a test for another scope does not")
+local _, plain = BESlots._testPieces("Only")
+plain = plain or {}
+Check(plain[1].text == "only", "with no scope the ability's own tests read")
+
 print("block_test_picker_test: " .. g_checks .. " checks passed")

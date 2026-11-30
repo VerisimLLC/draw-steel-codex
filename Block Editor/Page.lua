@@ -267,6 +267,29 @@ local function _section(section)
         end,
         data = { sectionId = section.id },
     }
+    --a section shown only for some records hides with its header and rule.
+    if section.when ~= nil then
+        local when = section.when --[[@as fun(values: table): boolean]]
+        local function Show(state)
+            local model = state:Model()
+            local ok, shown = pcall(when, model ~= nil and model.values or {})
+            local hidden = ok and shown == false
+            header:SetClass("collapsed", hidden)
+            rule:SetClass("collapsed", hidden)
+            --a record's kind never changes while it is open, so hiding is never undone.
+            if hidden then
+                content:SetClass("collapsed", true)
+            end
+        end
+        local wrapper = gui.Panel{
+            width = 0,
+            height = 0,
+            [BlockEditor.REFRESH_EVENT] = function(element, state)
+                Show(state)
+            end,
+        }
+        return { wrapper, header, rule, content }
+    end
     return { header, rule, content }
 end
 
@@ -346,7 +369,7 @@ BEPage.OpenPasteBox = _openPasteBox
 --- the others (header, rule, a hint) with ordinary buttons: "Paste ability
 --- text..." when the host reads text, then the host's starters. Each fills
 --- the record as one undo step.
---- @param templates {label: string, items: {text: string, apply?: fun(model: table)}[], paste?: fun(model: table, text: string): string}
+--- @param templates BlockTemplates
 --- @return Panel
 local function _templates(templates)
     local buttons = {}
@@ -372,6 +395,8 @@ local function _templates(templates)
             _openPasteBox(element, paste)
         end, T("blockeditor.paste.help"))
     end
+    --- @type {button: Panel, when: fun(values: table): boolean}[] starters shown only for some records
+    local limited = {}
     for _, item in ipairs(templates.items) do
         local apply = item.apply
         Button(item.text, apply ~= nil and function(element)
@@ -384,12 +409,15 @@ local function _templates(templates)
                 end
             end)
         end or nil, apply == nil and T("blockeditor.not_yet") or nil)
+        if item.when ~= nil then
+            limited[#limited + 1] = { button = buttons[#buttons], when = item.when }
+        end
     end
 
     --- @type Panel the hint and buttons, which the header's caret folds away
     local body = gui.Panel{
         classes = {"beStartBody"},
-        gui.Label{ classes = {"beStartHint"}, text = T("blockeditor.start.hint"), interactable = false },
+        gui.Label{ classes = {"beStartHint"}, text = templates.hint or T("blockeditor.start.hint"), interactable = false },
         gui.Panel{ classes = {"beStartRow"}, children = buttons },
     }
     local header, rule = BEStyles.SectionHeader{
@@ -405,11 +433,20 @@ local function _templates(templates)
         header,
         rule,
         body,
-        --a first step only: it goes once the record has steps.
+        --a first step only: it goes once the record is no longer blank (has steps).
         [BlockEditor.REFRESH_EVENT] = function(element, state)
             --- @cast state BEState
             local model = state:Model()
-            element:SetClass("collapsed", model ~= nil and #(model.blocks or {}) > 0)
+            local blank = model ~= nil and #(model.blocks or {}) == 0
+            if model ~= nil and templates.blank ~= nil then
+                local ok, result = pcall(templates.blank, model)
+                blank = ok and result == true
+            end
+            element:SetClass("collapsed", not blank)
+            for _, entry in ipairs(limited) do
+                local ok, shown = pcall(entry.when, model ~= nil and model.values or {})
+                entry.button:SetClass("collapsed", not (ok and shown))
+            end
         end,
     }
 end

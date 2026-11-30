@@ -524,3 +524,31 @@ Abilities and Power Roll Triggers in one model), trigger symbols read from
 `TriggeredAbility.triggers`, scoping the test picker to an event, the "This is" switch, the Simple
 tab hook for `TriggeredAbility:GenerateEditor`, round-trip targets and a seven-step build order.
 It ends with three open questions for the owner.
+
+## 25. Phase 3 started: steps 1-3 (2026-11-30, run in DMHub)
+
+Following [`PHASE3_DESIGN.md`](PHASE3_DESIGN.md) section 9. Details are in its "Step 1 findings"
+and "Steps 2 and 3 done" sections.
+- Step 1, engine facts: in a power roll trigger's formulas `Triggerer` and `Self` are **you**; the
+  creature that set it off is `Caster` or `Target` by event. The prototype had this backwards.
+  A power roll trigger has three conditions (`targetFilter`, `abilityFilter`, `filterCondition`).
+- Steps 2-3: `MCDMTriggerBlocks.lua` (new, registered in Draw Steel Core Rules after
+  `MCDMAbilityBlocks`) holds the event list and a read-only trigger host. All 1,772 triggers save
+  back identical, plain and forced; 1,477 open with every step as a block.
+- Step 4 (same day): the Simple tab inside the triggered ability dialog (`AbilityEditor.WrapWithViews`,
+  given the trigger modifier as `owner`), "Edit as blocks" for power roll triggers (a floating window
+  with `inPlace`), and the header rows. See "Step 4 done" in the design note.
+- Step 5 (same day): test scopes. "Only triggers if" reads the event's own values and creatures
+  ("there is an attacker", "the triggering creature is within 1 square of you"); 664 of 936 trigger
+  conditions read entirely as blocks. See "Step 5 done" in the design note.
+- Step 6 (same day): a trigger's card (its Triggered Ability Display) is edited on the side-panel
+  card and turned on or off from What it is, through a new generic `BlockHost.partner`. All 1,772
+  triggers and their 309 cards save back identical. See "Step 6 done" in the design note.
+- Requirement wording: checked, not a bug (requirements are checked per target in the engine).
+- Step 7 (same day): "Change the roll" on power roll triggers, six blocks over the power modifier's
+  fields; 136 of 152 open with them. See "Step 7 done" in the design note.
+- New triggers (same day): a trigger is created by "+ Add Modifier" in a feature, whose type
+  picks its kind; a blank one now gets "Start from" starters of its kind in the Simple editor.
+- Step 8 designed (same day): [`STEP8_KIND_SWITCH.md`](STEP8_KIND_SWITCH.md) is the locked brief for
+  the "This is an ability / a triggered ability" switch and the Simple editor's new Save model
+  (edits held until Save). Not built yet. Copy rows 11-13 are drafts to confirm.

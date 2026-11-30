@@ -437,10 +437,15 @@ function BESidePanel.Create(host)
             --the preview first: the Codex tooltip when it can draw the saved copy.
             local tooltip = nil
             local saved = nil
-            if record ~= nil and rawget(_G, "CreateAbilityTooltip") ~= nil then
+            if record ~= nil and (host.preview ~= nil or rawget(_G, "CreateAbilityTooltip") ~= nil) then
                 local ok, result = pcall(function()
                     saved = BERecordCache.Save(model, record, host)
-                    return CreateAbilityTooltip(saved, { width = SIDE_CARD_WIDTH, halign = "left", valign = "top" })
+                    local options = { width = SIDE_CARD_WIDTH, halign = "left", valign = "top" }
+                    --a host whose records are not abilities draws its own preview (or none).
+                    if host.preview ~= nil then
+                        return host.preview(saved, options, model)
+                    end
+                    return CreateAbilityTooltip(saved, options)
                 end)
                 if ok then
                     tooltip = result
@@ -453,7 +458,7 @@ function BESidePanel.Create(host)
                 local parts = {}
                 local links = {}
                 if host.cardLines ~= nil and saved ~= nil then
-                    local ok, entries = pcall(host.cardLines, saved)
+                    local ok, entries = pcall(host.cardLines, saved, model)
                     if ok and type(entries) == "table" then
                         links = _editableCard(tooltip, entries)
                         --said above the card, with a pencil, so it is read before the card is.

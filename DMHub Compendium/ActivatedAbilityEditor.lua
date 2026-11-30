@@ -4046,6 +4046,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--args-copy loop below doesn't leak it onto the dialog panel.
 	local customTriggerContext = options.customTriggerContext
 	options.customTriggerContext = nil
+	--the record holding this ability (a trigger modifier), for the editor's Simple tab.
+	local owner = options.owner
+	options.owner = nil
 
 
 	if options.hide ~= nil then
@@ -4479,7 +4482,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				-- re-navigates the user to the original entry point.
 				-- Other GenerateEditor variants ignore the field.
 				mainFormPanel.children = {
-					editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext}),
+					editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner}),
 				}
 				SetMinimized(false)
 

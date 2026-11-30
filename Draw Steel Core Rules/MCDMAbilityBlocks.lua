@@ -1344,23 +1344,55 @@ local REQUIREMENTS = {
 
 local NormName = Block.NormName
 
---- Who a name belongs to: the target (bare, or Target.X) or you (Caster.X).
+--- Whose names an ability's formulas read: a bare name or Target.X is the
+--- target's, Caster.X is yours. A trigger's condition gives its own roles
+--- (MCDMTriggerBlocks.lua), where a bare name is yours.
+--- @type BlockTestRole[]
+local ABILITY_ROLES = {
+    { id = "target", prefixes = { "", "target" }, write = "Target", name = "the target", whose = "the target's" },
+    { id = "you", prefixes = { "caster" }, write = "Caster", name = "you", whose = "your", plural = true },
+}
+
+--- The roles a formula reads with.
+--- @param scope BlockTestScope|nil
+--- @return BlockTestRole[]
+local function _roles(scope)
+    return scope ~= nil and scope.roles or ABILITY_ROLES
+end
+
+--- A role by id, else the scope's first.
+--- @param id string|nil
+--- @param scope BlockTestScope|nil
+--- @return BlockTestRole
+local function _role(id, scope)
+    local roles = _roles(scope)
+    for _, role in ipairs(roles) do
+        if role.id == id then
+            return role
+        end
+    end
+    return roles[1]
+end
+
+--- Who a name belongs to, by the scope's roles: a bare name, or Prefix.X.
 --- @param path string[]|nil
---- @return string|nil who "target" or "you"
+--- @param scope BlockTestScope|nil
+--- @return string|nil who the role's id
 --- @return string|nil prefix the prefix as written (nil when bare)
 --- @return string|nil field the name as written
-local function _subject(path)
-    if type(path) ~= "table" then
+local function _subject(path, scope)
+    if type(path) ~= "table" or (#path ~= 1 and #path ~= 2) then
         return nil, nil, nil
     end
-    if #path == 1 then
-        return "target", nil, path[1]
-    elseif #path == 2 then
-        local prefix = NormName(path[1])
-        if prefix == "target" then
-            return "target", path[1], path[2]
-        elseif prefix == "caster" then
-            return "you", path[1], path[2]
+    local prefix = #path == 2 and NormName(path[1]) or ""
+    for _, role in ipairs(_roles(scope)) do
+        for _, name in ipairs(role.prefixes) do
+            if name == prefix then
+                if #path == 1 then
+                    return role.id, nil, path[1]
+                end
+                return role.id, path[1], path[2]
+            end
         end
     end
     return nil, nil, nil
@@ -1377,11 +1409,25 @@ local function _subjectNode(values, field)
     return { k = "id", path = { values.prefix, field } }
 end
 
---- "the target" / "you", and its possessive and verbs.
-local WHO_WORDS = {
-    target = { name = "the target", whose = "the target's", is = "is", has = "has" },
-    you = { name = "you", whose = "your", is = "are", has = "have" },
-}
+--- A new name node about a role ("Subject.Winded", or bare "Winded").
+--- @param role BlockTestRole
+--- @param field string
+--- @return BlockFormulaNode
+local function _roleNode(role, field)
+    if role.write == "" then
+        return { k = "id", path = { field } }
+    end
+    return { k = "id", path = { role.write, field } }
+end
+
+--- How a role reads in a test: its name, possessive and verbs.
+--- @param id string|nil
+--- @param scope BlockTestScope|nil
+--- @return {name: string, whose: string, is: string, has: string, plural: boolean}
+local function _whoWords(id, scope)
+    local role = _role(id, scope)
+    return { name = role.name, whose = role.whose, is = role.plural and "are" or "is", has = role.plural and "have" or "has", plural = role.plural == true }
+end
 
 --- A test may arrive wrapped in "not": its inner node, and whether it was.
 --- @param node BlockFormulaNode
@@ -1463,16 +1509,16 @@ local function _factTest(spec)
         search = spec.search,
         order = spec.order,
         slots = { fact = { kind = "choice", default = spec.facts[1].id, options = spec.facts }, isTarget = isTarget, isYou = isYou },
-        make = function()
-            local prefix = spec.who == "you" and "Caster" or "Target"
-            return { k = "id", path = { prefix, spec.facts[1].id } }
+        make = function(scope)
+            local role = _role(spec.who == "you" and "you" or nil, scope)
+            return _roleNode(role, spec.facts[1].id)
         end,
-        read = function(node)
+        read = function(node, scope)
             local inner, negated = _unwrapNot(node)
             if inner.k ~= "id" then
                 return nil
             end
-            local who, prefix, field = _subject(inner.path)
+            local who, prefix, field = _subject(inner.path, scope)
             local fact = field ~= nil and known[NormName(field)] or nil
             if who == nil or fact == nil then
                 return nil
@@ -1481,12 +1527,12 @@ local function _factTest(spec)
             --the fact as written stays when unchanged ("winded" keeps its case).
             return { who = who, prefix = prefix, fact = fact, written = field, isTarget = answer, isYou = answer }
         end,
-        words = function(values)
-            local words = WHO_WORDS[values.who] or WHO_WORDS.target
-            return { words.name, { slot = values.who == "you" and "isYou" or "isTarget" }, { slot = "fact" } }
+        words = function(values, scope)
+            local words = _whoWords(values.who, scope)
+            return { words.name, { slot = words.plural and "isYou" or "isTarget" }, { slot = "fact" } }
         end,
-        write = function(values, node)
-            local answer = values.who == "you" and values.isYou or values.isTarget
+        write = function(values, node, scope)
+            local answer = _whoWords(values.who, scope).plural and values.isYou or values.isTarget
             local field = (values.written ~= nil and NormName(values.written) == NormName(values.fact)) and values.written or values.fact
             return _maybeNot(_subjectNode(values, field), answer == "no")
         end,
@@ -1506,31 +1552,32 @@ local function _hasTest(spec)
         search = spec.search,
         order = spec.order,
         slots = { value = spec.value, hasTarget = hasTarget, hasYou = hasYou },
-        make = function()
-            return { k = "has", l = { k = "id", path = { "Target", spec.list } }, r = { k = "str", v = spec.default } }
+        make = function(scope)
+            return { k = "has", l = _roleNode(_role(nil, scope), spec.list), r = { k = "str", v = spec.default } }
         end,
-        read = function(node)
+        read = function(node, scope)
             local inner, negated = _unwrapNot(node)
             if inner.k ~= "has" or inner.l == nil or inner.l.k ~= "id" or inner.r == nil or inner.r.k ~= "str" then
                 return nil
             end
-            local who, prefix, field = _subject(inner.l.path)
+            local who, prefix, field = _subject(inner.l.path, scope)
             if who == nil or NormName(field) ~= NormName(spec.list) then
                 return nil
             end
             local answer = (negated ~= (inner.neg == true)) and "no" or "yes"
-            return { who = who, prefix = prefix, field = field, value = inner.r.v, hasTarget = answer, hasYou = answer, notForm = negated }
+            --"not (X has Y)" keeps its brackets inside the "not".
+            return { who = who, prefix = prefix, field = field, value = inner.r.v, hasTarget = answer, hasYou = answer, notForm = negated, innerParens = negated and inner.parens or nil, kwText = inner.kwText, notKw = negated and node.kwText or nil }
         end,
-        words = function(values)
-            local words = WHO_WORDS[values.who] or WHO_WORDS.target
-            return { words.name, { slot = values.who == "you" and "hasYou" or "hasTarget" }, "the", { slot = "value" }, spec.noun }
+        words = function(values, scope)
+            local words = _whoWords(values.who, scope)
+            return { words.name, { slot = words.plural and "hasYou" or "hasTarget" }, "the", { slot = "value" }, spec.noun }
         end,
-        write = function(values, node)
-            local answer = values.who == "you" and values.hasYou or values.hasTarget
-            local has = { k = "has", l = _subjectNode(values, values.field or spec.list), r = { k = "str", v = tostring(values.value or "") } }
+        write = function(values, node, scope)
+            local answer = _whoWords(values.who, scope).plural and values.hasYou or values.hasTarget
+            local has = { k = "has", l = _subjectNode(values, values.field or spec.list), r = { k = "str", v = tostring(values.value or "") }, kwText = values.kwText, parens = values.innerParens }
             --"not X has" stays that way; otherwise "has not".
             if answer == "no" and values.notForm then
-                return { k = "not", a = has }
+                return { k = "not", a = has, kwText = values.notKw }
             end
             has.neg = answer == "no" or nil
             return has
@@ -1540,6 +1587,8 @@ end
 
 Block.RegisterTest{
     id = "ds.enemy",
+    --"Enemy" is the target filter's own name: an ability's formulas only.
+    scopes = { "default" },
     group = "Check what kind of creature", groupHelp = "Enemy, minion, hero, keywords, size.",
     label = "The target is an enemy, or an ally",
     example = "Enemy",
@@ -1610,21 +1659,21 @@ Block.RegisterTest{
         op = { kind = "choice", default = ">=", options = COMPARE_OPS },
         right = { kind = "formula", style = "formula", default = "1", options = {} },
     },
-    make = function()
-        return { k = "cmp", op = ">=", l = { k = "id", path = { "Target", "Level" } }, r = { k = "num", v = "1" } }
+    make = function(scope)
+        return { k = "cmp", op = ">=", l = _roleNode(_role(nil, scope), "Level"), r = { k = "num", v = "1" } }
     end,
-    read = function(node)
+    read = function(node, scope)
         if node.k ~= "cmp" or node.l == nil or node.l.k ~= "id" or node.r == nil then
             return nil
         end
-        local who, prefix, field = _subject(node.l.path)
+        local who, prefix, field = _subject(node.l.path, scope)
         if who == nil then
             return nil
         end
         return { who = who, prefix = prefix, field = field, op = node.op, right = Block.PrintFormula(node.r), rightNode = DeepCopy(node.r) }
     end,
-    words = function(values)
-        local words = WHO_WORDS[values.who] or WHO_WORDS.target
+    words = function(values, scope)
+        local words = _whoWords(values.who, scope)
         return { words.whose, { slot = "field" }, { slot = "op" }, { slot = "right" } }
     end,
     write = function(values, node)
@@ -1643,6 +1692,8 @@ _hasTest{
 }
 Block.RegisterTest{
     id = "ds.potency",
+    --Cast.PassesPotency: only an ability's own formulas have a potency to check.
+    scopes = { "default" },
     group = "Check potency", groupHelp = "As on a card: M < STRONG means the effect lands if the target's Might is below the potency. Change M after.",
     label = "The target fails a potency check (M < strong)",
     example = "the effect lands if the target's characteristic is below the potency",
@@ -1701,6 +1752,12 @@ _factTest{
     search = "winded bloodied half health stamina dying dead", order = 50, who = "target",
     facts = { { id = "Winded", text = "winded" }, { id = "Dying", text = "dying" }, { id = "Dead", text = "dead" } },
 }
+_factTest{
+    id = "ds.state", group = "Check effects", label = "The target is concealed, or affected by a save-ends effect",
+    search = "save ends saving throw concealed hidden rampaging state", order = 61, who = "target",
+    facts = { { id = "Save Ends Effects", text = "affected by an effect a saving throw can end" }, { id = "Concealed", text = "concealed" },
+        { id = "Rampaging", text = "rampaging" } },
+}
 _hasTest{
     id = "ds.effect", group = "Check effects", groupHelp = "Ongoing effects and effects a saving throw can end.", label = "The target has an ongoing effect",
     search = "ongoing effect buff marker", order = 60, list = "Ongoing Effects", noun = "effect",
@@ -1708,6 +1765,8 @@ _hasTest{
 }
 Block.RegisterTest{
     id = "ds.distance",
+    --"from you" by Caster.Distance: an ability's formulas (a trigger has its own distance test).
+    scopes = { "default" },
     group = "Check what's nearby", groupHelp = "Distance, and creatures close by.",
     label = "The target is within [1] square of you",
     search = "distance range adjacent near within squares",
@@ -1858,6 +1917,14 @@ local function _sourceOf(ability)
         return source
     end
     pcall(function() source = ability:FindCompendiumSource() end)
+    --a record that is not an ability (a trigger modifier) has no such method:
+    --find the row holding its guid and name.
+    if source == nil then
+        local guid, name = rawget(ability, "guid"), rawget(ability, "name")
+        if type(guid) == "string" then
+            return FindCompendiumSourceByGuidAndName(guid, name)
+        end
+    end
     return source
 end
 
@@ -2361,7 +2428,9 @@ local function _cardLines(saved)
     return lines
 end
 
-Block.RegisterHost{
+--- @type BlockHost
+local ABILITY_HOST
+ABILITY_HOST = {
     id = "ability",
     upload = _uploadOwner,
     locate = _locate,
@@ -2595,3 +2664,42 @@ Block.RegisterHost{
     end,
     order = 20,
 }
+Block.RegisterHost(ABILITY_HOST)
+
+--- What the trigger host (MCDMTriggerBlocks.lua) shares with the ability host:
+--- the field helpers, the header slots, and finding, saving and listing records.
+--- @class AbilityBlocks
+AbilityBlocks = {
+    --- @type fun(record: table, fieldName: string, value: any, original: any)
+    Set = _set,
+    --- @type fun(fieldName: string, default: any): BlockField
+    PlainField = _plainField,
+    Slots = SLOTS,
+    Fields = FIELDS,
+    --- @type fun(): string[]
+    Tables = _abilityTables,
+    --- @type fun(record: table): boolean
+    UploadOwner = _uploadOwner,
+    --- @type fun(record: table): table|nil
+    Locate = _locate,
+    --- @type fun(step: table): string
+    StepName = _stepName,
+    --where a record is stored: the row it was listed from, or the one holding its guid and name.
+    --- @type fun(record: table): {tableid: string, key: string, path: any[]}|nil
+    SourceOf = _sourceOf,
+    --the ability host as registered, for its shelf and add-row words.
+    Host = ABILITY_HOST,
+    --how a test reads names by a scope's roles (the trigger file's tests use them too).
+    --- @type fun(path: string[]|nil, scope: BlockTestScope|nil): string|nil, string|nil, string|nil
+    Subject = _subject,
+    --- @type fun(id: string|nil, scope: BlockTestScope|nil): BlockTestRole
+    Role = _role,
+}
+
+--- Remembers where a listed record is stored, so saving goes back to that row
+--- (several rows can hold records with the same guid).
+--- @param record table
+--- @param source {tableid: string, key: string, path: any[]}
+function AbilityBlocks.RememberSource(record, source)
+    g_sources[record] = source
+end

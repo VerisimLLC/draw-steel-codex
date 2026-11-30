@@ -2113,6 +2113,8 @@ CharacterModifier.TypeInfo.trigger = {
 							root:AddChild(modifier.triggeredAbility:ShowEditActivatedAbilityDialog{
                                 destroy = savefn,
                                 reopen = mount,
+                                --the modifier holding it, so the Simple tab can edit the whole trigger.
+                                owner = modifier,
                             })
 						end
 						mount()

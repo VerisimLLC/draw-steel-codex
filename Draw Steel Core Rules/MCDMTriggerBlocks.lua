@@ -1,0 +1,2347 @@
+local mod = dmhub.GetModLoading()
+
+--[[
+    The Block Editor's trigger host (docs/block-editor/PHASE3_DESIGN.md).
+
+    Draw Steel stores a trigger as one of two CharacterModifiers:
+      - a triggered ability: behavior "trigger", the ability in triggeredAbility;
+      - a power roll trigger: behavior "powertabletrigger", which changes a power
+        roll while it is made; its ordinary steps are in
+        powerRollModifier.customTrigger.
+    Both open into one model here. An opened trigger saves as the kind it was
+    opened as.
+
+    The event list merges the two kinds' events ("When an ally takes damage" is
+    losehitpoints as a triggered ability and takedamage as a power roll trigger).
+    The engine's own event list (TriggeredAbility.triggers) is read each time the
+    editor opens, so events any mod adds appear with their own names.
+]]
+
+--- @class TriggerBlocks
+TriggerBlocks = {}
+
+--[[
+    Engine facts this file relies on (checked 2026-11-30):
+    - In a power roll trigger's targetFilter / abilityFilter, Self and Triggerer
+      are the trigger's OWNER, not the creature that set it off
+      (PowerTableTriggers.lua: triggerer = token.properties). The creature that
+      set it off is Caster (powerroll, dealdamage, casting) or Target (takedamage,
+      strike, forcemoved).
+    - A triggered ability's subject "any" includes you, "other" does not; a power
+      roll trigger's "anycreature" includes you, and it has no "other".
+    - A power roll trigger's cost is powerRollModifier.resourceCostType "cost"
+      (Heroic Resource, or Malice for a monster) or "epic"; its keywords are
+      powerRollModifier.keywords.
+]]
+
+--- The merged event list, in menu order: the common ones first (the
+--- prototype's order), then the rest. ta / prt: the id each record kind saves.
+--- @type {id: string, you: string, other: string, ta?: string, prt?: string, common?: boolean}[]
+local EVENTS = {
+    { id = "damaged", you = "take damage", other = "takes damage", ta = "losehitpoints", prt = "takedamage", common = true },
+    { id = "struck", you = "are targeted by a strike", other = "is targeted by a strike", ta = "targetwithability", prt = "strike", common = true },
+    { id = "rolls", you = "make a power roll", other = "makes a power roll", ta = "rollpower", prt = "powerroll", common = true },
+    { id = "dealsdamage", you = "deal damage", other = "deals damage", ta = "dealdamage", prt = "dealdamage", common = true },
+    { id = "forcemoved", you = "are force moved", other = "is force moved", ta = "forcemove", prt = "forcemoved", common = true },
+    { id = "startturn", you = "start your turn", other = "starts their turn", ta = "beginturn", common = true },
+    { id = "endturn", you = "end your turn", other = "ends their turn", ta = "endturn", common = true },
+    { id = "winded", you = "become winded", other = "becomes winded", ta = "winded", common = true },
+    { id = "zero", you = "drop to 0 Stamina", other = "drops to 0 Stamina", ta = "zerohitpoints", common = true },
+    { id = "dies", you = "die", other = "dies", ta = "creaturedeath", common = true },
+    { id = "condition", you = "gain a condition", other = "gains a condition", ta = "inflictcondition", common = true },
+    { id = "usesability", you = "use an ability", other = "uses an ability", ta = "useability", common = true },
+    { id = "finishmove", you = "finish moving", other = "finishes moving", ta = "finishmove", common = true },
+    { id = "drawsteel", you = "roll initiative", other = "rolls initiative", ta = "rollinitiative", common = true },
+
+    { id = "attack", you = "attack an enemy", other = "attacks an enemy", ta = "attack" },
+    { id = "forcemoves", you = "force move a creature", other = "force moves a creature", prt = "forcemove" },
+    { id = "casting", you = "start using an ability", other = "starts using an ability", prt = "casting" },
+    { id = "move", you = "start moving", other = "starts moving", ta = "move" },
+    { id = "teleport", you = "teleport", other = "teleports", ta = "teleport" },
+    { id = "teleportmove", you = "teleport as movement", other = "teleports as movement", ta = "teleportmove" },
+    { id = "startround", you = "a round starts", other = "a round starts", ta = "beginround" },
+    { id = "endround", you = "a round ends", other = "a round ends", ta = "endround" },
+    { id = "endcombat", you = "combat ends", other = "combat ends", ta = "endcombat" },
+    { id = "collide", you = "collide with a creature or object", other = "collides with a creature or object", ta = "collide" },
+    { id = "fall", you = "land from a fall", other = "lands from a fall", ta = "fall" },
+    { id = "fallenon", you = "have a creature land on you from a fall", other = "has a creature land on them from a fall", ta = "fallenon" },
+    { id = "wallbreak", you = "break through a wall", other = "breaks through a wall", ta = "wallbreak" },
+    { id = "dying", you = "become dying", other = "becomes dying", ta = "dying" },
+    { id = "savefail", you = "fail a saving throw", other = "fails a saving throw", ta = "savefail" },
+    { id = "fumble", you = "fumble an attack", other = "fumbles an attack", ta = "fumble" },
+    { id = "miss", you = "miss with an attack", other = "misses with an attack", ta = "miss" },
+    { id = "attacked", you = "are attacked", other = "is attacked", ta = "attacked" },
+    { id = "kill", you = "kill a creature", other = "kills a creature", ta = "kill" },
+    { id = "startrespite", you = "start a respite", other = "starts a respite", ta = "startrespite" },
+    { id = "endrespite", you = "finish a respite", other = "finishes a respite", ta = "endrespite" },
+    { id = "custom", you = "set off a custom trigger", other = "sets off a custom trigger", ta = "custom" },
+    { id = "linked", you = "set off a linked trigger", other = "sets off a linked trigger", ta = "linkedtrigger" },
+    { id = "movethrough", you = "move through a creature's space", other = "moves through a creature's space", ta = "movethrough" },
+    { id = "finishability", you = "finish using an ability", other = "finishes using an ability", ta = "finishability" },
+    { id = "usesignature", you = "use a signature strike or area ability", other = "uses a signature strike or area ability", ta = "castsignature" },
+    { id = "usetriggered", you = "use a triggered action", other = "uses a triggered action", ta = "usetriggeredaction" },
+    { id = "regainstamina", you = "regain Stamina", other = "regains Stamina", ta = "regainhitpoints" },
+    { id = "gaintempstamina", you = "gain temporary Stamina", other = "gains temporary Stamina", ta = "gaintempstamina" },
+    { id = "useresource", you = "use a resource", other = "uses a resource", ta = "useresource" },
+    { id = "gainresource", you = "gain a resource", other = "gains a resource", ta = "gainresource" },
+    { id = "earnvictory", you = "earn a Victory", other = "earns a Victory", ta = "earnvictory" },
+    { id = "departadjacent", you = "move away from a creature", other = "moves away from a creature", ta = "departadjacent" },
+    { id = "leaveadjacent", you = "have a creature move away from you", other = "has a creature move away from them", ta = "leaveadjacent" },
+    { id = "leaveadjacentorshift", you = "have a creature move or shift away from you", other = "has a creature move or shift away from them", ta = "leaveadjacentorshift" },
+    { id = "prestartturn", you = "are about to start your turn", other = "is about to start their turn", ta = "prestartturn" },
+    { id = "reactiveroll", you = "make a reactive roll against damage", other = "makes a reactive roll against damage", ta = "saveagainstdamage" },
+    { id = "squadminions", you = "lose minions from your squad", other = "loses minions from their squad", ta = "squadminiondeaths" },
+    { id = "placed", you = "are placed on the map", other = "is placed on the map", ta = "placedonmap" },
+    { id = "pressureplate", you = "step on a pressure plate", other = "steps on a pressure plate", ta = "pressureplate" },
+    { id = "pressureplateoff", you = "step off a pressure plate", other = "steps off a pressure plate", ta = "pressureplateoff" },
+    { id = "objectdestroyed", you = "are destroyed (objects)", other = "is destroyed (objects)", ta = "objectdestroyed" },
+    { id = "objectturnstart", you = "any turn starts (objects)", other = "any turn starts (objects)", ta = "objectturnstart" },
+    { id = "objectturnend", you = "any turn ends (objects)", other = "any turn ends (objects)", ta = "objectturnend" },
+}
+
+--- Who sets a trigger off, and what each record kind saves it as (nil: that
+--- kind cannot say it).
+--- @type {id: string, text: string, ta?: string, prt?: string}[]
+local WHO = {
+    { id = "self", text = "you", ta = "self", prt = "self" },
+    { id = "selfally", text = "you or an ally", ta = "selfandallies", prt = "selforally" },
+    { id = "ally", text = "an ally", ta = "allies", prt = "ally" },
+    { id = "enemy", text = "an enemy", ta = "enemy", prt = "enemy" },
+    { id = "any", text = "any creature", ta = "any", prt = "anycreature" },
+    { id = "otherheroes", text = "another hero", ta = "otherheroes" },
+    { id = "selfandheroes", text = "you or another hero", ta = "selfandheroes" },
+    { id = "other", text = "another creature", ta = "other" },
+}
+
+--- The record kind a trigger modifier is: "ta" (triggered ability), "prt"
+--- (power roll trigger) or nil (not a trigger).
+--- @param record table
+--- @return string|nil
+function TriggerBlocks.Kind(record)
+    local behavior = nil
+    pcall(function() behavior = rawget(record, "behavior") end)
+    if behavior == "trigger" and type(rawget(record, "triggeredAbility")) == "table" then
+        return "ta"
+    elseif behavior == "powertabletrigger" then
+        return "prt"
+    end
+    return nil
+end
+
+--- The engine's events, by id (TriggeredAbility.triggers, which RegisterTrigger
+--- calls add to as well).
+--- @return table<string, table>
+local function _engineEvents()
+    local result = {}
+    local list = rawget(_G, "TriggeredAbility") ~= nil and TriggeredAbility.triggers or nil
+    for _, entry in ipairs(list or {}) do
+        if type(entry) == "table" and type(entry.id) == "string" then
+            result[entry.id] = entry
+        end
+    end
+    return result
+end
+
+--- An engine event's symbols in the editor's shape, by symbol id.
+--- @param engine table|nil
+--- @return table<string, {name: string, type: string, desc?: string, prose?: string, options?: string}>|nil
+local function _symbols(engine)
+    if engine == nil or type(engine.symbols) ~= "table" then
+        return nil
+    end
+    local result = {}
+    for key, def in pairs(engine.symbols) do
+        if type(def) == "table" then
+            local name = def.name
+            if (name == nil or name == "") and type(key) == "string" then
+                name = key
+            end
+            result[tostring(key)] = {
+                name = tostring(name),
+                type = tostring(def.type or ""),
+                desc = def.desc,
+                prose = def.prose ~= "" and def.prose or nil,
+                options = def.valueOptionsSource,
+            }
+        end
+    end
+    return result
+end
+
+--- Every event the editor offers: the list above with the engine's symbols, then
+--- any engine event the list does not name, worded with its own name.
+--- @return BlockTrigger[]
+function TriggerBlocks.Events()
+    local engine = _engineEvents()
+    local result = {}
+    local named = {}
+    for index, event in ipairs(EVENTS) do
+        local entry = {
+            id = event.id,
+            you = event.you,
+            other = event.other,
+            ta = event.ta,
+            prt = event.prt,
+            common = event.common,
+            order = index,
+            symbols = event.ta ~= nil and _symbols(engine[event.ta]) or nil,
+        }
+        if event.ta ~= nil then
+            named[event.ta] = true
+        end
+        result[#result + 1] = entry
+    end
+    local extra = {}
+    for id, def in pairs(engine) do
+        if not named[id] then
+            local words = string.lower(tostring(def.text or id))
+            extra[#extra + 1] = { id = "ta:" .. id, you = words, other = words, ta = id, symbols = _symbols(def) }
+        end
+    end
+    table.sort(extra, function(a, b) return a.id < b.id end)
+    for _, entry in ipairs(extra) do
+        entry.order = #result + 1
+        result[#result + 1] = entry
+    end
+    return result
+end
+
+Block.RegisterSource{ id = "ds.triggers", kind = "trigger", gather = TriggerBlocks.Events }
+
+--- The event entry a record kind's event id is, or nil when the editor has no
+--- entry for it.
+--- @param kind string "ta" or "prt"
+--- @param engineId string
+--- @return BlockTrigger|nil
+function TriggerBlocks.EventFor(kind, engineId)
+    for _, entry in ipairs(Block.All("trigger")) do
+        --- @cast entry BlockTrigger
+        if entry[kind] == engineId then
+            return entry
+        end
+    end
+    return nil
+end
+
+----------------------------------------------------------------------------
+-- The record's own fields. Each reads the same value from either kind and
+-- writes it back to that kind's field. A value the editor has no word for is
+-- kept as "<kind>:<saved value>" and written back as it was.
+----------------------------------------------------------------------------
+
+--- The inner ability holding a trigger's steps: the triggered ability, or a power
+--- roll trigger's follow-up (nil while it has none).
+--- @param record table
+--- @return table|nil
+function TriggerBlocks.Inner(record)
+    local kind = TriggerBlocks.Kind(record)
+    if kind == "ta" then
+        return rawget(record, "triggeredAbility")
+    elseif kind == "prt" then
+        local modifier = rawget(record, "powerRollModifier")
+        if type(modifier) == "table" then
+            local inner = rawget(modifier, "customTrigger")
+            if type(inner) == "table" then
+                return inner
+            end
+        end
+    end
+    return nil
+end
+
+--- Where one kind of trigger keeps a field.
+--- @class TriggerFieldSpec
+--- @field get fun(record: table): table|nil the table holding the field (the record, or an ability inside it)
+--- @field field string
+--- @field default any what it reads as when not saved
+
+--- A triggered ability's inner ability.
+--- @param record table
+--- @return table|nil
+local function _ta(record)
+    local inner = rawget(record, "triggeredAbility")
+    return type(inner) == "table" and inner or nil
+end
+
+--- A field read from the triggered ability or from the power roll trigger, each
+--- with its own field name and default.
+--- @param ta TriggerFieldSpec
+--- @param prt TriggerFieldSpec
+--- @param fromSaved fun(kind: string, saved: any): any the editor's value for a saved one
+--- @param toSaved fun(kind: string, value: any): any the saved value for the editor's (nil: this kind cannot save it)
+--- @return BlockField
+local function _kindField(ta, prt, fromSaved, toSaved)
+    local function Spec(record)
+        local kind = TriggerBlocks.Kind(record)
+        --- @type TriggerFieldSpec|nil
+        local spec = nil
+        if kind == "ta" then
+            spec = ta
+        elseif kind == "prt" then
+            spec = prt
+        end
+        if spec == nil then
+            return nil, nil, nil
+        end
+        return kind, spec, spec.get(record)
+    end
+    return {
+        touches = { ta.field, prt.field },
+        read = function(record)
+            local kind, spec, target = Spec(record)
+            if kind == nil or spec == nil then
+                return nil
+            end
+            local saved = target ~= nil and Block.FieldValue(target, spec.field) or nil
+            if saved == nil then
+                saved = spec.default
+            end
+            return fromSaved(kind, saved)
+        end,
+        write = function(record, value, original)
+            local kind, spec, target = Spec(record)
+            if kind == nil or spec == nil or target == nil then
+                return
+            end
+            local saved = toSaved(kind, value)
+            if saved ~= nil then
+                AbilityBlocks.Set(target, spec.field, saved, original ~= nil and toSaved(kind, original) or nil)
+            end
+        end,
+    }
+end
+
+--- The record itself.
+--- @param record table
+--- @return table
+local function _self(record)
+    return record
+end
+
+--- A value kept as saved when the editor has no word for it ("ta:hit").
+--- @param kind string
+--- @param saved any
+--- @return string
+local function _raw(kind, saved)
+    return kind .. ":" .. tostring(saved)
+end
+
+--- The saved value inside a raw one, when it is for this kind.
+--- @param kind string
+--- @param value any
+--- @return string|nil
+local function _unraw(kind, value)
+    local prefix = kind .. ":"
+    if type(value) == "string" and string.sub(value, 1, #prefix) == prefix then
+        return string.sub(value, #prefix + 1)
+    end
+    return nil
+end
+
+local FIELDS = {}
+
+--the modifier's name; a triggered ability's inner ability shares it when it did.
+FIELDS.name = {
+    touches = { "name" },
+    read = function(record)
+        return Block.FieldValue(record, "name") or ""
+    end,
+    write = function(record, value, original)
+        AbilityBlocks.Set(record, "name", value, original)
+        local inner = TriggerBlocks.Kind(record) == "ta" and _ta(record) or nil
+        if inner ~= nil and original ~= nil and rawget(inner, "name") == original then
+            inner.name = value
+        end
+    end,
+}
+
+FIELDS.event = _kindField(
+    { get = _ta, field = "trigger", default = "losehitpoints" },
+    { get = _self, field = "trigger", default = "takedamage" },
+    function(kind, saved)
+        local entry = TriggerBlocks.EventFor(kind, tostring(saved))
+        return entry ~= nil and entry.id or _raw(kind, saved)
+    end,
+    function(kind, value)
+        local raw = _unraw(kind, value)
+        if raw ~= nil then
+            return raw
+        end
+        for _, entry in ipairs(Block.All("trigger")) do
+            --- @cast entry BlockTrigger
+            if entry.id == value then
+                return entry[kind]
+            end
+        end
+        return nil
+    end
+)
+
+FIELDS.who = _kindField(
+    { get = _ta, field = "subject", default = "self" },
+    { get = _self, field = "targetType", default = "self" },
+    function(kind, saved)
+        for _, who in ipairs(WHO) do
+            if who[kind] == saved then
+                return who.id
+            end
+        end
+        return _raw(kind, saved)
+    end,
+    function(kind, value)
+        local raw = _unraw(kind, value)
+        if raw ~= nil then
+            return raw
+        end
+        for _, who in ipairs(WHO) do
+            if who.id == value then
+                return who[kind]
+            end
+        end
+        return nil
+    end
+)
+
+--- Passes a value through unchanged, for fields both kinds save alike.
+--- @param kind string
+--- @param value any
+--- @return any
+local function _same(kind, value)
+    return value
+end
+
+FIELDS.range = _kindField(
+    { get = _ta, field = "subjectRange", default = "" },
+    { get = _self, field = "range", default = "" },
+    _same, _same
+)
+
+--- The two action resources a triggered ability names, by the editor's word.
+--- @return table<string, string>
+local function _actionIds()
+    local resource = rawget(_G, "CharacterResource")
+    return {
+        trigger = resource ~= nil and resource.triggerResourceId or "trigger",
+        free = resource ~= nil and resource.freeTriggeredActionResourceId or "free",
+        passive = "none",
+    }
+end
+
+FIELDS.action = _kindField(
+    { get = _ta, field = "actionResourceId", default = "none" },
+    { get = _self, field = "type", default = "trigger" },
+    function(kind, saved)
+        if kind == "prt" then
+            if saved == "trigger" or saved == "free" or saved == "passive" then
+                return saved
+            end
+            return _raw(kind, saved)
+        end
+        for word, id in pairs(_actionIds()) do
+            if id == saved then
+                return word
+            end
+        end
+        return _raw(kind, saved)
+    end,
+    function(kind, value)
+        local raw = _unraw(kind, value)
+        if raw ~= nil then
+            return raw
+        end
+        if kind == "prt" then
+            return value
+        end
+        return _actionIds()[value]
+    end
+)
+
+--who its steps happen to: the inner ability's target type (kept as saved).
+FIELDS.affects = _kindField(
+    { get = _ta, field = "targetType", default = "self" },
+    { get = TriggerBlocks.Inner, field = "targetType", default = "self" },
+    _same, _same
+)
+
+--"Only triggers if". A power roll trigger's formula sees fewer names (see the top of this file).
+FIELDS.condition = _kindField(
+    { get = _ta, field = "conditionFormula", default = "" },
+    { get = _self, field = "targetFilter", default = "" },
+    _same, _same
+)
+
+--Which kind the record is ("ta" or "prt"), so rows can show for one kind only.
+--Never written: an opened trigger keeps its kind.
+FIELDS.kind = {
+    touches = {},
+    read = function(record)
+        return TriggerBlocks.Kind(record)
+    end,
+    write = function(record, value, original) end,
+}
+
+--- A field codec applied to a table inside the record (the inner ability, or a
+--- power roll trigger's power modifier); nil when the record has no such table.
+--- @param get fun(record: table): table|nil
+--- @param field BlockField
+--- @return BlockField
+local function _within(get, field)
+    return {
+        touches = field.touches,
+        changed = field.changed,
+        read = function(record)
+            local target = get(record)
+            if target == nil then
+                return nil
+            end
+            return field.read(target)
+        end,
+        write = function(record, value, original)
+            local target = get(record)
+            if target ~= nil then
+                field.write(target, value, original)
+            end
+        end,
+    }
+end
+
+--- A power roll trigger's power modifier (where its cost and keywords are).
+--- @param record table
+--- @return table|nil
+local function _powerModifier(record)
+    if TriggerBlocks.Kind(record) ~= "prt" then
+        return nil
+    end
+    local modifier = rawget(record, "powerRollModifier")
+    return type(modifier) == "table" and modifier or nil
+end
+
+--- A triggered ability's inner ability, only for that kind.
+--- @param record table
+--- @return table|nil
+local function _taOnly(record)
+    if TriggerBlocks.Kind(record) ~= "ta" then
+        return nil
+    end
+    return _ta(record)
+end
+
+--a triggered ability's cost, keywords and usage limit are the ability's own fields.
+FIELDS.cost = _within(_taOnly, AbilityBlocks.Fields.cost)
+FIELDS.resource = _within(_taOnly, AbilityBlocks.Fields.resource)
+
+--- A triggered ability's usage limit. The game reads the inner ability's
+--- usageLimitOptions; the Advanced editor shows the modifier's own
+--- resourceRefreshType and numCharges and copies them in, counting uses
+--- against the modifier's guid. Writing keeps all three in step.
+--- @param inner BlockField the ability host's limit or charges field
+--- @param modifierField string the modifier's own field
+--- @param key string the usageLimitOptions key
+--- @return BlockField
+local function _triggerLimit(inner, modifierField, key)
+    local field = _within(_taOnly, inner)
+    return {
+        touches = field.touches,
+        changed = field.changed,
+        read = field.read,
+        write = function(record, value, original)
+            local ability = _taOnly(record)
+            if ability == nil then
+                return
+            end
+            inner.write(ability, value, original)
+            local options = rawget(ability, "usageLimitOptions")
+            if type(options) ~= "table" then
+                return
+            end
+            --a new limit counts against the modifier, as the Advanced editor's does.
+            local guid = rawget(record, "guid")
+            if guid ~= nil and (options.resourceid == rawget(ability, "guid") or options.resourceid == nil) and options.resourceRefreshType ~= "none" then
+                options.resourceid = guid
+            end
+            if rawget(record, modifierField) ~= options[key] then
+                record[modifierField] = options[key]
+            end
+        end,
+    }
+end
+FIELDS.limit = _triggerLimit(AbilityBlocks.Fields.limit, "resourceRefreshType", "resourceRefreshType")
+FIELDS.charges = _triggerLimit(AbilityBlocks.Fields.charges, "numCharges", "charges")
+--keywords: the inner ability's, or the power modifier's.
+FIELDS.keywords = _within(function(record)
+    return _taOnly(record) or _powerModifier(record)
+end, AbilityBlocks.Fields.keywords)
+--a power roll trigger's cost: "cost" spends Heroic Resource (or a monster's Malice), "epic" the epic resource.
+FIELDS.prtResource = _within(_powerModifier, AbilityBlocks.PlainField("resourceCostType", "none"))
+FIELDS.prtCost = _within(_powerModifier, AbilityBlocks.PlainField("resourceCostAmount", "1"))
+
+--the same record field as event / who / condition, shown by a row for one kind or one wording.
+FIELDS.eventYou = FIELDS.event
+FIELDS.whoPrt = FIELDS.who
+FIELDS.conditionPrt = FIELDS.condition
+
+TriggerBlocks.Fields = FIELDS
+
+----------------------------------------------------------------------------
+-- "Change the roll": what a power roll trigger does to the roll it is set
+-- off by. These are fields of its power modifier (powerRollModifier), not
+-- steps, so they are their own list: each block reads and writes its fields,
+-- and taking a block away clears them. Fields no block reads are kept as saved.
+----------------------------------------------------------------------------
+
+--- The engine's roll modifications ("Edge", "Tier 3"...), as a choice.
+--- @param value any the saved one, kept in the menu when the list lacks it
+--- @return {id: string, text: string}[]
+local function _rollModOptions(value)
+    local result = {}
+    local seen = false
+    local list = rawget(_G, "ActivatedAbilityPowerRollBehavior") ~= nil and ActivatedAbilityPowerRollBehavior.s_modificationTypes or {}
+    for _, entry in ipairs(list) do
+        if entry.id ~= "none" and not entry.hideText then
+            local already = false
+            for _, option in ipairs(result) do
+                already = already or option.id == entry.id
+            end
+            if not already then
+                result[#result + 1] = { id = entry.id, text = string.lower(entry.text) }
+                seen = seen or entry.id == value
+            end
+        end
+    end
+    if value ~= nil and not seen then
+        result[#result + 1] = { id = tostring(value), text = tostring(value) }
+    end
+    return result
+end
+
+--- A range as the editor shows it: "" for no limit (content saves "none" or nothing).
+--- @param value any
+--- @return string
+local function _noLimit(value)
+    local text = tostring(value or "")
+    if string.lower(text) == "none" then
+        return ""
+    end
+    return text
+end
+
+--- One kind of roll change: its block, and the fields of the power modifier it stands for.
+--- @class TriggerRollChange
+--- @field block string
+--- @field read fun(modifier: table): table|nil the block's values when the modifier has this change
+--- @field write fun(modifier: table, values: table) sets the fields for the values
+--- @field clear fun(modifier: table) takes the change away
+
+--- @type TriggerRollChange[]
+local ROLL_CHANGES = {
+    {
+        block = "trigger.roll.damage",
+        read = function(modifier)
+            local multiplier = rawget(modifier, "damageMultiplier")
+            if multiplier == "half" or multiplier == "none" then
+                return { multiplier = multiplier }
+            end
+            return nil
+        end,
+        write = function(modifier, values)
+            if rawget(modifier, "damageMultiplier") ~= values.multiplier then
+                modifier.damageMultiplier = values.multiplier
+            end
+        end,
+        clear = function(modifier)
+            modifier.damageMultiplier = nil
+        end,
+    },
+    {
+        block = "trigger.roll.mod",
+        read = function(modifier)
+            local modtype = rawget(modifier, "modtype")
+            if modtype ~= nil and modtype ~= "none" then
+                return { modtype = modtype }
+            end
+            return nil
+        end,
+        write = function(modifier, values)
+            if rawget(modifier, "modtype") ~= values.modtype then
+                modifier.modtype = values.modtype
+            end
+        end,
+        clear = function(modifier)
+            modifier.modtype = "none"
+        end,
+    },
+    {
+        block = "trigger.roll.adddamage",
+        read = function(modifier)
+            local amount = rawget(modifier, "damageModifier")
+            if amount ~= nil and tostring(amount) ~= "" then
+                return { amount = tostring(amount) }
+            end
+            return nil
+        end,
+        write = function(modifier, values)
+            if tostring(rawget(modifier, "damageModifier") or "") ~= tostring(values.amount) then
+                modifier.damageModifier = tostring(values.amount)
+            end
+        end,
+        clear = function(modifier)
+            modifier.damageModifier = nil
+        end,
+    },
+    {
+        block = "trigger.roll.potency",
+        read = function(modifier)
+            local amount = rawget(modifier, "potencymod")
+            if amount ~= nil and tostring(amount) ~= "" then
+                return { amount = tostring(amount) }
+            end
+            return nil
+        end,
+        write = function(modifier, values)
+            if tostring(rawget(modifier, "potencymod") or "") ~= tostring(values.amount) then
+                modifier.potencymod = tostring(values.amount)
+            end
+        end,
+        clear = function(modifier)
+            modifier.potencymod = nil
+        end,
+    },
+    {
+        block = "trigger.roll.surges",
+        read = function(modifier)
+            local amount = rawget(modifier, "surges")
+            if amount ~= nil and tostring(amount) ~= "" then
+                return { amount = tostring(amount) }
+            end
+            return nil
+        end,
+        write = function(modifier, values)
+            if tostring(rawget(modifier, "surges") or "") ~= tostring(values.amount) then
+                modifier.surges = tostring(values.amount)
+            end
+        end,
+        clear = function(modifier)
+            modifier.surges = nil
+        end,
+    },
+    {
+        block = "trigger.roll.target",
+        read = function(modifier)
+            if rawget(modifier, "changeTarget") == true then
+                return { range = _noLimit(rawget(modifier, "changeTargetRange")) }
+            end
+            return nil
+        end,
+        write = function(modifier, values)
+            if rawget(modifier, "changeTarget") ~= true then
+                modifier.changeTarget = true
+            end
+            --"none" and nothing both mean no limit: a saved "none" stays as written.
+            local range = tostring(values.range or "")
+            if _noLimit(rawget(modifier, "changeTargetRange")) ~= range then
+                modifier.changeTargetRange = range ~= "" and range or nil
+            end
+        end,
+        clear = function(modifier)
+            modifier.changeTarget = false
+        end,
+    },
+}
+
+Block.RegisterBlock{
+    id = "trigger.roll.damage", family = "rollchange", group = "rolls", label = "Halve the damage",
+    desc = "The roll's damage is halved (or there is none).",
+    sentence = { "The roll deals ", { slot = "multiplier" } },
+    slots = { multiplier = { kind = "choice", default = "half", options = { { id = "half", text = "half damage" }, { id = "none", text = "no damage" } } } },
+    fits = { "rollchange" }, order = 10,
+}
+Block.RegisterBlock{
+    id = "trigger.roll.mod", family = "rollchange", group = "rolls", label = "Edge or bane",
+    desc = "Give the roll an edge or a bane, or set its tier.",
+    sentence = { "The roll gets ", { slot = "modtype" } },
+    slots = { modtype = { kind = "choice", default = "bane", options = _rollModOptions } },
+    fits = { "rollchange" }, order = 20,
+}
+Block.RegisterBlock{
+    id = "trigger.roll.adddamage", family = "rollchange", group = "rolls", label = "Change the damage",
+    desc = "Add to or take away from the roll's damage.",
+    sentence = { "The roll's damage changes by ", { slot = "amount" } },
+    slots = { amount = { kind = "formula", style = "formula", default = "2", amount = true, title = "Damage change", help = "Added to the roll's damage. Use a negative number to reduce it.",
+        who = "Worked out when the roll resolves: Triggerer is you, Target the creature it targets." } },
+    fits = { "rollchange" }, order = 30,
+}
+Block.RegisterBlock{
+    id = "trigger.roll.potency", family = "rollchange", group = "rolls", label = "Change potency",
+    desc = "Raise or lower the roll's potency.",
+    sentence = { "The roll's potency changes by ", { slot = "amount" } },
+    slots = { amount = { kind = "formula", style = "formula", default = "-1", options = {} } },
+    fits = { "rollchange" }, order = 40,
+}
+Block.RegisterBlock{
+    id = "trigger.roll.surges", family = "rollchange", group = "rolls", label = "Add surges",
+    desc = "Surges the roller can spend on the roll.",
+    sentence = { "The roll gains ", { slot = "amount" }, " surges" },
+    slots = { amount = { kind = "formula", style = "formula", default = "1", options = {} } },
+    fits = { "rollchange" }, order = 50,
+}
+Block.RegisterBlock{
+    id = "trigger.roll.target", family = "rollchange", group = "rolls", label = "Change the target",
+    desc = "The roll targets a different creature.",
+    sentence = { "The roll targets another creature within ", { slot = "range" }, " squares" },
+    slots = { range = { kind = "formula", style = "formula", default = "", empty = "any number of", options = {} } },
+    fits = { "rollchange" }, order = 60,
+}
+
+--- The roll changes as blocks, read from a power roll trigger's power modifier.
+--- @type BlockList
+local ROLL_CHANGE_LIST = {
+    read = function(record)
+        local result = {}
+        local modifier = _powerModifier(record)
+        if modifier == nil then
+            return result
+        end
+        for _, change in ipairs(ROLL_CHANGES) do
+            local values = change.read(modifier)
+            if values ~= nil then
+                result[#result + 1] = { block = change.block, values = values, saved = DeepCopy(values) }
+            end
+        end
+        return result
+    end,
+    --writes the fields of each change present, and clears those taken away. A
+    --change placed twice saves once (the first).
+    write = function(result, instances, record)
+        local modifier = _powerModifier(result)
+        local opened = _powerModifier(record)
+        if modifier == nil then
+            return
+        end
+        for _, change in ipairs(ROLL_CHANGES) do
+            local placed = nil
+            for _, instance in ipairs(instances) do
+                if placed == nil and instance.block == change.block then
+                    placed = instance
+                end
+            end
+            if placed ~= nil then
+                change.write(modifier, placed.values or {})
+            elseif opened ~= nil and change.read(opened) ~= nil then
+                change.clear(modifier)
+            end
+        end
+    end,
+}
+
+TriggerBlocks.RollChanges = ROLL_CHANGES
+TriggerBlocks.Who = WHO
+
+----------------------------------------------------------------------------
+-- Listing every trigger, for /blockroundtrip and /blockeditor by name.
+----------------------------------------------------------------------------
+
+--- The monster properties each listed monster trigger came from, so its card
+--- can be found beside it (monsters are assets, not table rows).
+--- @type table<table, table>
+local g_monsterRoots = setmetatable({}, { __mode = "k" })
+
+--- Every trigger modifier in the game's tables, then every monster's.
+--- @return {record: table, where: string, group: string}[]
+local function _tableTriggers()
+    local result = {}
+    local seen = {}
+    local function Walk(obj, where, depth, source, path)
+        if (type(obj) ~= "table" and type(obj) ~= "userdata") or depth > 18 or seen[obj] then
+            return
+        end
+        seen[obj] = true
+        if TriggerBlocks.Kind(obj) ~= nil then
+            result[#result + 1] = { record = obj, where = where, group = source.tableid }
+            if source.key ~= nil then
+                AbilityBlocks.RememberSource(obj, { tableid = source.tableid, key = source.key, path = path })
+            elseif source.root ~= nil then
+                g_monsterRoots[obj] = source.root
+            end
+            return
+        end
+        pcall(function()
+            for key, value in pairs(obj) do
+                if type(value) == "table" then
+                    local inner = { table.unpack(path) }
+                    inner[#inner + 1] = key
+                    Walk(value, where, depth + 1, source, inner)
+                end
+            end
+        end)
+    end
+    for _, tableName in ipairs(AbilityBlocks.Tables()) do
+        for key, row in unhidden_pairs(dmhub.GetTable(tableName) or {}) do
+            local name = nil
+            pcall(function() name = row.name end)
+            Walk(row, string.format("%s/%s", tableName, tostring(name)), 0, { tableid = tableName, key = key }, {})
+        end
+    end
+    --monsters are assets, not table rows: checked, but not saved yet.
+    for _, monster in pairs(assets.monsters or {}) do
+        local name, properties = nil, nil
+        pcall(function()
+            name = monster.name
+            properties = monster.info.properties
+        end)
+        if properties ~= nil then
+            Walk(properties, "monsters/" .. tostring(name), 0, { tableid = "monsters", root = properties }, {})
+        end
+    end
+    return result
+end
+
+----------------------------------------------------------------------------
+-- The page's header: the words around each slot, as the prototype has them.
+----------------------------------------------------------------------------
+
+--- The resource's name for an action this editor has no word for ("Maneuver").
+--- @param value any "ta:<resource id>"
+--- @return string|nil
+local function _rawActionName(value)
+    local id = _unraw("ta", value) or _unraw("prt", value)
+    if id == nil then
+        return nil
+    end
+    local name = nil
+    pcall(function()
+        local row = dmhub.GetTable(CharacterResource.tableName)[id]
+        name = row ~= nil and row.name or nil
+    end)
+    return string.lower(name or id)
+end
+
+--- A choice's options plus the current value when it is not one of them (a
+--- value kept as saved), so the menu shows what the record has.
+--- @param options {id: string, text: string}[]
+--- @param value any
+--- @param text? string the current value's words
+--- @return {id: string, text: string}[]
+local function _withCurrent(options, value, text)
+    if value == nil then
+        return options
+    end
+    for _, option in ipairs(options) do
+        if option.id == value then
+            return options
+        end
+    end
+    local result = { table.unpack(options) }
+    result[#result + 1] = { id = tostring(value), text = text or tostring(value) }
+    return result
+end
+
+--- The events a kind can save, worded for "When you ..." or "When an ally ...".
+--- @param kind string "ta" or "prt"
+--- @param person string "you" or "other"
+--- @return fun(value: any): {id: string, text: string, group?: integer}[]
+local function _eventOptions(kind, person)
+    return function(value)
+        local result = {}
+        for _, entry in ipairs(Block.All("trigger")) do
+            --- @cast entry BlockTrigger
+            if entry[kind] ~= nil then
+                result[#result + 1] = { id = entry.id, text = entry[person], group = entry.common and 1 or 2 }
+            end
+        end
+        local raw = _unraw(kind, value)
+        return _withCurrent(result, value, raw ~= nil and string.lower(raw) or nil)
+    end
+end
+
+--- The "who sets it off" choices a kind can save.
+--- @param kind string
+--- @return fun(value: any): {id: string, text: string}[]
+local function _whoOptions(kind)
+    return function(value)
+        local result = {}
+        for _, who in ipairs(WHO) do
+            if who[kind] ~= nil then
+                result[#result + 1] = { id = who.id, text = who.text }
+            end
+        end
+        return _withCurrent(result, value)
+    end
+end
+
+--who a trigger's steps happen to, by the inner ability's target type.
+local AFFECTS = {
+    { id = "subject", text = "the triggering creature" },
+    { id = "self", text = "you" },
+    { id = "attacker", text = "the attacker" },
+    { id = "target", text = "creatures you target" },
+    { id = "all", text = "every creature in the area" },
+    { id = "casttargets", text = "the targets of the ability that set it off" },
+    { id = "departedcreature", text = "the creature moved away from" },
+    { id = "abilitycaster", text = "the creature using the ability" },
+    { id = "abilitytarget", text = "the ability's target" },
+    { id = "triggerer", text = "you (the trigger's owner)" },
+    { id = "map", text = "a place on the map" },
+}
+
+local SLOTS = {
+    name = AbilityBlocks.Slots.name,
+    action = {
+        kind = "choice",
+        default = "trigger",
+        options = function(value)
+            local result = {
+                { id = "trigger", text = "triggered action" },
+                { id = "free", text = "free triggered action" },
+                { id = "passive", text = "passive trigger (no action)" },
+            }
+            return _withCurrent(result, value, _rawActionName(value))
+        end,
+    },
+    cost = AbilityBlocks.Slots.cost,
+    resource = AbilityBlocks.Slots.resource,
+    keywords = AbilityBlocks.Slots.keywords,
+    limit = AbilityBlocks.Slots.limit,
+    charges = AbilityBlocks.Slots.charges,
+    prtResource = {
+        kind = "choice",
+        default = "none",
+        options = {
+            { id = "none", text = "nothing" },
+            { id = "cost", text = "Heroic Resource (Malice for a monster)" },
+            { id = "epic", text = "epic resource" },
+        },
+    },
+    prtCost = { kind = "formula", style = "formula", default = "1", options = {} },
+    who = { kind = "choice", default = "self", options = _whoOptions("ta") },
+    whoPrt = { kind = "choice", default = "self", options = _whoOptions("prt") },
+    --no range saved means any distance ("within any number of squares").
+    range = { kind = "formula", style = "formula", default = "10", empty = "any number of", options = {} },
+    event = { kind = "choice", default = "damaged", search = true, options = _eventOptions("ta", "other") },
+    eventYou = { kind = "choice", default = "damaged", search = true, options = _eventOptions("ta", "you") },
+    eventPrt = { kind = "choice", default = "damaged", options = _eventOptions("prt", "other") },
+    eventPrtYou = { kind = "choice", default = "damaged", options = _eventOptions("prt", "you") },
+    condition = {
+        kind = "testFormula", style = "formula", default = "", empty = "+ test",
+        who = "Checked when the event happens: a plain name is yours, Subject is the creature that set it off.",
+    },
+    conditionPrt = {
+        kind = "testFormula", style = "formula", default = "", empty = "+ test",
+        who = "Checked as the roll is made: a plain name and Triggerer are yours; Caster is the creature rolling, Target the creature it targets.",
+    },
+    affects = {
+        kind = "choice",
+        default = "subject",
+        options = function(value)
+            return _withCurrent(AFFECTS, value)
+        end,
+    },
+}
+
+FIELDS.eventPrt = FIELDS.event
+FIELDS.eventPrtYou = FIELDS.event
+
+--Slots that show the same record field in different rows (the event worded for
+--"you", a power roll trigger's own "who" choices). Changing one sets the rest,
+--so the rows that read one of them stay right.
+local MIRRORS = {
+    { "event", "eventYou", "eventPrt", "eventPrtYou" },
+    { "who", "whoPrt" },
+    { "condition", "conditionPrt" },
+}
+for _, group in ipairs(MIRRORS) do
+    local base = FIELDS[group[1]]
+    for _, slotId in ipairs(group) do
+        FIELDS[slotId] = {
+            touches = base.touches,
+            read = base.read,
+            write = base.write,
+            changed = function(values)
+                for _, other in ipairs(group) do
+                    values[other] = values[slotId]
+                end
+            end,
+        }
+    end
+end
+
+--- Sets header values, and the slots that mirror them.
+--- @param model table
+--- @param values table
+local function _setMirrored(model, values)
+    model.values = model.values or {}
+    for key, value in pairs(values) do
+        model.values[key] = value
+        for _, group in ipairs(MIRRORS) do
+            for _, slotId in ipairs(group) do
+                if slotId == key then
+                    for _, other in ipairs(group) do
+                        model.values[other] = value
+                    end
+                end
+            end
+        end
+    end
+end
+
+--- A row shown only for one kind of trigger.
+--- @param kind string
+--- @param also? fun(values: table): boolean
+--- @return fun(values: table): boolean
+local function _for(kind, also)
+    return function(values)
+        return values.kind == kind and (also == nil or also(values))
+    end
+end
+
+--- Whether the trigger is set off by you only (the row then reads "When you ...").
+--- @param values table
+--- @return boolean
+local function _byYou(values)
+    return values.who == "self"
+end
+
+--- Whether a resource is chosen, for the cost rows.
+--- @param slotId string
+--- @return fun(values: table): boolean
+local function _costs(slotId)
+    return function(values)
+        return values[slotId] ~= nil and values[slotId] ~= "none"
+    end
+end
+
+----------------------------------------------------------------------------
+-- "Start from": common triggers to begin a blank one from. A trigger's kind
+-- (does it change the roll?) is its modifier type, chosen when it was added
+-- to the feature, so each kind gets its own starters.
+----------------------------------------------------------------------------
+
+--- A new block with some values set.
+--- @param blockId string
+--- @param values? table
+--- @return BlockInstance|nil
+local function _block(blockId, values)
+    local instance = Block.Instantiate(blockId)
+    if instance ~= nil then
+        for key, value in pairs(values or {}) do
+            instance.values[key] = value
+        end
+    end
+    return instance
+end
+
+local _setValues = _setMirrored
+
+local TRIGGER_STARTERS = {
+    {
+        text = "Strike back when hit",
+        when = _for("ta"),
+        apply = function(model)
+            _setValues(model, { event = "damaged", who = "self", action = "trigger", affects = "attacker", condition = "HasAttacker" })
+            model.blocks = { _block("ability.damage", { amount = "2" }) }
+        end,
+    },
+    {
+        text = "Help an ally who takes damage",
+        when = _for("ta"),
+        apply = function(model)
+            _setValues(model, { event = "damaged", who = "ally", range = "5", action = "trigger", affects = "subject" })
+            model.blocks = { _block("ability.heal") }
+        end,
+    },
+    {
+        text = "At the start of your turn",
+        when = _for("ta"),
+        apply = function(model)
+            _setValues(model, { event = "startturn", who = "self", action = "passive", affects = "self" })
+            model.blocks = { _block("ability.resource") }
+        end,
+    },
+    {
+        text = "Halve the damage",
+        when = _for("prt"),
+        apply = function(model)
+            _setValues(model, { event = "damaged", who = "selfally", range = "1", action = "trigger" })
+            model.rollChanges = { _block("trigger.roll.damage", { multiplier = "half" }) }
+        end,
+    },
+    {
+        text = "Give an enemy's strike a bane",
+        when = _for("prt"),
+        apply = function(model)
+            _setValues(model, { event = "struck", who = "self", action = "trigger" })
+            model.rollChanges = { _block("trigger.roll.mod", { modtype = "bane" }) }
+        end,
+    },
+    {
+        text = "Redirect a strike",
+        when = _for("prt"),
+        apply = function(model)
+            _setValues(model, { event = "struck", who = "selfally", range = "5", action = "trigger" })
+            model.rollChanges = { _block("trigger.roll.target", { range = "5" }) }
+        end,
+    },
+}
+
+local SECTIONS = {
+    {
+        id = "what",
+        title = "What it is",
+        rows = {
+            { id = "name", sentence = { { slot = "name" }, " is a ", { slot = "action" } }, slots = SLOTS },
+            { id = "cost", sentence = { "which costs ", { slot = "cost" }, " ", { slot = "resource" } }, slots = SLOTS, when = _for("ta", _costs("resource")) },
+            { id = "free", sentence = { "which costs ", { slot = "resource" } }, slots = SLOTS, when = _for("ta", function(values) return not _costs("resource")(values) end) },
+            { id = "prtcost", sentence = { "which costs ", { slot = "prtCost" }, " ", { slot = "prtResource" } }, slots = SLOTS, when = _for("prt", _costs("prtResource")) },
+            { id = "prtfree", sentence = { "which costs ", { slot = "prtResource" } }, slots = SLOTS, when = _for("prt", function(values) return not _costs("prtResource")(values) end) },
+            { id = "keywords", sentence = { "has the keywords ", { slot = "keywords" } }, slots = SLOTS },
+            { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS },
+            { id = "nolimit", sentence = { "and has ", { slot = "limit" } }, slots = SLOTS, when = _for("ta", function(values) return values.limit == nil or values.limit == "none" end) },
+            { id = "limit", sentence = { "and can only be used ", { slot = "charges" }, " ", { slot = "limit" } }, slots = SLOTS, when = _for("ta", function(values) return values.limit ~= nil and values.limit ~= "none" end) },
+        },
+    },
+    {
+        id = "off",
+        title = "What sets it off",
+        rows = {
+            { id = "when", sentence = { "When ", { slot = "who" }, " ", { slot = "eventYou" } }, slots = SLOTS, when = _for("ta", _byYou) },
+            { id = "whenother", sentence = { "When ", { slot = "who" }, " within ", { slot = "range" }, " squares ", { slot = "event" } }, slots = SLOTS, when = _for("ta", function(values) return not _byYou(values) end) },
+            { id = "whenprt", sentence = { "When ", { slot = "whoPrt" }, " ", { slot = "eventPrtYou" } }, slots = SLOTS, when = _for("prt", _byYou) },
+            { id = "whenprtother", sentence = { "When ", { slot = "whoPrt" }, " within ", { slot = "range" }, " squares ", { slot = "eventPrt" } }, slots = SLOTS, when = _for("prt", function(values) return not _byYou(values) end) },
+            { id = "after", sentence = { "It happens after the event, so it cannot change the roll." }, when = _for("ta") },
+            { id = "during", sentence = { "It happens during the roll, and can change it." }, when = _for("prt") },
+            { id = "cond", sentence = { "Only triggers if ", { slot = "condition" } }, slots = SLOTS, when = _for("ta") },
+            { id = "condprt", sentence = { "Only triggers if ", { slot = "conditionPrt" } }, slots = SLOTS, when = _for("prt") },
+        },
+    },
+    --a power roll trigger only: what it does to the roll it is set off by.
+    { id = "roll", title = "Change the roll", stack = "rollChanges", fits = "rollchange", stackAddText = "add a roll change", when = _for("prt") },
+    {
+        id = "affects",
+        title = "Who its steps affect",
+        rows = {
+            { id = "affects", sentence = { { slot = "affects" } }, slots = SLOTS, when = function(values) return values.affects ~= nil end },
+        },
+    },
+    { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add step" },
+}
+
+TriggerBlocks.Slots = SLOTS
+
+----------------------------------------------------------------------------
+-- "Only triggers if": what a trigger's condition can name, by its event.
+-- A triggered ability's condition is checked on you, so a bare name is
+-- yours, Subject is the creature that set it off, and the event adds its own
+-- values (Attacker, Damage, Damage Type...). A power roll trigger's is checked
+-- with Caster (the creature using the ability), Target and Ability; a bare
+-- name or Triggerer is yours. The test picker offers the event's values first
+-- ("About this event"), then the usual tests worded for these creatures.
+----------------------------------------------------------------------------
+
+local NormName = Block.NormName
+
+--wording for event values the engine gives no prose for (the prototype's).
+local SYMBOL_PROSE = {
+    hasattacker = "there is an attacker", damage = "the damage", damagetype = "the damage type",
+    keywords = "the damage's keywords", condition = "the condition", type = "the forced movement type",
+    vertical = "the movement is vertical", distance = "the distance moved", melee = "it is melee",
+    triggername = "the trigger name", triggervalue = "the trigger value", effectname = "the effect's name",
+    saveroll = "the saving throw roll", naturalroll = "the natural roll", tierone = "the roll is tier 1",
+    tiertwo = "the roll is tier 2", tierthree = "the roll is tier 3", first = "it is the first creature moved through",
+    partofanotherability = "it is part of another ability", herotokenreroll = "a hero token was used to reroll",
+    order = "the turn order", hasability = "the damage came from an ability",
+}
+
+--values content checks that the engine lists elsewhere, by what the event provides.
+local PATH_EXTRAS = {
+    { name = "Path.Forced", type = "boolean", prose = "the movement was forced" },
+    { name = "Path.Shift", type = "boolean", prose = "the movement was a shift" },
+}
+local DAMAGE_EXTRAS = {
+    { name = "Has Ability", type = "boolean", prose = "the damage came from an ability" },
+    { name = "Ability.Does Damage", type = "boolean", prose = "the ability deals damage" },
+}
+
+--the power roll trigger events whose triggering creature is the ability's target.
+local ON_TARGET = { takedamage = true, strike = true, forcemoved = true }
+
+--- A name as the path of a formula id: "Path.Forced" is {"Path", "Forced"}.
+--- @param name string
+--- @return string[]
+local function _pathOf(name)
+    local result = {}
+    for part in string.gmatch(name, "[^%.]+") do
+        result[#result + 1] = part
+    end
+    return result
+end
+
+--- Whether a formula id names this value (any case and spacing).
+--- @param path string[]|nil
+--- @param wanted string[]
+--- @return boolean
+local function _samePath(path, wanted)
+    if type(path) ~= "table" or #path ~= #wanted then
+        return false
+    end
+    for i, part in ipairs(wanted) do
+        if NormName(path[i]) ~= NormName(part) then
+            return false
+        end
+    end
+    return true
+end
+
+--- The plain words for an event value.
+--- @param symbol {name: string, prose?: string}
+--- @return string
+local function _prose(symbol)
+    if symbol.prose ~= nil and symbol.prose ~= "" then
+        return symbol.prose
+    end
+    return SYMBOL_PROSE[NormName(symbol.name)] or ("the " .. string.lower(symbol.name))
+end
+
+--- Text with a capital first letter, for a picker label.
+--- @param text string
+--- @return string
+local function _capital(text)
+    return (string.gsub(text, "^%l", string.upper))
+end
+
+--- A role for a creature (or ability) the event names: "the attacker".
+--- @param name string
+--- @return BlockTestRole
+local function _symbolRole(name)
+    local words = NormName(name) == "usedability" and "the ability used" or ("the " .. string.lower(name))
+    return { id = NormName(name), prefixes = { NormName(name) }, write = (string.gsub(name, "%s", "")), name = words, whose = words .. "'s" }
+end
+
+--- A test's "is" / "is not" style choice.
+--- @param yes string
+--- @param no string
+--- @return BlockSlot
+local function _answer(yes, no)
+    return { kind = "choice", default = "yes", options = { { id = "yes", text = yes }, { id = "no", text = no } } }
+end
+
+--- Unwraps a leading "not".
+--- @param node BlockFormulaNode
+--- @return BlockFormulaNode, boolean
+local function _unwrapNot(node)
+    if node.k == "not" and node.a ~= nil then
+        return node.a, true
+    end
+    return node, false
+end
+
+--- "there is an attacker": a yes/no value of the event, bare or with "not".
+--- @param symbol {name: string, prose?: string}
+--- @return BlockTest
+local function _booleanTest(symbol)
+    local path = _pathOf(symbol.name)
+    local prose = _prose(symbol)
+    return {
+        id = "trigger.value." .. NormName(symbol.name),
+        label = _capital(prose),
+        slots = { answer = _answer(prose, "it is not true that " .. prose) },
+        make = function()
+            return { k = "id", path = path }
+        end,
+        read = function(node)
+            local inner, negated = _unwrapNot(node)
+            if inner.k == "id" and _samePath(inner.path, path) then
+                return { answer = negated and "no" or "yes", written = inner.path }
+            end
+            return nil
+        end,
+        words = function(values)
+            return { { slot = "answer" } }
+        end,
+        write = function(values)
+            local id = { k = "id", path = values.written or path }
+            if values.answer == "no" then
+                return { k = "not", a = id }
+            end
+            return id
+        end,
+    }
+end
+
+local COMPARE_OPS = {
+    { id = "<", text = "is less than" },
+    { id = "<=", text = "is at most" },
+    { id = ">", text = "is more than" },
+    { id = ">=", text = "is at least" },
+    { id = "=", text = "is" },
+    { id = "~=", text = "is not" },
+}
+
+--- "the damage is at least 5": a number the event gives, compared.
+--- @param symbol {name: string, prose?: string}
+--- @return BlockTest
+local function _numberTest(symbol)
+    local path = _pathOf(symbol.name)
+    local prose = _prose(symbol)
+    return {
+        id = "trigger.number." .. NormName(symbol.name),
+        label = _capital(prose) .. " is at least [ ]",
+        slots = {
+            op = { kind = "choice", default = ">=", options = COMPARE_OPS },
+            right = { kind = "formula", style = "formula", default = "1", options = {} },
+        },
+        make = function()
+            return { k = "cmp", op = ">=", l = { k = "id", path = path }, r = { k = "num", v = "1" } }
+        end,
+        read = function(node)
+            if node.k == "cmp" and node.l ~= nil and node.l.k == "id" and _samePath(node.l.path, path) and node.r ~= nil then
+                return { op = node.op, right = Block.PrintFormula(node.r), rightNode = DeepCopy(node.r), written = node.l.path }
+            end
+            return nil
+        end,
+        words = function(values)
+            return { prose, { slot = "op" }, { slot = "right" } }
+        end,
+        write = function(values, node)
+            local right = values.rightNode
+            if right == nil or Block.PrintFormula(right) ~= tostring(values.right) then
+                right = Block.ParseFormula(tostring(values.right)) or { k = "num", v = tostring(values.right) }
+            end
+            return { k = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, l = { k = "id", path = values.written or path }, r = right }
+        end,
+    }
+end
+
+--- The choices for a text value, from the game's own list when the engine names one.
+--- @param options string|nil the symbol's valueOptionsSource
+--- @return BlockSlot
+local function _textValueSlot(options)
+    if options == "damageTypes" and Block.DamageTypes ~= nil then
+        return {
+            kind = "choice",
+            default = "fire",
+            options = function(value)
+                local result = {}
+                local seen = false
+                for _, damageType in ipairs(Block.DamageTypes()) do
+                    result[#result + 1] = { id = damageType, text = damageType }
+                    seen = seen or NormName(damageType) == NormName(value)
+                end
+                if value ~= nil and not seen then
+                    result[#result + 1] = { id = tostring(value), text = tostring(value) }
+                end
+                return result
+            end,
+        }
+    end
+    return { kind = "text", default = "", empty = "+ name" }
+end
+
+--- "the damage type is fire": a text value of the event, against a word. Kept
+--- as written: "Damage Type is fire" (bare) or Damage Type = "Fire" (quoted).
+--- @param symbol {name: string, prose?: string, options?: string}
+--- @return BlockTest
+local function _textTest(symbol)
+    local path = _pathOf(symbol.name)
+    local prose = _prose(symbol)
+    local valueSlot = _textValueSlot(symbol.options)
+    return {
+        id = "trigger.text." .. NormName(symbol.name),
+        label = _capital(prose) .. " is [ ]",
+        slots = { answer = _answer("is", "is not"), value = valueSlot },
+        make = function()
+            return { k = "is", l = { k = "id", path = path }, r = { k = "str", v = tostring(valueSlot.default or "") }, neg = false }
+        end,
+        read = function(node)
+            local inner, negated = _unwrapNot(node)
+            local isForm = inner.k == "is"
+            local cmpForm = inner.k == "cmp" and (inner.op == "=" or inner.op == "~=")
+            if not (isForm or cmpForm) or inner.l == nil or inner.l.k ~= "id" or not _samePath(inner.l.path, path) or inner.r == nil then
+                return nil
+            end
+            local value = nil
+            if inner.r.k == "str" then
+                value = inner.r.v
+            elseif inner.r.k == "id" and #(inner.r.path or {}) == 1 then
+                value = inner.r.path[1]
+            else
+                return nil
+            end
+            local no = (isForm and inner.neg == true) or (cmpForm and inner.op == "~=")
+            if negated then
+                no = not no
+            end
+            return { answer = no and "no" or "yes", value = value, node = DeepCopy(inner), notForm = negated }
+        end,
+        words = function(values)
+            return { prose, { slot = "answer" }, { slot = "value" } }
+        end,
+        write = function(values)
+            local result = DeepCopy(values.node)
+            if result == nil then
+                result = { k = "is", l = { k = "id", path = path }, r = { k = "str", v = "" }, neg = false }
+            end
+            if result.r ~= nil and result.r.k == "id" then
+                result.r = { k = "id", path = { tostring(values.value) } }
+            else
+                result.r = { k = "str", v = tostring(values.value) }
+            end
+            local no = values.answer == "no"
+            --written "not (X is Y)": keep the "not", flip the inside.
+            local inside = no
+            if values.notForm then
+                inside = not no
+            end
+            if result.k == "is" then
+                result.neg = inside
+            else
+                local op = inside and "~=" or "="
+                if op ~= result.op then
+                    result.op = op
+                    result.opText = nil
+                end
+            end
+            if values.notForm then
+                return { k = "not", a = result }
+            end
+            return result
+        end,
+    }
+end
+
+--- "the damage's keywords include Melee": a set the event gives.
+--- @param symbol {name: string, prose?: string}
+--- @return BlockTest
+local function _setTest(symbol)
+    local path = _pathOf(symbol.name)
+    local prose = _prose(symbol)
+    return {
+        id = "trigger.set." .. NormName(symbol.name),
+        label = _capital(prose) .. " include [ ]",
+        slots = { answer = _answer("include", "do not include"), value = { kind = "text", default = "Melee", empty = "+ keyword" } },
+        make = function()
+            return { k = "has", l = { k = "id", path = path }, r = { k = "str", v = "Melee" }, neg = false }
+        end,
+        read = function(node)
+            local inner, negated = _unwrapNot(node)
+            if inner.k ~= "has" or inner.l == nil or inner.l.k ~= "id" or not _samePath(inner.l.path, path) or inner.r == nil or inner.r.k ~= "str" then
+                return nil
+            end
+            local no = (inner.neg == true) ~= negated
+            return { answer = no and "no" or "yes", value = inner.r.v, node = DeepCopy(inner), notForm = negated }
+        end,
+        words = function(values)
+            return { prose, { slot = "answer" }, { slot = "value" } }
+        end,
+        write = function(values)
+            local result = DeepCopy(values.node) or { k = "has", l = { k = "id", path = path }, r = { k = "str", v = "" } }
+            result.r = { k = "str", v = tostring(values.value) }
+            local no = values.answer == "no"
+            if values.notForm then
+                result.neg = not no
+                return { k = "not", a = result }
+            end
+            result.neg = no
+            return result
+        end,
+    }
+end
+
+--- A bare name that means you in this scope ("Self").
+--- @param node BlockFormulaNode|nil
+--- @param scope BlockTestScope|nil
+--- @return boolean
+local function _isYou(node, scope)
+    if node == nil or node.k ~= "id" or #(node.path or {}) ~= 1 then
+        return false
+    end
+    local role = AbilityBlocks.Role("you", scope)
+    if role.id ~= "you" then
+        return false
+    end
+    local name = NormName(node.path[1])
+    for _, prefix in ipairs(role.prefixes) do
+        if prefix ~= "" and prefix == name then
+            return true
+        end
+    end
+    return false
+end
+
+--- The creature role a bare name is (Attacker, Subject), other than you.
+--- @param node BlockFormulaNode|nil
+--- @param scope BlockTestScope|nil
+--- @return BlockTestRole|nil
+local function _creatureRole(node, scope)
+    if node == nil or node.k ~= "id" or #(node.path or {}) ~= 1 then
+        return nil
+    end
+    local name = NormName(node.path[1])
+    for _, role in ipairs(scope ~= nil and scope.roles or {}) do
+        if role.id ~= "you" and not role.ability then
+            for _, prefix in ipairs(role.prefixes) do
+                if prefix ~= "" and prefix == name then
+                    return role
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--- The creature roles of a scope (not you, not an ability), as a choice.
+--- @param scope BlockTestScope|nil
+--- @return {id: string, text: string}[]
+local function _roleOptions(scope)
+    local result = {}
+    for _, role in ipairs(scope ~= nil and scope.roles or {}) do
+        if role.id ~= "you" and not role.ability then
+            result[#result + 1] = { id = role.id, text = role.name }
+        end
+    end
+    return result
+end
+
+--- "the attacker is you": Attacker = Self (either side, = or is, with or without not).
+--- @return BlockTest
+local function _isYouTest()
+    return {
+        id = "trigger.isyou",
+        label = "The triggering creature is you",
+        slots = { answer = _answer("is you", "is not you") },
+        make = function(scope)
+            local role = AbilityBlocks.Role(nil, scope)
+            return { k = "cmp", op = "=", l = { k = "id", path = { role.write } }, r = { k = "id", path = { "Self" } } }
+        end,
+        read = function(node, scope)
+            local inner, negated = _unwrapNot(node)
+            local isForm = inner.k == "is"
+            local cmpForm = inner.k == "cmp" and (inner.op == "=" or inner.op == "~=")
+            if not (isForm or cmpForm) then
+                return nil
+            end
+            local role = _creatureRole(inner.l, scope)
+            local you = _isYou(inner.r, scope)
+            if role == nil then
+                role = _creatureRole(inner.r, scope)
+                you = _isYou(inner.l, scope)
+            end
+            if role == nil or not you then
+                return nil
+            end
+            local no = (isForm and inner.neg == true) or (cmpForm and inner.op == "~=")
+            if negated then
+                no = not no
+            end
+            return { role = role.id, answer = no and "no" or "yes", node = DeepCopy(inner), notForm = negated }
+        end,
+        words = function(values, scope)
+            return { AbilityBlocks.Role(values.role, scope).name, { slot = "answer" } }
+        end,
+        write = function(values)
+            local result = DeepCopy(values.node)
+            local no = values.answer == "no"
+            if values.notForm then
+                no = not no
+            end
+            if result.k == "is" then
+                result.neg = no
+            else
+                local op = no and "~=" or "="
+                --"!=" stays "!=" while the answer is unchanged.
+                if op ~= result.op then
+                    result.op = op
+                    result.opText = nil
+                end
+            end
+            if values.notForm then
+                return { k = "not", a = result }
+            end
+            return result
+        end,
+    }
+end
+
+--- "the attacker is your ally": Friends(Self, Attacker) in either order.
+--- @return BlockTest
+local function _allyTest()
+    return {
+        id = "trigger.ally",
+        label = "The triggering creature is your ally",
+        slots = { answer = _answer("is your ally", "is not your ally") },
+        make = function(scope)
+            local role = AbilityBlocks.Role(nil, scope)
+            return { k = "call", path = { "Friends" }, args = { { k = "id", path = { "Self" } }, { k = "id", path = { role.write } } } }
+        end,
+        read = function(node, scope)
+            local inner, negated = _unwrapNot(node)
+            if inner.k ~= "call" or #(inner.path or {}) ~= 1 or NormName(inner.path[1]) ~= "friends" or #(inner.args or {}) ~= 2 then
+                return nil
+            end
+            local a, b = inner.args[1], inner.args[2]
+            local role = (_isYou(a, scope) and _creatureRole(b, scope)) or (_isYou(b, scope) and _creatureRole(a, scope)) or nil
+            if role == nil then
+                return nil
+            end
+            return { role = role.id, answer = negated and "no" or "yes", call = DeepCopy(inner), notKw = negated and node.kwText or nil }
+        end,
+        words = function(values, scope)
+            return { AbilityBlocks.Role(values.role, scope).name, { slot = "answer" } }
+        end,
+        write = function(values)
+            local call = DeepCopy(values.call)
+            if values.answer == "no" then
+                return { k = "not", a = call, kwText = values.notKw }
+            end
+            return call
+        end,
+    }
+end
+
+--- "the attacker's distance from you is at most 1": Distance(Attacker),
+--- Attacker.Distance(Self) or Self.Distance(Attacker), compared.
+--- @return BlockTest
+local function _distanceTest()
+    return {
+        id = "trigger.distance",
+        label = "The triggering creature is within [1] square of you",
+        search = "distance range adjacent near within squares",
+        slots = {
+            op = { kind = "choice", default = "<=", options = COMPARE_OPS },
+            right = { kind = "formula", style = "formula", default = "1", options = {} },
+        },
+        make = function(scope)
+            local role = AbilityBlocks.Role(nil, scope)
+            return { k = "cmp", op = "<=", l = { k = "call", path = { "Distance" }, args = { { k = "id", path = { role.write } } } }, r = { k = "num", v = "1" } }
+        end,
+        read = function(node, scope)
+            if node.k ~= "cmp" or node.l == nil or node.l.k ~= "call" or node.r == nil then
+                return nil
+            end
+            local path, args = node.l.path or {}, node.l.args or {}
+            if NormName(path[#path]) ~= "distance" or #args ~= 1 then
+                return nil
+            end
+            local role = nil
+            if #path == 1 then
+                role = _creatureRole(args[1], scope)
+            elseif #path == 2 then
+                local owner = { k = "id", path = { path[1] } }
+                role = (_isYou(args[1], scope) and _creatureRole(owner, scope)) or (_isYou(owner, scope) and _creatureRole(args[1], scope)) or nil
+            end
+            if role == nil then
+                return nil
+            end
+            return { role = role.id, op = node.op, right = Block.PrintFormula(node.r), call = DeepCopy(node.l) }
+        end,
+        words = function(values, scope)
+            return { AbilityBlocks.Role(values.role, scope).whose, "distance from you", { slot = "op" }, { slot = "right" } }
+        end,
+        write = function(values, node)
+            local right = Block.ParseFormula(tostring(values.right)) or { k = "num", v = tostring(values.right) }
+            return { k = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, l = DeepCopy(values.call), r = right }
+        end,
+    }
+end
+
+--what the ability an event names can be ("the ability used is a free strike").
+local ABILITY_FACTS = {
+    { id = "Free Strike", text = "a free strike" },
+    { id = "Main Action", text = "a main action" },
+    { id = "Maneuver", text = "a maneuver" },
+    { id = "Signature", text = "a signature ability" },
+}
+
+--- The ability role an id's prefix names (Used Ability), and the field after it.
+--- @param path string[]|nil
+--- @param scope BlockTestScope|nil
+--- @return BlockTestRole|nil, string|nil
+local function _abilityField(path, scope)
+    if type(path) ~= "table" or #path ~= 2 then
+        return nil, nil
+    end
+    local prefix = NormName(path[1])
+    for _, role in ipairs(scope ~= nil and scope.roles or {}) do
+        if role.ability then
+            for _, name in ipairs(role.prefixes) do
+                if name == prefix then
+                    return role, path[2]
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+--- The first ability role of a scope (for a new test).
+--- @param scope BlockTestScope|nil
+--- @return BlockTestRole|nil
+local function _firstAbility(scope)
+    for _, role in ipairs(scope ~= nil and scope.roles or {}) do
+        if role.ability then
+            return role
+        end
+    end
+    return nil
+end
+
+--- "the ability used is a free strike": Used Ability.Free Strike, with or without not.
+--- @return BlockTest
+local function _abilityKindTest()
+    local known = {}
+    for _, fact in ipairs(ABILITY_FACTS) do
+        known[NormName(fact.id)] = fact.id
+    end
+    return {
+        id = "trigger.abilitykind",
+        label = "The ability used is a free strike",
+        search = "free strike main action maneuver signature ability used",
+        slots = { answer = _answer("is", "is not"), fact = { kind = "choice", default = "Free Strike", options = ABILITY_FACTS } },
+        make = function(scope)
+            local role = _firstAbility(scope)
+            return { k = "id", path = { role ~= nil and role.write or "UsedAbility", "Free Strike" } }
+        end,
+        read = function(node, scope)
+            local inner, negated = _unwrapNot(node)
+            if inner.k ~= "id" then
+                return nil
+            end
+            local role, field = _abilityField(inner.path, scope)
+            local fact = field ~= nil and known[NormName(field)] or nil
+            if role == nil or fact == nil then
+                return nil
+            end
+            return { role = role.id, prefix = inner.path[1], fact = fact, written = field, answer = negated and "no" or "yes", notKw = negated and node.kwText or nil }
+        end,
+        words = function(values, scope)
+            return { AbilityBlocks.Role(values.role, scope).name, { slot = "answer" }, { slot = "fact" } }
+        end,
+        write = function(values)
+            local field = (values.written ~= nil and NormName(values.written) == NormName(values.fact)) and values.written or values.fact
+            local id = { k = "id", path = { values.prefix, field } }
+            if values.answer == "no" then
+                return { k = "not", a = id, kwText = values.notKw }
+            end
+            return id
+        end,
+    }
+end
+
+--- "the ability used's name is Hide": Used Ability.Name is "Hide" (or its category).
+--- @return BlockTest
+local function _abilityNameTest()
+    local fields = { { id = "Name", text = "name" }, { id = "Categorization", text = "category" } }
+    local known = {}
+    for _, field in ipairs(fields) do
+        known[NormName(field.id)] = field.id
+    end
+    return {
+        id = "trigger.abilityname",
+        label = "The ability used's name is [ ]",
+        search = "name category ability used heroic signature",
+        slots = { field = { kind = "choice", default = "Name", options = fields }, answer = _answer("is", "is not"), value = { kind = "text", default = "", empty = "+ name" } },
+        make = function(scope)
+            local role = _firstAbility(scope)
+            return { k = "is", l = { k = "id", path = { role ~= nil and role.write or "UsedAbility", "Name" } }, r = { k = "str", v = "" }, neg = false }
+        end,
+        read = function(node, scope)
+            local inner, negated = _unwrapNot(node)
+            local isForm = inner.k == "is"
+            local cmpForm = inner.k == "cmp" and (inner.op == "=" or inner.op == "~=")
+            if not (isForm or cmpForm) or inner.l == nil or inner.l.k ~= "id" or inner.r == nil or inner.r.k ~= "str" then
+                return nil
+            end
+            local role, field = _abilityField(inner.l.path, scope)
+            if role == nil or field == nil or known[NormName(field)] == nil then
+                return nil
+            end
+            local no = (isForm and inner.neg == true) or (cmpForm and inner.op == "~=")
+            if negated then
+                no = not no
+            end
+            return { role = role.id, field = known[NormName(field)], written = field, answer = no and "no" or "yes", value = inner.r.v, node = DeepCopy(inner), notForm = negated, notKw = negated and node.kwText or nil }
+        end,
+        words = function(values, scope)
+            return { AbilityBlocks.Role(values.role, scope).whose, { slot = "field" }, { slot = "answer" }, { slot = "value" } }
+        end,
+        write = function(values)
+            local result = DeepCopy(values.node)
+            local field = (values.written ~= nil and NormName(values.written) == NormName(values.field)) and values.written or values.field
+            result.l = { k = "id", path = { result.l.path[1], field } }
+            result.r = { k = "str", v = tostring(values.value) }
+            local inside = values.answer == "no"
+            if values.notForm then
+                inside = not inside
+            end
+            if result.k == "is" then
+                result.neg = inside
+            else
+                local op = inside and "~=" or "="
+                if op ~= result.op then
+                    result.op = op
+                    result.opText = nil
+                end
+            end
+            if values.notForm then
+                return { k = "not", a = result, kwText = values.notKw }
+            end
+            return result
+        end,
+    }
+end
+
+--- The tests an event's values give, by their kinds.
+--- @param symbols table[]
+--- @return BlockTest[]
+local function _valueTests(symbols)
+    local result = {}
+    for _, symbol in ipairs(symbols) do
+        local kind = symbol.type
+        if kind == "boolean" then
+            result[#result + 1] = _booleanTest(symbol)
+        elseif kind == "number" then
+            result[#result + 1] = _numberTest(symbol)
+        elseif kind == "text" or kind == "string" then
+            result[#result + 1] = _textTest(symbol)
+        elseif kind == "set" then
+            result[#result + 1] = _setTest(symbol)
+        end
+    end
+    return result
+end
+
+--- The scope of a triggered ability's condition for an event.
+--- @param event BlockTrigger|nil
+--- @return BlockTestScope
+local function _taScope(event)
+    --- @type BlockTestRole[]
+    local roles = {
+        { id = "subject", prefixes = { "subject" }, write = "Subject", name = "the triggering creature", whose = "the triggering creature's" },
+        { id = "you", prefixes = { "", "self" }, write = "", name = "you", whose = "your", plural = true },
+    }
+    local symbols = {}
+    local hasPath = false
+    local eventSymbols = event ~= nil and event.symbols or {}
+    local keys = {}
+    for key, _ in pairs(eventSymbols) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local symbol = eventSymbols[key]
+        if symbol.type == "creature" then
+            roles[#roles + 1] = _symbolRole(symbol.name)
+        elseif symbol.type == "ability" then
+            local role = _symbolRole(symbol.name)
+            role.ability = true
+            roles[#roles + 1] = role
+        else
+            symbols[#symbols + 1] = symbol
+            hasPath = hasPath or symbol.type == "path"
+        end
+    end
+    if hasPath then
+        for _, extra in ipairs(PATH_EXTRAS) do
+            symbols[#symbols + 1] = extra
+        end
+    end
+    if event ~= nil and (event.ta == "losehitpoints" or event.ta == "zerohitpoints") then
+        for _, extra in ipairs(DAMAGE_EXTRAS) do
+            symbols[#symbols + 1] = extra
+        end
+    end
+    local tests = _valueTests(symbols)
+    if _firstAbility({ id = "trigger", roles = roles }) ~= nil then
+        tests[#tests + 1] = _abilityKindTest()
+        tests[#tests + 1] = _abilityNameTest()
+    end
+    tests[#tests + 1] = _isYouTest()
+    tests[#tests + 1] = _distanceTest()
+    tests[#tests + 1] = _allyTest()
+    return { id = "trigger", roles = roles, tests = tests, testsTitle = "About this event",
+        testsHelp = "What the event that set it off gives: the creatures in it, and its values.",
+        --the usual tests are about the triggering creature here, so their labels say so.
+        labelWords = { { from = "The target's", to = "The triggering creature's" }, { from = "The target", to = "The triggering creature" } } }
+end
+
+--- The scope of a power roll trigger's condition (targetFilter) for an event.
+--- @param event BlockTrigger|nil
+--- @return BlockTestScope
+local function _prtScope(event)
+    local caster = { id = "caster", prefixes = { "caster" }, write = "Caster", name = "the creature using the ability", whose = "the creature using the ability's" }
+    local target = { id = "target", prefixes = { "target" }, write = "Target", name = "the ability's target", whose = "the ability's target's" }
+    --the creature that set it off comes first: new tests are about it.
+    local onTarget = event ~= nil and ON_TARGET[event.prt or ""] == true
+    --- @type BlockTestRole[]
+    local roles = { onTarget and target or caster, onTarget and caster or target,
+        { id = "you", prefixes = { "", "self", "triggerer" }, write = "", name = "you", whose = "your", plural = true },
+        { id = "ability", prefixes = { "ability" }, write = "Ability", name = "the ability", whose = "the ability's", ability = true },
+    }
+    local first = roles[1].name:gsub("^%l", string.upper)
+    return { id = "powerroll", roles = roles, tests = { _isYouTest(), _distanceTest(), _allyTest() }, testsTitle = "About this roll",
+        testsHelp = "The creature using the ability, its target, and you.",
+        labelWords = { { from = "The target's", to = first .. "'s" }, { from = "The target", to = first }, { from = "The triggering creature", to = first } } }
+end
+
+--- The scope of a trigger's condition: its kind and its event (an editor event id).
+--- @param kind string "ta" or "prt"
+--- @param eventId any
+--- @return BlockTestScope
+function TriggerBlocks.ConditionScope(kind, eventId)
+    local event = nil
+    for _, entry in ipairs(Block.All("trigger")) do
+        if entry.id == eventId then
+            event = entry --[[@as BlockTrigger]]
+        end
+    end
+    if kind == "prt" then
+        return _prtScope(event)
+    end
+    return _taScope(event)
+end
+
+SLOTS.condition.scope = function(values)
+    return TriggerBlocks.ConditionScope("ta", values.event)
+end
+SLOTS.conditionPrt.scope = function(values)
+    return TriggerBlocks.ConditionScope("prt", values.event)
+end
+
+----------------------------------------------------------------------------
+-- The card: a trigger's Triggered Ability Display (a "triggerdisplay"
+-- modifier) holds the book wording players see on the sheet and action bar.
+-- It is a separate modifier beside the trigger, linked by name as the game
+-- links it (TriggeredAbilityDisplay:FindLivePartner): the inner ability's name
+-- for a triggered ability, the modifier's own for a power roll trigger.
+----------------------------------------------------------------------------
+
+--- The name a trigger's card is linked by.
+--- @param record table
+--- @return string
+local function _cardName(record)
+    local inner = TriggerBlocks.Kind(record) == "ta" and _ta(record) or nil
+    local name = inner ~= nil and rawget(inner, "name") or rawget(record, "name")
+    return tostring(name or "")
+end
+
+--- The stored entry a live trigger sits in: its table row, or its monster.
+--- @param record table
+--- @return table|nil
+local function _rootOf(record)
+    local root = g_monsterRoots[record]
+    if root ~= nil then
+        return root
+    end
+    local source = AbilityBlocks.SourceOf(record)
+    if source == nil then
+        return nil
+    end
+    local rows = dmhub.GetTable(source.tableid)
+    return rows ~= nil and rows[source.key] or nil
+end
+
+--- Calls visit(modifier, list, index) for each modifier in a list anywhere
+--- inside root, until it returns true.
+--- @param root table
+--- @param visit fun(modifier: table, list: table, index: integer): boolean|nil
+local function _eachInList(root, visit)
+    local seen = {}
+    local stop = false
+    local function Walk(obj, depth)
+        if stop or type(obj) ~= "table" or depth > 18 or seen[obj] then
+            return
+        end
+        seen[obj] = true
+        pcall(function()
+            for key, value in pairs(obj) do
+                if stop then
+                    return
+                end
+                if type(value) == "table" then
+                    if type(key) == "number" and visit(value, obj, key) then
+                        stop = true
+                        return
+                    end
+                    Walk(value, depth + 1)
+                end
+            end
+        end)
+    end
+    Walk(root, 0)
+end
+
+--- The card of a live trigger: the display in the same entry with its name.
+--- @param record table
+--- @return table|nil
+local function _findCard(record)
+    local name = string.lower(_cardName(record))
+    local root = _rootOf(record)
+    if name == "" or root == nil then
+        return nil
+    end
+    local found = nil
+    _eachInList(root, function(modifier)
+        local behavior, ability = nil, nil
+        pcall(function()
+            behavior = rawget(modifier, "behavior")
+            ability = rawget(modifier, "ability")
+        end)
+        if behavior == "triggerdisplay" and type(ability) == "table" and string.lower(tostring(rawget(ability, "name") or "")) == name then
+            found = modifier
+            return true
+        end
+        return false
+    end)
+    return found
+end
+
+--- The list a modifier sits in inside its entry, and its place.
+--- @param root table
+--- @param target table
+--- @return table|nil, integer|nil
+local function _listHolding(root, target)
+    local list, index = nil, nil
+    _eachInList(root, function(modifier, inList, at)
+        if modifier == target then
+            list, index = inList, at
+            return true
+        end
+        return false
+    end)
+    return list, index
+end
+
+--- The card's type for a trigger's action.
+--- @param record table
+--- @return string
+local function _cardType(record)
+    local action = FIELDS.action.read(record)
+    if action == "free" or action == "passive" then
+        return action
+    end
+    return "trigger"
+end
+
+--- A card field: one of the display's own fields (ability.<field>).
+--- @param field string
+--- @return BlockField
+local function _cardField(field)
+    return {
+        touches = { "ability" },
+        read = function(partner)
+            local ability = rawget(partner, "ability")
+            if type(ability) ~= "table" then
+                return ""
+            end
+            return tostring(Block.FieldValue(ability, field) or "")
+        end,
+        write = function(partner, value)
+            local ability = rawget(partner, "ability")
+            if type(ability) == "table" and Block.FieldValue(ability, field) ~= value then
+                ability[field] = value
+            end
+        end,
+    }
+end
+
+local CARD_FIELDS = {
+    cardTrigger = _cardField("trigger"),
+    cardEffect = _cardField("effect"),
+    cardFlavor = _cardField("flavor"),
+    cardDistance = _cardField("distance"),
+    cardTarget = _cardField("target"),
+    --renaming the trigger renames its card, so the link holds.
+    name = {
+        touches = { "ability" },
+        read = function(partner)
+            local ability = rawget(partner, "ability")
+            return type(ability) == "table" and tostring(rawget(ability, "name") or "") or ""
+        end,
+        write = function(partner, value, original)
+            local ability = rawget(partner, "ability")
+            if type(ability) ~= "table" or original == nil then
+                return
+            end
+            --the link is by name in any case: a name that already matches is left as written.
+            local current = string.lower(tostring(rawget(ability, "name") or ""))
+            if current == string.lower(tostring(original)) and current ~= string.lower(tostring(value)) then
+                ability.name = value
+            end
+        end,
+    },
+}
+
+--- @type BlockPartner
+local CARD = {
+    find = _findCard,
+    fields = CARD_FIELDS,
+    toggle = "card",
+    create = function(record)
+        local root = _rootOf(record)
+        local list, index = nil, nil
+        if root ~= nil then
+            list, index = _listHolding(root, record)
+        end
+        if list == nil or index == nil then
+            error("could not find where this trigger is kept, so its card cannot be added")
+        end
+        local card = CharacterModifier.new{
+            guid = dmhub.GenerateGuid(),
+            name = _cardName(record),
+            description = "",
+            behavior = "triggerdisplay",
+        }
+        CharacterModifier.TypeInfo.triggerdisplay.init(card)
+        local display = card.ability --[[@as TriggeredAbilityDisplay]]
+        display.name = _cardName(record)
+        display.type = _cardType(record)
+        --the same source and domains as the trigger, as content's cards have.
+        for _, key in ipairs({ "source", "sourceguid", "domains" }) do
+            local value = rawget(record, key)
+            if value ~= nil then
+                card[key] = DeepCopy(value)
+            end
+        end
+        table.insert(list, index + 1, card)
+        return card
+    end,
+    remove = function(record, card)
+        local root = _rootOf(record)
+        local list, index = nil, nil
+        if root ~= nil then
+            list, index = _listHolding(root, card)
+        end
+        if list ~= nil and index ~= nil then
+            table.remove(list, index)
+        end
+    end,
+}
+
+SLOTS.card = {
+    kind = "choice",
+    default = "on",
+    options = {
+        { id = "on", text = "shows a triggered ability card" },
+        { id = "off", text = "has no card (works in the background)" },
+    },
+}
+
+--- The card as the game draws it, from the editor's values.
+--- @param model table
+--- @param saved table the trigger as it would save
+--- @param options table
+--- @return Panel|nil
+local function _cardPreview(model, saved, options)
+    local values = model.values or {}
+    local keywords = {}
+    for _, keyword in ipairs(type(values.keywords) == "table" and values.keywords or {}) do
+        keywords[keyword] = true
+    end
+    local display = TriggeredAbilityDisplay.new{
+        guid = "preview",
+        name = tostring(values.name or ""),
+        type = _cardType(saved),
+        keywords = keywords,
+        trigger = tostring(values.cardTrigger or ""),
+        effect = tostring(values.cardEffect or ""),
+        flavor = tostring(values.cardFlavor or ""),
+        distance = tostring(values.cardDistance or ""),
+        target = tostring(values.cardTarget or ""),
+    }
+    return display:Render{ width = options.width, halign = options.halign, valign = options.valign }
+end
+
+--- The card's lines the author types over in place (SidePanel.lua).
+--- @param model table
+--- @return table[]
+local function _cardLines(model)
+    local values = (model or {}).values or {}
+    if values.card ~= "on" then
+        return {}
+    end
+    local lines = {
+        { slot = "cardTrigger", value = tostring(values.cardTrigger or ""), what = "trigger text", prefix = "<b>Trigger:</b>", empty = "+ trigger text", multiline = true },
+        { slot = "cardEffect", value = tostring(values.cardEffect or ""), what = "effect text", prefix = "<b>Effect:</b>", empty = "+ effect text", multiline = true },
+        { slot = "cardDistance", value = tostring(values.cardDistance or ""), what = "distance", prefix = "<b>Distance:</b>" },
+        { slot = "cardTarget", value = tostring(values.cardTarget or ""), what = "target", prefix = "<b>Target:</b>" },
+    }
+    local flavor = tostring(values.cardFlavor or "")
+    lines[#lines + 1] = { slot = "cardFlavor", value = flavor, what = "flavor text", match = flavor ~= "" and { flavor } or nil, empty = "+ flavor text", multiline = true }
+    --a passive card draws its effect without the "Effect:" label.
+    local effect = tostring(values.cardEffect or "")
+    if effect ~= "" then
+        lines[2].match = { effect }
+    end
+    return lines
+end
+
+Block.RegisterHost{
+    id = "trigger",
+    title = "Edit Trigger",
+    upload = AbilityBlocks.UploadOwner,
+    locate = AbilityBlocks.Locate,
+    claims = function(record)
+        return TriggerBlocks.Kind(record) ~= nil
+    end,
+    fields = FIELDS,
+    stepsField = "behaviors",
+    stepsOwner = TriggerBlocks.Inner,
+    advancedBlock = "ability.advanced",
+    records = _tableTriggers,
+    stepName = AbilityBlocks.StepName,
+    --the card players see (the display); with no card, the triggered ability's own tooltip.
+    preview = function(saved, options, model)
+        if model ~= nil and (model.values or {}).card == "on" and rawget(_G, "TriggeredAbilityDisplay") ~= nil then
+            return _cardPreview(model, saved, options)
+        end
+        local inner = TriggerBlocks.Kind(saved) == "ta" and rawget(saved, "triggeredAbility") or nil
+        if inner == nil or rawget(_G, "CreateAbilityTooltip") == nil then
+            return nil
+        end
+        return CreateAbilityTooltip(inner, options)
+    end,
+    sections = SECTIONS,
+    partner = CARD,
+    templates = {
+        label = "Start from",
+        items = TRIGGER_STARTERS,
+        hint = "A quick way to begin: fill in a common trigger, then adjust it. Whether a trigger changes the roll is its type in the feature: a Power Roll Trigger changes the roll, a Triggered Ability acts after the event.",
+        --blank: nothing to do yet, no roll change and no condition.
+        blank = function(model)
+            return #(model.blocks or {}) == 0 and #(model.rollChanges or {}) == 0 and tostring((model.values or {}).condition or "") == ""
+        end,
+    },
+    lists = { rollChanges = ROLL_CHANGE_LIST },
+    checks = function(model)
+        local result = {}
+        if (model.values or {}).kind == "ta" and #(model.rollChanges or {}) > 0 then
+            result[#result + 1] = { severity = "warning", text = "Roll changes only work on a power roll trigger. This is a triggered ability, so they are not saved." }
+        end
+        if model.savesUnchanged == true then
+            result[#result + 1] = { severity = "success", text = "Saves back unchanged." }
+        elseif model.savesUnchanged == false then
+            result[#result + 1] = { severity = "danger", text = "Saving would change this trigger: report it as a Block Editor bug." }
+        end
+        return result
+    end,
+    cardLines = function(saved, model)
+        return _cardLines(model)
+    end,
+    --the ability host's shelf and add rows: a trigger's steps are an ability's steps.
+    addTexts = AbilityBlocks.Host.addTexts,
+    shelfCommon = AbilityBlocks.Host.shelfCommon,
+    --the ability's shelf, with the roll changes as their own category.
+    shelfCategories = (function()
+        local result = { { title = "Change the roll", group = "rolls", blocks = { "trigger.roll.damage", "trigger.roll.mod", "trigger.roll.adddamage", "trigger.roll.potency", "trigger.roll.target", "trigger.roll.surges" } } }
+        for _, category in ipairs(AbilityBlocks.Host.shelfCategories or {}) do
+            result[#result + 1] = category
+        end
+        return result
+    end)(),
+    listNames = (function()
+        local result = { rollchange = "Change the roll" }
+        for kind, name in pairs(AbilityBlocks.Host.listNames or {}) do
+            result[kind] = name
+        end
+        return result
+    end)(),
+    order = 30,
+}

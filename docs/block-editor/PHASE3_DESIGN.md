@@ -38,7 +38,7 @@ kinds are **CharacterModifiers**, and the host claims the modifier, not what is 
 | The steps | `triggeredAbility.behaviors` | `powerRollModifier.customTrigger.behaviors` (a `TriggeredAbility` with `trigger: "d20roll"`, `hasCustomTrigger: true`) |
 | Changing the roll | none | the `powerRollModifier` fields (`damageMultiplier`, `changeTarget`, `modtype`, `damageModifier`, `potencymod`) |
 | Cost | `resourceCost` / `resourceNumber` | `powerRollModifier.resourceCostType: "cost"` / `resourceCostAmount` |
-| The triggering creature in formulas | `Subject.` | `Triggerer.` |
+| The triggering creature in formulas | `Subject.` | `Caster.` (powerroll, dealdamage, casting) or `Target.` (takedamage, strike, forcemoved). **`Triggerer` and `Self` are you**, the trigger's owner (checked 2026-11-30, see "Step 1 findings") |
 
 - **One model.** Both open into the same model that the prototype's `ab` is: name, action, cost,
   keywords, `trig` (event, who, range, action, affects, display), the condition and the steps. The
@@ -67,8 +67,8 @@ As the prototype's `compileTriggered` does:
   timing chip says which it is.
 - **Converting an opened trigger is later work** (4h coding steps 2-4). It keeps the guid,
   switches `behavior`, runs the new type's defaults, copies the mapped fields and removes the old
-  type's fields. Block formulas are rewritten between `Subject.` and `Triggerer.`; raw formulas
-  get a warning. Before turning it on, check everything that finds a modifier by guid or
+  type's fields. Block formulas are rewritten between the two kinds' names for the triggering
+  creature (`Subject.` against `Caster.` or `Target.`, by event); raw formulas get a warning. Before turning it on, check everything that finds a modifier by guid or
   behaviour: `sourceguid` links, `triggerdisplay` cards on the sheet, the character builder's
   filter on `activated/triggerdisplay/routine`, and the action bar. Until then, a roll-change step
   on an opened Triggered Ability is dimmed: "This trigger is saved as a triggered ability; making
@@ -109,8 +109,11 @@ As the prototype's `compileTriggered` does:
 The picker is given a **scope**: the condition's doc, built from the event. With no scope it
 behaves as it does today, so abilities are unchanged. This is the prototype's `trigCondDoc`.
 
-- **Roles:** "you" and "the triggering creature" (written `Subject.` or `Triggerer.` by the
-  kind being saved), plus one role per `creature` symbol of the event ("the attacker"). Every
+- **Roles:** "you" and "the triggering creature", plus one role per `creature` symbol of the
+  event ("the attacker"). In a triggered ability they are written `Self.` and `Subject.`. In a
+  power roll trigger, "you" is `Self.` (or `Triggerer.`, as content often writes it) and the
+  triggering creature is `Caster.` or `Target.` by event. The prototype wrote `Triggerer.` for the
+  triggering creature, which the engine reads as you. Every
   creature test works with each role ("the attacker is prone").
 - **Values:** each non-creature symbol becomes a value with plain wording. Prose comes from the
   symbol's `prose`, else a Draw Steel wording table (the prototype's `SYM_PROSE`). Content needs
@@ -227,7 +230,7 @@ differently). Targets are the prototype's numbers (4q, 4s):
 
 ## 9. Build order
 
-1. **Verify in the app** (4h coding step 5): which symbols `targetFilter` sees, how `rollType`
+1. **Verify in the app** (4h coding step 5; done 2026-11-30, see "Step 1 findings"): which symbols `targetFilter` sees, how `rollType`
    (`ability_power_roll` vs `enemy_ability_power_roll`) relates to the event and the "who",
    whether "other" and "any" both map to `anycreature`, and where a power roll trigger's keywords
    and a Malice cost are saved (the prototype left both open).
@@ -247,6 +250,215 @@ differently). Targets are the prototype's numbers (4q, 4s):
 Every step puts the editor's own words in `BlockEditorText.lua` (section 7a).
 
 Steps 1-3 have no UI and can be checked by tests and the round trip alone.
+
+## Step 1 findings (2026-11-30)
+
+Read from the engine code and checked against all of the content (draw-steel-data YAML and the
+live app):
+- **A power roll trigger's formulas.** `targetFilter` and `abilityFilter` are evaluated on the
+  trigger's owner with Caster, Target, Triggerer, Ability and Cast (`PowerTableTriggers.lua:450-470`).
+  `Triggerer` is the owner (`triggerer = token.properties`), so `Self` and `Triggerer` both mean
+  you. The creature that set it off is Caster for powerroll, dealdamage and casting, and Target
+  for takedamage, strike and forcemoved (`triggerontarget`). Content agrees:
+  `caster.ConditionCaster("Judged") = triggerer` ("the caster is judged by you").
+- **A power roll trigger has three conditions:** `targetFilter` (29 in content), `abilityFilter`
+  (25: the ability used, `Ability.Keywords has "Strike"`) and the modifier's own `filterCondition`
+  (14: your state, `Strained > 0`, `Monster Mode = 1`). "Only triggers if" maps to `targetFilter`;
+  the other two need their own rows or stay Advanced settings (step 5).
+- **rollType** sits on the inner power modifier: `ability_power_roll` 123, `enemy_ability_power_roll`
+  26 (mostly with targetType self), `all` 2. The trigger path (`applyTriggerToPowerRoll`) does not
+  read it. It is kept as saved; a new power roll trigger writes `ability_power_roll`, as the
+  Advanced editor does.
+- **"Who sets it off".** A triggered ability's `any` includes you and `other` does not
+  (`TriggeredAbility.lua:1549`). A power roll trigger's `anycreature` has no branch, so it
+  includes you. So `any` maps to `anycreature`, and `other` (133 in content) has no power roll
+  form.
+- **Cost and keywords.** A power roll trigger's cost is `powerRollModifier.resourceCostType`:
+  `cost` spends Heroic Resource or Malice, whichever the owner has
+  (`GetHeroicOrMaliceResourcesAvailableToSpend`), so a monster's Malice cost is `cost` too, and
+  `epic` spends the epic resource. Its keywords are `powerRollModifier.keywords` (all 151 have it).
+- **A triggered ability's action** is `actionResourceId`: `CharacterResource.triggerResourceId`
+  and `freeTriggeredActionResourceId`, or `none` (the type's default). Content also uses Maneuver
+  (2) and Free Maneuver (3).
+- **Counts:** 1,620 triggered abilities and 152 power roll triggers in the live app (1,772).
+
+## Steps 2 and 3 done (2026-11-30)
+
+- `Draw Steel Core Rules/MCDMTriggerBlocks.lua` (registered after `MCDMAbilityBlocks`): the merged
+  event list (58 events, every engine event included), the read-only `trigger` host, and its
+  header fields (name, event, who, range, action, affects, condition). Values the editor has no
+  word for are kept as `<kind>:<saved value>` and written back as they were.
+- Generic changes: `BlockHost.stepsOwner` (steps kept in an inner ability) and `BlockHost.preview`
+  (a host draws its own side-panel card); `BlockTrigger` has its new shape.
+- `MCDMAbilityBlocks.lua` shares its helpers as `AbilityBlocks` (field helpers, header slots,
+  finding, saving and listing records).
+- **Round trip, live:** 1,772 of 1,772 save back identical, plain and forced. **1,477 open with
+  every step as a block** (83%; the prototype's target was 823 of 1,132). No header slot locked.
+  Only 6 values have no word: Maneuver (2) and Free Maneuver (3) as a trigger's action, and one
+  `hit` event that the engine does not define (a dead trigger in content).
+- `tests/block_trigger_test.lua` (25 checks): the event list, both kinds reading the same values,
+  edits written to each kind's field, unknown values kept, a power roll trigger with no follow-up.
+
+## Step 4 done (2026-11-30)
+
+- **The Simple tab in the triggered editor.** `AbilityEditor.WrapWithViews(record, args)` puts any
+  editor in the same frame as the ability editor's tabs (title, subtitle, Simple | Advanced
+  editor), so the tabs stay put when switching. `TriggeredAbility:GenerateEditor` uses it when it
+  is given `options.owner`, the trigger modifier. The trigger modifier's "Edit Ability" button
+  passes it (`CharacterModifier.lua`), and `ShowEditActivatedAbilityDialog` takes it out of its
+  options so it does not reach `gui.Panel`.
+- **Power roll triggers:** an "Edit as blocks" button at the top of their modifier form opens the
+  floating Block Editor window with the new `inPlace` option: it writes into the modifier and calls
+  the form's Refresh, and the form saves as it saves its own changes. The words are in
+  `BlockEditorText.lua`.
+- **The page** follows section 5: What it is (name and action, cost, keywords, usage limit), What
+  sets it off ("When [who] within [N] squares [event]", worded "When you ..." for you; "after the
+  event" or "during the roll"; Only triggers if), Who its steps affect, When it's used. Rows show by
+  kind (a `kind` field the model reads and never writes). Each kind offers only what it can save:
+  a power roll trigger lists its 7 events and 5 "who" choices. A value with no word is still
+  offered as it is saved (a Maneuver action). The trigger host uses the ability host's shelf.
+- **Usage limit, found on the way:** a triggered ability's limit is kept in three places. The
+  game reads the inner ability's `usageLimitOptions`. The Advanced editor shows the modifier's
+  `resourceRefreshType` and `numCharges` and copies them in, counting uses against the modifier's
+  guid. The limit and charges fields write all three.
+- **Checked:** the round trip is still 1,772 of 1,772 identical, plain and forced, with no slot
+  locked; `block_trigger_test.lua` has 44 checks; the type check and the generic-UI check are clean.
+  In DMHub: Entropy Ward (Talent) opened on the Simple tab inside its dialog and switched to the
+  Advanced tab and back; Arrest (Censor) opened in the Edit Trigger window. Not yet done by hand
+  in the app: an edit made through the page and saved, and the "Edit as blocks" button inside a
+  real modifier form. Unit tests cover the writes.
+- **Left for later steps:** the condition is still a formula (step 5); a power roll trigger has
+  no card preview (step 6); the window's "Advanced editor" tab does nothing for a power roll
+  trigger (as in any floating Block Editor window).
+
+## Step 5 done (2026-11-30)
+
+- **Test scopes (generic).** `BlockTestScope` says whose names a test formula reads (its roles:
+  a bare name, `Subject.`, `Caster.`...) and which tests are its own. A `testFormula` slot gets
+  one through `slot.scope(values)` from its row's values. `Block.ReadTest(node, scope)` tries the
+  scope's own tests first. `Block.TestsFor(scope)` lists them first, then the registered tests whose
+  `scopes` fit; a test with `scopes = {"default"}` is for formulas with no scope (an ability's).
+  Tests get the scope in `make`, `read`, `words` and `write`. A scope's `labelWords` swaps words
+  in the picker's labels ("The target" -> "The triggering creature").
+- **The ability's tests are role-aware** (`MCDMAbilityBlocks.lua`): `_subject(path, scope)` reads
+  names by the scope's roles (an ability's are unchanged: bare or `Target.` is the target,
+  `Caster.` is you). Enemy, potency and "distance from you" stay ability-only. New: "is concealed,
+  or affected by a save-ends effect" (`ds.state`). Also fixed for abilities: a "has" test written
+  `not (X has Y)` kept its brackets and the case of its keywords when rewritten.
+- **Trigger scopes** (`TriggerBlocks.ConditionScope(kind, event)`):
+  - a triggered ability's condition: you (bare, `Self`), the triggering creature (`Subject`),
+    each creature and ability the event names, and "About this event" tests made from the event's
+    values (yes/no, numbers, text such as the damage type, sets such as keywords), plus "is you",
+    "distance from you", "is your ally", "the ability used is a free strike" and "the ability
+    used's name is ...". Path and damage events get the extra values content uses.
+  - a power roll trigger's condition: you (bare, `Self`, `Triggerer`), the creature using the
+    ability (`Caster`), its target (`Target`; first for takedamage, strike and forcemoved) and the
+    ability. It has no event values (the engine gives none).
+- **Result, live:** of 936 trigger conditions, **664 read entirely as blocks (71%)** (prototype:
+  346 of 571, 61%). Every part a test reads writes back exactly as written when edited (0 of 936
+  differ); all 1,772 triggers and 3,013 abilities still save back identical. Most common parts
+  still formulas: `LineOfSight(Subject, Self)` (11), `Self.CompanionRampaging` (9),
+  `Path.DistanceToCreature(Self)` (8), `Cast.*` reads (~25), `(Stamina + Damage)` sums (~12).
+  Next candidates: "your companion" / "your summoner" roles (design 4r).
+- **Tests:** `block_trigger_test.lua` 58 checks (scopes, each generated test reads and writes back),
+  `block_test_picker_test.lua` 13 (a scope's tests first, other scopes' hidden).
+- **Checked, no change needed:** an ability's "Can only be used when" requirement (its
+  `reasonedFilters`) reads a bare name as the target's. That is right: the engine checks each one
+  against each target (`ActivatedAbility.lua:1896`, `targetToken.properties:LookupSymbol`). The
+  prototype's "checked against you" describes a different field.
+
+## Step 6 done (2026-11-30)
+
+- **Partner records (generic).** `BlockHost.partner` names a second record edited with the host's
+  own, kept beside it rather than inside it: `find` (from the live record), `fields` (the slots it
+  holds), `toggle` (a slot whose "off" removes it, "on" adds one), `create` and `remove`.
+  `BERecordCache.Open(record, host, partner)` reads its slots into the model (and keeps a copy as
+  `model.partnerSource`); `SavePartner` writes them into a copy; `SavesUnchanged` checks it too.
+  The window's upload writes the partner, or adds or removes it, after the record. The side
+  panel's `preview` and `cardLines` now also get the model.
+- **The trigger's card** (`MCDMTriggerBlocks.lua`): the Triggered Ability Display beside the
+  trigger, found as the game finds it, by name in any case (the inner ability's name for a
+  triggered ability, the modifier's for a power roll trigger), anywhere in the same table row or
+  monster. Its trigger, effect, flavor, distance and target lines are typed over on the card in
+  the side panel, which now draws the display itself. Renaming the trigger renames its card, so
+  the link holds (a name that already matches in another case is left alone).
+- **The card toggle:** "It [shows a triggered ability card / has no card (works in the
+  background)]" in What it is. Off removes the display on save; on adds one right after the
+  trigger, named and typed to match, with the trigger's source and domains.
+- **Checked:** 309 of 1,772 triggers have a card (197 triggered abilities, 112 power roll
+  triggers); all 1,772 save back identical with their cards, plain and forced, nothing locked.
+  `block_trigger_test.lua` has 68 checks (finding, reading, editing, renaming, removing and adding
+  a card). In DMHub, Summoner's *Halt!* opened with its card drawn and editable.
+- **Not done by hand in the app:** typing over a card line and saving, and turning a card on or
+  off. That writes into real class data, so it was left to the unit tests.
+- **Left:** a new trigger's toggle should default by action (4q); there is no "new trigger" path
+  in the Simple editor yet. A power roll trigger's card has no "Trigger:" line drawn when it is
+  passive, so its "+ trigger text" link shows under the card instead.
+
+## Step 7 done (2026-11-30)
+
+- **"Change the roll" is its own section and list** (`rollChanges`), shown only on a power roll
+  trigger (sections now take a `when`). This differs from the prototype, which put the blocks in
+  the top list of steps: here they are fields of the power modifier, not steps, so a host list
+  (as an ability's requirements are) reads and writes them, and the steps stay steps.
+- **Six blocks**, in the "Rolls" colour, each standing for power modifier fields:
+  - the roll deals half damage / no damage (`damageMultiplier`, 70 in content);
+  - the roll gets an edge, bane, tier... (`modtype`, the engine's own list; 29);
+  - the roll's damage changes by [formula] (`damageModifier`, 5);
+  - the roll's potency changes by [n] (`potencymod`, 6);
+  - the roll gains [n] surges (`surges`, 2);
+  - the roll targets another creature within [n] squares (`changeTarget`, `changeTargetRange`;
+    42). A saved range of "none" reads as no limit and is saved back as written.
+  Taking a block away clears its fields; fields no block reads (`changeTargetFilter`,
+  `triggerBefore`, `adjustments`...) are kept as saved. The shelf has a "Change the roll"
+  category.
+- **On a triggered ability** the section is hidden, "It happens after the event, so it cannot
+  change the roll" says why, and a roll change placed anyway is flagged in the checks (it is not
+  saved). The trigger host also reports "Saves back unchanged" like the ability host.
+- **Kind of a new trigger:** not built. The Simple editor has no way to start a new trigger yet,
+  so there is nothing to choose a kind for; opened triggers keep theirs (section 2).
+- **Checked:** 136 of 152 power roll triggers open with their roll changes as blocks; all 1,772
+  triggers and 3,013 abilities save back identical, plain and forced. `block_trigger_test.lua` has
+  76 checks. In DMHub, *Did This Really Happen?* (Vampire) shows "The roll deals no damage" and
+  "The roll targets another creature".
+
+## Starting a new trigger (2026-11-30)
+
+**How a trigger is created today:** "+ Add Modifier" in a feature opens the modifier picker,
+where the author picks "Triggered Ability" or "Power Roll Trigger". The new modifier opens in the
+Simple editor: a triggered ability from "Edit Ability" (the Simple tab), a power roll trigger from
+"Edit as blocks". So the kind is chosen when the trigger is added, by its modifier type.
+
+**Built:** "Start from" on a blank trigger (no steps, no roll changes, no condition), with
+starters of its own kind. Its hint says that a trigger's type decides whether it changes the roll.
+- Triggered ability: "Strike back when hit" (take damage, the attacker, a damage step), "Help an
+  ally who takes damage" (an ally within 5, a heal step), "At the start of your turn" (passive,
+  a resource step).
+- Power roll trigger: "Halve the damage" (you or an ally within 1 takes damage), "Give an enemy's
+  strike a bane", "Redirect a strike".
+- Generic: a template item can have `when(values)` (offered only for some records), and
+  `BlockTemplates` gains `hint` and `blank(model)`.
+
+**Fixed on the way (a step 4 bug):** the slots that show one field in different rows (the event
+worded for "you", a power roll trigger's own "who", the condition) now move together. Changing a
+power roll trigger's "who" in the page left the row reading the old value.
+
+**Checked:** in DMHub, a blank trigger of each kind (built in memory, kept in no table) showed only
+its own starters, and a starter wrote its event, who, range, action and step or roll change into
+the trigger. `block_trigger_test.lua` has 85 checks.
+
+**Not done, and why:**
+- **Switching the kind inside the Simple editor.** The trigger is shown by a feature editor built
+  for its modifier type; changing the type under it leaves that editor showing the wrong form.
+  The feature's modifier type is where the kind is changed.
+- **Adding a card to a trigger that was never saved.** The card goes beside the trigger in its
+  stored entry, which a brand-new trigger does not have yet: save the feature first.
+
+**Superseded (2026-11-30): see [`STEP8_KIND_SWITCH.md`](STEP8_KIND_SWITCH.md), the locked step 8 brief. The recommendation below rested on a wrong assumption (heroes' abilities and triggers share feature lists).** ~~Step 8 ("This is an ability / a triggered ability") is not needed as designed.~~ An ability and
+a trigger are created in different places (a class's ability list, a feature's modifiers), and the
+author chooses between them there. A switch would have to move the record between those places,
+under the editor showing it. Recommendation: drop step 8, and keep step 9 (converting an opened
+trigger between its two kinds) for later, with the checks in section 2.
 
 ## Checked against the prototype and 4h (2026-11-29)
 

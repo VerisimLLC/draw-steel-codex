@@ -5396,14 +5396,13 @@ end
 --- Replaces an editor's root with a freshly built one in the same place,
 --- leaving the parent's other children where they are.
 --- @param root Panel
---- @param ability table
---- @param opts table
-local function _rebuildInPlace(root, ability, opts)
+--- @param regenerate fun(): Panel builds the whole editor again
+local function _rebuildInPlace(root, regenerate)
     local parent = root.parent
     if parent == nil then
         return
     end
-    local replacement = AbilityEditor.GenerateEditor(ability, opts)
+    local replacement = regenerate()
     local children = parent.children
     for i, child in ipairs(children) do
         if child == root then
@@ -5413,14 +5412,14 @@ local function _rebuildInPlace(root, ability, opts)
     parent.children = children
 end
 
---- The tabs for the views and this editor ("Advanced").
---- @param ability table
---- @param opts table
+--- The tabs for the views and the Advanced editor.
+--- @param record table what the views are given (the tab chosen is remembered for it)
 --- @param views AbilityEditorView[]
 --- @param currentId string
 --- @param getRoot fun(): Panel|nil
+--- @param regenerate fun(): Panel builds the whole editor again, on the newly chosen tab
 --- @return Panel
-local function _viewTabs(ability, opts, views, currentId, getRoot)
+local function _viewTabs(record, views, currentId, getRoot, regenerate)
     local entries = {}
     for _, view in ipairs(views) do
         entries[#entries + 1] = { id = view.id, label = view.label, tooltip = view.tooltip }
@@ -5442,10 +5441,10 @@ local function _viewTabs(ability, opts, views, currentId, getRoot)
                 if entry.id == currentId then
                     return
                 end
-                g_chosenView[ability] = entry.id
+                g_chosenView[record] = entry.id
                 local root = getRoot()
                 if root ~= nil and root.valid then
-                    _rebuildInPlace(root, ability, opts)
+                    _rebuildInPlace(root, regenerate)
                 end
             end,
         }
@@ -5460,33 +5459,46 @@ local function _viewTabs(ability, opts, views, currentId, getRoot)
     }
 end
 
---- The editor's root when a view (not this editor) is the chosen tab: the
---- title strip with the tabs, then the view filling the rest.
---- @param ability table
---- @param opts table
---- @param views AbilityEditorView[]
+--- The editor around a set of tabs.
+--- @class AbilityEditorFrameArgs
+--- @field title string the record's name, in the title strip
+--- @field subtitle string what editor this is ("Triggered Ability Editor")
+--- @field regenerate fun(): Panel builds the whole editor again, after the tab changes
+--- @field buildAdvanced? fun(): Panel builds the Advanced editor's body (WrapWithViews only)
+
+--- A view's panel for a record, or a note when the view fails.
+--- @param record table
 --- @param view AbilityEditorView
+--- @param showAdvanced fun() switches to the Advanced tab
 --- @return Panel
-local function _viewRoot(ability, opts, views, view)
-    --- @type Panel
-    local root
-    --showAdvanced lets the view send the author to this editor's tab (a step it cannot show).
-    local ok, body = pcall(view.create, ability, {
+local function _viewBody(record, view, showAdvanced)
+    local ok, body = pcall(view.create, record, {
         changed = function() end,
-        showAdvanced = function()
-            g_chosenView[ability] = "advanced"
-            if root ~= nil and root.valid then
-                _rebuildInPlace(root, ability, opts)
-            end
-        end,
+        showAdvanced = showAdvanced,
     })
     if not ok or body == nil then
-        dmhub.Error(string.format("Ability editor: the %s view could not open this ability: %s", view.label, tostring(body)))
+        dmhub.Error(string.format("Ability editor: the %s view could not open this record: %s", view.label, tostring(body)))
         body = gui.Label{
             classes = {"nae-subtitle-label"},
-            text = string.format("The %s view could not open this ability. Use the Advanced tab.", view.label),
+            text = string.format("The %s view could not open this. Use the Advanced tab.", view.label),
         }
     end
+    return body
+end
+
+--- The editor's frame when it has tabs: the title strip (name, subtitle, the
+--- tabs), a divider, then the chosen tab's body filling the rest. The Simple
+--- tab and the triggered ability editor both sit in it, so the tabs stay put.
+--- @param record table what the views are given
+--- @param views AbilityEditorView[]
+--- @param currentId string the chosen tab ("advanced" for the Advanced editor)
+--- @param args AbilityEditorFrameArgs
+--- @param body fun(getRoot: fun(): Panel|nil): Panel builds the chosen tab's body
+--- @return Panel
+local function _viewFrame(record, views, currentId, args, body)
+    --- @type Panel
+    local root
+    local function getRoot() return root end
     root = gui.Panel{
         classes = {"nae-root"},
         id = "abilityEditorRoot",
@@ -5505,14 +5517,13 @@ local function _viewRoot(ability, opts, views, view)
                 children = {
                     gui.Label{
                         classes = {"nae-title-label"},
-                        text = ability.name or "(unnamed ability)",
+                        text = args.title,
                     },
-                    --the same strip as the Advanced editor's, so the tabs stay put when switching.
                     gui.Label{
                         classes = {"nae-subtitle-label"},
-                        text = "Ability Editor",
+                        text = args.subtitle,
                     },
-                    _viewTabs(ability, opts, views, view.id, function() return root end),
+                    _viewTabs(record, views, currentId, getRoot, args.regenerate),
                 },
             },
             gui.MCDMDivider{
@@ -5525,11 +5536,71 @@ local function _viewRoot(ability, opts, views, view)
                 height = string.format("100%%-%d", LAYOUT.TITLE_HEIGHT + 12),
                 halign = "left",
                 valign = "top",
-                body,
+                body(getRoot),
             },
         },
     }
     return root
+end
+
+--- The editor's root when a view (not this editor) is the chosen tab.
+--- @param ability table
+--- @param opts table
+--- @param views AbilityEditorView[]
+--- @param view AbilityEditorView
+--- @return Panel
+local function _viewRoot(ability, opts, views, view)
+    local function regenerate() return AbilityEditor.GenerateEditor(ability, opts) end
+    return _viewFrame(ability, views, view.id, {
+        title = ability.name or "(unnamed ability)",
+        subtitle = "Ability Editor",
+        regenerate = regenerate,
+    }, function(getRoot)
+        --showAdvanced lets the view send the author to this editor's tab (a step it cannot show).
+        return _viewBody(ability, view, function()
+            g_chosenView[ability] = "advanced"
+            local root = getRoot()
+            if root ~= nil and root.valid then
+                _rebuildInPlace(root, regenerate)
+            end
+        end)
+    end)
+end
+
+--- Wraps another editor (the triggered ability editor) in the same tabs: the
+--- views that can show the record, and that editor as "Advanced editor".
+--- Without views it is just that editor.
+--- @param record table what the views are given (a trigger's modifier, when the editor knows it)
+--- @param args AbilityEditorFrameArgs
+--- @return Panel
+function AbilityEditor.WrapWithViews(record, args)
+    local views = _availableViews(record)
+    local buildAdvanced = args.buildAdvanced
+    if buildAdvanced == nil then
+        error("AbilityEditor.WrapWithViews needs buildAdvanced")
+    end
+    if #views == 0 then
+        return buildAdvanced()
+    end
+    local chosenId = _chosenView(record, views)
+    local chosen = nil
+    for _, view in ipairs(views) do
+        if view.id == chosenId then
+            chosen = view
+        end
+    end
+    return _viewFrame(record, views, chosen ~= nil and chosen.id or "advanced", args, function(getRoot)
+        if chosen == nil then
+            return buildAdvanced()
+        end
+        return _viewBody(record, chosen, function()
+            g_chosenView[record] = "advanced"
+            local root = getRoot()
+            if root ~= nil and root.valid then
+                _rebuildInPlace(root, args.regenerate)
+            end
+        end)
+    end)
 end
 
 --[[
@@ -5926,7 +5997,7 @@ function AbilityEditor.GenerateEditor(ability, opts)
                 classes = {"nae-subtitle-label"},
                 text = "Ability Editor",
             },
-            #views > 0 and _viewTabs(ability, opts, views, "advanced", function() return rootPanel end) or nil,
+            #views > 0 and _viewTabs(ability, views, "advanced", function() return rootPanel end, function() return AbilityEditor.GenerateEditor(ability, opts) end) or nil,
         },
     }
 

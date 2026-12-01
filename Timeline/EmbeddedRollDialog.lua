@@ -8561,7 +8561,9 @@ function GameHud.CreateEmbeddedRollDialog()
                                                 if trigger.resolving then
                                                     resolvingTrigger = trigger
                                                     resolvingToken = tok
-                                                elseif not trigger.dismissed then
+                                                elseif not trigger.dismissed and not trigger.triggered then
+                                                    --an activated trigger is answered: once every
+                                                    --prompt is activated or dismissed the roll goes on.
                                                     haveTriggers = true
                                                 end
                                             end

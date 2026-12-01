@@ -5346,7 +5346,7 @@ end
 --- @field labelFor? fun(record: table): string the tab's name as it is now (the Simple tab says when it has unsaved changes)
 --- @field tooltip? string
 --- @field available fun(ability: table): boolean whether the view can show this ability
---- @field create fun(ability: table, options: {changed: fun(), showAdvanced: fun()}): Panel|nil builds the view; changed is called after it writes into the ability; showAdvanced switches this dialog to the Advanced editor tab
+--- @field create fun(ability: table, options: {changed: fun(), showAdvanced: fun(), owner?: table, kindChanged?: fun(container: table)}): Panel|nil builds the view; changed is called after it writes into the ability; showAdvanced switches this dialog to the Advanced editor tab; owner is the container the record sits in (an ability's modifier) and kindChanged is called after a Save that changed its kind
 
 AbilityEditor._views = AbilityEditor._views or {}
 --The tab chosen for each ability being edited (weak keys: an ability that is
@@ -5483,16 +5483,21 @@ end
 --- @field subtitle string what editor this is ("Triggered Ability Editor")
 --- @field regenerate fun(): Panel builds the whole editor again, after the tab changes
 --- @field buildAdvanced? fun(): Panel builds the Advanced editor's body (WrapWithViews only)
+--- @field viewOptions? {owner?: table, kindChanged?: fun(container: table)} passed on to the views (the kind switch)
 
 --- A view's panel for a record, or a note when the view fails.
 --- @param record table
 --- @param view AbilityEditorView
 --- @param showAdvanced fun() switches to the Advanced tab
+--- @param extra? {owner?: table, kindChanged?: fun(container: table)} the container and kind-change callback, for the kind switch
 --- @return Panel
-local function _viewBody(record, view, showAdvanced)
+local function _viewBody(record, view, showAdvanced, extra)
+    extra = extra or {}
     local ok, body = pcall(view.create, record, {
         changed = function() end,
         showAdvanced = showAdvanced,
+        owner = extra.owner,
+        kindChanged = extra.kindChanged,
     })
     if not ok or body == nil then
         dmhub.Error(string.format("Ability editor: the %s view could not open this record: %s", view.label, tostring(body)))
@@ -5581,7 +5586,7 @@ local function _viewRoot(ability, opts, views, view)
             if root ~= nil and root.valid then
                 _rebuildInPlace(root, regenerate)
             end
-        end)
+        end, { owner = opts.owner, kindChanged = opts.kindChanged })
     end)
 end
 
@@ -5617,7 +5622,7 @@ function AbilityEditor.WrapWithViews(record, args)
             if root ~= nil and root.valid then
                 _rebuildInPlace(root, args.regenerate)
             end
-        end)
+        end, args.viewOptions)
     end)
 end
 

@@ -186,6 +186,24 @@ local mod = dmhub.GetModLoading()
 --- @field hint? string the line under the title; the editor's own when absent
 --- @field blank? fun(model: table): boolean whether the record is still blank, so the starters show; "has no steps" when absent
 
+--- A switch between two kinds of record a game system stores in the same
+--- place ("This is an ability / a triggered ability"). The editor shows the
+--- other kind's host on a converted copy, and Save writes it over the live
+--- record (BlockEditor's MainPanel). One per game system.
+--- @class BlockKindSwitch
+--- @field label string the words before the choice ("This is")
+--- @field hint? string a line under it
+--- @field kinds {id: string, text: string, host: string}[] the kinds, each with the host that edits it
+--- @field kindOf fun(container: table): string|nil which kind a container record is, or nil
+--- @field ownerOf fun(record: table, owner: table|nil): table|nil the container a record belongs to (an ability's modifier), or nil when it cannot switch
+--- @field disabledReason? fun(record: table): string|nil why the switch is off for a record with no container (shown, turned off)
+--- @field recordFor fun(container: table, kind: string): table the record that kind's host edits inside the container
+--- @field wrap fun(container: table, saved: table, kind: string): table the container with a saved record put back in
+--- @field convert fun(container: table, toKind: string, stash: table, live: table): table a copy of the container as the other kind; stash keeps what each kind dropped, for switching back
+--- @field afterOpen? fun(model: table, kind: string) adjusts a switched record's model when it opens (a new trigger's card)
+--- @field notes? fun(fromKind: string, toKind: string, model: table, live: table, start: table): string[] what Save will do, said before it
+--- @field afterSave? fun(live: table, fromKind: string, toKind: string, stash: table, start: table) tidies up after a kind-changing Save (a card no longer used)
+
 --- A list of blocks a host keeps in one record field, besides its steps (an
 --- ability's requirements). The editor writes it only when the author changed it.
 --- @class BlockList
@@ -580,6 +598,21 @@ function Block.RegisterSource(source)
     g_lists = {}
 end
 
+--- @type BlockKindSwitch|nil
+local g_kindSwitch = nil
+
+--- Registers the game system's kind switch (BlockKindSwitch). A later one replaces it.
+--- @param entry BlockKindSwitch
+function Block.RegisterKindSwitch(entry)
+    g_kindSwitch = entry
+end
+
+--- The game system's kind switch, if it has one.
+--- @return BlockKindSwitch|nil
+function Block.KindSwitch()
+    return g_kindSwitch
+end
+
 --- Forgets the gathered lists, so the next Block.All reads every source again.
 --- The editor calls this when it opens.
 function Block.Gather()
@@ -910,6 +943,14 @@ function Block.Sentence(decl, values)
             runs[#runs + 1] = { text = tostring(part.text), bold = part.bold, style = part.style }
         else
             runs[#runs + 1] = { text = part }
+        end
+    end
+    --"a" before a value starting with a vowel reads "an" ("is an ability"), since the
+    --sentence's own words cannot know which value the slot will show.
+    for i = 2, #runs do
+        local before = runs[i - 1]
+        if before.slot == nil and string.find(runs[i].text, "^[AEIOUaeiou]") ~= nil then
+            before.text = string.gsub(before.text, "(%f[%a]a)( +)$", "%1n%2")
         end
     end
     if decl.capitalize and runs[1] ~= nil then

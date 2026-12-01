@@ -74,6 +74,58 @@ local function _kindRow(choice)
     }
 end
 
+--- The kind switch at the top of the page ("This is [an ability | a triggered
+--- ability]"), from the game system's BlockKindSwitch: the choice, a hint, and
+--- what Save will do once the kind differs from the saved one. Turned off,
+--- with the reason, where the record cannot switch.
+--- @param spec {label: string, hint?: string, options: {id: string, text: string}[], current: string|nil, disabled?: string, onPick: fun(element: Panel, id: string), notes?: fun(state: BEState): string[]}
+--- @return Panel
+local function _switchRow(spec)
+    local children = {
+        gui.Panel{
+            classes = {"beIsRow"},
+            gui.Label{ classes = {"beIsLabel"}, text = spec.label, interactable = false },
+            gui.EnumeratedSliderControl{
+                width = 320,
+                halign = "left",
+                options = spec.options,
+                value = spec.current or spec.options[1].id,
+                --classes given here replace the control's own, so enumSlider is restated.
+                classes = {"enumSlider", spec.disabled ~= nil and "disabled" or nil},
+                interactable = spec.disabled == nil,
+                change = function(element)
+                    if spec.disabled == nil and element.value ~= spec.current then
+                        spec.onPick(element, element.value)
+                    end
+                end,
+            },
+        },
+    }
+    local text = spec.disabled or spec.hint
+    if text ~= nil then
+        children[#children + 1] = gui.Label{ classes = {"beSwitchHint"}, text = text, interactable = false }
+    end
+    if spec.notes ~= nil then
+        local notes = spec.notes --[[@as fun(state: BEState): string[] ]]
+        children[#children + 1] = gui.Label{
+            classes = {"beSwitchNotes", "collapsed"},
+            text = "",
+            interactable = false,
+            [BlockEditor.REFRESH_EVENT] = function(element, state)
+                --- @cast state BEState
+                local ok, lines = pcall(notes, state)
+                local shown = ok and type(lines) == "table" and #lines > 0
+                element:SetClass("collapsed", not shown)
+                element.text = shown and table.concat(lines, "\n") or ""
+            end,
+        }
+    end
+    return gui.Panel{
+        classes = {"beSwitchBox"},
+        children = children,
+    }
+end
+
 --- The fixed rows of a section: one coloured group, rows split by a hairline.
 --- @param rows BlockHeaderRow[]
 --- @return Panel
@@ -453,9 +505,13 @@ end
 
 --- Builds the detail column for a host.
 --- @param host BlockHost
+--- @param extra? {switch?: table} the kind switch row (see _switchRow), when the record can switch kind
 --- @return Panel
-function BEPage.Create(host)
+function BEPage.Create(host, extra)
     local children = {}
+    if extra ~= nil and extra.switch ~= nil then
+        children[#children + 1] = _switchRow(extra.switch)
+    end
     if host.kindChoice ~= nil then
         children[#children + 1] = _kindRow(host.kindChoice)
     end

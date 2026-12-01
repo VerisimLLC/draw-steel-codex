@@ -4049,6 +4049,11 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--the record holding this ability (a trigger modifier), for the editor's Simple tab.
 	local owner = options.owner
 	options.owner = nil
+	--called with the modifier after the Simple editor changed its kind (ability <-> triggered
+	--ability): the dialog reopens on its new inner ability, then the opener is told.
+	local onKindChanged = options.onKindChanged
+	options.onKindChanged = nil
+	local kindChanged = nil
 
 
 	if options.hide ~= nil then
@@ -4484,7 +4489,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				-- re-navigates the user to the original entry point.
 				-- Other GenerateEditor variants ignore the field.
 				mainFormPanel.children = {
-					editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner}),
+					editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner, kindChanged = kindChanged}),
 				}
 				SetMinimized(false)
 
@@ -4565,6 +4570,18 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	end
 
 	resultPanel = gui.Panel(args)
+
+	--after a kind-changing Save the modifier holds a different inner ability: show that one.
+	kindChanged = function(modifier)
+		local inner = rawget(modifier, "triggeredAbility") or rawget(modifier, "activatedAbility")
+		if inner ~= nil and resultPanel ~= nil and resultPanel.valid then
+			owner = modifier
+			resultPanel.data.show(inner)
+		end
+		if onKindChanged ~= nil then
+			onKindChanged(modifier)
+		end
+	end
 
 	resultPanel.data.show(activatedAbility)
 

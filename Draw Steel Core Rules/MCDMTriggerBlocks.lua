@@ -2064,10 +2064,16 @@ local function _cardName(record)
     return tostring(name or "")
 end
 
+--- The live modifier a converted copy stands for (the kind switch's draft), so
+--- its card and the entry it sits in are found beside the live one.
+--- @type table<table, table>
+local g_liveOf = setmetatable({}, { __mode = "k" })
+
 --- The stored entry a live trigger sits in: its table row, or its monster.
 --- @param record table
 --- @return table|nil
 local function _rootOf(record)
+    record = g_liveOf[record] or record
     local root = g_monsterRoots[record]
     if root ~= nil then
         return root
@@ -2387,3 +2393,365 @@ Block.RegisterHost{
     end)(),
     order = 30,
 }
+
+----------------------------------------------------------------------------
+-- "This is [an ability | a triggered ability]" (docs/block-editor/
+-- STEP8_KIND_SWITCH.md). In a feature's modifier list an ability is an
+-- `activated` modifier and a triggered ability a `trigger` modifier; switching
+-- changes the modifier's type in place on Save, keeping both guids. The
+-- conversion works on copies: the editor shows the converted copy, and Save
+-- writes it into the live modifier.
+----------------------------------------------------------------------------
+
+--a triggered ability's own fields: dropped when it becomes an ability, and
+--remembered (in the session's stash) so switching back restores them.
+local TRIGGER_ONLY = {
+    "trigger", "subject", "subjectRange", "conditionFormula", "mandatory", "triggerFilter",
+    "characterConditionRequired", "whenActive", "allowDuplicateTriggers", "waitForOtherCasts",
+    "triggerAfterCasts", "despawnBehavior", "auraBurstRadius", "triggerPrompt", "categorization",
+    "modifierCustomTrigger", "customTriggerSubject",
+}
+
+--target types only a triggered ability has: an ability affects "creatures you target" instead.
+local TRIGGER_TARGETS = {
+    subject = true, attacker = true, departedcreature = true, casttargets = true, pathmoved = true,
+    pathmovednodest = true, abilitycaster = true, abilitytarget = true, triggerer = true,
+}
+
+--the categories other pages pick from: losing one is warned about (copy row 12).
+local PICKED_CATEGORIES = { ["Signature Ability"] = true, ["Heroic Ability"] = true }
+
+--- Which kind a modifier is: "ability", "triggered", or nil (neither).
+--- @param modifier table
+--- @return string|nil
+local function _kindOf(modifier)
+    local behavior = nil
+    pcall(function() behavior = rawget(modifier, "behavior") end)
+    if behavior == "activated" and type(rawget(modifier, "activatedAbility")) == "table" then
+        return "ability"
+    elseif behavior == "trigger" and type(rawget(modifier, "triggeredAbility")) == "table" then
+        return "triggered"
+    end
+    return nil
+end
+
+--- The saved fields of a record, copied (everything but `_tmp_` fields).
+--- @param record table
+--- @return table
+local function _savedFields(record)
+    local result = {}
+    for key, value in pairs(record) do
+        if type(key) ~= "string" or not string.starts_with(key, "_tmp_") then
+            result[key] = DeepCopy(value)
+        end
+    end
+    return result
+end
+
+
+--- Abilities in monsters' own ability lists (the switch is off there, copy row 6).
+--- @param record table
+--- @return boolean
+local function _inMonsterList(record)
+    for _, monster in pairs(assets.monsters or {}) do
+        local list = nil
+        pcall(function() list = monster.info.properties.innateActivatedAbilities end)
+        for _, ability in ipairs(type(list) == "table" and list or {}) do
+            if ability == record then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- The `activated` modifier holding an ability, found through where it is stored.
+--- @param ability table
+--- @return table|nil
+local function _modifierHolding(ability)
+    local source = AbilityBlocks.SourceOf(ability)
+    if source == nil or source.path == nil or #source.path == 0 then
+        return nil
+    end
+    local rows = dmhub.GetTable(source.tableid)
+    local item = rows ~= nil and rows[source.key] or nil
+    if type(item) ~= "table" then
+        return nil
+    end
+    local parentPath = { table.unpack(source.path, 1, #source.path - 1) }
+    local parent = #parentPath == 0 and item or GetObjectAtPath(item, parentPath)
+    if type(parent) == "table" and _kindOf(parent) == "ability" and rawget(parent, "activatedAbility") == ability then
+        return parent
+    end
+    return nil
+end
+
+--- Converts a copy of a modifier to the other kind (R1, R2, the category rule).
+--- @param modifier table a copy; changed and returned
+--- @param toKind string "ability" or "triggered"
+--- @param stash table what each kind dropped this session, to restore on switching back
+--- @param live table the live modifier it stands for
+--- @return table
+local function _convert(modifier, toKind, stash, live)
+    local fromKind = _kindOf(modifier)
+    if fromKind == nil or fromKind == toKind then
+        return modifier
+    end
+    if toKind == "triggered" then
+        local ability = rawget(modifier, "activatedAbility")
+        stash.ability = DeepCopy(ability)
+        local trigger = TriggeredAbility.Create()
+        for key, value in pairs(_savedFields(ability)) do
+            trigger[key] = value
+        end
+        --a triggered ability's category is always "Triggered Ability" (the type's own).
+        trigger.categorization = nil
+        local before = stash.triggered
+        if before ~= nil then
+            for _, key in ipairs(TRIGGER_ONLY) do
+                if before[key] ~= nil then
+                    trigger[key] = DeepCopy(before[key])
+                end
+            end
+            --a trigger-only target that was mapped to "creatures you target" comes back.
+            if before.targetType ~= nil and rawget(trigger, "targetType") == "target" then
+                trigger.targetType = before.targetType
+            end
+        else
+            --it was used by choice, so it keeps asking the player (R2).
+            trigger.mandatory = false
+        end
+        modifier.activatedAbility = nil
+        modifier.triggeredAbility = trigger
+        modifier.behavior = "trigger"
+        --the Advanced editor shows and copies the limit from the modifier's own fields.
+        local limit = rawget(trigger, "usageLimitOptions")
+        if type(limit) == "table" and limit.resourceRefreshType ~= nil and limit.resourceRefreshType ~= "none" then
+            modifier.resourceRefreshType = limit.resourceRefreshType
+            modifier.numCharges = limit.charges
+        end
+    else
+        local trigger = rawget(modifier, "triggeredAbility")
+        local before = {}
+        for _, key in ipairs(TRIGGER_ONLY) do
+            local value = rawget(trigger, key)
+            if value ~= nil then
+                before[key] = DeepCopy(value)
+            end
+        end
+        before.targetType = rawget(trigger, "targetType")
+        stash.triggered = before
+        local fields = _savedFields(trigger)
+        for _, key in ipairs(TRIGGER_ONLY) do
+            fields[key] = nil
+        end
+        if TRIGGER_TARGETS[fields.targetType or ""] then
+            fields.targetType = "target"
+        end
+        local ability = ActivatedAbility.Create()
+        --Create marks it brand new, which makes the Advanced editor offer templates for it.
+        ability._tmp_isNewAbility = false
+        for key, value in pairs(fields) do
+            ability[key] = value
+        end
+        --a plain "Ability", or the category it had before it was switched this session.
+        local category = stash.ability ~= nil and rawget(stash.ability, "categorization") or nil
+        ability.categorization = category or "Ability"
+        modifier.triggeredAbility = nil
+        modifier.activatedAbility = ability
+        modifier.behavior = "activated"
+    end
+    pcall(function()
+        local inner = rawget(modifier, "triggeredAbility") or rawget(modifier, "activatedAbility")
+        inner:SetDomains(modifier:Domains())
+    end)
+    g_liveOf[modifier] = live
+    return modifier
+end
+
+--- The names of abilities that use this one by name (copy row 11), in its stored entry.
+--- @param live table
+--- @param name string
+--- @return string[]
+local function _usedByName(live, name)
+    local result = {}
+    local root = _rootOf(live)
+    if root == nil or name == "" then
+        return result
+    end
+    local wanted = string.lower(name)
+    local seen = {}
+    local function Walk(obj, owner, depth)
+        if type(obj) ~= "table" or depth > 20 or seen[obj] then
+            return
+        end
+        seen[obj] = true
+        local typeName, ownName = nil, nil
+        pcall(function()
+            typeName = obj.typeName
+            ownName = rawget(obj, "name")
+        end)
+        if typeName == "ActivatedAbility" or typeName == "TriggeredAbility" then
+            owner = ownName or owner
+        end
+        local named = rawget(obj, "namedAbility")
+        if type(named) == "string" and string.lower(named) == wanted and owner ~= nil and string.lower(owner) ~= wanted then
+            result[#result + 1] = owner
+        end
+        pcall(function()
+            for _, value in pairs(obj) do
+                Walk(value, owner, depth + 1)
+            end
+        end)
+    end
+    Walk(root, nil, 0)
+    return result
+end
+
+--- What the editor says before Save when the kind changed (copy rows 3-5, 11-13).
+--- @param fromKind string the kind it was saved as
+--- @param toKind string the kind shown now
+--- @param model table
+--- @param live table the live modifier
+--- @param start table the modifier as it was when the session started
+--- @return string[]
+local function _notes(fromKind, toKind, model, live, start)
+    if fromKind == toKind then
+        return {}
+    end
+    local values = model.values or {}
+    local lines = {}
+    if toKind == "triggered" then
+        if values.card == "on" then
+            lines[#lines + 1] = "When you save, this becomes a triggered ability. It leaves the action bar and appears with its card among the triggered actions. You can switch it back later."
+        else
+            lines[#lines + 1] = "When you save, this becomes a triggered ability. It leaves the action bar and is listed with the feature, with no card. You can switch it back later."
+        end
+        local ability = _kindOf(start) == "ability" and rawget(start, "activatedAbility") or nil
+        local category = ability ~= nil and rawget(ability, "categorization") or nil
+        if category ~= nil and PICKED_CATEGORIES[category] then
+            lines[#lines + 1] = string.format("It will no longer be a %s, so anything that offers a choice of %ss won't list it.", category, category)
+        end
+        local name = tostring(values.name or model.name or "")
+        local users = _usedByName(live, name)
+        if #users > 0 then
+            lines[#lines + 1] = string.format("%s use this ability by name. As a triggered ability, they won't find it.", table.concat(users, ", "))
+        end
+    else
+        lines[#lines + 1] = "When you save, this becomes an ability. It moves to the action bar, and what sets it off and its condition are removed. You can switch it back later."
+        local trigger = _kindOf(start) == "triggered" and rawget(start, "triggeredAbility") or nil
+        local targetType = trigger ~= nil and rawget(trigger, "targetType") or nil
+        if targetType ~= nil and TRIGGER_TARGETS[targetType] then
+            local who = targetType
+            for _, option in ipairs(AFFECTS) do
+                if option.id == targetType then
+                    who = option.text
+                end
+            end
+            lines[#lines + 1] = string.format("Its steps affected %s. As an ability, they affect creatures you target.", who)
+        end
+    end
+    return lines
+end
+
+--- A card beside the live modifier with this name, other than one to ignore.
+--- @param live table
+--- @param name string
+--- @return table|nil card, boolean another trigger in the entry has the name
+local function _cardAndSharers(live, name)
+    local root = _rootOf(live)
+    local wanted = string.lower(name or "")
+    local card, shared = nil, false
+    if root == nil or wanted == "" then
+        return nil, false
+    end
+    _eachInList(root, function(modifier)
+        if modifier ~= live then
+            local behavior, ability = nil, nil
+            pcall(function()
+                behavior = rawget(modifier, "behavior")
+                ability = rawget(modifier, "ability")
+            end)
+            if behavior == "triggerdisplay" and type(ability) == "table" and string.lower(tostring(rawget(ability, "name") or "")) == wanted then
+                card = card or modifier
+            elseif TriggerBlocks.Kind(modifier) ~= nil and string.lower(_cardName(modifier)) == wanted then
+                shared = true
+            end
+        end
+        return false
+    end)
+    return card, shared
+end
+
+Block.RegisterKindSwitch{
+    label = "This is",
+    hint = "A triggered ability fires by itself when something happens. If a player uses it by hand, even as a triggered action, keep it an ability.",
+    kinds = {
+        { id = "ability", text = "an ability", host = "ability" },
+        { id = "triggered", text = "a triggered ability", host = "trigger" },
+    },
+    kindOf = _kindOf,
+    ownerOf = function(record, owner)
+        if owner ~= nil and _kindOf(owner) ~= nil then
+            return owner
+        end
+        if _kindOf(record) ~= nil then
+            return record
+        end
+        return _modifierHolding(record)
+    end,
+    disabledReason = function(record)
+        if _inMonsterList(record) then
+            return "A monster's abilities can't become triggered abilities here yet. Add a trigger to one of the monster's features instead."
+        end
+        return nil
+    end,
+    recordFor = function(modifier, kind)
+        if kind == "ability" then
+            return rawget(modifier, "activatedAbility")
+        end
+        return modifier
+    end,
+    wrap = function(modifier, saved, kind)
+        if kind == "ability" then
+            modifier.activatedAbility = saved
+            return modifier
+        end
+        return saved
+    end,
+    convert = _convert,
+    --a new trigger shows a card when its action calls for one (4q), unless one is found.
+    afterOpen = function(model, kind)
+        if kind ~= "triggered" or model.partnerSource ~= nil then
+            return
+        end
+        local action = (model.values or {}).action
+        if action == "trigger" or action == "free" then
+            model.values.card = "on"
+        end
+    end,
+    notes = _notes,
+    --a trigger switched to an ability: its card goes, unless another trigger uses it
+    --or the ability already had it when this session started (R3).
+    afterSave = function(live, fromKind, toKind, stash, start)
+        if toKind ~= "ability" then
+            return
+        end
+        local ability = rawget(live, "activatedAbility")
+        local name = ability ~= nil and tostring(rawget(ability, "name") or "") or ""
+        local card, shared = _cardAndSharers(live, name)
+        if card == nil or shared or _kindOf(start) == "ability" then
+            return
+        end
+        local root = _rootOf(live)
+        local list, index = nil, nil
+        if root ~= nil then
+            list, index = _listHolding(root, card)
+        end
+        if list ~= nil and index ~= nil then
+            table.remove(list, index)
+        end
+    end,
+}
+
+TriggerBlocks.ConvertKind = _convert

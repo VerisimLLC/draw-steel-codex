@@ -59,7 +59,7 @@ if abilityEditor ~= nil and abilityEditor.RegisterView ~= nil then
             return not mod.unloaded and BlockEditor.CanOpen(record)
         end,
         create = function(record, options)
-            return BlockEditor.CreatePanel(record, { embedded = true, changed = options.changed, showAdvanced = options.showAdvanced })
+            return BlockEditor.CreatePanel(record, { embedded = true, changed = options.changed, showAdvanced = options.showAdvanced, owner = options.owner, kindChanged = options.kindChanged })
         end,
     }
 end
@@ -125,7 +125,7 @@ end
 --- The host an editor saves through. Its records are tracked by model id;
 --- the demo (no record) has nothing to save and only logs.
 --- @param decl BlockHost
---- @param options {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table)}
+--- @param options {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table), switch?: table, kindChanged?: fun(container: table)}
 --- @return BlockEditorHost
 local function _recordHost(decl, options)
     --- @type table<string, table> the live record of each model, by model id
@@ -185,8 +185,36 @@ local function _recordHost(decl, options)
                 dmhub.Debug(string.format("BLOCKEDITOR:: demo '%s' has %d blocks (nothing to save)", model.name, #model.blocks))
                 return true
             end
-            _writeInto(record, BERecordCache.Save(model, source, decl))
+            local saved = BERecordCache.Save(model, source, decl)
+            local sw = options.switch
+            local kindSwitch = Block.KindSwitch()
+            local kindSaved = false
+            if sw ~= nil and kindSwitch ~= nil then
+                --a switched copy: put the saved record back in its container and write that.
+                local full = kindSwitch.wrap(DeepCopy(sw.base), saved, sw.kind)
+                _writeInto(record, full)
+                sw.base = DeepCopy(full)
+                if sw.kind ~= sw.startKind then
+                    if kindSwitch.afterSave ~= nil then
+                        pcall(kindSwitch.afterSave, record, sw.startKind, sw.kind, sw.stash, sw.start)
+                    end
+                    sw.startKind = sw.kind
+                    kindSaved = true
+                end
+            else
+                _writeInto(record, saved)
+            end
             known[model.id] = DeepCopy(record)
+            --the opener reopens on the new kind (the dialog, the modifier's form): after this save returns.
+            local kindChanged = options.kindChanged
+            if kindSaved and kindChanged ~= nil then
+                dmhub.Schedule(0.05, function()
+                    if mod.unloaded then
+                        return
+                    end
+                    kindChanged(record)
+                end)
+            end
             --the partner record beside it (a trigger's card): written, added or taken away.
             local spec = decl.partner
             if spec ~= nil then
@@ -784,7 +812,7 @@ end
 --- record (the developer command) it opens the stub ability host's demo.
 --- The record is read from a copy; every save writes into the record itself.
 --- @param record? table the record to edit (class, feature, ability, ...)
---- @param options? {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table), showAdvanced?: fun()} embedded: a panel inside another editor, which uploads the record itself; inPlace: a window that writes into the record and leaves uploading to the editor that opened it; changed: called after each write into the record; showAdvanced: switches that editor to its Advanced tab
+--- @param options? {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table), showAdvanced?: fun(), owner?: table, kindChanged?: fun(container: table), switch?: table} embedded: a panel inside another editor, which uploads the record itself; inPlace: a window that writes into the record and leaves uploading to the editor that opened it; changed: called after each write into the record; showAdvanced: switches that editor to its Advanced tab; owner: the container the record sits in (an ability's modifier), for the kind switch; kindChanged: called after a Save that changed the record's kind, with the live container; switch: set by the kind switch itself (the converted copy and the live container it saves into)
 --- @return Panel|nil controller the editor's root panel
 function BlockEditor.CreatePanel(record, options)
     options = options or {}
@@ -802,6 +830,11 @@ function BlockEditor.CreatePanel(record, options)
             source = DeepCopy(record)
             model = BERecordCache.Open(source, decl, BERecordCache.FindPartner(record, decl))
             model.savesUnchanged = BERecordCache.SavesUnchanged(model, source, decl)
+            --a record just switched to this kind: the game system adjusts it (a new trigger's card).
+            local kindSwitch = Block.KindSwitch()
+            if options.switch ~= nil and kindSwitch ~= nil and kindSwitch.afterOpen ~= nil then
+                pcall(kindSwitch.afterOpen, model, options.switch.kind)
+            end
         else
             model = _emptyModel(record)
         end
@@ -823,7 +856,54 @@ function BlockEditor.CreatePanel(record, options)
     local state = BEState.CreateNew(host)
     state:AddRecord(model, source)
     if record ~= nil and source ~= nil then
-        host.track(model, record)
+        --a switched copy saves into the live container it stands for.
+        host.track(model, options.switch ~= nil and options.switch.live or record)
+    end
+    --switching to this kind is itself a change, unsaved until Save.
+    if options.switch ~= nil and (options.switch.kind ~= options.switch.startKind or options.switch.unsaved) then
+        state.dirty[model.id] = dmhub.Time()
+    end
+
+    --- The kind switch, when the game system has one and this record can use it.
+    --- @type {live: table, kind: string, startKind: string, stash: table, start: table}|nil
+    local switchInfo = nil
+    local switchSpec = nil
+    local kindSwitch = Block.KindSwitch()
+    if kindSwitch ~= nil and record ~= nil and source ~= nil then
+        local sw = options.switch
+        local container = sw ~= nil and sw.live or kindSwitch.ownerOf(record, options.owner)
+        local kind = sw ~= nil and sw.kind or (container ~= nil and kindSwitch.kindOf(container) or nil)
+        local options_ = {}
+        for _, entry in ipairs(kindSwitch.kinds) do
+            options_[#options_ + 1] = { id = entry.id, text = entry.text }
+        end
+        if container ~= nil and kind ~= nil then
+            switchInfo = {
+                live = container,
+                kind = kind,
+                startKind = sw ~= nil and sw.startKind or kind,
+                stash = sw ~= nil and sw.stash or {},
+                start = sw ~= nil and sw.start or DeepCopy(container),
+            }
+            local info = switchInfo
+            switchSpec = {
+                label = kindSwitch.label,
+                hint = kindSwitch.hint,
+                options = options_,
+                current = kind,
+                onPick = function(element, id)
+                    _fireControllerEvent(element, "editorSwitchKind", id)
+                end,
+                notes = kindSwitch.notes ~= nil and function(st)
+                    return kindSwitch.notes(info.startKind, info.kind, st:Model() or {}, info.live, info.start)
+                end or nil,
+            }
+        elseif kindSwitch.disabledReason ~= nil then
+            local ok, reason = pcall(kindSwitch.disabledReason, record)
+            if ok and type(reason) == "string" then
+                switchSpec = { label = kindSwitch.label, options = options_, current = options_[1].id, disabled = reason, onPick = function() end }
+            end
+        end
     end
 
     local SIZES = BEStyles.SIZES
@@ -1021,6 +1101,60 @@ function BlockEditor.CreatePanel(record, options)
             end
         end,
 
+        --- "This is [an ability | a triggered ability]": reopens this editor as the
+        --- other kind's host on a converted copy. Nothing is written until Save;
+        --- what each kind drops is kept, so switching back loses nothing.
+        --- @param toKind string
+        editorSwitchKind = function(element, toKind)
+            local info = switchInfo
+            local ks = Block.KindSwitch()
+            if info == nil or ks == nil or toKind == info.kind then
+                return
+            end
+            BESlots.CancelEdit()
+            local current = state:Model()
+            if current == nil then
+                return
+            end
+            --the container as edited so far, then converted.
+            local saved = BERecordCache.Save(current, state.sources[current.id], decl)
+            local base = options.switch ~= nil and options.switch.base or info.live
+            local container = ks.wrap(DeepCopy(base), saved, info.kind)
+            local converted = ks.convert(container, toKind, info.stash, info.live)
+            local newRecord = ks.recordFor(converted, toKind)
+            local newOptions = {}
+            for key, value in pairs(options) do
+                newOptions[key] = value
+            end
+            newOptions.switch = {
+                live = info.live,
+                base = converted,
+                kind = toKind,
+                startKind = info.startKind,
+                stash = info.stash,
+                start = info.start,
+                --switching back to the saved kind still carries any other unsaved change.
+                unsaved = state:HasUnsaved(),
+            }
+            local replacement = BlockEditor.CreatePanel(newRecord, newOptions)
+            if replacement == nil then
+                return
+            end
+            --this editor goes without writing anything: its changes travel in the copy.
+            state:Discard()
+            local parent = element.parent
+            if parent == nil then
+                return
+            end
+            local children = parent.children
+            for i, child in ipairs(children) do
+                if child == element then
+                    children[i] = replacement
+                end
+            end
+            parent.children = children
+        end,
+
         --- The editor around this one is closing or switching tabs: with unsaved
         --- changes, ask first. ask.proceed carries on once the author chooses;
         --- ask.handled tells the caller to wait.
@@ -1176,7 +1310,7 @@ function BlockEditor.CreatePanel(record, options)
             classes = {"beColumns", "beDropArea"},
             --a drop target, so a drag the ghost carries ends here.
             dragTarget = true,
-            BEPage.Create(decl),
+            BEPage.Create(decl, { switch = switchSpec }),
             BEShelf.Create(decl),
             BESidePanel.Create(decl),
         },

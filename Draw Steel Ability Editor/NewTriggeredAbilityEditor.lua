@@ -7071,6 +7071,7 @@ function TriggeredAbility:GenerateEditor(options)
                 return panel
             end,
             buildAdvanced = function() return generateSectionedEditor(ability, options) end,
+            viewOptions = { owner = owner, kindChanged = options.kindChanged },
         })
     end
     return generateSectionedEditor(ability, options)

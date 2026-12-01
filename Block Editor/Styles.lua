@@ -379,6 +379,40 @@ local function _editorChromeStyles()
         --a later rule, so its padding wins over the title bar's.
         -- The window's minimize button, beside its close button.
         {
+            --the kind switch at the top of the page, its hint, and what Save will do.
+            selectors = {"beSwitchBox"},
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            bmargin = 10,
+        },
+        {
+            selectors = {"label", "beSwitchHint"},
+            width = "100%",
+            height = "auto",
+            textWrap = true,
+            fontSize = 13,
+            color = "@fgMuted",
+            lmargin = 4,
+            tmargin = 2,
+        },
+        {
+            selectors = {"label", "beSwitchNotes"},
+            width = "100%",
+            height = "auto",
+            textWrap = true,
+            fontSize = 14,
+            color = "@fg",
+            hpad = 10,
+            vpad = 8,
+            tmargin = 6,
+            borderBox = true,
+            bgimage = true,
+            bgcolor = "@bgAlt",
+            border = {x1 = 3, x2 = 0, y1 = 0, y2 = 0},
+            borderColor = "@accent",
+        },
+        {
             --the mark beside Save: muted when saved, the accent while unsaved.
             selectors = {"label", "beSaveMark"},
             width = "auto",

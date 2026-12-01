@@ -2039,6 +2039,8 @@ CharacterModifier.TypeInfo.trigger = {
 	end,
 
 	createEditor = function(modifier, element)
+		--the panel this form is built in: rebuilt when the Simple editor changes the modifier's type.
+		local behaviorPanel = element
 		local Refresh
 		local firstRefresh = true
 		Refresh = function()
@@ -2115,6 +2117,13 @@ CharacterModifier.TypeInfo.trigger = {
                                 reopen = mount,
                                 --the modifier holding it, so the Simple tab can edit the whole trigger.
                                 owner = modifier,
+                                --switched to an ability: this form is for the old type, so rebuild it.
+                                onKindChanged = function()
+                                    if behaviorPanel ~= nil and behaviorPanel.valid then
+                                        behaviorPanel:FireEvent("create")
+                                        behaviorPanel:FireEvent("refreshModifier")
+                                    end
+                                end,
                             })
 						end
 						mount()
@@ -2194,6 +2203,8 @@ CharacterModifier.TypeInfo.activated = {
     end,
 
 	createEditor = function(modifier, element)
+		--the panel this form is built in: rebuilt when the Simple editor changes the modifier's type.
+		local behaviorPanel = element
 		local Refresh
 		local firstRefresh = true
 		Refresh = function()
@@ -2251,6 +2262,15 @@ CharacterModifier.TypeInfo.activated = {
 					local fn = function(element, modifier, savefn)
 						element.root:AddChild(modifier.activatedAbility:ShowEditActivatedAbilityDialog{
                             destroy = savefn,
+                            --the modifier holding it, for the Simple editor's kind switch.
+                            owner = modifier,
+                            --switched to a triggered ability: this form is for the old type, so rebuild it.
+                            onKindChanged = function()
+                                if behaviorPanel ~= nil and behaviorPanel.valid then
+                                    behaviorPanel:FireEvent("create")
+                                    behaviorPanel:FireEvent("refreshModifier")
+                                end
+                            end,
                         })
 					end
 

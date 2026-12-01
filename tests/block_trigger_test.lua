@@ -61,7 +61,12 @@ rawset(_G, "CharacterModifier", {
     TypeInfo = { triggerdisplay = { init = function(modifier) modifier.ability = { name = "", type = "trigger", trigger = "", effect = "" } end } },
 })
 rawset(_G, "CharacterResource", { triggerResourceId = "res-trigger", freeTriggeredActionResourceId = "res-free" })
+--the engine adds string.starts_with; plain Lua does not have it.
+rawset(string, "starts_with", function(text, prefix) return string.sub(text, 1, #prefix) == prefix end)
+--the engine's Create marks the ability brand new, which opens the template picker.
+rawset(_G, "ActivatedAbility", { Create = function() return { _tmp_isNewAbility = true } end })
 rawset(_G, "TriggeredAbility", {
+    Create = function() return { trigger = "losehitpoints" } end,
     triggers = {
         { id = "losehitpoints", text = "Take Damage", symbols = {
             damage = { name = "Damage", type = "number", prose = "the damage" },
@@ -491,6 +496,44 @@ remote.triggeredAbility.mandatory = "prompt_remote"
 local mrem = BERecordCache.Open(remote, host) --[[@as table]]
 Check(mrem.values.askFirst == "prompt_remote" and BERecordCache.SavesUnchanged(mrem, remote, host, true), "another setting is kept as it is")
 Check(mcost.values.askFirst == nil, "a power roll trigger has no ask-first setting")
+
+-- "This is [an ability | a triggered ability]": converting a modifier (STEP8_KIND_SWITCH.md).
+local ks = Block.KindSwitch()
+--- @cast ks BlockKindSwitch
+local abilityMod = { behavior = "activated", name = "Ability", guid = "g-mod", activatedAbility = {
+    guid = "g-abil", name = "Riposte", categorization = "Signature Ability", targetType = "target", range = 5,
+    targetFilter = "Enemy", keywords = { Strike = true }, behaviors = { { roll = "3" } },
+    usageLimitOptions = { resourceRefreshType = "round", charges = "1", resourceid = "g-abil" } } }
+Check(ks.kindOf(abilityMod) == "ability" and ks.kindOf(ta) == "triggered", "a modifier's kind is read from its type")
+local stash = {}
+local asTrigger = ks.convert(Copy(abilityMod), "triggered", stash, abilityMod)
+local inner = asTrigger.triggeredAbility
+Check(asTrigger.behavior == "trigger" and asTrigger.activatedAbility == nil and asTrigger.guid == "g-mod" and inner.guid == "g-abil",
+    "an ability becomes a trigger modifier, keeping both guids")
+Check(inner.range == 5 and inner.targetFilter == "Enemy" and inner.keywords.Strike and #inner.behaviors == 1 and inner.trigger == "losehitpoints",
+    "it keeps distance, targets, its filter, keywords and steps (R1)")
+Check(inner.categorization == nil and inner.mandatory == false, "its category goes (a trigger's is always Triggered Ability) and it asks the player first (R2)")
+Check(asTrigger.resourceRefreshType == "round" and asTrigger.numCharges == "1", "its usage limit is copied to the modifier's own fields")
+inner.trigger = "beginturn"
+inner.targetType = "attacker"
+local back = ks.convert(Copy(asTrigger), "ability", stash, abilityMod)
+local again = back.activatedAbility
+Check(back.behavior == "activated" and again.trigger == nil and again.mandatory == nil and again.targetType == "target",
+    "back to an ability: the trigger's own parts go, and a trigger-only target becomes creatures you target")
+Check(again.categorization == "Signature Ability", "and it gets back the category it had this session")
+Check(again._tmp_isNewAbility == false, "and it is not taken for a brand new ability (no template picker)")
+local forward = ks.convert(Copy(back), "triggered", stash, abilityMod)
+Check(forward.triggeredAbility.trigger == "beginturn" and forward.triggeredAbility.targetType == "attacker",
+    "switching to a trigger again restores what it dropped")
+local plain = ks.convert(Copy(ta), "ability", {}, ta)
+Check(plain.activatedAbility.categorization == "Ability", "a trigger that was never an ability becomes a plain Ability")
+Check(ks.recordFor(asTrigger, "triggered") == asTrigger and ks.recordFor(abilityMod, "ability") == abilityMod.activatedAbility, "each kind's host edits its own record")
+local notes = ks.notes("ability", "triggered", { values = { card = "on", name = "Riposte" } }, abilityMod, abilityMod)
+Check(notes[1]:find("appears with its card", 1, true) ~= nil and notes[2]:find("no longer be a Signature Ability", 1, true) ~= nil,
+    "before Save it says what will happen, and that a Signature Ability stops being one")
+local backNotes = ks.notes("triggered", "ability", { values = {} }, ta, (function() local t = Copy(ta); t.triggeredAbility.targetType = "attacker"; return t end)())
+Check(backNotes[1]:find("becomes an ability", 1, true) ~= nil and backNotes[2]:find("the attacker", 1, true) ~= nil, "and to an ability, what its steps affected")
+Check(#ks.notes("ability", "ability", { values = {} }, abilityMod, abilityMod) == 0, "nothing is said while the kind is unchanged")
 
 Check(#g_errors == 0, "no errors reported: " .. table.concat(g_errors, "; "))
 print("block_trigger_test: " .. g_checks .. " checks passed")

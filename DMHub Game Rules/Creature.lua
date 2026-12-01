@@ -182,6 +182,8 @@ end
 --- @class StatHistory: GameType Keeps history of a stat.
 --- @field new fun(o?: table): StatHistory
 --- @field entries StatHistoryEntry[] The list of entries the stat history has.
+--- @field _tmp_owner nil|creature Set while a history from GetStatHistory is not yet attached to its creature.
+--- @field _tmp_key nil|string The property key the history attaches under on _tmp_owner.
 StatHistory = RegisterGameType("StatHistory")
 
 function StatHistory.Create()
@@ -194,6 +196,21 @@ end
 --- timestamp and userid are filled in here.
 --- @param data table
 function StatHistory:Append(data)
+	--A new history from GetStatHistory is only stored on its creature here, at its first
+	--entry. That happens inside the caller's ModifyProperties, so the whole record uploads.
+	local owner = self:try_get("_tmp_owner")
+	if owner ~= nil then
+		local key = self._tmp_key --[[@as string]]
+		local existing = owner:try_get(key)
+		if existing ~= nil and existing ~= self and existing.typeName == "StatHistory" then
+			existing:Append(data)
+			return
+		end
+		self._tmp_owner = nil
+		self._tmp_key = nil
+		owner[key] = self
+	end
+
 	data["timestamp"] = ServerTimestamp()
 	data["userid"] = dmhub.userid
 
@@ -2107,6 +2124,9 @@ function creature.WalkingSpeed(self)
 end
 
 --- Gets the stat history tracker for the given stat id (e.g. "stamina", "max_stamina").
+--- When the stat has no history yet this returns an empty one that is NOT stored on the
+--- creature: reading it (tooltips do) changes nothing. Its first Append stores it. Storing
+--- it on a read put it on this client only, so the server dropped every later entry.
 --- @param id string
 --- @return StatHistory
 function creature:GetStatHistory(id)
@@ -2114,7 +2134,8 @@ function creature:GetStatHistory(id)
 	local result = self:try_get(key)
 	if result == nil or result.typeName ~= "StatHistory" then --for some reason can end up with a raw table that isn't a stat history?
 		result = StatHistory.Create()
-		self[key] = result
+		result._tmp_owner = self
+		result._tmp_key = key
 	end
 	return result
 end

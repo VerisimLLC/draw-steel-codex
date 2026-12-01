@@ -196,18 +196,21 @@ for _, cap in ipairs({
     { key = "talk to the dead", phrases = { "speak with the dead", "speak to the dead", "commune with the dead", "talk to spirits", "speak with spirits" },
         describe = "Grave Speech (Death domain), Dead Men Tell All Tales (Circle of Graves), Medium, Bereaved",
         sources = { "grave speech", "dead men tell all tales", "complication:medium", "complication:bereaved", "contact spirits" } },
+    --The three rune capabilities below use "trait:runic carving": a plain name also
+    --matches the "Dwarf Runic Carving" light item, which only some Dwarves carry and
+    --which can stay on a hero rebuilt as another ancestry.
     { key = "sense the supernatural", phrases = { "detect the supernatural", "sense magic", "detect magic", "sense undead", "sense the unnatural" },
-        describe = "Human Detect the Supernatural, Void elementalist (A Beyonding of Vision), a Dwarf's Detection rune, Heart of Nature, Creature Sense",
-        sources = { "detect the supernatural", "a beyonding of vision", "runic carving", "heart of nature", "perk:creature sense", "soulsense" } },
+        describe = "Human Detect the Supernatural, Void elementalist (A Beyonding of Vision), a Dwarf's Runic Carving (any rune), Heart of Nature, Creature Sense",
+        sources = { "detect the supernatural", "a beyonding of vision", "trait:runic carving", "heart of nature", "perk:creature sense", "soulsense" } },
     { key = "use telepathy", phrases = { "read minds", "read thoughts", "speak telepathically", "speak mind to mind", "send thoughts" },
-        describe = "Mindspeech (the Talent), a Dwarf's Voice rune, Psychic Whisper, Prisoner of the Synlirii",
-        sources = { "language:mindspeech", "telepathic speech", "runic carving", "perk:psychic whisper", "complication:prisoner of the synlirii", "kindred:telepathy" } },
+        describe = "Mindspeech (the Talent), a Dwarf's Runic Carving (any rune), Psychic Whisper, Prisoner of the Synlirii",
+        sources = { "language:mindspeech", "telepathic speech", "trait:runic carving", "perk:psychic whisper", "complication:prisoner of the synlirii", "kindred:telepathy" } },
     { key = "shape stone", phrases = { "shape earth", "reshape stone", "move earth", "work stone" },
         describe = "Dwarf Stone Singer, Earth elementalist (Motivate Earth), the Grounded complication",
         sources = { "stone singer", "motivate earth", "kindred:earth", "complication:grounded" } },
     { key = "make light", phrases = { "make a light", "create light", "shed light", "light the way" },
-        describe = "a Dwarf's Light rune, a Fire elementalist, a Sun domain, Arcane Trick",
-        sources = { "runic carving", "kindred:fire", "kindred:sun domain", "kindred:sun", "perk:arcane trick" } },
+        describe = "a Dwarf's Runic Carving (any rune), a Fire elementalist, a Sun domain, Arcane Trick",
+        sources = { "trait:runic carving", "kindred:fire", "kindred:sun domain", "kindred:sun", "perk:arcane trick" } },
     { key = "make fire", phrases = { "start a fire", "conjure fire", "burn things", "set things alight" },
         describe = "a Fire elementalist (Return to Formlessness), Dragon Breath",
         sources = { "return to formlessness", "kindred:fire" } },
@@ -781,7 +784,7 @@ local function SetHas(set, name)
 end
 
 --A "kind:name" or plain source against the facts -> the matched name.
---Items count: some traits are carried (the Dwarf's "Dwarf Runic Carving").
+--Items count: a plain source also matches an item the hero carries or has equipped.
 local NAMED_KINDS = { "trait", "ability", "perk", "complication", "kit", "item" }
 local function SourceMet(facts, source)
     local kind, name = string.match(source, "^(%a+):(.+)$")
@@ -1318,6 +1321,15 @@ function TestRiders.CreatureFacts(c)
         for _, info in ipairs(c:GetClassFeaturesAndChoicesWithDetails() or {}) do
             local feature = info.feature
             local guid = feature ~= nil and feature.guid or nil
+            --a signature trait that is a choice counts as the trait itself, picked or
+            --not: a Dwarf can re-carve Runic Carving between scenes, so every rune
+            --counts. (GetClassFeatures lists only the picks, never the choice.)
+            pcall(function()
+                if feature.typeName == "CharacterFeatureChoice"
+                    and string.match(TestRiders.NormalizeName(feature.name), "^signature trait:") ~= nil then
+                    Add("trait", feature.name)
+                end
+            end)
             for _, pick in ipairs((guid ~= nil and levelChoices[guid]) or {}) do
                 if type(pick) == "string" then
                     if featTable[pick] ~= nil then

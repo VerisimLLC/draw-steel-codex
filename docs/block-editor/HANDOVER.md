@@ -553,5 +553,6 @@ and "Steps 2 and 3 done" sections.
   the "This is an ability / a triggered ability" switch and the Simple editor's new Save model
   (edits held until Save). All its copy is signed off. **Built so far:** the Save model and the
   ask-first row, then the kind switch itself, tested live 2026-11-30, including making and
-  removing the card (see the brief's ledger for what was checked and the known limits). Block Editor's CodeMod now depends on DMHub Utils, DMHub
+  removing the card, its safety items (upload at once, the stale-kind guard) and the small fixes; power roll
+  triggers now open in the same Edit Ability dialog (see PHASE3_DESIGN.md "Owner's answers" and the brief's ledger for what was checked and the known limits). Block Editor's CodeMod now depends on DMHub Utils, DMHub
   Core UI, Draw Steel Core Rules and Draw Steel Ability Editor, so it loads after them.

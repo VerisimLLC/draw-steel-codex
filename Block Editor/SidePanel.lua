@@ -459,7 +459,8 @@ function BESidePanel.Create(host)
                 local links = {}
                 if host.cardLines ~= nil and saved ~= nil then
                     local ok, entries = pcall(host.cardLines, saved, model)
-                    if ok and type(entries) == "table" then
+                    --no lines (a trigger with its card off): nothing to type over, so no hint.
+                    if ok and type(entries) == "table" and #entries > 0 then
                         links = _editableCard(tooltip, entries)
                         --said above the card, with a pencil, so it is read before the card is.
                         parts[#parts + 1] = gui.Panel{

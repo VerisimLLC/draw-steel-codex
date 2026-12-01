@@ -482,8 +482,13 @@ Where this note corrects the prototype and 4h:
 Additions not in either: the usage limit row, hiding the switch where the owner holds one kind,
 the shared view strip (`WrapWithViews`), and "Edit as blocks" for power roll triggers.
 
-## Open questions for the owner
+## Owner's answers (2026-11-30)
 
-- Should power roll triggers get the Simple tab inside their own editor rather than a floating
-  window (needs a view strip in the modifier editor too)?
-- Phase 3 or later for aura-embedded triggers?
+- **Power roll triggers use the same editor as triggered abilities.** "A user shouldn't see a
+  difference between triggered abilities and power roll triggers." Built the same day: a power
+  roll trigger's form in a feature shows what a triggered ability's shows (its filter condition
+  and an "Edit Ability" button), and the button opens the same Edit Ability dialog, titled with
+  its name, subtitled "Triggered Ability Editor", with the Simple tab and its full old form as
+  the Advanced tab (`PowerTableTriggers.lua`, `_powerRollTriggerSummary`). The floating "Edit as
+  blocks" button is gone. Still different: no "This is" switch on a power roll trigger (step 9).
+- **Triggers inside auras: later,** not phase 3.

@@ -1944,6 +1944,18 @@ local function _stepName(step)
     return name
 end
 
+--- A record's game type name, or nil when it has none.
+--- @param record any
+--- @return string|nil
+local function _typeNameOf(record)
+    local typeName = nil
+    if type(record) == "table" then
+        --a game-typed record raises on a field it does not have.
+        pcall(function() typeName = record.typeName end)
+    end
+    return typeName
+end
+
 --- Uploads the compendium entry (class, subclass, ...) that holds an ability
 --- the editor has just written into. Abilities are stored inside their owner,
 --- so the whole owner is uploaded, as the Advanced editor does
@@ -1976,6 +1988,12 @@ local function _uploadOwner(ability)
                 error(string.format("'%s' is no longer where it was in its compendium entry", tostring(rawget(ability, "name"))))
             end
             source.path = path
+            there = GetObjectAtPath(item, path)
+        end
+        --switching an ability to a triggered ability keeps its guid: an editor still
+        --holding the old kind must not write it over the new one.
+        if _typeNameOf(there) ~= _typeNameOf(ability) then
+            error(string.format("'%s' was changed to another kind since this editor opened it, so it was not saved. Open it again to edit it.", tostring(rawget(ability, "name"))))
         end
         SetObjectAtPath(item, source.path, ability)
     end
@@ -2697,9 +2715,9 @@ AbilityBlocks = {
 }
 
 --- Remembers where a listed record is stored, so saving goes back to that row
---- (several rows can hold records with the same guid).
+--- (several rows can hold records with the same guid). Nil forgets it.
 --- @param record table
---- @param source {tableid: string, key: string, path: any[]}
+--- @param source {tableid: string, key: string, path: any[]}|nil
 function AbilityBlocks.RememberSource(record, source)
     g_sources[record] = source
 end

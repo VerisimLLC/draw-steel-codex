@@ -192,6 +192,64 @@ local function ComputeTriggerRange(modifier, creature)
     return range
 end
 
+--- A power roll trigger's form in a feature, made to look like a triggered ability's: its
+--- filter condition and an "Edit Ability" button. The button opens the same dialog, with the
+--- Simple tab and this type's full form as the Advanced tab, so authors see one kind of trigger.
+--- @param modifier CharacterModifier
+--- @param element Panel
+local function _powerRollTriggerSummary(modifier, element)
+    local abilityEditor = rawget(_G, "AbilityEditor")
+    --the dialog asks what it shows for a name (read live, for the minimized bar) and an editor.
+    local editItem = setmetatable({}, { __index = function(_, key)
+        if key == "name" then
+            return modifier.name
+        end
+        return nil
+    end })
+    function editItem:GenerateEditor(options)
+        return abilityEditor.WrapWithViews(modifier, {
+            title = modifier.name,
+            subtitle = "Triggered Ability Editor",
+            regenerate = function() return editItem:GenerateEditor(options) end,
+            buildAdvanced = function()
+                local form = gui.Panel{
+                    width = "100%",
+                    height = "100%",
+                    flow = "vertical",
+                    vscroll = true,
+                    borderBox = true,
+                    hpad = 16,
+                    vpad = 8,
+                }
+                CharacterModifier.TypeInfo.powertabletrigger.createEditor(modifier, form, { inDialog = true })
+                return form
+            end,
+            viewOptions = { owner = modifier },
+        })
+    end
+
+    element.children = {
+        modifier:FilterConditionEditor(),
+        gui.Button{
+            classes = {"sizeL"},
+            width = 200,
+            text = "Edit Ability",
+            click = function(button)
+                --as the triggered ability's button does: the compendium editor learns which
+                --feature is being edited, and passes savefn when it saves it on close.
+                local fn = function(from, _, savefn)
+                    from.root:AddChild(ActivatedAbility.ShowEditActivatedAbilityDialog(editItem --[[@as ActivatedAbility]], {
+                        destroy = savefn,
+                        owner = modifier,
+                    }))
+                end
+                button.root:FireEventTree("editCompendiumFeature", modifier, fn)
+                fn(button, modifier)
+            end,
+        },
+    }
+end
+
 CharacterModifier.RegisterType("powertabletrigger", "Power Roll Trigger")
 
 CharacterModifier.TypeInfo.powertabletrigger = {
@@ -480,7 +538,13 @@ CharacterModifier.TypeInfo.powertabletrigger = {
 
     --- @param modifier CharacterModifier
     --- @param element Panel
-	createEditor = function(modifier, element)
+    --- @param editorOptions? {inDialog: boolean} inDialog builds the full form (the dialog's Advanced tab)
+	createEditor = function(modifier, element, editorOptions)
+        local abilityEditor = rawget(_G, "AbilityEditor")
+        if (editorOptions == nil or not editorOptions.inDialog) and abilityEditor ~= nil and abilityEditor.WrapWithViews ~= nil then
+            _powerRollTriggerSummary(modifier, element)
+            return
+        end
 		local Refresh
 		local firstRefresh = true
 		Refresh = function()
@@ -491,21 +555,6 @@ CharacterModifier.TypeInfo.powertabletrigger = {
 			end
 
 			local children = {}
-
-            --the Simple editor (Block Editor), when it is turned on and can open this trigger.
-            local blockEditor = rawget(_G, "BlockEditor")
-            if blockEditor ~= nil and blockEditor.CanOpen(modifier) then
-                children[#children+1] = gui.Button{
-                    classes = {"sizeL"},
-                    width = 200,
-                    text = UIText.T("blockeditor.edit_as_blocks"),
-                    linger = gui.Tooltip(UIText.T("blockeditor.edit_as_blocks_tooltip")),
-                    click = function(element)
-                        --writes into this modifier; this form saves it as it saves its own changes.
-                        blockEditor.Open(modifier, { inPlace = true, changed = function() Refresh() end })
-                    end,
-                }
-            end
 
             children[#children+1] = gui.Panel{
                 classes = {"formPanel"},

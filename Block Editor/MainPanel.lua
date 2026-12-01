@@ -234,6 +234,14 @@ local function _recordHost(decl, options)
                 end
             end
             if options.embedded or options.inPlace then
+                --a changed kind is uploaded now, so sheets and the action bar follow at once;
+                --where it cannot be (a monster), the editor around still uploads it later.
+                if kindSaved and decl.upload ~= nil then
+                    local ok, err = pcall(decl.upload, record)
+                    if not ok then
+                        dmhub.Debug(string.format("BLOCKEDITOR:: kind change not uploaded yet: %s", tostring(err)))
+                    end
+                end
                 --the editor around (or behind) this one uploads the record.
                 if options.changed ~= nil then
                     options.changed(record)
@@ -1122,6 +1130,10 @@ function BlockEditor.CreatePanel(record, options)
             local container = ks.wrap(DeepCopy(base), saved, info.kind)
             local converted = ks.convert(container, toKind, info.stash, info.live)
             local newRecord = ks.recordFor(converted, toKind)
+            local unsaved = state:HasUnsaved()
+            if options.switch ~= nil then
+                unsaved = options.switch.unsaved or state:CanUndo()
+            end
             local newOptions = {}
             for key, value in pairs(options) do
                 newOptions[key] = value
@@ -1133,8 +1145,9 @@ function BlockEditor.CreatePanel(record, options)
                 startKind = info.startKind,
                 stash = info.stash,
                 start = info.start,
-                --switching back to the saved kind still carries any other unsaved change.
-                unsaved = state:HasUnsaved(),
+                --switching back to the saved kind still carries any other unsaved change. A
+                --switched editor is unsaved from the start, so only its own edits count.
+                unsaved = unsaved,
             }
             local replacement = BlockEditor.CreatePanel(newRecord, newOptions)
             if replacement == nil then

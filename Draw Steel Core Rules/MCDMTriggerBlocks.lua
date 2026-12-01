@@ -340,16 +340,28 @@ end
 
 local FIELDS = {}
 
---the modifier's name; a triggered ability's inner ability shares it when it did.
+--the name players see: a triggered ability's own (its card is linked by it), else the
+--modifier's. The other name follows a rename when it was the same before.
 FIELDS.name = {
     touches = { "name" },
     read = function(record)
+        local inner = TriggerBlocks.Kind(record) == "ta" and _ta(record) or nil
+        local name = inner ~= nil and rawget(inner, "name") or nil
+        if type(name) == "string" and name ~= "" then
+            return name
+        end
         return Block.FieldValue(record, "name") or ""
     end,
     write = function(record, value, original)
-        AbilityBlocks.Set(record, "name", value, original)
         local inner = TriggerBlocks.Kind(record) == "ta" and _ta(record) or nil
-        if inner ~= nil and original ~= nil and rawget(inner, "name") == original then
+        if inner == nil then
+            AbilityBlocks.Set(record, "name", value, original)
+            return
+        end
+        if original ~= nil and rawget(record, "name") == original then
+            record.name = value
+        end
+        if original == nil or rawget(inner, "name") == original or rawget(inner, "name") == "" then
             inner.name = value
         end
     end,
@@ -1055,7 +1067,7 @@ local SLOTS = {
         kind = "testFormula", style = "formula", default = "", empty = "+ test",
         who = "Checked as the roll is made: a plain name and Triggerer are yours; Caster is the creature rolling, Target the creature it targets.",
     },
-    --copy row 9 of STEP8_KIND_SWITCH.md, and words for the engine's other settings.
+    --copy row 9 of STEP8_KIND_SWITCH.md, and words for the engine's other settings (signed off 2026-11-30).
     askFirst = {
         kind = "choice",
         default = "auto",
@@ -2335,16 +2347,28 @@ Block.RegisterHost{
     advancedBlock = "ability.advanced",
     records = _tableTriggers,
     stepName = AbilityBlocks.StepName,
-    --the card players see (the display); with no card, the triggered ability's own tooltip.
+    --the card players see (the display). With the card toggle off, the card it would get,
+    --marked "No card" (4q): never an ability card, which a trigger is not.
     preview = function(saved, options, model)
-        if model ~= nil and (model.values or {}).card == "on" and rawget(_G, "TriggeredAbilityDisplay") ~= nil then
-            return _cardPreview(model, saved, options)
-        end
-        local inner = TriggerBlocks.Kind(saved) == "ta" and rawget(saved, "triggeredAbility") or nil
-        if inner == nil or rawget(_G, "CreateAbilityTooltip") == nil then
+        if model == nil or rawget(_G, "TriggeredAbilityDisplay") == nil then
             return nil
         end
-        return CreateAbilityTooltip(inner, options)
+        local card = _cardPreview(model, saved, options)
+        if card == nil or (model.values or {}).card == "on" then
+            return card
+        end
+        return gui.Panel{
+            width = options.width,
+            height = "auto",
+            flow = "vertical",
+            halign = options.halign,
+            valign = options.valign,
+            gui.Panel{
+                classes = {"beCardEditHint"},
+                gui.Label{ classes = {"beCardEditText"}, text = "No card", interactable = false },
+            },
+            card,
+        }
     end,
     sections = SECTIONS,
     partner = CARD,
@@ -2486,6 +2510,11 @@ local function _modifierHolding(ability)
     return nil
 end
 
+--- The inner ability a live modifier held before it was switched, so a kind-changing
+--- Save can forget where that ability was stored (it is replaced, not moved).
+--- @type table<table, table>
+local g_oldInner = setmetatable({}, { __mode = "k" })
+
 --- Converts a copy of a modifier to the other kind (R1, R2, the category rule).
 --- @param modifier table a copy; changed and returned
 --- @param toKind string "ability" or "triggered"
@@ -2493,6 +2522,9 @@ end
 --- @param live table the live modifier it stands for
 --- @return table
 local function _convert(modifier, toKind, stash, live)
+    if live ~= nil and g_oldInner[live] == nil then
+        g_oldInner[live] = rawget(live, "activatedAbility") or rawget(live, "triggeredAbility")
+    end
     local fromKind = _kindOf(modifier)
     if fromKind == nil or fromKind == toKind then
         return modifier
@@ -2507,6 +2539,9 @@ local function _convert(modifier, toKind, stash, live)
         --a triggered ability's category is always "Triggered Ability" (the type's own).
         trigger.categorization = nil
         local before = stash.triggered
+        --each kind keeps its own action: the one it had as a trigger, else no action (most
+        --triggers fire by themselves). An ability's maneuver has no triggered card type.
+        trigger.actionResourceId = before ~= nil and before.actionResourceId or nil
         if before ~= nil then
             for _, key in ipairs(TRIGGER_ONLY) do
                 if before[key] ~= nil then
@@ -2540,10 +2575,16 @@ local function _convert(modifier, toKind, stash, live)
             end
         end
         before.targetType = rawget(trigger, "targetType")
+        before.actionResourceId = rawget(trigger, "actionResourceId")
         stash.triggered = before
         local fields = _savedFields(trigger)
         for _, key in ipairs(TRIGGER_ONLY) do
             fields[key] = nil
+        end
+        --the action it had as an ability, when switched back; else the trigger's carries over
+        --(a triggered action used by hand stays one).
+        if stash.ability ~= nil then
+            fields.actionResourceId = rawget(stash.ability, "actionResourceId")
         end
         if TRIGGER_TARGETS[fields.targetType or ""] then
             fields.targetType = "target"
@@ -2734,6 +2775,13 @@ Block.RegisterKindSwitch{
     --a trigger switched to an ability: its card goes, unless another trigger uses it
     --or the ability already had it when this session started (R3).
     afterSave = function(live, fromKind, toKind, stash, start)
+        --the replaced inner ability keeps its guid: forget its stored place, so an editor
+        --still holding it cannot be pointed at the new one.
+        local old = g_oldInner[live]
+        g_oldInner[live] = nil
+        if old ~= nil and old ~= rawget(live, "activatedAbility") and old ~= rawget(live, "triggeredAbility") then
+            AbilityBlocks.RememberSource(old, nil)
+        end
         if toKind ~= "ability" then
             return
         end

@@ -64,10 +64,6 @@ text("blockeditor.setting.simple_help", [[Adds a Simple tab to Edit Ability, whe
 text("blockeditor.join.and", [[and]])
 text("blockeditor.join.or", [[or]])
 text("blockeditor.join.not", [[not]])
---The button in a power roll trigger's form that opens it in the Simple editor.
-text("blockeditor.edit_as_blocks", [[Edit as blocks]])
---Its tooltip.
-text("blockeditor.edit_as_blocks_tooltip", [[Opens this trigger in the Simple editor. Save there writes your changes into this form, which saves them as usual.]])
 --The Undo button. Short: a button.
 text("blockeditor.undo", [[Undo]])
 text("blockeditor.minimize", [[Minimize]])

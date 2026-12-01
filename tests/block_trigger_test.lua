@@ -501,7 +501,7 @@ Check(mcost.values.askFirst == nil, "a power roll trigger has no ask-first setti
 local ks = Block.KindSwitch()
 --- @cast ks BlockKindSwitch
 local abilityMod = { behavior = "activated", name = "Ability", guid = "g-mod", activatedAbility = {
-    guid = "g-abil", name = "Riposte", categorization = "Signature Ability", targetType = "target", range = 5,
+    guid = "g-abil", name = "Riposte", categorization = "Signature Ability", actionResourceId = "res-maneuver", targetType = "target", range = 5,
     targetFilter = "Enemy", keywords = { Strike = true }, behaviors = { { roll = "3" } },
     usageLimitOptions = { resourceRefreshType = "round", charges = "1", resourceid = "g-abil" } } }
 Check(ks.kindOf(abilityMod) == "ability" and ks.kindOf(ta) == "triggered", "a modifier's kind is read from its type")
@@ -514,7 +514,9 @@ Check(inner.range == 5 and inner.targetFilter == "Enemy" and inner.keywords.Stri
     "it keeps distance, targets, its filter, keywords and steps (R1)")
 Check(inner.categorization == nil and inner.mandatory == false, "its category goes (a trigger's is always Triggered Ability) and it asks the player first (R2)")
 Check(asTrigger.resourceRefreshType == "round" and asTrigger.numCharges == "1", "its usage limit is copied to the modifier's own fields")
+Check(inner.actionResourceId == nil, "the ability's action (a maneuver) is not carried: a new trigger starts on no action")
 inner.trigger = "beginturn"
+inner.actionResourceId = "res-free"
 inner.targetType = "attacker"
 local back = ks.convert(Copy(asTrigger), "ability", stash, abilityMod)
 local again = back.activatedAbility
@@ -522,11 +524,14 @@ Check(back.behavior == "activated" and again.trigger == nil and again.mandatory 
     "back to an ability: the trigger's own parts go, and a trigger-only target becomes creatures you target")
 Check(again.categorization == "Signature Ability", "and it gets back the category it had this session")
 Check(again._tmp_isNewAbility == false, "and it is not taken for a brand new ability (no template picker)")
+Check(again.actionResourceId == "res-maneuver", "and the action it had as an ability")
 local forward = ks.convert(Copy(back), "triggered", stash, abilityMod)
 Check(forward.triggeredAbility.trigger == "beginturn" and forward.triggeredAbility.targetType == "attacker",
     "switching to a trigger again restores what it dropped")
+Check(forward.triggeredAbility.actionResourceId == "res-free", "including the action it had as a trigger")
 local plain = ks.convert(Copy(ta), "ability", {}, ta)
 Check(plain.activatedAbility.categorization == "Ability", "a trigger that was never an ability becomes a plain Ability")
+Check(plain.activatedAbility.actionResourceId == rawget(ta.triggeredAbility, "actionResourceId"), "and keeps its triggered action (used by hand)")
 Check(ks.recordFor(asTrigger, "triggered") == asTrigger and ks.recordFor(abilityMod, "ability") == abilityMod.activatedAbility, "each kind's host edits its own record")
 local notes = ks.notes("ability", "triggered", { values = { card = "on", name = "Riposte" } }, abilityMod, abilityMod)
 Check(notes[1]:find("appears with its card", 1, true) ~= nil and notes[2]:find("no longer be a Signature Ability", 1, true) ~= nil,

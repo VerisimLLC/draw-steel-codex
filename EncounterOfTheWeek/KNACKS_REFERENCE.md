@@ -192,10 +192,10 @@ contain the word "or"**. A test enforces this.
 | speak with animals | talk to animals, talk to plants... | Green elementalist, Stormwight, Raised by Beasts, Voice of the Wild |
 | handle monsters | calm monsters, soothe beasts | Monster Whisperer, or anyone who can speak with animals |
 | talk to the dead | speak with spirits... | Grave Speech, Dead Men Tell All Tales, Medium, Bereaved |
-| sense the supernatural | detect magic, sense undead... | Detect the Supernatural, A Beyonding of Vision, Runic Carving, Heart of Nature, Creature Sense, Soulsense |
-| use telepathy | read minds, read thoughts... | Mindspeech, Telepathic Speech, Runic Carving, Psychic Whisper, Prisoner of the Synlirii, Telepathy talent |
+| sense the supernatural | detect magic, sense undead... | Detect the Supernatural, A Beyonding of Vision, Runic Carving (any rune), Heart of Nature, Creature Sense, Soulsense |
+| use telepathy | read minds, read thoughts... | Mindspeech, Telepathic Speech, Runic Carving (any rune), Psychic Whisper, Prisoner of the Synlirii, Telepathy talent |
 | shape stone | shape earth, work stone... | Stone Singer, Motivate Earth, Earth elementalist, Grounded |
-| make light | shed light, light the way... | Runic Carving, Fire elementalist, Sun domain, Arcane Trick |
+| make light | shed light, light the way... | Runic Carving (any rune), Fire elementalist, Sun domain, Arcane Trick |
 | make fire | start a fire... | Return to Formlessness, Fire elementalist |
 | melt objects | burn objects, melt metal... | Return to Formlessness |
 | see in the dark | see in darkness | Hellsight |

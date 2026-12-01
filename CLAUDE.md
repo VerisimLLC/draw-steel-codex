@@ -299,6 +299,28 @@ Write comments (and notes on multiline changes) for a junior dev unfamiliar with
 
 **[monster-reference.md](monster-reference.md)** contains the complete stat blocks for every monster in Draw Steel Book Two: Monsters. Use this as the authoritative source when implementing or auditing monster YAML files in `compendium/bestiary/`. It includes all abilities, traits, villain actions, malice features, power roll tiers, and stat tables for every creature.
 
+## Compendium YAML: keep `mtime` current
+
+Every asset file in `data/` has a top-level `mtime` (epoch millis). **When you change an
+existing YAML file's content, bump its `mtime`**, in the same commit:
+
+```bash
+python tools/data/stamp_mtime.py          # stamps every changed data/ YAML that still has its old mtime
+python tools/data/stamp_mtime.py --check  # report only; exits 1 if any edit is unstamped
+```
+
+Why: modules and games keep their own copies of monsters and table entries (a token-art
+pack, a Director's tweaked monster). The engine merges our newer rules into those copies
+only when our `mtime` is later than the copy's fork time (`MonsterAsset.TryMergeFork`, the
+`_fork` merge in `CloudAssetInfo.Merge`). An edit with an unchanged `mtime` never reaches
+them, so they keep the old rules forever (AM93B7SB). The app stamps `mtime` itself when it
+saves an asset; hand edits, scripts and Claude must do it. A new file needs a fresh `id` and
+current `ctime`/`mtime`, not the ones copied from a template.
+
+A data-repo pre-commit hook enforces this: it blocks a commit that stages a changed YAML
+file with its old `mtime`. Install it once per clone with `sh tools/data/git-hooks/install.sh`.
+If it blocks you, run `python tools/data/stamp_mtime.py`, re-stage, and commit again.
+
 ## `Definitions/` Files
 
 These are **LuaLS stub files** (LuaCATS annotations, every file `---@meta`) for the closed-source DMHub engine API, generated from the C# bridge attributes by the engine's `LuaDocumentor` -- never hand-edit them, a regen overwrites the folder. When the engine API has a function you want to call, its signature will be in one of these files. How the stubs, the `GameType` class convention and the checker fit together is in [`../LUA_TYPING_REFERENCE.md`](../LUA_TYPING_REFERENCE.md).

@@ -536,6 +536,7 @@ function TriggeredAbilityDisplay:Render(args)
                 text = GetTriggerInfo(self.type).text,
             },
             gui.Label{
+                classes = { ActivatedAbility.RulesTextClass },
                 markdown = true,
                 text = StringInterpolateGoblinScript(self.effect, caster),
                 vmargin = 2,
@@ -600,6 +601,7 @@ function TriggeredAbilityDisplay:Render(args)
             height = "auto",
             flow = "none",
             gui.Label{
+                classes = { ActivatedAbility.RulesTextClass },
                 halign = "left",
                 text = string.format("<b>Distance:</b> %s",
                     ApplyRangeModificationsToText(
@@ -607,18 +609,22 @@ function TriggeredAbilityDisplay:Render(args)
                         rangeMods, caster)),
             },
             gui.Label{
+                classes = { ActivatedAbility.RulesTextClass },
                 halign = "right",
                 text = string.format("<b>Target:</b> %s", StringInterpolateGoblinScript(self.target, caster)),
             },
         },
 
+        --Rules text class: the Hero Builder explains glossary terms found in these labels.
         gui.Label{
+            classes = { ActivatedAbility.RulesTextClass },
             markdown = true,
             text = string.format("<b>Trigger:</b> %s", StringInterpolateGoblinScript(self.trigger, caster)),
             vmargin = 2,
         },
 
         gui.Label{
+            classes = { ActivatedAbility.RulesTextClass },
             markdown = true,
             text = string.format("<b>Effect:</b> %s", StringInterpolateGoblinScript(self.effect, caster)),
             vmargin = 2,

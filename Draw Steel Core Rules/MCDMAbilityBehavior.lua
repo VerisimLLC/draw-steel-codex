@@ -3048,10 +3048,11 @@ function ActivatedAbilityDrawSteelCommandBehavior.DisplayRuleTextForCreature(cas
         rule = regex.ReplaceAll(rule, "(?<attr>[MARIP]) \\[average\\]", string.format("<color=#ff4444><uppercase>${attr}</uppercase>%d</color>", potencyAverage))
         rule = regex.ReplaceAll(rule, "(?<attr>[MARIP]) \\[strong\\]", string.format("<color=#ff4444><uppercase>${attr}</uppercase>%d</color>", potencyStrong))
 
-        --new way.
-        rule = regex.ReplaceAll(rule, "(if the target has )?(?<attr>[MARIP]) < \\[?weak\\]?", string.format("<color=#ff4444><uppercase>${attr}</uppercase> < %d</color>", potencyWeak))
-        rule = regex.ReplaceAll(rule, "(if the target has )?(?<attr>[MARIP]) < \\[?average\\]?", string.format("<color=#ff4444><uppercase>${attr}</uppercase> < %d</color>", potencyAverage))
-        rule = regex.ReplaceAll(rule, "(if the target has )?(?<attr>[MARIP]) < \\[?strong\\]?", string.format("<color=#ff4444><uppercase>${attr}</uppercase> < %d</color>", potencyStrong))
+        --new way. Spacing and case vary in the data ("M<strong", "P < Average",
+        --"M<[Strong]"); \b keeps a word ending in m/a/r/i/p from matching.
+        rule = regex.ReplaceAll(rule, "(?i)(if the target has )?\\b(?<attr>[MARIP])\\s*<\\s*\\[?weak\\]?", string.format("<color=#ff4444><uppercase>${attr}</uppercase> < %d</color>", potencyWeak))
+        rule = regex.ReplaceAll(rule, "(?i)(if the target has )?\\b(?<attr>[MARIP])\\s*<\\s*\\[?average\\]?", string.format("<color=#ff4444><uppercase>${attr}</uppercase> < %d</color>", potencyAverage))
+        rule = regex.ReplaceAll(rule, "(?i)(if the target has )?\\b(?<attr>[MARIP])\\s*<\\s*\\[?strong\\]?", string.format("<color=#ff4444><uppercase>${attr}</uppercase> < %d</color>", potencyStrong))
 
         --Add potency bonus (plus any level-scaling literal-gate shift) when a
         --numeric gate is used. The ~= 0 guard (was > 0) lets a negative shift --

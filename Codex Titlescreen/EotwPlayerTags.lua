@@ -283,7 +283,8 @@ end
 ---@param tagid string|nil
 ---@param onDone nil|fun(ok: boolean)
 function EotwPlayerTags.Select(tagid, onDone)
-    Request("select-tag", { tagid = tagid }, function(ok)
+    --A nil tagid would drop the key, and the server refuses a missing tagid; false shows none.
+    Request("select-tag", { tagid = tagid or false }, function(ok)
         if ok then
             m_chosen = tagid
             for _, earnedTag in ipairs(m_earned) do

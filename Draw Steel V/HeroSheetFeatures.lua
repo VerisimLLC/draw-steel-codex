@@ -1312,7 +1312,9 @@ local function FeatureMenu(anchor, item, from)
             ability = HeroSheetSharedFeature.new{name = item.name, text = item.text},
         })
     end}
-    if HeroSheet.Editing() and item.custom and item.hiddenKind == nil then
+    --a custom feature tagged Hidden/Ability/Trigger still gets Edit and Delete
+    --on its Show hidden card, or a tag would lock it in place (2JASAGWT).
+    if HeroSheet.Editing() and item.custom then
         local guid = nil
         pcall(function() guid = item.feature.guid end)
         entries[#entries+1] = "-"

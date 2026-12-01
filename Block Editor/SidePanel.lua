@@ -19,7 +19,8 @@ local T = UIText.T
 BESidePanel = {}
 
 --The Codex tooltip's width in the side column (the column less its padding).
-local SIDE_CARD_WIDTH = BEStyles.SIZES.EDITOR_SIDE_WIDTH - 24
+--less the column's own edge (12 each side), the card plate's (32 left, 8 right) and its border.
+local SIDE_CARD_WIDTH = BEStyles.SIZES.EDITOR_SIDE_WIDTH - 66
 
 local CARD = {
     FONT = "Book",
@@ -457,13 +458,7 @@ function BESidePanel.Create(host)
             if host.cardRows ~= nil then
                 local group = BEPage.HeaderGroup(host.cardRows)
                 group:FireEventTree(BlockEditor.REFRESH_EVENT, state)
-                children[#children + 1] = gui.Panel{
-                    width = "100%",
-                    height = "auto",
-                    valign = "top",
-                    bmargin = 8,
-                    group,
-                }
+                children[#children + 1] = gui.Panel{ classes = {"bePlate"}, group }
             end
             if tooltip ~= nil then
                 --the host's text lines (flavor, effect text) are typed over on the card itself.
@@ -486,27 +481,18 @@ function BESidePanel.Create(host)
                 for _, link in ipairs(links) do
                     parts[#parts + 1] = link
                 end
-                children[#children + 1] = gui.Panel{
-                    width = "100%",
-                    height = "auto",
-                    valign = "top",
-                    flow = "vertical",
-                    bmargin = 12,
-                    children = parts,
-                }
+                children[#children + 1] = gui.Panel{ classes = {"bePlate", "bePlateCard"}, children = parts }
             elseif host.card ~= nil then
                 local ok, card = pcall(host.card, model, record)
                 if ok and type(card) == "table" then
                     children[#children + 1] = gui.Panel{
-                        width = "100%",
-                        height = "auto",
-                        valign = "top",
+                        classes = {"bePlate"},
                         BESidePanel.Card(card),
-                    }
-                    children[#children + 1] = gui.Label{
-                        classes = {"beCardHint"},
-                        text = T("blockeditor.card_hint"),
-                        interactable = false,
+                        gui.Label{
+                            classes = {"beCardHint"},
+                            text = T("blockeditor.card_hint"),
+                            interactable = false,
+                        },
                     }
                 elseif not ok then
                     dmhub.Error("BlockEditor: the host's card failed: " .. tostring(card))
@@ -523,15 +509,14 @@ function BESidePanel.Create(host)
                 if cannotSave ~= nil then
                     table.insert(checks, 1, { severity = "danger", text = T("blockeditor.check.cannot_save", { reason = cannotSave }) })
                 end
-                local header, rule = BEStyles.SectionHeader{
+                local header = BEStyles.SectionHeader{
+                    rule = false,
                     title = T("blockeditor.side.checks"),
                     count = tostring(#checks),
                 }
-                if #children == 0 then
-                    header.selfStyle.tmargin = 0
-                end
-                children[#children + 1] = header
-                children[#children + 1] = rule
+                header:SetClass("beSecHeadPlate", true)
+                --the checks gather on one plate.
+                local plate = { header }
                 --one sentence first: ready, or how many things stop it saving well.
                 local toFix = 0
                 for _, check in ipairs(checks) do
@@ -545,14 +530,15 @@ function BESidePanel.Create(host)
                 elseif toFix > 1 then
                     status = T("blockeditor.check.to_fix", { count = toFix })
                 end
-                children[#children + 1] = gui.Label{
+                plate[#plate + 1] = gui.Label{
                     classes = {"beStatusLine", toFix > 0 and "danger" or "ready"},
                     text = status,
                     interactable = false,
                 }
                 for _, check in ipairs(checks) do
-                    children[#children + 1] = _issue(check)
+                    plate[#plate + 1] = _issue(check)
                 end
+                children[#children + 1] = gui.Panel{ classes = {"bePlate"}, children = plate }
             end
             element.children = children
         end,

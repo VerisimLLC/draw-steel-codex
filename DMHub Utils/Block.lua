@@ -33,7 +33,7 @@ local mod = dmhub.GetModLoading()
 --- @class BlockSlot
 --- @field kind string which control edits it: "number", "choice", "stat", "test", "text", "formula", "many" (a list of chips), ...
 --- @field default any the value a new block starts with; a list of option ids for "many"
---- @field options? {id: string, text: string, group?: integer}[]|fun(value?: any): {id: string, text: string, group?: integer}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time with the slot's value, for lists read from data tables or choices that build on the value. A change of group draws a line in the menu
+--- @field options? {id: string, text: string, group?: integer|string}[]|fun(value?: any): {id: string, text: string, group?: integer|string}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time with the slot's value, for lists read from data tables or choices that build on the value. A change of group draws a line in the menu, or a heading in a searchable picker when the group is words
 --- @field style? string how its word looks: "formula" draws it in the mono font
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
 --- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
@@ -157,7 +157,7 @@ local mod = dmhub.GetModLoading()
 --- @field fields? table<string, BlockField> the record's own fields, by the header slot that shows them
 --- @field stepsField? string the record field holding its list of steps ("behaviors")
 --- @field partner? BlockPartner a second record edited with this one (a trigger's card)
---- @field cardRows? BlockHeaderRow[] rows drawn in the side panel right above its card (a trigger's card toggle)
+--- @field cardRows? BlockHeaderRow[] rows drawn in the side panel right above its card (a trigger's card toggle, the automation level)
 --- @field stepsOwner? fun(record: table): table|nil the table inside the record that holds stepsField and whose fields the steps read (a trigger's inner ability); the record itself when absent, nil when the record has none yet
 --- @field lists? table<string, BlockList> more lists of blocks than the steps, by the model field a section's stack names ("requirements")
 --- @field advancedBlock? string the block a step opens as when no block reads it

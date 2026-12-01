@@ -2510,7 +2510,6 @@ ABILITY_HOST = {
                     slots = SLOTS,
                     when = function(values) return values.limit ~= nil and values.limit ~= "none" end,
                 },
-                { id = "automation", sentence = { "In the app it is ", { slot = "automation" } }, slots = SLOTS },
             },
         },
         {
@@ -2564,6 +2563,10 @@ ABILITY_HOST = {
     end,
     --"Quick start" above What it is, while the ability has no steps.
     templates = { label = "Quick start", items = ABILITY_STARTERS, paste = _pasteAbility },
+    --how much the app runs it, beside the card that shows it.
+    cardRows = {
+        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS },
+    },
     --names the shelf uses for the blocks that only go in one kind of list.
     listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Can only be used when" },
     shelfCategories = {

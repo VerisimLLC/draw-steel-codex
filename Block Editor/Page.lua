@@ -234,7 +234,7 @@ local function _addStepRow(text, fits, dashed)
     }
 end
 
---- One section: its header and rule, then its body.
+--- One section: its header, then its body, on a plate of its own.
 --- @param section BlockHostSection
 --- @return Panel[]
 local function _section(section)
@@ -305,7 +305,8 @@ local function _section(section)
         valign = "top",
         children = body,
     }
-    local header, rule = BEStyles.SectionHeader{
+    local header = BEStyles.SectionHeader{
+        rule = false,
         title = section.title,
         optional = section.optional and T("blockeditor.optional") or nil,
         emptyFn = emptyFn,
@@ -319,30 +320,24 @@ local function _section(section)
         end,
         data = { sectionId = section.id },
     }
-    --a section shown only for some records hides with its header and rule.
-    if section.when ~= nil then
-        local when = section.when --[[@as fun(values: table): boolean]]
-        local function Show(state)
-            local model = state:Model()
-            local ok, shown = pcall(when, model ~= nil and model.values or {})
-            local hidden = ok and shown == false
-            header:SetClass("collapsed", hidden)
-            rule:SetClass("collapsed", hidden)
-            --a record's kind never changes while it is open, so hiding is never undone.
-            if hidden then
-                content:SetClass("collapsed", true)
-            end
-        end
-        local wrapper = gui.Panel{
-            width = 0,
-            height = 0,
-            [BlockEditor.REFRESH_EVENT] = function(element, state)
-                Show(state)
-            end,
-        }
-        return { wrapper, header, rule, content }
-    end
-    return { header, rule, content }
+    header:SetClass("beSecHeadPlate", true)
+    --the section on its own plate; the plate's edge does the rule's work.
+    local when = section.when
+    return {
+        gui.Panel{
+            classes = {"bePlate"},
+            --ScrollTo finds a section by this.
+            data = { sectionId = section.id },
+            --a section shown only for some records hides whole.
+            [BlockEditor.REFRESH_EVENT] = when ~= nil and function(element, state)
+                local model = state:Model()
+                local ok, shown = pcall(when, model ~= nil and model.values or {})
+                element:SetClass("collapsed", ok and shown == false)
+            end or nil,
+            header,
+            content,
+        },
+    }
 end
 
 --- The box "Paste ability text..." opens: the text goes to the host's reader,
@@ -420,7 +415,7 @@ BEPage.OpenPasteBox = _openPasteBox
 BEPage.HeaderGroup = _headerGroup
 
 --- "Quick start", above the page while the record has no steps: a section like
---- the others (header, rule) with ordinary buttons: "Paste ability
+--- the others (a header on a plate) with ordinary buttons: "Paste ability
 --- text..." when the host reads text, then the host's starters. Each fills
 --- the record as one undo step.
 --- @param templates BlockTemplates
@@ -473,7 +468,8 @@ local function _templates(templates)
         classes = {"beStartBody"},
         gui.Panel{ classes = {"beStartRow"}, children = buttons },
     }
-    local header, rule = BEStyles.SectionHeader{
+    local header = BEStyles.SectionHeader{
+        rule = false,
         title = templates.label,
         press = function(element)
             local folded = not body:HasClass("collapsed")
@@ -481,10 +477,10 @@ local function _templates(templates)
             element.children[1].selfStyle.rotate = folded and 90 or 0
         end,
     }
+    header:SetClass("beSecHeadPlate", true)
     return gui.Panel{
-        classes = {"beStartSection"},
+        classes = {"beStartSection", "bePlate"},
         header,
-        rule,
         body,
         --a first step only: it goes once the record is no longer blank (has steps).
         [BlockEditor.REFRESH_EVENT] = function(element, state)
@@ -511,10 +507,10 @@ end
 function BEPage.Create(host, extra)
     local children = {}
     if extra ~= nil and extra.switch ~= nil then
-        children[#children + 1] = _switchRow(extra.switch)
+        children[#children + 1] = gui.Panel{ classes = {"bePlate"}, _switchRow(extra.switch) }
     end
     if host.kindChoice ~= nil then
-        children[#children + 1] = _kindRow(host.kindChoice)
+        children[#children + 1] = gui.Panel{ classes = {"bePlate"}, _kindRow(host.kindChoice) }
     end
     --"Quick start" first, so a new record reads it before anything else.
     if host.templates ~= nil then

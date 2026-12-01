@@ -132,6 +132,12 @@ local function _editorStyles()
             borderWidth = 2,
             cornerRadius = 6,
         },
+        --a view (the Simple tab) brings its own plates: the window's backdrop shows between them.
+        {
+            selectors = {"nae-root", "nae-see"},
+            bgcolor = "clear",
+            priority = 5,
+        },
         -- Overrides for Styles.Form descendants (used by SourceReference:Editor).
         -- The base Form style pack sets formLabel/formDropdown/formInput to
         -- halign = "right" and formLabel minWidth = 140, which stacks them
@@ -5411,6 +5417,17 @@ local function _rebuildInPlace(root, regenerate)
         end
     end
     parent.children = children
+    --the window around (the ability dialog) frosts its backdrop only for a view's tab.
+    local see = replacement ~= nil and replacement:HasClass("nae-see")
+    local outer = parent
+    while outer ~= nil do
+        local data = outer.data
+        if type(data) == "table" and data.setBackdrop ~= nil then
+            data.setBackdrop(see)
+            return
+        end
+        outer = outer.parent
+    end
 end
 
 --- The tabs for the views and the Advanced editor.
@@ -5523,7 +5540,7 @@ local function _viewFrame(record, views, currentId, args, body)
     local root
     local function getRoot() return root end
     root = gui.Panel{
-        classes = {"nae-root"},
+        classes = {"nae-root", currentId ~= "advanced" and "nae-see" or nil},
         id = "abilityEditorRoot",
         styles = { ThemeEngine.GetStyles(), ThemeEngine.MergeTokens(_editorStyles()) },
         width = "100%",

@@ -1324,7 +1324,8 @@ function BlockEditor.CreatePanel(record, options)
             --a drop target, so a drag the ghost carries ends here.
             dragTarget = true,
             BEPage.Create(decl, { switch = switchSpec }),
-            BEShelf.Create(decl),
+            --the shelf is a plate, held in its column with the backdrop round it.
+            gui.Panel{ classes = {"beShelfDock"}, BEShelf.Create(decl) },
             BESidePanel.Create(decl),
         },
     }

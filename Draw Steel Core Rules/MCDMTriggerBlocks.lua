@@ -1251,7 +1251,6 @@ local SECTIONS = {
             { id = "keywords", sentence = { "has the keywords ", { slot = "keywords" } }, slots = SLOTS },
             { id = "nolimit", sentence = { "and has ", { slot = "limit" } }, slots = SLOTS, when = _for("ta", function(values) return values.limit == nil or values.limit == "none" end) },
             { id = "limit", sentence = { "and can only be used ", { slot = "charges" }, " ", { slot = "limit" } }, slots = SLOTS, when = _for("ta", function(values) return values.limit ~= nil and values.limit ~= "none" end) },
-            { id = "automation", sentence = { "In the app it is ", { slot = "automation" } }, slots = SLOTS, when = _for("ta") },
         },
     },
     {
@@ -2361,6 +2360,8 @@ Block.RegisterHost{
     --the card toggle sits right above the card it turns on or off.
     cardRows = {
         { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS },
+        --how much the app runs it (a power roll trigger has no such setting).
+        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, when = _for("ta") },
     },
     sections = SECTIONS,
     partner = CARD,

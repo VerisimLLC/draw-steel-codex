@@ -288,10 +288,18 @@ local function _openSearchPicker(word, slot, value, commit)
     local function Fill(query)
         local rows = {}
         local shown, more = 0, 0
+        --options in named groups (status effects, then the rest) get a heading per group;
+        --numbered groups only order the list.
+        local group = nil
         for _, option in ipairs(options) do
             if query == "" or string.find(string.lower(option.text), query, 1, true) ~= nil then
                 if shown < SEARCH_ROWS then
                     shown = shown + 1
+                    local named = option.group
+                    if type(named) == "string" and named ~= group then
+                        group = named
+                        rows[#rows + 1] = gui.Label{ classes = {"beTestGroup"}, text = _escape(named), interactable = false }
+                    end
                     rows[#rows + 1] = gui.Panel{
                         classes = {"beAmountRow", option.id == value and "selected" or nil},
                         press = function(element)
@@ -314,15 +322,22 @@ local function _openSearchPicker(word, slot, value, commit)
     end
     list = gui.Panel{ classes = {"beAmountList", "beSearchList"}, vscroll = true }
     Fill("")
+    --opened low on the screen it opens upward, so the list stays on screen
+    --(screen y counts up from the bottom).
+    local root = rawget(_G, "gamehud") ~= nil and gamehud.parentPanel or nil
+    local low = root ~= nil and word.positionInScreenSpace.y < root.renderedHeight / 2
     word.popupsInheritStyles = true
     word.popupPositioning = "mouse"
     word.popup = gui.Panel{
         classes = {"framedPanel", "beAmountPicker"},
+        valign = low and "top" or nil,
         interactable = true,
         swallowPress = true,
         gui.SearchInput{
             classes = {"searchInput", "beAmountSearch"},
             placeholderText = T("blockeditor.search.placeholder"),
+            --typing goes straight to the search, as in the character panel's menus.
+            hasFocus = true,
             search = function(element, text)
                 Fill(string.lower(trim(text or "")))
             end,
@@ -476,11 +491,20 @@ local function _formulaFoot(word, value, use)
     local input
     --- @type Label
     local result
-    local function Check()
-        local text = trim(input.text or "")
+    --- @param box? Input the box that fired; setting its starting text fires edit
+    --- before `input` and `result` are assigned, so neither can be assumed yet.
+    --- @return boolean
+    local function Check(box)
+        box = box or input
+        if box == nil then
+            return false
+        end
+        local text = trim(box.text or "")
         local good = text ~= "" and Block.ParseFormula(text) ~= nil
-        result.text = text == "" and "" or T(good and "blockeditor.formula.ok" or "blockeditor.formula.bad")
-        result:SetClass("bePickBad", text ~= "" and not good)
+        if result ~= nil then
+            result.text = text == "" and "" or T(good and "blockeditor.formula.ok" or "blockeditor.formula.bad")
+            result:SetClass("bePickBad", text ~= "" and not good)
+        end
         return good
     end
     input = gui.Input{
@@ -488,11 +512,13 @@ local function _formulaFoot(word, value, use)
         text = value ~= nil and tostring(value) or "",
         lineType = "MultiLineNewLine",
         editlag = 0.2,
-        edit = function()
-            Check()
+        edit = function(element)
+            Check(element)
         end,
     }
     result = gui.Label{ classes = {"bePickResult"}, text = "", interactable = false }
+    --the box may open with a formula already in it: say at once whether it reads.
+    Check(input)
     local body = gui.Panel{
         classes = {"bePickFootBody", "collapsed"},
         input,

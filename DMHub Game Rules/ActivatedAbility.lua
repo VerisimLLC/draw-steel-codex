@@ -7626,6 +7626,22 @@ end
 -- declared in this file. Fields a block does not show are kept as saved.
 ----------------------------------------------------------------------------
 
+--- The effect slot of the "Apply an effect" and "End an effect" blocks. Over a
+--- thousand effects, so a search with a scrolling list, status effects first, as
+--- the character panel's Add Condition menu groups them.
+--- @return BlockSlot
+local function _blockEffectSlot()
+    return {
+        kind = "choice",
+        default = "",
+        search = true,
+        options = Block.TableOptions("characterOngoingEffects", nil, {
+            { name = "Status effects", test = function(row) return rawget(row, "statusEffect") == true end },
+            { name = "Other effects" },
+        }),
+    }
+end
+
 --- The duration choices of an "Apply an effect" block: the game's own
 --- duration options, in the words a game system gives them in a sentence
 --- (Block.DurationWords), or the option's own name.
@@ -7646,7 +7662,7 @@ Block.RegisterBehaviorBlock{
     desc = "One of the compendium's ongoing effects: burning, hexed, a buff...",
     sentence = { "Apply ", { slot = "effect" }, " to ", { slot = "who" }, " ", { slot = "duration" } },
     slots = {
-        effect = { kind = "choice", default = "", options = Block.TableOptions("characterOngoingEffects") },
+        effect = _blockEffectSlot(),
         who = Block.WhoSlot(),
         duration = { kind = "choice", default = "eoe", options = _blockDurations },
     },
@@ -7697,7 +7713,7 @@ Block.RegisterBehaviorBlock{
     desc = "Remove one ongoing effect from the targets.",
     sentence = { "End ", { slot = "effect" }, " on ", { slot = "who" } },
     slots = {
-        effect = { kind = "choice", default = "", options = Block.TableOptions("characterOngoingEffects") },
+        effect = _blockEffectSlot(),
         who = Block.WhoSlot(),
     },
     fits = { "step" },

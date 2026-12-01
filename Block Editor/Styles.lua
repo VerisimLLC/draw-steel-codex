@@ -59,7 +59,7 @@ BEStyles.SIZES = {
     EDITOR_WIDTH = 1480,
     EDITOR_HEIGHT = 900,
     EDITOR_SHELF_WIDTH = 330,  -- wider than the prototype's 250, so long block names fit and the page is narrower
-    EDITOR_SIDE_WIDTH = 380,   -- room for the Codex ability tooltip, which crowds below about 350
+    EDITOR_SIDE_WIDTH = 420,   -- room for the Codex ability tooltip (crowds below about 350) on its plate
     WORD_FONT = 16,          -- a block's sentence
     WORD_GAP = 4,            -- the space between two words
     GRIP = 16,
@@ -307,6 +307,27 @@ local function _chromeStyles()
     }
 end
 
+--- How see-through a plate is, as the character sheet's (HeroSheetTheme.PLATE_SEE).
+local PLATE_SEE = 0.86
+
+--- A plate's fill: the theme's background, a little see-through while the
+--- "UI blur" setting is on and high contrast is off (solid otherwise), as the
+--- character sheet's plates are.
+--- @return string
+local function _plateColor()
+    --outside the app (the tests) there is no theme to resolve.
+    if rawget(_G, "ThemeEngine") == nil or rawget(_G, "dmhub") == nil then
+        return "@bg"
+    end
+    local bg = ThemeEngine.ResolveTokens("@bg")
+    if type(bg) ~= "string" or string.sub(bg, 1, 1) ~= "#" or #bg < 7 then
+        return "@bg"
+    end
+    local seeThrough = dmhub.GetSettingValue("graphics:uiblur") ~= false and not ThemeEngine.GetAccessibility().highContrast
+    local alpha = seeThrough and PLATE_SEE or 1
+    return string.sub(bg, 1, 7) .. string.format("%02X", math.floor(alpha * 255 + 0.5))
+end
+
 --- The editor's chrome, following the mockup: window, title bar, section
 --- strip, columns, section headers, add rows, slivers, shelf and checks.
 --- @return table[]
@@ -314,6 +335,7 @@ local function _editorChromeStyles()
     local SIZES = BEStyles.SIZES
     local FIXED = BEStyles.FIXED
     local Fixed = BEStyles.Fixed
+    local plateColor = _plateColor()
     return {
         {
             selectors = {"beWindow"},
@@ -477,14 +499,15 @@ local function _editorChromeStyles()
             rmargin = 8,
         },
 
-        -- The section strip: a row of section names under the title bar.
+        -- The section strip: a row of section names under the title bar, on the
+        -- plates' fill so its small counts stay readable over the window's frost.
         {
             selectors = {"beStrip"},
             width = "100%",
             height = "auto",
             flow = "horizontal",
             bgimage = true,
-            bgcolor = "clear",
+            bgcolor = plateColor,
             border = {x1 = 0, x2 = 0, y1 = 1, y2 = 0},
             borderColor = "@borderSolid",
         },
@@ -537,6 +560,7 @@ local function _editorChromeStyles()
         },
 
         -- The three columns.
+        --clear: the window's own backdrop (frosted in the ability dialog) shows between the plates.
         {
             selectors = {"beColumns"},
             width = "100%",
@@ -547,35 +571,78 @@ local function _editorChromeStyles()
             selectors = {"beDetail"},
             height = "100%",
             flow = "vertical",
-            bgimage = true,
-            gradient = "@surfaceRadial",
             lpad = 18,
             rpad = 18,
             tpad = 6,
             bpad = 30,
             borderBox = true,
         },
+        --the shelf's column holds one plate, inset so the backdrop shows round it.
         {
-            selectors = {"beShelfColumn"},
+            selectors = {"beShelfDock"},
             width = SIZES.EDITOR_SHELF_WIDTH,
             height = "100%",
             flow = "vertical",
+            tpad = 12,
+            bpad = 12,
+            borderBox = true,
+        },
+        {
+            selectors = {"beShelfColumn"},
+            width = "100%",
+            height = "100%",
+            flow = "vertical",
             bgimage = true,
-            bgcolor = "@bg",
-            border = {x1 = 1, x2 = 0, y1 = 0, y2 = 0},
+            bgcolor = plateColor,
+            border = 1,
             borderColor = "@borderSolid",
+            cornerRadius = 10,
         },
         {
             selectors = {"beSideColumn"},
             width = SIZES.EDITOR_SIDE_WIDTH,
             height = "100%",
             flow = "vertical",
-            bgimage = true,
-            bgcolor = "@bg",
-            border = {x1 = 1, x2 = 0, y1 = 0, y2 = 0},
-            borderColor = "@borderSolid",
-            pad = 12,
+            lpad = 12,
+            rpad = 12,
+            bpad = 12,
             borderBox = true,
+        },
+        -- A plate: one part of the editor on its own see-through card, as the
+        -- character sheet's parts are, with the backdrop showing between plates.
+        {
+            selectors = {"bePlate"},
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            halign = "left",
+            valign = "top",
+            bgimage = true,
+            bgcolor = plateColor,
+            border = 1,
+            borderColor = "@borderSolid",
+            cornerRadius = 10,
+            hpad = 16,
+            vpad = 12,
+            borderBox = true,
+            tmargin = 12,
+        },
+        --the card's plate: a narrow edge, so the card keeps the width it needs; more
+        --on the left, where the ability card draws a strip just outside itself.
+        {
+            selectors = {"bePlateCard"},
+            lpad = 32,
+            rpad = 8,
+            vpad = 8,
+        },
+        --a section's header at the top of its plate: the plate's edge sets it apart.
+        --(a priority over beSecHead, which comes later in this list.)
+        {
+            selectors = {"beSecHeadPlate"},
+            height = 22,
+            tmargin = 0,
+            bmargin = 6,
+            priority = 12,
         },
 
         -- "This is [an ability | a triggered ability]"
@@ -881,9 +948,13 @@ local function _editorChromeStyles()
         -- The shelf: search, sections, rows.
         {
             selectors = {"beShelfSearch"},
-            width = "100%-24",
+            --a fixed width: the search box does not size by percent inside the plate.
+            width = SIZES.EDITOR_SHELF_WIDTH - 72,
             height = 30,
-            halign = "center",
+            --set in from the plate's left edge (it drew over the edge when centred).
+            halign = "left",
+            lmargin = 20,
+            priority = 12,
             valign = "top",
             vmargin = 12,
         },
@@ -2249,9 +2320,10 @@ end
 
 --- A section header as the mockup draws it: a caret, a small uppercase title,
 --- an optional "optional" tag and a count on the right, with a rule under it.
---- Returns the header and its rule as two panels, for a vertical list.
---- @param args {title: string, count?: string, optional?: string, emptyFn?: (fun(state: BEState): boolean), shelf?: boolean, press?: fun(element: Panel), countFn?: (fun(state: BEState): string), data?: table}
---- @return Panel header, Panel rule
+--- Returns the header and its rule as two panels, for a vertical list; with
+--- rule = false (a header on a plate), no rule is made and the second is nil.
+--- @param args {title: string, count?: string, optional?: string, emptyFn?: (fun(state: BEState): boolean), shelf?: boolean, press?: fun(element: Panel), countFn?: (fun(state: BEState): string), data?: table, rule?: boolean}
+--- @return Panel header, Panel|nil rule
 function BEStyles.SectionHeader(args)
     local children = {
         gui.Panel{ classes = {"beCaret"}, interactable = false },
@@ -2287,6 +2359,10 @@ function BEStyles.SectionHeader(args)
         data = args.data or {},
         children = children,
     }
+    --on a plate there is no rule: its edge sets the section apart (args.rule = false).
+    if args.rule == false then
+        return header, nil
+    end
     local rule = gui.Panel{
         classes = {"beSecRule", args.shelf and "beShelfHead" or nil},
         interactable = false,

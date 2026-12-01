@@ -211,18 +211,39 @@ end
 --- menu opens, so new rows show up).
 --- @param tableName string
 --- @param none? {id: string, text: string} an option for nothing, first
---- @return fun(): {id: string, text: string}[]
-function Block.TableOptions(tableName, none)
+--- @param groups? {name: string, test?: fun(row: table): boolean}[] rows go in the first group whose test passes (a group with no test takes the rest), in this order; a searchable picker heads each group
+--- @return fun(): {id: string, text: string, group?: string}[]
+function Block.TableOptions(tableName, none, groups)
     return function()
         local result = {}
+        --- @type table<table, integer> each option's group, by its place in groups
+        local rank = {}
         for id, row in unhidden_pairs(dmhub.GetTable(tableName) or {}) do
             local name = nil
             pcall(function() name = row.name end)
             if type(name) == "string" then
-                result[#result + 1] = { id = id, text = name }
+                local option = { id = id, text = name }
+                for i, group in ipairs(groups or {}) do
+                    local ok, inGroup = true, true
+                    if group.test ~= nil then
+                        ok, inGroup = pcall(group.test, row)
+                    end
+                    if ok and inGroup then
+                        option.group = group.name
+                        rank[option] = i
+                        break
+                    end
+                end
+                result[#result + 1] = option
             end
         end
-        table.sort(result, function(a, b) return a.text < b.text end)
+        table.sort(result, function(a, b)
+            local ra, rb = rank[a] or 0, rank[b] or 0
+            if ra ~= rb then
+                return ra < rb
+            end
+            return a.text < b.text
+        end)
         if none ~= nil then
             table.insert(result, 1, none)
         end

@@ -3967,6 +3967,60 @@ local ABILITY_WINDOW = {
 	MINIMIZED_HEIGHT = 32,
 }
 
+--The floating window's backdrop, as the character sheet's window: frosted and
+--lightly tinted, so the Simple editor's plates sit on the table behind; nearly
+--solid with UI blur off or a high-contrast scheme.
+local BACKDROP_FROST = 18
+local BACKDROP_FROSTED = 0.35
+local BACKDROP_SOLID = 0.95
+
+--- The theme colour for a token as "#rrggbb", or nil when it is not a colour.
+--- @param token string
+--- @return string|nil
+local function _tokenHex(token)
+	local hex = ThemeEngine.ResolveTokens(token)
+	if type(hex) ~= "string" or string.sub(hex, 1, 1) ~= "#" or #hex < 7 then
+		return nil
+	end
+	return string.sub(hex, 1, 7)
+end
+
+--- Frosts a floating window's backdrop, or makes it nearly solid, for the
+--- current settings (see the constants above). With on = false the window goes
+--- back to its framed surface (the Advanced editor's look).
+--- @param panel Panel
+--- @param on? boolean false to undo it
+local function _applyBackdrop(panel, on)
+	--frost and frostShared are engine fields the stubs do not list.
+	local any = panel --[[@as any]]
+	if on == false then
+		pcall(function()
+			any.frost = 0
+			any.frostShared = false
+		end)
+		panel:SetClass("framedPanel", true)
+		panel.selfStyle.bgimage = nil
+		panel.selfStyle.bgcolor = nil
+		panel.selfStyle.borderWidth = nil
+		panel.selfStyle.borderColor = nil
+		return
+	end
+	--its own backdrop in place of the framed surface, whose gradient would hide the frost.
+	panel:SetClass("framedPanel", false)
+	local see = dmhub.GetSettingValue("graphics:uiblur") ~= false and not ThemeEngine.GetAccessibility().highContrast
+	pcall(function()
+		any.frost = see and BACKDROP_FROST or 0
+		any.frostShared = see
+	end)
+	local bg = _tokenHex("@bg") or "#0a0a0b"
+	local alpha = see and BACKDROP_FROSTED or BACKDROP_SOLID
+	--set on the panel itself: in its `style` table these would pass down to everything inside.
+	panel.selfStyle.bgimage = true
+	panel.selfStyle.bgcolor = bg .. string.format("%02x", math.floor(alpha * 255 + 0.5))
+	panel.selfStyle.borderWidth = 1
+	panel.selfStyle.borderColor = _tokenHex("@borderSolid") or "#313134"
+end
+
 function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	options = options or {}
 
@@ -4488,11 +4542,19 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				-- "Open Editor" button on its Test Trigger popout that
 				-- re-navigates the user to the original entry point.
 				-- Other GenerateEditor variants ignore the field.
-				mainFormPanel.children = {
-					editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner, kindChanged = kindChanged}),
-				}
+				local editorPanel = editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner, kindChanged = kindChanged})
+				mainFormPanel.children = { editorPanel }
 				SetMinimized(false)
+				--frosted only while a view (the Simple tab) shows; the Advanced editor keeps its frame.
+				resultPanel.data.setBackdrop(editorPanel ~= nil and editorPanel:HasClass("nae-see"))
 
+			end,
+			--The ability editor calls this when its tab changes (AbilityEditor.lua):
+			--true while a view with its own plates (the Simple tab) shows.
+			setBackdrop = function(seeThrough)
+				if floating and resultPanel ~= nil and resultPanel.valid then
+					_applyBackdrop(resultPanel, seeThrough == true)
+				end
 			end,
 			close = function()
 				resultPanel:FireEvent("close")

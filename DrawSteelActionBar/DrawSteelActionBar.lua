@@ -13866,6 +13866,27 @@ CreateAbilityController = function()
             end
             ClearRadiusMarkers()
 
+            --A candidate removed from the map (deleted, or despawned like a dead
+            --minion) is nothing the ability can act on, so a prompt must not wait for it.
+            local function OnMap(tok)
+                return tok ~= nil and tok.valid and not tok.despawned
+            end
+
+            --Drop candidates that left the map before the prompt opened. With none
+            --left, answer as Escape would: the ability goes on with nothing chosen.
+            local candidates = options.targets or {}
+            if #candidates > 0 then
+                local onMap = table.filter(candidates, OnMap)
+                if #onMap == 0 then
+                    print("TARGETPROMPT:: every candidate has left the map, skipped:", tostring(options.prompt))
+                    if options.cancel ~= nil then
+                        options.cancel()
+                    end
+                    return
+                end
+                options.targets = onMap
+            end
+
             --reasons[charid] = reason string for targets that pass the
             --all-inclusive filter but fail a "reasoned" filter. These targets
             --stay visible (with a tooltip) but cannot be chosen by players.
@@ -13942,6 +13963,11 @@ CreateAbilityController = function()
                 --the prompt twice -- for a prompt loop, eating two targets.
                 if m_picked then
                     return true
+                end
+                --A creature that left the map while the prompt waited still has a
+                --portrait in the strip; refuse it, as there is nothing left to act on.
+                if targetToken ~= nil and not OnMap(targetToken) then
+                    return false
                 end
                 --a reasoned filter keeps a target visible (with a tooltip
                 --reason) but blocks players from choosing it under strict
@@ -14073,8 +14099,9 @@ CreateAbilityController = function()
                         print("TARGETPROMPT:: lost focus, staying open:", promptText)
                     end
                 end,
-                --Fired when a new cast or prompt takes the bar. Tears down now, not
-                --at end of frame, where it would wipe the newcomer's prompt UI.
+                --Fired when a new cast or prompt takes the bar, or when every candidate
+                --has left the map. Tears down now, not at end of frame, where it would
+                --wipe the newcomer's prompt UI.
                 abandon = function(element, reason)
                     print("TARGETPROMPT:: abandoned (" .. tostring(reason) .. "):", promptText)
                     TeardownPrompt()
@@ -14082,6 +14109,14 @@ CreateAbilityController = function()
                 end,
                 destroy = function()
                     TeardownPrompt()
+                end,
+                --Candidates can also leave the map while the prompt waits (a summon
+                --removed at 0 Stamina). Once none is left, close it as Escape would.
+                thinkTime = 0.2,
+                think = function(element)
+                    if not m_tornDown and #targets > 0 and #table.filter(targets, OnMap) == 0 then
+                        element:FireEvent("abandon", "every candidate has left the map")
+                    end
                 end,
             }
 

@@ -145,7 +145,7 @@ end
 --- Returns the domain string for this feature (e.g. "CharacterFeature:guid").
 --- @return string
 function CharacterFeature:Domain()
-	return string.format("%s:%s", self.typeName, self:try_get("id", self.guid))
+	return string.format("%s:%s", self.typeName, self:try_get("id") or self:try_get("guid") or "unknown")
 end
 
 CharacterFeature._tmp_ensured_domain = false

@@ -2094,12 +2094,14 @@ MonsterAI:RegisterMaliceAbility{
             return nil, "too few dry creatures are exposed to the sky"
         end
 
+        --A discounted Rainfall is worth more: up to +0.25, by the share of the
+        --usual 7 Malice saved (+0.07 at 5 Malice, +0.14 at 3).
         local cost = MaliceCost(token, ability)
-        local discount = math.max(0, 7 - cost)
+        local savedFraction = math.max(0, math.min(1, (7 - cost)/7))
         local itIsDay = DaybringerCanStillUseItIsDay(token)
         return {
             score = math.min(0.95, 0.5 + math.min(5, dryEnemies)*0.05 + math.min(6, dryAllies)*0.02
-                + math.min(4, clawfish)*0.04 + cond(itIsDay, 0.12, 0) + discount*0.02),
+                + math.min(4, clawfish)*0.04 + cond(itIsDay, 0.12, 0) + savedFraction*0.25),
             dryEnemies = dryEnemies,
             dryAllies = dryAllies,
             clawfish = clawfish,

@@ -142,6 +142,8 @@ MonsterAI.Holds = function() return false end
 MonsterAI.OpportunityAttackers = function() return nil end
 MonsterAI.InDirectiveZone = function() return false end
 MonsterAI.TurnTakenBeforeMove = function() return false end
+--not Dazed: plans with its full movement.
+MonsterAI.MovingCostsMainAction = function() return false end
 mover.properties.minion = false
 mover.properties.monster_type = "Goblin Assassin"
 mover.properties.has_key = function() return true end

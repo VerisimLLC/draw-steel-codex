@@ -3115,8 +3115,48 @@ function MonsterAI:ChooseAvoidingOpportunityAttacks(token, attackers, scoreMoves
     return safeScore, safeMove, safeSynthesized
 end
 
+--- True when walking would cost this creature its main action: it is Dazed
+--- (the condition's move trigger spends the main action and maneuver) and
+--- has not used its main action yet. Such a creature plans its action from
+--- where it stands, and only walks when it has nothing worth doing there.
+--- @param token CharacterToken
+--- @return boolean
+function MonsterAI.MovingCostsMainAction(token)
+    local props = token ~= nil and token.properties or nil
+    if props == nil then
+        return false
+    end
+    local result = false
+    pcall(function()
+        if props:HasNamedCondition("Dazed") then
+            local rid = CharacterResource.actionResourceId
+            result = ((props:GetResources()[rid] or 0) - (props:GetResourceUsage(rid, "turn") or 0)) > 0
+        end
+    end)
+    return result
+end
+
+--- True when the path search is for a shift that is part of an ability, which
+--- acting in place still plans in full: it is the ability moving the creature.
+local function PathFlagsAreShift(flags)
+    for _,flag in ipairs(flags or {}) do
+        if flag == "shift" then
+            return true
+        end
+    end
+    return false
+end
+
 function MonsterAI:CalculateMovementPaths(token, movementAllowanceDecis, flags)
     local movementToken = self:GetMovementToken(token)
+
+    --Acting in place (a Dazed creature, see MovingCostsMainAction): the only
+    --square it may plan to end on is the one it stands on, whichever move asks.
+    if self:try_get("_tmp_inPlaceOnly") == token.charid and not PathFlagsAreShift(flags) then
+        local here = movementToken.loc
+        return {[{here.x, here.y}] = {loc = here, cost = 0}}
+    end
+
     local prof = ProfBegin("engine: CalculatePathfindingArea")
     local paths = movementToken:CalculatePathfindingArea(movementAllowanceDecis, flags or {})
     ProfEnd(prof)
@@ -4962,8 +5002,10 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
                         })
 
                         local result = self:FindAndExecuteMove()
-                        --a move limited to safe squares is done with them.
+                        --a move limited to safe squares (or to where a Dazed
+                        --creature stands) is done with them.
                         self._tmp_oaSafeOnly = nil
+                        self._tmp_inPlaceOnly = nil
                         ProfPhaseEnd(cyclePhase, tostring(result))
                         self:LogDecision("MOVE CYCLE FINISHED", {
                             result = result,
@@ -6519,9 +6561,12 @@ function MonsterAI:FindValidTargetsOfStrike(token, ability, loc, range)
     end
 
     ProfCount("strike target evaluations (tile x enemy)", #filteredTokens)
-    --a retreating creature's parting strike (RetreatStrikeInPlace) never charges.
+    --a retreating creature's parting strike (RetreatStrikeInPlace) never
+    --charges, nor does a creature acting in place (Dazed: the AI walks a charge
+    --before casting it, and the walk would spend the main action).
     local hasCharge = (ability:HasKeyword("Charge") or ability.name == "Melee Free Strike")
         and not self:try_get("_tmp_noCharge", false)
+        and self:try_get("_tmp_inPlaceOnly") ~= token.charid
     range = range or ability:GetRange(token.properties)
     local chargeRange = MonsterAI.StrikeChargeRange(token, ability, range)
     local result = {}
@@ -6889,10 +6934,25 @@ function MonsterAI:ExecuteSquadStrike(ability)
             --Rebuild the lists before planning.
             self:RefreshCombatants(queue, memberToken)
         end
+        --A Dazed member would spend its main action walking, so it strikes only
+        --from where it stands, with no charge; with no target there it advances
+        --with the members who could reach none.
+        local inPlace = MonsterAI.MovingCostsMainAction(memberToken)
+        if inPlace then
+            self._tmp_inPlaceOnly = memberId
+        end
         --Extra main actions do not restore movement already spent this turn.
         squadMember.paths = self:CalculateRemainingMovementPaths(memberToken)
 
         local options = self:FindSquadMemberStrikeOptions(squadMember, memberAbility, reserved)
+        if inPlace then
+            self._tmp_inPlaceOnly = nil
+            self:LogDecision("DAZED ACTS IN PLACE", {
+                actor = memberName,
+                actorId = memberId,
+                result = "squad member strikes only from where it stands",
+            })
+        end
         local bestOption = nil
         local bestScore = nil
         local targetLimitReached = false
@@ -10500,6 +10560,7 @@ function MonsterAI:FindAndExecuteMove()
     self._tmp_moveFailure = nil
     self._tmp_moveFellShort = nil
     self._tmp_oaSafeOnly = nil
+    self._tmp_inPlaceOnly = nil
     local token = self.token
     local searchContext = {}
     for key,value in pairs(self:try_get("_tmp_aiLogContext") or {}) do
@@ -10588,12 +10649,34 @@ function MonsterAI:FindAndExecuteMove()
         return ability:HasKeyword("Strike") or IsMeleeStrike(ability) or IsRangedStrike(ability)
     end
 
+    --Dazed: walking spends the main action, so every move is planned and run
+    --from where the creature stands, with no charge (the AI walks a charge
+    --before casting it). If nothing scores there, the advance below spends the
+    --turn walking instead. EndInPlace runs before any walking fallback.
+    local inPlace = MonsterAI.MovingCostsMainAction(token)
+    local function EndInPlace()
+        if inPlace then
+            inPlace = false
+            self._tmp_inPlaceOnly = nil
+        end
+    end
+    if inPlace then
+        self._tmp_inPlaceOnly = token.charid
+        self.paths = self:CalculateMovementPaths(token, 0)
+        self:LogDecision("DAZED ACTS IN PLACE", {
+            reason = "walking would spend the main action",
+            result = "planning every move from where it stands, with no charge",
+        })
+    end
+
     local function ScoreMoves()
         local bestScore = {score = 0}
         local bestMove = nil
         --far from melee with only a weak ranged attack: no strikes this
-        --turn, so the advance spends the main action on movement.
-        local dashing = not strikeOnly and self:ShouldDashInsteadOfShooting(token, abilities)
+        --turn, so the advance spends the main action on movement. Not while
+        --Dazed: a strike from where it stands is its one thing, and with none
+        --the advance walks it anyway.
+        local dashing = not strikeOnly and not inPlace and self:ShouldDashInsteadOfShooting(token, abilities)
         for _,moveid in ipairs(self:MovesInScoringOrder()) do
             local move = self.moves[moveid]
             local registeredForMonster = self.MoveMatchesMonster(token, move, true)
@@ -10927,6 +11010,15 @@ function MonsterAI:FindAndExecuteMove()
         })
         ProfEnd(chooseProf)
         return g_moveResultNone
+    end
+
+    --Dazed with nothing worth doing from where it stands: walking is its one
+    --thing this turn, so the fallbacks below plan with its full movement.
+    if inPlace then
+        self:LogDecision("DAZED ACTS IN PLACE", {
+            result = "nothing to do from where it stands; moving instead",
+        })
+        EndInPlace()
     end
 
     --Off the post it holds with nothing better to do: head back before advancing.

@@ -92,6 +92,30 @@ Run `../dependencies/lua/bin/lua.exe tests/ai_advance_test.lua` and
 `../dependencies/lua/bin/lua.exe tests/ai_minion_critical_test.lua` from the codex
 root to check route selection, action economy, attack priority, and squad retries.
 
+### Dazed: act in place, or move
+
+Dazed (`charconditions/dazed-14fe1a12.yaml`) spends the main action and the
+maneuver on any non-forced move, so "walk there, then strike" leaves a dazed
+monster with nothing to strike with. `MonsterAI.MovingCostsMainAction(token)`
+is true while the creature is Dazed and its main action is unspent. Then
+`FindAndExecuteMove` sets `_tmp_inPlaceOnly` to its charid:
+
+- `CalculateMovementPaths` returns only the square it stands on, for every
+  caller (band moves that compute their own paths included). A `{"shift"}`
+  search is left alone, since that is a shift inside an ability.
+- Strike planning never charges (the AI walks a charge before casting it), and
+  it never dashes instead of shooting.
+- The best move that scores above zero from there is its one thing this turn.
+  With none, the flag is cleared before the fallbacks, so the advance walks it
+  toward the enemy with full movement (logged `DAZED ACTS IN PLACE`).
+
+Minion squads do the same per member in `ExecuteSquadStrike`'s `PlanMember`: a
+dazed member strikes only from its square, and with no target there it
+advances with the members who could reach none. Once it has acted, Dazed's own
+Immobilized modifier (movement 0 with the main action spent) keeps it put. The
+flag is cleared at the start of each `FindAndExecuteMove` and after each move
+cycle. Tests: `tests/ai_advance_test.lua`, `tests/ai_squad_volley_test.lua`.
+
 ### Zone directives (Avoid, Force Into, Hold, Retreat)
 
 A zone type (Environmental Keyword) can carry "Monster AI Directives": a list

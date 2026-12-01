@@ -8675,7 +8675,7 @@ function DrawSteelActionBar._MovementModePanel()
     for _, moveType in ipairs(creature.selectableMoveTypes) do
         local info = creature.movementTypeById[moveType]
         m_modeButtons[#m_modeButtons + 1] = gui.Panel {
-            classes = { "moveModeButton" },
+            classes = { "moveModeButton", cond(moveType == "teleport", "collapsed", nil) },
             data = { moveType = moveType, reason = nil },
             gui.Panel {
                 classes = { "moveModeIcon" },
@@ -8705,6 +8705,11 @@ function DrawSteelActionBar._MovementModePanel()
             end,
         }
     end
+
+    local m_buttonRow = gui.Panel {
+        classes = { "moveModeButtonRow" },
+        children = m_modeButtons,
+    }
 
     local m_nameLabel = gui.Label { classes = { "moveModeName" }, text = "" }
     local m_speedLabel = gui.Label { classes = { "moveModeSpeed" }, text = "" }
@@ -8805,6 +8810,13 @@ function DrawSteelActionBar._MovementModePanel()
                 bgcolor = "#1D1D1D",
                 borderColor = "#606060",
                 borderWidth = 1.5,
+            },
+            {
+                --With Teleport showing there are six buttons, and six at 33 overflow the card.
+                selectors = { "moveModeButton", "parent:sixModes" },
+                width = 31,
+                height = 31,
+                valign = "center",
             },
             {
                 selectors = { "moveModeButton", "hover" },
@@ -8973,6 +8985,8 @@ function DrawSteelActionBar._MovementModePanel()
             for i, button in ipairs(m_modeButtons) do
                 reasons[i] = props:MoveTypeUnavailableReason(button.data.moveType)
             end
+            --Teleport is shown only to a creature that can teleport, not dimmed like the rest.
+            local canTeleport = props:CanTeleport()
 
             local depthMode = current == "swim" or current == "burrow"
             local showAltitude = current == "climb" or depthMode or (current == "fly" and props:CanFlyVertically())
@@ -8991,7 +9005,7 @@ function DrawSteelActionBar._MovementModePanel()
             end
 
             --Rebuild only when something shown has changed (this runs 5 times a second).
-            local signature = string.format("%s|%s|%s|%s|%s", current, tostring(showAltitude), tostring(altitude), tostring(speed), tostring(doubled))
+            local signature = string.format("%s|%s|%s|%s|%s|%s", current, tostring(showAltitude), tostring(altitude), tostring(speed), tostring(doubled), tostring(canTeleport))
             for i = 1, #m_modeButtons do
                 signature = signature .. "|" .. (reasons[i] or "")
             end
@@ -9004,7 +9018,11 @@ function DrawSteelActionBar._MovementModePanel()
                 button.data.reason = reasons[i]
                 button:SetClass("unavailable", reasons[i] ~= nil)
                 button:SetClass("selected", button.data.moveType == current)
+                if button.data.moveType == "teleport" then
+                    button:SetClass("collapsed", not canTeleport)
+                end
             end
+            m_buttonRow:SetClass("sixModes", canTeleport)
 
             local info = creature.movementTypeById[current] or creature.movementTypeById["walk"]
             m_nameLabel.text = info.verb
@@ -9036,10 +9054,7 @@ function DrawSteelActionBar._MovementModePanel()
 
         gui.Panel {
             classes = { "moveModeCard" },
-            gui.Panel {
-                classes = { "moveModeButtonRow" },
-                children = m_modeButtons,
-            },
+            m_buttonRow,
             gui.Panel {
                 classes = { "moveModeStatusRow" },
                 gui.Panel {

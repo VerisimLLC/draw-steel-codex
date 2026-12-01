@@ -3131,7 +3131,8 @@ function creature:HeightAboveGround()
 end
 
 --- The movement modes a player can pick in the Move drawer, in the order shown.
-creature.selectableMoveTypes = { "walk", "fly", "swim", "burrow", "climb" }
+--- Teleport is only shown to a creature that can teleport; in it a drag teleports.
+creature.selectableMoveTypes = { "walk", "fly", "swim", "burrow", "climb", "teleport" }
 
 --- Why this creature can't switch to the given movement mode right now, or nil if
 --- it can. The mode it is already in is always allowed. Walk and swim are not
@@ -3187,6 +3188,7 @@ function creature:MoveTypeUnavailableReason(moveType)
             return T("movemode.reason.nothing_to_climb")
         end
     end
+    --Teleport has no reason: the Move drawer hides it from a creature that can't teleport.
 
     return nil
 end

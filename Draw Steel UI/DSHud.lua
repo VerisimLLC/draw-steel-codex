@@ -176,9 +176,10 @@ function GameHud.TokenMoving(self, token, path)
 
         --A creature that can teleport is spending its own movement on this (see
         --creature:HandleTeleportMove), so quote the cost the way a walking move does.
-        --A Director's Ctrl-drag is a free reposition, so it has no cost to quote.
+        --A Director's Ctrl-drag is a free reposition, so it has no cost to quote, but a
+        --Director's drag in the Teleport movement mode is the creature's own movement.
         local mover = token.properties
-        if mover ~= nil and mover:CanTeleport() and mover:IsOurTurn() and not dmhub.isDM then
+        if mover ~= nil and mover:CanTeleport() and mover:IsOurTurn() and ((not dmhub.isDM) or mover:CurrentMoveType() == "teleport") then
             local speed = mover:GetEffectiveSpeed(mover:CurrentMoveType())
             local alreadyMoved = mover:DistanceMovedThisTurn()
             text = string.format(tr("%s\nUses %s of %s's %s %s allowed by Advance Move Action"), text, MeasurementSystem.NativeToDisplayString(distance*dmhub.unitsPerSquare), mover.GetTokenDescription(token), MeasurementSystem.NativeToDisplayString(speed), string.lower(MeasurementSystem.UnitName()))
@@ -406,7 +407,8 @@ function GameHud.TokenMoving(self, token, path)
 
     --Anything with Can Teleport (a feature, an animal trait, an innate teleport speed) can
     --hold Ctrl to teleport instead of moving -- shown while walking and while teleporting.
-    if creature ~= nil and creature:CanTeleport() and not path.forced then
+    --Not in the Teleport movement mode, where every drag already teleports.
+    if creature ~= nil and creature:CanTeleport() and not path.forced and creature:CurrentMoveType() ~= "teleport" then
         codexCallouts[#codexCallouts+1] = UIText.T("movement.callout.hold_ctrl_to_teleport")
     end
 

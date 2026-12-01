@@ -542,7 +542,7 @@ creature.movementTypeInfo = {
         name = "Teleport",
         tense = "Teleports",
         verb = "Teleporting",
-		icon = "panels/character-sheet/burrow.png",
+		icon = "game-icons/teleport.png",
     },
 }
 
@@ -7975,8 +7975,9 @@ function creature:DistanceToTeleportOrigin(other)
 end
 
 --- A teleport that is the creature's own movement: a Ctrl-drag by a player or a directorless
---- game's player host of a creature that can teleport (the engine sets path.teleportAsMovement;
---- never for the Director's), or a relocate flagged "Teleport Counts as Movement".
+--- game's player host of a creature that can teleport, or anyone's drag of a creature in the
+--- Teleport movement mode (the engine sets path.teleportAsMovement; never for the Director's
+--- Ctrl-drag), or a relocate flagged "Teleport Counts as Movement".
 --- @param path LuaPath
 --- @return boolean
 function creature:IsTeleportMove(path)

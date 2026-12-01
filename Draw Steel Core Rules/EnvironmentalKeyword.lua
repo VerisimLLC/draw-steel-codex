@@ -4137,3 +4137,101 @@ GameSystem.RegisterGoblinScriptField{
 		return false
 	end,
 }
+
+--------------------------------------------------------------------------------
+-- WaterSpace: true when a square is water. Water from the caster's own aura
+-- doesn't count, so a nixie can't teleport into its own pool.
+--------------------------------------------------------------------------------
+GameSystem.RegisterGoblinScriptField{
+	target = Loc,
+	name = "WaterSpace",
+	type = "boolean",
+	desc = "True if this location contains water (water terrain, deep map water, a water markup zone, or an aura with the Water keyword). Water from an aura owned by the creature using the ability does not count.",
+	seealso = {"AdjacentToWater", "Environment"},
+	examples = {"target.WaterSpace"},
+	calculate = function(symbolLoc)
+		local engineLoc = rawget(symbolLoc, "_tmp_loc")
+		if engineLoc == nil then
+			return false
+		end
+		local casterid = rawget(symbolLoc, "_tmp_casterid")
+
+		--Look at each aura first, so water from the caster's own aura can be left out.
+		local ownWaterAura = false
+		for _,instance in ipairs(AuraInstancesCoveringSquare(engineLoc)) do
+			local ok, water = pcall(function() return instance:GetWater() end)
+			if ok and water then
+				if casterid ~= nil and instance:try_get("casterid") == casterid then
+					ownWaterAura = true
+				else
+					return true
+				end
+			end
+		end
+
+		--GetTileRulesAtLoc returns nil off-map / where there is no terrain.
+		local rules = dmhub.GetTileRulesAtLoc(engineLoc)
+		return rules ~= nil and rules.water == true and not ownWaterAura
+	end,
+}
+
+--The name of an aura placed on the map (an aura instance), or nil if it has none.
+local function AuraInstanceName(instance)
+	local auraDef = instance:try_get("aura")
+	return auraDef ~= nil and auraDef:try_get("name") or nil
+end
+
+--------------------------------------------------------------------------------
+-- Which auras cover a square, and who controls them. Same names as the
+-- creature symbols, so formulas read the same for creatures and squares.
+--------------------------------------------------------------------------------
+GameSystem.RegisterGoblinScriptField{
+	target = Loc,
+	name = "Auras Affecting",
+	type = "set",
+	desc = "The names of the auras covering this location.",
+	seealso = {"AurasCaster", "Environment"},
+	examples = {"target.AurasAffecting has \"Seafoam Pool\""},
+	calculate = function(symbolLoc)
+		local result = {}
+		local engineLoc = rawget(symbolLoc, "_tmp_loc")
+		if engineLoc ~= nil then
+			for _,instance in ipairs(AuraInstancesCoveringSquare(engineLoc)) do
+				local name = AuraInstanceName(instance)
+				if name ~= nil then
+					result[#result+1] = name
+				end
+			end
+		end
+		return StringSet.new{ strings = result }
+	end,
+}
+
+GameSystem.RegisterGoblinScriptField{
+	target = Loc,
+	name = "AurasCaster",
+	type = "function",
+	desc = "Given the name of an aura covering this location, returns the creature controlling it. Nothing if no aura of that name covers the location, or if it has no controlling creature (map zones).",
+	seealso = {"Auras Affecting"},
+	examples = {"target.AurasCaster(\"Seafoam Pool\")"},
+	calculate = function(symbolLoc)
+		return function(auraname)
+			local engineLoc = rawget(symbolLoc, "_tmp_loc")
+			if engineLoc == nil or type(auraname) ~= "string" then
+				return nil
+			end
+			auraname = string.lower(auraname)
+			for _,instance in ipairs(AuraInstancesCoveringSquare(engineLoc)) do
+				local name = AuraInstanceName(instance)
+				local casterid = instance:try_get("casterid")
+				if name ~= nil and casterid ~= nil and string.lower(name) == auraname then
+					local casterToken = dmhub.GetTokenById(casterid)
+					if casterToken ~= nil then
+						return casterToken.properties
+					end
+				end
+			end
+			return nil
+		end
+	end,
+}

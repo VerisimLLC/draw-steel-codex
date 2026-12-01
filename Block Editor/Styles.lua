@@ -771,8 +771,7 @@ local function _editorChromeStyles()
             color = "@fgStrong",
         },
 
-        -- "Start from:" and its pills.
-        -- "Start from": a section above What it is, with a hint and a row of buttons.
+        -- "Quick start": a section above What it is, with a row of buttons.
         {
             selectors = {"beStartSection"},
             width = "100%",
@@ -786,17 +785,6 @@ local function _editorChromeStyles()
             height = "auto",
             flow = "vertical",
             valign = "top",
-        },
-        {
-            selectors = {"label", "beStartHint"},
-            width = "100%",
-            height = "auto",
-            halign = "left",
-            valign = "top",
-            fontSize = 14,
-            color = "@fgMuted",
-            textWrap = true,
-            bmargin = 2,
         },
         {
             selectors = {"beStartRow"},

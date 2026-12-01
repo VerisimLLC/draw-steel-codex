@@ -5,7 +5,7 @@ local mod = dmhub.GetModLoading()
     comes from the host's declaration (Block.RegisterHost): the "This is"
     switch, then each section in order with its header, its fixed rows (one
     coloured group), the line that sums them up, its add row and its stack of
-    blocks, and last the "Start from:" pills.
+    blocks, and last the "Quick start" buttons.
 
     Fixed rows edit the record's own fields (model.values); a stack edits a
     list of blocks (model[section.stack]).
@@ -416,9 +416,11 @@ end
 
 --For the title bar's "Paste text" button: the same box.
 BEPage.OpenPasteBox = _openPasteBox
+--the side panel draws a host's card rows with the same rows the page uses.
+BEPage.HeaderGroup = _headerGroup
 
---- "Start from", above the page while the record has no steps: a section like
---- the others (header, rule, a hint) with ordinary buttons: "Paste ability
+--- "Quick start", above the page while the record has no steps: a section like
+--- the others (header, rule) with ordinary buttons: "Paste ability
 --- text..." when the host reads text, then the host's starters. Each fills
 --- the record as one undo step.
 --- @param templates BlockTemplates
@@ -466,10 +468,9 @@ local function _templates(templates)
         end
     end
 
-    --- @type Panel the hint and buttons, which the header's caret folds away
+    --- @type Panel the buttons, which the header's caret folds away
     local body = gui.Panel{
         classes = {"beStartBody"},
-        gui.Label{ classes = {"beStartHint"}, text = templates.hint or T("blockeditor.start.hint"), interactable = false },
         gui.Panel{ classes = {"beStartRow"}, children = buttons },
     }
     local header, rule = BEStyles.SectionHeader{
@@ -515,7 +516,7 @@ function BEPage.Create(host, extra)
     if host.kindChoice ~= nil then
         children[#children + 1] = _kindRow(host.kindChoice)
     end
-    --"Start from:" first, so a new record reads it before anything else.
+    --"Quick start" first, so a new record reads it before anything else.
     if host.templates ~= nil then
         children[#children + 1] = _templates(host.templates)
     end

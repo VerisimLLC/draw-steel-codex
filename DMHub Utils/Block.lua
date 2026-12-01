@@ -148,7 +148,7 @@ local mod = dmhub.GetModLoading()
 --- @field listNames? table<string, string> what a kind of list is called, by kind ("tier" -> "a power roll"), for the shelf's "Only inside ..." toggle
 --- @field shelfCategories? {title: string, group: string, blocks: string[]}[] every block by category, in order: each category's blocks in order (most used first); a block not listed joins the category of its colour group
 --- @field addTexts? table<string, string> the "+ add" row's words at the end of each inner list, by the kind of list ("step" -> "add step"); "add" when absent
---- @field templates? BlockTemplates "Start from:" above the page while the record is blank
+--- @field templates? BlockTemplates "Quick start" above the page while the record is blank
 --- @field preview? fun(saved: table, options: table, model: table): Panel|nil the game's own card for the saved copy, drawn in the side panel; the ability tooltip when absent
 --- @field card? fun(model: table, record?: table): BlockCard the book-style card for the side panel; record is the one opened, when there is one
 --- @field cardLines? fun(saved: table, model?: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
@@ -157,6 +157,7 @@ local mod = dmhub.GetModLoading()
 --- @field fields? table<string, BlockField> the record's own fields, by the header slot that shows them
 --- @field stepsField? string the record field holding its list of steps ("behaviors")
 --- @field partner? BlockPartner a second record edited with this one (a trigger's card)
+--- @field cardRows? BlockHeaderRow[] rows drawn in the side panel right above its card (a trigger's card toggle)
 --- @field stepsOwner? fun(record: table): table|nil the table inside the record that holds stepsField and whose fields the steps read (a trigger's inner ability); the record itself when absent, nil when the record has none yet
 --- @field lists? table<string, BlockList> more lists of blocks than the steps, by the model field a section's stack names ("requirements")
 --- @field advancedBlock? string the block a step opens as when no block reads it
@@ -178,12 +179,11 @@ local mod = dmhub.GetModLoading()
 --- @field create? fun(record: table): table|nil adds a new partner beside the live record and returns it
 --- @field remove? fun(record: table, partner: table) takes the partner away from beside the live record
 
---- "Start from:" above a blank record's page: common shapes to begin from.
+--- "Quick start" above a blank record's page: common shapes to begin from.
 --- @class BlockTemplates
 --- @field label string the section's title
 --- @field items {text: string, apply?: fun(model: table), when?: fun(values: table): boolean}[] each fills the model; when limits it to some records (a power roll trigger's starters)
 --- @field paste? fun(model: table, text: string): string reads text the author pastes and says what it read
---- @field hint? string the line under the title; the editor's own when absent
 --- @field blank? fun(model: table): boolean whether the record is still blank, so the starters show; "has no steps" when absent
 
 --- A switch between two kinds of record a game system stores in the same
@@ -945,12 +945,16 @@ function Block.Sentence(decl, values)
             runs[#runs + 1] = { text = part }
         end
     end
-    --"a" before a value starting with a vowel reads "an" ("is an ability"), since the
-    --sentence's own words cannot know which value the slot will show.
+    --"a" before a value starting with a vowel reads "an" ("is an ability"), and goes before
+    --"no ..." ("takes no action"), since the sentence's own words cannot know the value.
     for i = 2, #runs do
         local before = runs[i - 1]
-        if before.slot == nil and string.find(runs[i].text, "^[AEIOUaeiou]") ~= nil then
-            before.text = string.gsub(before.text, "(%f[%a]a)( +)$", "%1n%2")
+        if before.slot == nil then
+            if string.find(runs[i].text, "^[Nn]o ") ~= nil then
+                before.text = string.gsub(before.text, "%f[%a]a +$", "")
+            elseif string.find(runs[i].text, "^[AEIOUaeiou]") ~= nil then
+                before.text = string.gsub(before.text, "(%f[%a]a)( +)$", "%1n%2")
+            end
         end
     end
     if decl.capitalize and runs[1] ~= nil then

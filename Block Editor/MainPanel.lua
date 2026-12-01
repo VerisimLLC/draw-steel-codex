@@ -371,7 +371,7 @@ local function _titleBar(decl, embedded, writesOnly)
             end,
         }
     end
-    --"Paste text" opens the host's paste box (the same one "Start from" offers).
+    --"Paste text" opens the host's paste box (the same one "Quick start" offers).
     local paste = decl.templates ~= nil and decl.templates.paste or nil
     tools[#tools + 1] = gui.Button{
         classes = {"sizeS"},

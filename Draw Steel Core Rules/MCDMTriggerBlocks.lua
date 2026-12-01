@@ -540,6 +540,8 @@ end
 
 --a triggered ability's cost, keywords and usage limit are the ability's own fields.
 FIELDS.cost = _within(_taOnly, AbilityBlocks.Fields.cost)
+--how much the app runs: the inner ability's level (a power roll trigger has none).
+FIELDS.automation = _within(_taOnly, AbilityBlocks.Fields.automation)
 FIELDS.resource = _within(_taOnly, AbilityBlocks.Fields.resource)
 
 --- A triggered ability's usage limit. The game reads the inner ability's
@@ -1024,6 +1026,7 @@ local AFFECTS = {
 
 local SLOTS = {
     name = AbilityBlocks.Slots.name,
+    automation = AbilityBlocks.Slots.automation,
     action = {
         kind = "choice",
         default = "trigger",
@@ -1163,7 +1166,7 @@ local function _costs(slotId)
 end
 
 ----------------------------------------------------------------------------
--- "Start from": common triggers to begin a blank one from. A trigger's kind
+-- "Quick start": common triggers to begin a blank one from. A trigger's kind
 -- (does it change the roll?) is its modifier type, chosen when it was added
 -- to the feature, so each kind gets its own starters.
 ----------------------------------------------------------------------------
@@ -1246,9 +1249,9 @@ local SECTIONS = {
             { id = "prtcost", sentence = { "which costs ", { slot = "prtCost" }, " ", { slot = "prtResource" } }, slots = SLOTS, when = _for("prt", _costs("prtResource")) },
             { id = "prtfree", sentence = { "which costs ", { slot = "prtResource" } }, slots = SLOTS, when = _for("prt", function(values) return not _costs("prtResource")(values) end) },
             { id = "keywords", sentence = { "has the keywords ", { slot = "keywords" } }, slots = SLOTS },
-            { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS },
             { id = "nolimit", sentence = { "and has ", { slot = "limit" } }, slots = SLOTS, when = _for("ta", function(values) return values.limit == nil or values.limit == "none" end) },
             { id = "limit", sentence = { "and can only be used ", { slot = "charges" }, " ", { slot = "limit" } }, slots = SLOTS, when = _for("ta", function(values) return values.limit ~= nil and values.limit ~= "none" end) },
+            { id = "automation", sentence = { "In the app it is ", { slot = "automation" } }, slots = SLOTS, when = _for("ta") },
         },
     },
     {
@@ -2280,7 +2283,7 @@ SLOTS.card = {
     default = "on",
     options = {
         { id = "on", text = "shows a triggered ability card" },
-        { id = "off", text = "has no card (works in the background)" },
+        { id = "off", text = "has no display card" },
     },
 }
 
@@ -2347,35 +2350,23 @@ Block.RegisterHost{
     advancedBlock = "ability.advanced",
     records = _tableTriggers,
     stepName = AbilityBlocks.StepName,
-    --the card players see (the display). With the card toggle off, the card it would get,
-    --marked "No card" (4q): never an ability card, which a trigger is not.
+    --the card players see (the display), or with the toggle above it off, the card it would
+    --get: never an ability card, which a trigger is not.
     preview = function(saved, options, model)
         if model == nil or rawget(_G, "TriggeredAbilityDisplay") == nil then
             return nil
         end
-        local card = _cardPreview(model, saved, options)
-        if card == nil or (model.values or {}).card == "on" then
-            return card
-        end
-        return gui.Panel{
-            width = options.width,
-            height = "auto",
-            flow = "vertical",
-            halign = options.halign,
-            valign = options.valign,
-            gui.Panel{
-                classes = {"beCardEditHint"},
-                gui.Label{ classes = {"beCardEditText"}, text = "No card", interactable = false },
-            },
-            card,
-        }
+        return _cardPreview(model, saved, options)
     end,
+    --the card toggle sits right above the card it turns on or off.
+    cardRows = {
+        { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS },
+    },
     sections = SECTIONS,
     partner = CARD,
     templates = {
-        label = "Start from",
+        label = "Quick start",
         items = TRIGGER_STARTERS,
-        hint = "A quick way to begin: fill in a common trigger, then adjust it. Whether a trigger changes the roll is its type in the feature: a Power Roll Trigger changes the roll, a Triggered Ability acts after the event.",
         --blank: nothing to do yet, no roll change and no condition.
         blank = function(model)
             return #(model.blocks or {}) == 0 and #(model.rollChanges or {}) == 0 and tostring((model.values or {}).condition or "") == ""

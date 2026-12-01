@@ -453,6 +453,18 @@ function BESidePanel.Create(host)
                     dmhub.Error("BlockEditor: the ability tooltip failed: " .. tostring(result))
                 end
             end
+            --rows about the card itself (a trigger's card toggle), right above it.
+            if host.cardRows ~= nil then
+                local group = BEPage.HeaderGroup(host.cardRows)
+                group:FireEventTree(BlockEditor.REFRESH_EVENT, state)
+                children[#children + 1] = gui.Panel{
+                    width = "100%",
+                    height = "auto",
+                    valign = "top",
+                    bmargin = 8,
+                    group,
+                }
+            end
             if tooltip ~= nil then
                 --the host's text lines (flavor, effect text) are typed over on the card itself.
                 local parts = {}

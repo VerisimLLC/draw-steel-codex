@@ -103,10 +103,11 @@ Check(#runs == 2 and runs[1].slot == nil and runs[2].slot == "n", "the sentence'
 --"a" before a value starting with a vowel reads "an"; other words ending in "a" are left alone.
 Block.RegisterBlock{ id = "test.article", family = "step", group = "harm", label = "Article",
     sentence = { "It is a ", { slot = "kind" }, " in a sofa ", { slot = "kind" } },
-    slots = { kind = { kind = "choice", default = "ability", options = { { id = "ability", text = "ability" }, { id = "maneuver", text = "maneuver" } } } } }
+    slots = { kind = { kind = "choice", default = "ability", options = { { id = "ability", text = "ability" }, { id = "maneuver", text = "maneuver" }, { id = "none", text = "no action" } } } } }
 local article = assert(Block.GetBlock("test.article"))
 Check(Block.SentenceText(article, { kind = "ability" }) == "It is an ability in a sofa ability", "\"a\" becomes \"an\" before a vowel, only as its own word")
 Check(Block.SentenceText(article, { kind = "maneuver" }) == "It is a maneuver in a sofa maneuver", "\"a\" stays before a consonant")
+Check(Block.SentenceText(article, { kind = "none" }) == "It is no action in a sofa no action", "\"a\" goes before \"no ...\", only as its own word")
 
 --hosts: the first that claims a record edits it.
 Block.RegisterHost{ id = "test.host", tableName = "tests", claims = function(record) return record.kind == "test" end }

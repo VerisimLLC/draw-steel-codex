@@ -176,6 +176,18 @@ local SLOTS = {
         end,
     },
     cost = { kind = "number", default = 0 },
+    --how much of the ability the app runs (the card's automation chip); the game's own levels.
+    automation = {
+        kind = "choice",
+        default = 1,
+        options = {
+            { id = 4, text = "fully automated" },
+            { id = 3, text = "mostly automated" },
+            { id = 2, text = "partly automated" },
+            { id = 1, text = "not automated" },
+            { id = 0, text = "narrative only (no automation)" },
+        },
+    },
     resource = {
         kind = "choice",
         default = "none",
@@ -249,6 +261,8 @@ local FIELDS = {
     cost = _plainField("resourceNumber", 0),
     resource = _plainField("resourceCost", "none"),
     flavor = _plainField("flavor", ""),
+    --unset reads as "not automated", as the game's card does.
+    automation = _plainField("implementation", 1),
     effect = _plainField("description", ""),
     --the card's own wording for distance and target, typed over on the card ("" uses the generated words).
     rangeText = _plainField("rangeTextOverride", ""),
@@ -2030,7 +2044,7 @@ local function _locate(ability)
 end
 
 ----------------------------------------------------------------------------
--- Start from: one click to a common shape (then adjust the numbers), or an
+-- Quick start: one click to a common shape (then adjust the numbers), or an
 -- ability's text pasted from a book or statblock, read into the header and a
 -- power roll. Shown above "What it is" while the ability has no steps.
 ----------------------------------------------------------------------------
@@ -2496,6 +2510,7 @@ ABILITY_HOST = {
                     slots = SLOTS,
                     when = function(values) return values.limit ~= nil and values.limit ~= "none" end,
                 },
+                { id = "automation", sentence = { "In the app it is ", { slot = "automation" } }, slots = SLOTS },
             },
         },
         {
@@ -2547,8 +2562,8 @@ ABILITY_HOST = {
     cardLines = function(saved)
         return _cardLines(saved)
     end,
-    --"Start from" above What it is, while the ability has no steps.
-    templates = { label = "Start from", items = ABILITY_STARTERS, paste = _pasteAbility },
+    --"Quick start" above What it is, while the ability has no steps.
+    templates = { label = "Quick start", items = ABILITY_STARTERS, paste = _pasteAbility },
     --names the shelf uses for the blocks that only go in one kind of list.
     listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Can only be used when" },
     shelfCategories = {

@@ -143,11 +143,12 @@ rawset(_G, "AbilityBlocks", {
     Set = Set,
     PlainField = PlainField,
     Fields = {
-        cost = PlainField("resourceNumber", 0), resource = PlainField("resourceCost", "none"),
+        cost = PlainField("resourceNumber", 0), resource = PlainField("resourceCost", "none"), automation = PlainField("implementation", 1),
         limit = LimitField("resourceRefreshType", "none"), charges = LimitField("charges", "0"), keywords = KEYWORDS,
     },
     Slots = { name = { kind = "text", default = "" }, cost = { kind = "number", default = 0 }, resource = { kind = "choice", default = "none", options = {} },
-        keywords = { kind = "many", default = {}, options = {} }, limit = { kind = "choice", default = "none", options = {} }, charges = { kind = "formula", default = "1", options = {} } },
+        keywords = { kind = "many", default = {}, options = {} }, limit = { kind = "choice", default = "none", options = {} }, charges = { kind = "formula", default = "1", options = {} },
+        automation = { kind = "choice", default = 1, options = {} } },
     Host = { addTexts = {}, shelfCommon = {}, shelfCategories = {}, listNames = {} },
     --a role by id, else the scope's first (as MCDMAbilityBlocks.lua's _role).
     Role = function(id, scope)
@@ -440,7 +441,7 @@ mta2.rollChanges[1] = Block.Instantiate("trigger.roll.damage") --[[@as BlockInst
 local checks = host.checks(mta2)
 Check(checks[1] ~= nil and checks[1].severity == "warning", "a roll change on a triggered ability is flagged, not saved")
 
--- "Start from" on a blank trigger: each kind offers its own starters.
+-- "Quick start" on a blank trigger: each kind offers its own starters.
 --a stand-in for the damage step a starter adds (the real one needs the engine).
 Block.RegisterBlock{
     id = "ability.damage", family = "step", group = "harm", label = "Deal damage",

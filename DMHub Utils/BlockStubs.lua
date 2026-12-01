@@ -524,7 +524,7 @@ Block.RegisterHost{
         { title = "Inside a power roll tier", fits = "tier" },
     },
     templates = {
-        label = "Start from",
+        label = "Quick start",
         items = { { text = "Strike" }, { text = "Ranged strike" }, { text = "Area attack" }, { text = "Heal an ally" } },
     },
     card = function(model)

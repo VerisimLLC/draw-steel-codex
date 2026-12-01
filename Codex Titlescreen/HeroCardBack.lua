@@ -1463,8 +1463,8 @@ local function ResourceGains(c)
     local rows = {}
     for _, entry in ipairs(checklist) do
         --quantities are GoblinScript ("Victories", "1 + 1 when level >= 4"):
-        --evaluate them as the tac panel does. A dice expression stays as
-        --written, so the card reads "+1d3" rather than one random roll.
+        --evaluate them as the tac panel does. Dice are not rolled, so the
+        --card reads "+1d3" rather than one random roll.
         --a number, a GoblinScript string or a level table (turned into a string just below).
         ---@type number|string|table
         local quantity = entry.quantity or 1
@@ -1483,13 +1483,18 @@ local function ResourceGains(c)
             quantity = Try(function() return dmhub.NormalizeRoll(script, c:LookupSymbol()) end, script)
         end
         local quantityText = tostring(quantity)
-        local amount = tonumber(quantityText)
-        if amount == nil and not string.find(quantityText, "%d+d%d+") then
-            amount = Try(function() return dmhub.EvalGoblinScript(quantityText, c:LookupSymbol()) end)
+        if tonumber(quantityText) == nil then
+            --resolves symbols and "when" branches but keeps dice, so the
+            --Troubadour's level/Melodrama formula reads "1d3" (JAWF7W9N).
+            local reduced = Try(function() return dmhub.EvalGoblinScript(quantityText, c:LookupSymbol()) end)
+            if type(reduced) == "string" and reduced ~= "" then
+                quantityText = reduced
+            end
         end
+        local amount = tonumber(quantityText)
         local amountText = "+" .. quantityText
-        if tonumber(amount) ~= nil then
-            amountText = string.format("+%d", tonumber(amount))
+        if amount ~= nil then
+            amountText = string.format("+%d", amount)
         end
         --spent this turn/encounter: dimmed, as the tac panel checks it off.
         local consumed = false

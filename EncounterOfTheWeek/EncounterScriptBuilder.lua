@@ -1284,6 +1284,285 @@ local function ReinforcementEditor(ctx, r)
     return gui.Panel{ classes = { "mbSection" }, children = rc }
 end
 
+--- combat narration -------------------------------------------------------------------
+--A "## Narration:" section: when it plays (built from menus of the fight's
+--own monsters and what the Monster AI does with them), how often, and the
+--versions of its text. See EncounterCombatNarration.lua.
+
+--The "when" menu: each moment the runtime can follow, in a sensible order.
+local NARRATION_KINDS = {
+    "firstturn", "act", "move", "advance", "charge", "attack", "use", "malice", "villain", "retreat",
+    "fightstart", "round", "winded", "destroyed", "lastdestroyed", "captain", "half", "oneleft",
+    "reinforcements", "herowinded", "herodying", "herodies",
+}
+
+local NARRATION_REPEATS = {
+    { id = "once", r = { kind = "once" } },
+    { id = "always", r = { kind = "always" } },
+    { id = "round", r = { kind = "round" } },
+    { id = "twice", r = { kind = "times", times = 2 } },
+    { id = "three", r = { kind = "times", times = 3 } },
+}
+
+local function NarrationRepeatId(r)
+    if r == nil or r.kind == "once" then return "once" end
+    if r.kind == "times" then
+        return cond((r.times or 1) <= 2, "twice", "three")
+    end
+    return r.kind
+end
+
+--Does a narration moment kind name monsters / an ability?
+local function NarrationKindInfo(kind)
+    for _, k in ipairs(EncounterScript.NARRATION_EVENTS) do
+        if k.kind == kind then
+            return k
+        end
+    end
+    return {}
+end
+
+local function NarrationEditor(ctx, beat, n)
+    local session = ctx.session
+    local parse = session.parse
+    local narration = rawget(_G, "EncounterCombatNarration")
+    local catalog = { monsters = {}, reinforcements = {} }
+    if narration ~= nil then
+        pcall(function()
+            catalog = narration.Catalog(beat, function(island) return IslandEncounter(session, island.line) end)
+        end)
+    end
+
+    local event = n.event or { kind = "act" }
+    --write the moment back as the "When:" line (added under the heading if missing).
+    local function WriteEvent(newEvent)
+        --parsed names are lower case: write a fight's monster as its own type name.
+        if newEvent.names ~= nil and narration ~= nil then
+            local shown = {}
+            for _, name in ipairs(newEvent.names) do
+                local found = narration.CatalogMatches(catalog, name)
+                shown[#shown + 1] = found[1] ~= nil and found[1].type or name
+            end
+            newEvent.names = shown
+        end
+        local line = E.NarrationWhenLine(EncounterScript.NarrationEventText(newEvent))
+        if n.whenLine ~= nil then
+            ctx.Commit(T("author.script_builder.status.edited_narration_when"), E.SetLine(parse, n.whenLine, line))
+        else
+            ctx.Commit(T("author.script_builder.status.edited_narration_when"), One(E.InsertBlockAfter(parse, session.texts, n.line, { line })))
+        end
+    end
+    local function With(changes)
+        local copy = {}
+        for k, v in pairs(event) do
+            copy[k] = v
+        end
+        for k, v in pairs(changes) do
+            if v == false and (k == "names" or k == "ability" or k == "round" or k == "reinforcements") then
+                copy[k] = nil
+            else
+                copy[k] = v
+            end
+        end
+        return copy
+    end
+
+    local rc = {}
+    rc[#rc + 1] = ctx.Row({
+        gui.Label{ classes = { "mbHeading" }, color = KIND_COLOR.encounter, width = "auto", height = "auto", valign = "center", rmargin = 8, text = T("author.script_builder.narration.heading") },
+        ctx.TextBox(n.name, function(text)
+            text = E.LineText(text)
+            if text ~= "" then
+                ctx.Commit(T("author.script_builder.status.renamed_narration"), E.SetLine(parse, n.line, E.NarrationHeading(text)))
+            end
+        end, { width = 280, height = 28 }),
+    }, { fit = true })
+
+    --when: the moment, then who / which ability / which round as it needs.
+    local kindOptions = {}
+    for _, kind in ipairs(NARRATION_KINDS) do
+        kindOptions[#kindOptions + 1] = { id = kind, text = T("author.script_builder.narration.kind_" .. kind) }
+    end
+    local info = NarrationKindInfo(event.kind)
+    local row = { ctx.Word(T("author.script_builder.narration.when"), { hmargin = 0 }) }
+    if info.monster then
+        local whoOptions = { { id = "", text = T("author.script_builder.narration.any_monster") } }
+        local chosenWho = ""
+        local named = event.names ~= nil and event.names[1] or nil
+        for _, m in ipairs(catalog.monsters) do
+            whoOptions[#whoOptions + 1] = { id = m.type, text = m.type }
+            if named ~= nil and narration ~= nil and #narration.CatalogMatches({ monsters = { m } }, named) > 0 then
+                chosenWho = m.type
+            end
+        end
+        if named ~= nil and chosenWho == "" then
+            --a name the fight does not have: keep it on the menu so it shows.
+            whoOptions[#whoOptions + 1] = { id = named, text = named }
+            chosenWho = named
+        end
+        row[#row + 1] = ctx.PickDropdown(whoOptions, chosenWho, function(id)
+            local newEvent = With({ names = id ~= "" and { id } or false })
+            --an ability the new monster lacks would never play: take its first one.
+            if newEvent.kind == "use" and id ~= "" and narration ~= nil then
+                local has, first = false, nil
+                for _, m in ipairs(narration.CatalogMatches(catalog, id)) do
+                    for _, a in ipairs(m.abilities) do
+                        if a.usable then
+                            first = first or a.name
+                            has = has or string.lower(a.name) == string.lower(newEvent.ability or "")
+                        end
+                    end
+                end
+                if not has and first ~= nil then
+                    newEvent.ability = first
+                end
+            end
+            WriteEvent(newEvent)
+        end, { width = 180 })
+    end
+    row[#row + 1] = ctx.PickDropdown(kindOptions, event.kind, function(id)
+        local newEvent = { kind = id, names = NarrationKindInfo(id).monster and event.names or nil }
+        if id == "use" then
+            newEvent.ability = event.ability
+            if newEvent.ability == nil then
+                --the first ability the AI uses, of the chosen monster or any.
+                for _, m in ipairs(catalog.monsters) do
+                    if newEvent.names == nil or (narration ~= nil and #narration.CatalogMatches({ monsters = { m } }, newEvent.names[1]) > 0) then
+                        for _, a in ipairs(m.abilities) do
+                            if a.usable and newEvent.ability == nil then
+                                newEvent.ability = a.name
+                            end
+                        end
+                    end
+                end
+                newEvent.ability = newEvent.ability or "Ability"
+            end
+        end
+        WriteEvent(newEvent)
+    end, { width = 220 })
+
+    if event.kind == "use" then
+        local abilityOptions, seenAbility = {}, {}
+        for _, m in ipairs(catalog.monsters) do
+            local mine = event.names == nil or (narration ~= nil and #narration.CatalogMatches({ monsters = { m } }, event.names[1]) > 0)
+            if mine then
+                for _, a in ipairs(m.abilities) do
+                    if a.usable and not seenAbility[string.lower(a.name)] then
+                        seenAbility[string.lower(a.name)] = true
+                        abilityOptions[#abilityOptions + 1] = { id = a.name, text = cond(a.malice, T("author.script_builder.narration.malice_ability", { ability = a.name }), a.name) }
+                    end
+                end
+            end
+        end
+        if event.ability ~= nil and not seenAbility[string.lower(event.ability)] then
+            abilityOptions[#abilityOptions + 1] = { id = event.ability, text = event.ability }
+        end
+        row[#row + 1] = ctx.PickDropdown(abilityOptions, event.ability or "", function(id)
+            WriteEvent(With({ ability = id }))
+        end, { width = 200 })
+        local howOptions = {
+            { id = "any", text = T("author.script_builder.narration.moved_any") },
+            { id = "moved", text = T("author.script_builder.narration.moved_yes") },
+            { id = "still", text = T("author.script_builder.narration.moved_no") },
+        }
+        local how = event.moved == true and "moved" or (event.moved == false and "still" or "any")
+        row[#row + 1] = ctx.PickDropdown(howOptions, how, function(id)
+            local copy = With({})
+            copy.moved = cond(id == "moved", true, cond(id == "still", false, nil))
+            WriteEvent(copy)
+        end, { width = 170 })
+    elseif event.kind == "round" then
+        local roundOptions = { { id = "", text = T("author.script_builder.narration.each_round") } }
+        for r = 1, 10 do
+            roundOptions[#roundOptions + 1] = { id = tostring(r), text = T("author.script_builder.narration.round_n", { round = r }) }
+        end
+        row[#row + 1] = ctx.PickDropdown(roundOptions, event.round ~= nil and tostring(event.round) or "", function(id)
+            WriteEvent(With({ round = tonumber(id) or false }))
+        end, { width = 140 })
+    elseif event.kind == "reinforcements" then
+        local rOptions = { { id = "", text = T("author.script_builder.narration.any_reinforcements") } }
+        for _, name in ipairs(catalog.reinforcements) do
+            rOptions[#rOptions + 1] = { id = name, text = name }
+        end
+        row[#row + 1] = ctx.PickDropdown(rOptions, event.reinforcements or "", function(id)
+            WriteEvent(With({ reinforcements = id ~= "" and id or false }))
+        end, { width = 200 })
+    elseif event.kind == "captain" then
+        local captainOptions = {
+            { id = "any", text = T("author.script_builder.narration.captain_any") },
+            { id = "minions", text = T("author.script_builder.narration.captain_minions_remain") },
+        }
+        row[#row + 1] = ctx.PickDropdown(captainOptions, cond(event.minionsRemain, "minions", "any"), function(id)
+            local copy = With({})
+            copy.minionsRemain = cond(id == "minions", true, nil)
+            WriteEvent(copy)
+        end, { width = 200 })
+    end
+    rc[#rc + 1] = ctx.Row(row, { fit = true, vmargin = 2 })
+
+    --how often.
+    local repeatOptions = {}
+    for _, o in ipairs(NARRATION_REPEATS) do
+        repeatOptions[#repeatOptions + 1] = { id = o.id, text = T("author.script_builder.narration.repeat_" .. o.id) }
+    end
+    rc[#rc + 1] = ctx.Row({
+        ctx.Word(T("author.script_builder.narration.plays"), { hmargin = 0 }),
+        ctx.PickDropdown(repeatOptions, NarrationRepeatId(n["repeat"]), function(id)
+            local r = nil
+            for _, o in ipairs(NARRATION_REPEATS) do
+                if o.id == id then
+                    r = o.r
+                end
+            end
+            if r == nil or r.kind == "once" then
+                if n.repeatLine ~= nil then
+                    ctx.Commit(T("author.script_builder.status.edited_narration_repeat"), E.DeleteLine(parse, n.repeatLine))
+                end
+                return
+            end
+            local line = E.NarrationRepeatLine(EncounterScript.NarrationRepeatText(r))
+            if n.repeatLine ~= nil then
+                ctx.Commit(T("author.script_builder.status.edited_narration_repeat"), E.SetLine(parse, n.repeatLine, line))
+            else
+                ctx.Commit(T("author.script_builder.status.edited_narration_repeat"), One(E.InsertBlockAfter(parse, session.texts, n.whenLine or n.line, { line })))
+            end
+        end, { width = 160 }),
+    }, { fit = true, vmargin = 2 })
+
+    --the versions of the text: one is picked at random each time.
+    if #n.lines > 1 then
+        rc[#rc + 1] = ctx.Label(T("author.script_builder.narration.versions_note"), { "mbSub" })
+    end
+    for _, l in ipairs(n.lines) do
+        local version = l
+        rc[#rc + 1] = ctx.Row({
+            ctx.TextBox(version.text, function(text)
+                if E.LineText(text) == "" then
+                    ctx.Commit(T("author.script_builder.status.removed_narration_line"), E.DeleteLine(parse, version.line))
+                else
+                    ctx.Commit(T("author.script_builder.status.edited_narration_line"), E.SetLine(parse, version.line, E.NarrateLine(text)))
+                end
+            end, { width = 520, multiline = true, minHeight = 44 }),
+            gui.Button{ classes = { "sizeXs" }, width = 22, height = 22, lmargin = 6, valign = "center", text = "x",
+                click = function() ctx.Commit(T("author.script_builder.status.removed_narration_line"), E.DeleteLine(parse, version.line)) end },
+        }, { fit = true, vmargin = 1 })
+    end
+    ProblemLabels(ctx, n.line, 2, rc)
+    rc[#rc + 1] = ctx.Row({
+        ctx.SmallButton(T("author.script_builder.narration.add_line"), function()
+            local after = n.repeatLine or n.whenLine or n.line
+            for _, l in ipairs(n.lines) do
+                after = math.max(after, l.line)
+            end
+            ctx.Commit(T("author.script_builder.status.added_narration_line"), One(E.InsertBlockAfter(parse, session.texts, after, { E.NarrateLine(T("author.script_builder.narration.new_line")) })))
+        end),
+        ctx.ConfirmButton(T("author.script_builder.narration.delete_button"), function()
+            ctx.Commit(T("author.script_builder.status.deleted_narration", { name = n.name }), E.DeleteElement(parse, session.texts, n.line, 2), nil, { keepTags = true })
+        end),
+    }, { fit = true, tmargin = 4 })
+    return gui.Panel{ classes = { "mbSection" }, children = rc }
+end
+
 function S.EncounterEditor(ctx, beat, index)
     local session = ctx.session
     local parse = session.parse
@@ -1395,10 +1674,35 @@ function S.EncounterEditor(ctx, beat, index)
         end
     end
 
+    --narration (each shows its own problems).
+    if #(beat.narrations or {}) > 0 then
+        children[#children + 1] = ctx.Label(T("author.script_builder.narration.intro"), { "mbSub" }, { tmargin = 6 })
+    end
+    for _, n in ipairs(beat.narrations or {}) do
+        children[#children + 1] = NarrationEditor(ctx, beat, n)
+        for _, w in ipairs(Problems(session, n.line, 2)) do
+            shown[w.message] = true
+        end
+    end
+    --the validator's checks against the fight's own monsters.
+    local narration = rawget(_G, "EncounterCombatNarration")
+    if narration ~= nil and #(beat.narrations or {}) > 0 then
+        local ok, list = pcall(narration.Problems, beat, function(island) return IslandEncounter(session, island.line) end)
+        for _, message in ipairs(ok and list or {}) do
+            children[#children + 1] = ctx.Label(message, { "mbProblem" })
+        end
+    end
+
     ProblemLabels(ctx, beat.line, 1, children, shown)
     children[#children + 1] = ctx.Row({
         ctx.SmallButton(T("author.script_builder.encounter.add_reinforcements"), function()
             ctx.Commit(T("author.script_builder.status.added_reinforcements"), E.InsertAfterElement(parse, session.texts, beat.line, 1, E.ReinforcementBlock("New Arrivals")), nil, { keepTags = true })
+        end),
+        ctx.SmallButton(T("author.script_builder.encounter.add_narration"), function()
+            local count = #(beat.narrations or {}) + 1
+            ctx.Commit(T("author.script_builder.status.added_narration"), E.InsertAfterElement(parse, session.texts, beat.line, 1,
+                E.NarrationBlock(T("author.script_builder.narration.new_name", { number = count }), EncounterScript.NarrationEventText({ kind = "firstturn" }),
+                    T("author.script_builder.narration.new_line"))), nil, { keepTags = true })
         end),
         ctx.ConfirmButton(T("author.script_builder.encounter.delete_button"), function() ctx.Do(function() S.DeleteBeat(ctx, index) end) end),
     }, { fit = true, tmargin = 8 })

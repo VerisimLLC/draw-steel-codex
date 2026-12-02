@@ -813,6 +813,52 @@ Trap: Place 4 Snare Trap objects in Trap zones and delete the other Trap zones.
   no taking turns between groups -- use a `## Reinforcements:` section for
   those. Until a wave arrives its monsters count toward the encounter's own
   victory condition (as monsters still to defeat).
+- **Narration**: a `## Narration: <Name>` section under `# Encounter` (after
+  the opening `[[encounter]]`, like Reinforcements) is read-aloud text that
+  types out in italics at the top of every player's screen when its moment
+  comes, as a Director would read it to the table:
+
+  ```
+  ## Narration: The Dead Charge
+
+  When: Zombies move and use Clobber and Clutch
+  Narrate: "The zombies lurch forward, hands grasping."
+  Narrate: "Rotting fingers close on you."
+  Repeat: once
+  ```
+
+  - `Narrate:` lines (any number) are versions: one is picked at random each
+    time, never the same one twice running. Quotes are optional.
+  - `Repeat:` how often it may play in this fight: `once` (the default when
+    left out), `every time`, `once per round`, `twice`, `up to 3 times`.
+  - `When:` the moment. Monster moments, played as the Monster AI is about to
+    act (the AI waits until the text has typed and been read, pauses on or
+    off): `The monsters' first turn`, `<who> acts`, `<who> moves`, `<who>
+    advances` (moves without attacking), `<who> charges`, `<who> attacks`,
+    `<who> uses <ability>` (add `without moving`, or write `<who> moves and
+    uses <ability>`), `<who> spends Malice` / `<who> spends Malice on
+    <feature>`, `<who> uses a villain action`, `<who> retreats`. The fight's
+    own moments: `The fight begins`, `Round 3 begins`, `Each round begins`,
+    `<who> is winded`, `<who> is destroyed`, `The last <who> is destroyed`,
+    `The captain is destroyed` (add `while minions remain` to play it only
+    when that captain's squad still has minions standing; when the captain is
+    also the last of its type, the captain line plays instead of `The last
+    <who> is destroyed`), `Half the monsters are destroyed`, `One
+    monster remains`, `Reinforcements arrive` / `<Name> arrive` (a
+    `## Reinforcements:` section's name), `A hero is winded`, `A hero is
+    dying`, `A hero dies`.
+  - `<who>` is a monster type as the bestiary spells it, singular or plural
+    (`Zombie`, `Decrepit Skeletons`), several joined with `or`, or `A monster`
+    for any. Matching is by exact type: `Skeleton` is not `Decrepit Skeleton`.
+  - When several narrations fit one beat the most specific plays (a named
+    ability over "attacks" over "acts"); only one per beat, except that the
+    monsters' first turn may play before it. A monster hidden from the players
+    is never narrated.
+  - The Encounter Builder's encounter page has "+ Narration": menus built from
+    the fight's own monsters and the abilities the Monster AI uses with them.
+    The validator flags a monster the fight does not have, an ability no named
+    monster has or the AI never uses, and an unknown reinforcements name.
+  - `/narrate <text>` (dev mode) shows a line on the banner to try the look.
 
 ## Series: several encounters, one after another
 

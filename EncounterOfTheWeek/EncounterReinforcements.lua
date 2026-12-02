@@ -235,6 +235,18 @@ local function Shout(section, charids)
     end)
 end
 
+--The script's "When: reinforcements arrive" narration (EncounterCombatNarration.lua).
+--- @param name string|nil
+local function NarrateArrival(name)
+    local narration = rawget(_G, "EncounterCombatNarration")
+    if narration ~= nil then
+        local ok, err = pcall(narration.OnReinforcements, name)
+        if not ok then
+            printf("EotW reinforcements: arrival narration failed: %s", tostring(err))
+        end
+    end
+end
+
 --The arrivals due at the start of `round` that have not come yet.
 local function DueArrivals(beat, round, arrived)
     local due = {}
@@ -385,6 +397,9 @@ local function WaveTick(queue, live, round)
             spawned = {}
         else
             printf("EotW reinforcements: round %d, wave '%s' (%s): %d monsters", round, tostring(wave.name), Encounter.WaveRoundText(wave), #spawned)
+            if #spawned > 0 then
+                NarrateArrival(wave.name)
+            end
         end
         results[#results + 1] = { wave = wave, spawned = spawned }
     end
@@ -474,6 +489,9 @@ function EncounterReinforcements.HostTick(queue, live, force)
         else
             printf("EotW reinforcements: round %d, '%s' (arrival %d, island %s): %d monsters", round, d.section.name, d.ordinal, tostring(index), #spawned)
             Shout(d.section, spawned)
+            if #spawned > 0 then
+                NarrateArrival(d.section.name)
+            end
         end
         results[#results + 1] = { key = d.key, spawned = spawned, island = index }
     end

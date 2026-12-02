@@ -401,6 +401,17 @@ local function Report(parse)
             end
         end
 
+        for _, n in ipairs(beat.narrations or {}) do
+            Row(1, "entry", "%s", T("author.validator.report.narration", { name = tostring(n.name) }))
+            if n.event ~= nil then
+                Row(2, "rule", "%s", T("author.validator.report.narration_when", {
+                    when = EncounterScript.NarrationEventText(n.event), ["repeat"] = EncounterScript.NarrationRepeatText(n["repeat"]) }))
+            end
+            for _, l in ipairs(n.lines or {}) do
+                Row(2, "flavour", "%s", T("author.validator.report.narration_line", { text = tostring(l.text) }))
+            end
+        end
+
         for _, r in ipairs(beat.reinforcements or {}) do
             Row(1, "entry", "%s", T("author.validator.report.reinforcements", { name = tostring(r.name) }))
             Row(2, "rule", "%s", r.schedule ~= nil and T("author.validator.report.arrive", { schedule = tostring(EncounterScript.DescribeSchedule(r.schedule)) }) or T("author.validator.report.arrive_never"))
@@ -1048,6 +1059,20 @@ function EncounterScriptValidator.BuildReport(docid, partyid)
     end
     for _, problem in ipairs(EncounterScriptValidator.StartOnlyConflicts(reinforcementScript)) do
         problems[#problems + 1] = problem
+    end
+    --"## Narration:" sections about monsters, abilities or reinforcements the fight does not have.
+    local narration = rawget(_G, "EncounterCombatNarration")
+    if narration ~= nil then
+        for _, beat in ipairs(parse.beats or {}) do
+            if beat.kind == "encounter" then
+                local ok, list = pcall(narration.Problems, beat, function(island)
+                    return EncounterReinforcements.IslandEncounter(reinforcementScript, island)
+                end)
+                for _, problem in ipairs(ok and list or {}) do
+                    problems[#problems + 1] = problem
+                end
+            end
+        end
     end
     --Only one script in a map's folder ever plays: warn about the others.
     if docMap ~= nil then

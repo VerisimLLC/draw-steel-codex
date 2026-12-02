@@ -2836,7 +2836,9 @@ Tip.notices = Tip.notices or {}
 ---@alias TipNoticeControls {dismiss: nil|fun(), action: nil|{text: string, press: fun()}}
 ---@alias TipNoticeText fun(): string|nil, TipNoticeControls|nil
 
----@param spec {id: string, priority: nil|number, text: TipNoticeText}
+--selfDrawn = true: the notice draws its own panel where the banner sits, so
+--while it has text the banner stays hidden (see _TipDriverNoticeTick).
+---@param spec {id: string, priority: nil|number, text: TipNoticeText, selfDrawn: nil|boolean}
 function Tip.RegisterNotice(spec)
 	Tip.notices[spec.id] = spec
 end
@@ -3502,6 +3504,16 @@ function GameHud:_TipDriverNoticeTick()
 	if self:try_get("activeTipId") ~= nil then
 		self:_ClearActiveTip()
 		self._tipLastScan = nil
+	end
+
+	--A notice that draws itself in the banner's place (Encounter of the
+	--Week's combat narration) only takes the banner: lower notices ("Waiting
+	--for ...") and tips show again once it has finished.
+	if notice.selfDrawn then
+		if activeNotice ~= nil then
+			self:_HideNoticeBanner()
+		end
+		return true
 	end
 
 	--Unlike tips, an open dialog does not hold a notice back: it is live game

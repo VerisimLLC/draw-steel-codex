@@ -801,6 +801,7 @@ text("author.script_builder.encounter.open_combat_builder_tooltip", [[Pick the m
 text("author.script_builder.encounter.implicit", [[The encounter comes from the map's own encounter, not from a script line.]])
 --Buttons. Short.
 text("author.script_builder.encounter.add_reinforcements", [[+ Reinforcements]])
+text("author.script_builder.encounter.add_narration", [[+ Narration]])
 text("author.script_builder.encounter.delete_button", [[Delete the encounter]])
 
 --The editor for a top-level heading the script does not know. {title} is
@@ -870,6 +871,58 @@ text("author.script_builder.reinforcements.add_shout", [[+ Shout]])
 text("author.script_builder.reinforcements.add_group", [[+ Group]])
 text("author.script_builder.reinforcements.delete_button", [[Delete]])
 
+--Combat narration: text read aloud, typed out at the top of the screen,
+--when something happens in the fight.
+text("author.script_builder.narration.heading", [[NARRATION]])
+text("author.script_builder.narration.intro", [[Narration is read out at the top of the screen when its moment comes.]])
+text("author.script_builder.narration.when", [[When]])
+--The moment menu. Reads after an optional monster picker: "<Zombie> acts".
+text("author.script_builder.narration.kind_firstturn", [[the monsters' first turn]])
+text("author.script_builder.narration.kind_act", [[acts]])
+text("author.script_builder.narration.kind_move", [[moves]])
+text("author.script_builder.narration.kind_advance", [[advances without attacking]])
+text("author.script_builder.narration.kind_charge", [[charges]])
+text("author.script_builder.narration.kind_attack", [[attacks]])
+text("author.script_builder.narration.kind_use", [[uses an ability]])
+text("author.script_builder.narration.kind_malice", [[spends Malice]])
+text("author.script_builder.narration.kind_villain", [[uses a villain action]])
+text("author.script_builder.narration.kind_retreat", [[retreats]])
+text("author.script_builder.narration.kind_fightstart", [[the fight begins]])
+text("author.script_builder.narration.kind_round", [[a round begins]])
+text("author.script_builder.narration.kind_winded", [[is winded]])
+text("author.script_builder.narration.kind_destroyed", [[is destroyed]])
+text("author.script_builder.narration.kind_lastdestroyed", [[the last one is destroyed]])
+text("author.script_builder.narration.kind_captain", [[the captain is destroyed]])
+text("author.script_builder.narration.kind_half", [[half the monsters are destroyed]])
+text("author.script_builder.narration.kind_oneleft", [[one monster remains]])
+text("author.script_builder.narration.kind_reinforcements", [[reinforcements arrive]])
+text("author.script_builder.narration.kind_herowinded", [[a hero is winded]])
+text("author.script_builder.narration.kind_herodying", [[a hero is dying]])
+text("author.script_builder.narration.kind_herodies", [[a hero dies]])
+text("author.script_builder.narration.any_monster", [[A monster]])
+--{ability} is a Malice feature's name.
+text("author.script_builder.narration.malice_ability", [[{ability} (Malice)]])
+text("author.script_builder.narration.moved_any", [[moving or not]])
+text("author.script_builder.narration.moved_yes", [[after moving]])
+text("author.script_builder.narration.moved_no", [[without moving]])
+text("author.script_builder.narration.each_round", [[each round]])
+text("author.script_builder.narration.round_n", [[round {round}]])
+text("author.script_builder.narration.any_reinforcements", [[any]])
+text("author.script_builder.narration.captain_any", [[any time]])
+text("author.script_builder.narration.captain_minions_remain", [[while minions remain]])
+text("author.script_builder.narration.plays", [[Plays]])
+text("author.script_builder.narration.repeat_once", [[once]])
+text("author.script_builder.narration.repeat_always", [[every time]])
+text("author.script_builder.narration.repeat_round", [[once per round]])
+text("author.script_builder.narration.repeat_twice", [[up to twice]])
+text("author.script_builder.narration.repeat_three", [[up to 3 times]])
+text("author.script_builder.narration.versions_note", [[One version is picked at random each time.]])
+text("author.script_builder.narration.add_line", [[+ Version]])
+text("author.script_builder.narration.delete_button", [[Delete]])
+--A new narration's name; {number} counts them.
+text("author.script_builder.narration.new_name", [[Narration {number}]])
+text("author.script_builder.narration.new_line", [[Write what the heroes see and hear.]])
+
 ----------------------------------------------------------------------------
 -- THE ENCOUNTER BUILDER: the status line at the bottom of the window,
 -- after each change (also listed by Undo, as "Undid: ...")
@@ -919,6 +972,14 @@ text("author.script_builder.status.removed_setup", [[Removed a setup line.]])
 text("author.script_builder.status.added_reinforcements", [[Added reinforcements.]])
 text("author.script_builder.status.renamed_reinforcements", [[Renamed reinforcements.]])
 text("author.script_builder.status.deleted_reinforcements", [[Deleted the reinforcements '{name}'.]])
+text("author.script_builder.status.added_narration", [[Added narration.]])
+text("author.script_builder.status.renamed_narration", [[Renamed narration.]])
+text("author.script_builder.status.deleted_narration", [[Deleted the narration '{name}'.]])
+text("author.script_builder.status.edited_narration_when", [[Changed when narration plays.]])
+text("author.script_builder.status.edited_narration_repeat", [[Changed how often narration plays.]])
+text("author.script_builder.status.added_narration_line", [[Added a narration version.]])
+text("author.script_builder.status.edited_narration_line", [[Edited narration.]])
+text("author.script_builder.status.removed_narration_line", [[Removed a narration version.]])
 text("author.script_builder.status.edited_arrive", [[Edited when reinforcements arrive.]])
 text("author.script_builder.status.set_arrive", [[Set when reinforcements arrive.]])
 text("author.script_builder.status.enter_where_placed", [[Reinforcements arrive where they were placed.]])
@@ -1221,6 +1282,11 @@ text("author.validator.report.setup_ai_behavior", [[setup {label}: {text}]])
 --islands, {text} a line they shout. [[encounter]] is a journal tag and
 --must stay as it is.
 text("author.validator.report.reinforcements", [[Reinforcements: {name}]])
+--A "## Narration:" section: its name, its moment ({when}) and how often it
+--plays ({repeat}), then each version of its text.
+text("author.validator.report.narration", [[Narration: {name}]])
+text("author.validator.report.narration_when", [[When {when} ({repeat})]])
+text("author.validator.report.narration_line", [["{text}"]])
 text("author.validator.report.arrive", [[arrive: {schedule}]])
 text("author.validator.report.arrive_never", [[arrive: NEVER (no Arrive: line)]])
 text("author.validator.report.enter_zone", [[enter: {zone} zone]])
@@ -1460,6 +1526,24 @@ text("author.script.reinforcements.unknown_label", [[reinforcements '{name}': '{
 text("author.script.reinforcements.no_arrive", [[reinforcements '{name}' have no 'Arrive:' line; they never arrive]])
 text("author.script.reinforcements.no_island", [=[reinforcements '{name}' have no [[encounter]] island; nothing arrives]=])
 text("author.script.reinforcements.no_enter", [[reinforcements '{name}' have no 'Enter:' zone; they arrive at their island's saved positions]])
+
+--Combat narration ("## Narration: <Name>"). {name} is the narration's name,
+--{when} what follows "When:", {why} why it was not understood, {repeat}
+--what follows "Repeat:", {label} an unknown word before a colon.
+text("author.script.narration.second_when", [[narration '{name}' already has a 'When:' line; this one is ignored]])
+text("author.script.narration.when_not_understood", [[narration '{name}': 'When: {when}' is not understood ({why}); it never plays]])
+text("author.script.narration.second_repeat", [[narration '{name}' already has a 'Repeat:' line; this one is ignored]])
+text("author.script.narration.repeat_not_understood", [[narration '{name}': 'Repeat: {repeat}' is not understood (write once, every time, once per round or up to 3 times); it plays once]])
+text("author.script.narration.unknown_label", [[narration '{name}': '{label}:' is not 'When:', 'Narrate:' or 'Repeat:'; ignored]])
+text("author.script.narration.no_when", [[narration '{name}' has no 'When:' line; it never plays]])
+text("author.script.narration.no_lines", [[narration '{name}' has no 'Narrate:' line; it has nothing to say]])
+text("author.script.narration.island_inside", [=[an [[encounter]] island inside narration '{name}' is ignored; put narrations after the fight's island]=])
+--The validator: a narration about a monster the fight does not have, or an
+--ability the monster does not have or the Monster AI never uses.
+text("author.script.narration.no_such_monster", [[narration '{name}': no monster in this fight is called '{monster}'; it never plays]])
+text("author.script.narration.no_such_ability", [[narration '{name}': no monster it names has '{ability}'; it never plays]])
+text("author.script.narration.ability_unused", [[narration '{name}': the Monster AI never uses '{ability}' ({reason}); it never plays]])
+text("author.script.narration.no_such_reinforcements", [[narration '{name}': this fight has no reinforcements called '{reinforcements}'; it never plays]])
 
 --Delves ("# Delve: <Name>"). {delve} is the delve's name, {section} a
 --"## Chest" / "## Continue" / ... heading, {obstacle} an obstacle's name.

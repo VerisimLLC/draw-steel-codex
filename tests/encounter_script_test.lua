@@ -3840,4 +3840,126 @@ End]==], function() end)
     check(EncounterScript.ResolveStoryBlocks(blocks, { consequence = "lost" }) == "The skull drinks your souls.", "lost falls to Otherwise")
 end)()
 
+--- combat narration --------------------------------------------------------
+;(function()
+    --a moment, or {} when the text is none (Raw keeps the nil).
+    local Raw = EncounterScript.ParseNarrationEvent
+    ---@return table
+    local function P(text) return Raw(text) or {} end
+    local e = P("The Zombies move and use Clobber and Clutch.")
+    check(e ~= nil and e.kind == "use" and e.names[1] == "zombies" and e.ability == "Clobber and Clutch" and e.moved == true, "moves and uses")
+    e = P("Decrepit Skeletons use Bone Bow without moving")
+    check(e ~= nil and e.kind == "use" and e.ability == "Bone Bow" and e.moved == false, "uses ... without moving")
+    e = P("A monster uses their Bone Shards")
+    check(e ~= nil and e.kind == "use" and e.names == nil and e.ability == "Bone Shards" and e.moved == nil, "any monster, 'their' dropped")
+    e = P("The Skeleton spends Malice on Dread March")
+    check(e ~= nil and e.kind == "use" and e.malice == true and e.ability == "Dread March", "spends Malice on X")
+    check(P("A monster uses Malice").kind == "malice" and P("Zombies spend malice").kind == "malice", "plain Malice")
+    check(P("The Lich uses a villain action").kind == "villain", "villain action")
+    check(P("Zombie or Skeleton acts").kind == "act" and #P("Zombie or Skeleton acts").names == 2, "two names")
+    check(P("The zombies charge").kind == "charge" and P("A monster advances").kind == "advance", "charge / advance")
+    check(P("Zombies attack").kind == "attack" and P("A zombie moves").kind == "move", "attack / move")
+    check(P("The goblins flee").kind == "retreat", "retreat")
+    check(P("A Zombie is winded").kind == "winded" and P("A Zombie is destroyed").kind == "destroyed", "winded / destroyed")
+    check(P("The fight begins").kind == "fightstart" and P("The monsters' first turn").kind == "firstturn", "fight moments")
+    e = P("Round 3 begins")
+    check(e.kind == "round" and e.round == 3 and P("Each round begins").round == nil, "rounds")
+    check(P("Half the monsters are destroyed").kind == "half" and P("One monster remains").kind == "oneleft", "half / one left")
+    check(P("The captain is destroyed").kind == "captain" and P("The captain is destroyed").minionsRemain == nil, "captain")
+    e = P("The captain is destroyed while minions remain")
+    check(e.kind == "captain" and e.minionsRemain == true and P("The captain falls while its squad remains").minionsRemain == true, "captain while minions remain")
+    check(P("Reinforcements arrive").kind == "reinforcements" and P("The Golden Hand arrive").reinforcements == "Golden Hand", "reinforcements")
+    e = P("The last Zombie is destroyed")
+    check(e.kind == "lastdestroyed" and e.names[1] == "zombie" and P("The last monster is destroyed").names == nil, "last one")
+    check(P("A hero is winded").kind == "herowinded" and P("A hero is dying").kind == "herodying" and P("A hero dies").kind == "herodies", "heroes")
+    check(Raw("A hero sings") == nil and Raw("The moon rises") == nil and Raw("") == nil, "nonsense is no moment")
+
+    --every moment the builder writes reads back the same.
+    local samples = {
+        { kind = "firstturn" }, { kind = "fightstart" }, { kind = "round" }, { kind = "round", round = 2 },
+        { kind = "half" }, { kind = "oneleft" }, { kind = "captain" }, { kind = "captain", minionsRemain = true }, { kind = "reinforcements" },
+        { kind = "reinforcements", reinforcements = "Golden Hand" },
+        { kind = "herowinded" }, { kind = "herodying" }, { kind = "herodies" },
+        { kind = "lastdestroyed" }, { kind = "lastdestroyed", names = { "Zombie" } },
+        { kind = "use", ability = "Bone Bow" }, { kind = "use", names = { "Zombie" }, ability = "Clobber", moved = true },
+        { kind = "use", ability = "Bone Bow", moved = false }, { kind = "use", ability = "Dread March", malice = true },
+    }
+    for _, ev in ipairs(EncounterScript.NARRATION_EVENTS) do
+        samples[#samples + 1] = { kind = ev.kind, names = ev.monster and { "Decrepit Skeleton" } or nil, ability = ev.ability and "Bone Bow" or nil }
+        if ev.monster then
+            samples[#samples + 1] = { kind = ev.kind, ability = ev.ability and "Bone Bow" or nil }
+        end
+    end
+    for _, ev in ipairs(samples) do
+        local text = EncounterScript.NarrationEventText(ev)
+        local back = P(text)
+        check(back.kind == ev.kind, "round trip kind: " .. text)
+        check(back.ability == ev.ability and back.round == ev.round and back.reinforcements == ev.reinforcements
+            and back.moved == ev.moved and (back.malice == true) == (ev.malice == true)
+            and (back.minionsRemain == true) == (ev.minionsRemain == true), "round trip fields: " .. text)
+        check((back.names == nil) == (ev.names == nil) and (ev.names == nil or back.names[1] == string.lower(ev.names[1])), "round trip names: " .. text)
+    end
+
+    ---@return table
+    local function R(text) return EncounterScript.ParseNarrationRepeat(text) or {} end
+    check(R("once").kind == "once" and R("every time").kind == "always" and R("once per round").kind == "round", "repeat words")
+    check(R("twice").kind == "times" and R("twice").times == 2 and R("up to 3 times").times == 3, "repeat counts")
+    check(EncounterScript.ParseNarrationRepeat("whenever") == nil, "unknown repeat")
+    for _, r in ipairs({ { kind = "once" }, { kind = "always" }, { kind = "round" }, { kind = "times", times = 2 }, { kind = "times", times = 3 } }) do
+        local back = R(EncounterScript.NarrationRepeatText(r))
+        check(back.kind == r.kind and back.times == r.times, "repeat round trip " .. r.kind)
+    end
+
+    local text = [==[
+# Encounter
+
+[[encounter]]
+
+## Narration: Zombies Charge
+
+When: The Zombies move and use Clobber and Clutch
+Narrate: "The zombies lurch forward."
+Narrate: "Rotting hands reach for you."
+Repeat: twice
+
+## Narration
+
+When: The fight begins
+Narrate: The dead stir.
+
+## Narration: Broken
+
+When: the moon rises
+Repeat: whenever
+
+## Reinforcements: More Dead
+
+Arrive: round 3
+Enter: the Crypt zone
+
+[[encounter]]
+]==]
+    local parse = EncounterScript.Parse(text)
+    local b = parse.beats[1]
+    check(b.kind == "encounter" and #b.narrations == 3, "three narrations: " .. tostring(b.narrations and #b.narrations))
+    local n = b.narrations[1]
+    check(n.name == "Zombies Charge" and n.id == "nr1-zombies-charge", "name and id: " .. tostring(n.id))
+    check(n.event.kind == "use" and n.event.ability == "Clobber and Clutch" and n.event.moved == true, "the When line")
+    check(#n.lines == 2 and n.lines[1].text == "The zombies lurch forward." and n.lines[2].line > n.lines[1].line, "two versions, quotes dropped")
+    check(n["repeat"].kind == "times" and n["repeat"].times == 2 and n.repeatLine ~= nil, "Repeat: twice")
+    local n2 = b.narrations[2]
+    check(n2.name ~= "" and n2.event.kind == "fightstart" and n2["repeat"] == nil and n2.lines[1].text == "The dead stir.", "an unnamed narration plays once by default (no Repeat line)")
+    check(b.narrations[3].event == nil and #b.reinforcements == 1 and b.reinforcements[1].zone == "Crypt", "a broken narration; the reinforcements after it still parse")
+    local warned = { when = false, lines = false, rep = false, good = false }
+    for _, w in ipairs(parse.warnings) do
+        if string.find(w, "Broken", 1, true) then
+            if string.find(w, "moon", 1, true) then warned.when = true end
+            if string.find(w, "whenever", 1, true) then warned.rep = true end
+            if string.find(w, "Narrate", 1, true) then warned.lines = true end
+        end
+        if string.find(w, "Zombies Charge", 1, true) then warned.good = true end
+    end
+    check(warned.when and warned.rep and warned.lines and not warned.good, "a broken narration warns, a complete one does not: " .. table.concat(parse.warnings, " | "))
+end)()
+
 print(string.format("encounter_script_test: %d checks passed", passed))

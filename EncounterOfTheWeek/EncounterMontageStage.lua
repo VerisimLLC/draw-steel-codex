@@ -1702,6 +1702,12 @@ local function RevealText(markup, count)
     return table.concat(out)
 end
 
+--Shared with the combat narration banner (EncounterCombatNarration.lua),
+--which types its text the same way. Fields, not locals: this file is near
+--Lua's 200-local ceiling.
+EncounterMontageStage.RevealText = RevealText
+EncounterMontageStage.VisibleLength = VisibleLength
+
 --Narrative prose (a beat's intro, a narrative section's text) types on the
 --same way, a little faster than a scene's spoken lines as there is more of it.
 --Each stage keeps one typer. A piece of prose types ONCE, keyed by what it is

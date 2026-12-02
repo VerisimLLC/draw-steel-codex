@@ -738,6 +738,18 @@ function MonsterAI.ClearPlanPreview()
     doc:CompleteChange("Monster AI plan preview cleared", {undoable = false})
 end
 
+--- The plan preview on the table now (its seq), or nil once nobody shows one
+--- or someone pressed Proceed on it. Any client may ask (narration banners
+--- stay up until the preview they played over goes).
+--- @return string|nil
+function MonsterAI.ShowingPlanPreview()
+    local data = mod:GetDocumentSnapshot(PREVIEW_DOC).data
+    if data.seq == nil or data.continued == data.seq then
+        return nil
+    end
+    return data.seq
+end
+
 --True when the players cannot see the token, so previewing it would give it away.
 local function HiddenFromPlayers(token)
     if TokenLeftMap(token) then
@@ -6001,6 +6013,7 @@ function MonsterAI:ExecuteVillainActionCandidate(candidate)
         plan = self.ScoringPlanLogName(candidate.scoringInfo),
         slot = candidate.slot,
     })
+    self:NarrateAndWait{actor = token, ability = ability, villain = true, title = PreviewName(token) .. ": " .. ability.name}
 
     --The banner plays on every screen. With dev:aicamera on, it is a big
     --moment each machine's camera follows by its player's choice.
@@ -9711,6 +9724,7 @@ function MonsterAI:ExecuteRetreat(token, shout)
     local combat = q ~= nil and tostring(q:try_get("guid")) or ""
     if shout and g_retreatAnnounced[token.charid] ~= combat then
         g_retreatAnnounced[token.charid] = combat
+        self:NarrateAndWait{actor = token, retreat = true, title = PreviewName(token) .. " retreats"}
         self:Speech(token, self:VoiceLines(token, "retreat", MonsterAI.retreatSpeech))
     end
 
@@ -9898,7 +9912,7 @@ function MonsterAI:BuildPlanPreview(token, abilities, plan, pickTargets)
     end
 
     local preview = {actor = token, actors = {token}, actorName = PreviewName(token),
-        ability = ability, moves = {}, attacks = {}, targets = {}}
+        ability = ability, moves = {}, attacks = {}, targets = {}, charging = chargeLoc ~= nil}
     if ability ~= nil then
         preview.variation = self:PreviewCastVariation(token, ability, targets, chargeLoc or planLoc or mover.loc)
     end
@@ -10139,6 +10153,13 @@ function MonsterAI:BuildSquadPreview(plans, advancers, ability)
         pcall(function() squadName = preview.actor.properties:MinionSquad() end)
     end
     preview.actorName = type(squadName) == "string" and squadName or (kind .. " squad")
+    --what narration matches on (MonsterAI:NarrateBeat).
+    preview.squad = true
+    for _,plan in ipairs(plans) do
+        if plan.option.charge ~= nil then
+            preview.charging = true
+        end
+    end
     if #plans == 0 then
         preview.title = string.format("%s squad advances", kind)
         preview.moveOnly = true
@@ -10379,11 +10400,114 @@ function MonsterAI:FrameBeat(preview)
     return true
 end
 
---- Whether a move should build its preview: to show it (PlanPreviewsOn) or
---- to frame it (dev:aicamera).
+--Narration sources ---------------------------------------------------------
+--Something outside the AI (Encounter of the Week's "## Narration:" sections)
+--can put read-aloud text up as each monster beat is about to play. A source is
+--  {active = fun(): boolean, beat = fun(ai, preview): number|nil}
+--active() says whether it has anything for this fight (asked often: keep it
+--cheap); beat() gets the beat about to play (a BuildPlanPreview table, with
+--`villain` / `retreat` set for those beats) and returns the server time its
+--narration finishes, or nil when it shows none. The AI waits for that before
+--the beat plays, with or without the preview pause.
+--(a plain assignment: reading an unset field of a game type raises.)
+MonsterAI.narrationSources = {}
+
+--- @param id string
+--- @param source {active: fun(): boolean, beat: fun(ai: MonsterAI, preview: table): number|nil}
+function MonsterAI.RegisterNarrationSource(id, source)
+    MonsterAI.narrationSources[id] = source
+end
+
+--- True when a narration source has something for this fight, so beats must
+--- be described (BeatPreviewsOn) even with previews off.
+--- @return boolean
+function MonsterAI.NarrationActive()
+    for _,source in pairs(MonsterAI.narrationSources) do
+        local ok, active = pcall(source.active)
+        if ok and active == true then
+            return true
+        end
+    end
+    return false
+end
+
+--- Offer a beat to every narration source. Returns the latest server time a
+--- narration it started finishes, or nil. A beat the players cannot see (its
+--- actor is hidden from them) is narrated by nobody.
+--- @param preview nil|table
+--- @return number|nil
+function MonsterAI:NarrateBeat(preview)
+    if preview == nil or preview.actor == nil or HiddenFromPlayers(preview.actor) then
+        return nil
+    end
+    local endsAt = nil
+    for id,source in pairs(MonsterAI.narrationSources) do
+        local ok, result = pcall(source.beat, self, preview)
+        if not ok then
+            print("MonsterAI:: narration source failed:", id, result)
+        elseif type(result) == "number" and (endsAt == nil or result > endsAt) then
+            endsAt = result
+        end
+    end
+    if endsAt ~= nil then
+        self:LogDecision("NARRATION", {
+            actor = self.TokenLogName(preview.actor),
+            plan = preview.title,
+            duration = endsAt - dmhub.serverTime,
+        })
+    end
+    return endsAt
+end
+
+--- Wait until the server time `endsAt` (a narration finishing), at most 30s,
+--- or until the AI stops.
+--- @param endsAt number|nil
+function MonsterAI:WaitForNarration(endsAt)
+    if endsAt == nil then
+        return
+    end
+    local giveUpAt = dmhub.Time() + 30
+    while dmhub.serverTime < endsAt and dmhub.Time() < giveUpAt do
+        if mod.unloaded or not MonsterAI.active then
+            return
+        end
+        coroutine.yield(0.1)
+    end
+end
+
+--- Narrate a beat that shows no preview card (a villain action, a creature
+--- starting to retreat) and wait for the narration to finish.
+--- @param preview table {actor, actors, ability, villain, retreat}
+function MonsterAI:NarrateAndWait(preview)
+    if not MonsterAI.NarrationActive() then
+        return
+    end
+    preview.actors = preview.actors or {preview.actor}
+    preview.moves = preview.moves or {}
+    preview.attacks = preview.attacks or {}
+    preview.targets = preview.targets or {}
+    self:WaitForNarration(self:NarrateBeat(preview))
+end
+
+--- Whether a move should build its preview: to show it (PlanPreviewsOn), to
+--- frame it (dev:aicamera), or to narrate it (NarrationActive).
 --- @return boolean
 function MonsterAI.BeatPreviewsOn()
-    return MonsterAI.PlanPreviewsOn() or MonsterAI.CameraFixesOn()
+    return MonsterAI.PlanPreviewsOn() or MonsterAI.CameraFixesOn() or MonsterAI.NarrationActive()
+end
+
+--- Narrate `preview` (NarrateBeat), show it to the table and wait until
+--- someone presses Proceed (ShowPlanPreviewAndWait), then wait for the
+--- narration to finish. Returns false when the turn was stopped meanwhile.
+--- @param preview nil|table see BuildPlanPreview
+--- @return boolean
+function MonsterAI:AwaitPlanPreview(preview)
+    local narrationEndsAt = self:NarrateBeat(preview)
+    local proceed = self:ShowPlanPreviewAndWait(preview)
+    if proceed then
+        self:WaitForNarration(narrationEndsAt)
+    end
+    return proceed
 end
 
 --- Show `preview` to the table and wait until someone presses Proceed.
@@ -10393,7 +10517,7 @@ end
 --- turn is then marked aborted so it ends without advancing initiative.
 --- @param preview nil|table see BuildPlanPreview
 --- @return boolean
-function MonsterAI:AwaitPlanPreview(preview)
+function MonsterAI:ShowPlanPreviewAndWait(preview)
     if preview ~= nil and MonsterAI.CameraFixesOn() then
         self:FrameBeat(preview)
     end

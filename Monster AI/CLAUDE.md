@@ -181,6 +181,24 @@ the normal move cycles:
   Week stores with the part's result (`retreats`, `retreated`).
 - A creature with no route at all fights on as normal.
 
+### Narration sources
+
+Something outside the AI can put read-aloud text up as each beat is about to
+play: `MonsterAI.RegisterNarrationSource(id, {active = fn, beat = fn})`.
+`AwaitPlanPreview` (every beat's funnel) offers the preview to each source
+before showing it (`NarrateBeat`); `beat(ai, preview)` returns the server time
+its narration finishes, or nil. After Proceed the AI waits for that time
+(`WaitForNarration`, at most 30s, stops with the AI). Villain actions and the
+once-per-combat retreat shout use `NarrateAndWait`, with `preview.villain` /
+`preview.retreat` set. `MonsterAI.BeatPreviewsOn()` is true while any source's
+`active()` is, so previews are built even with pauses off. Beats whose actor is
+hidden from players are never offered. `MonsterAI.lua` starts the list empty,
+and Encounter of the Week (the one source, `EncounterCombatNarration.lua`)
+loads before this mod, so it registers from a background check rather than at
+load. `MonsterAI.ShowingPlanPreview()` (any client) returns the seq of the plan
+preview on the table, or nil once it is gone or Proceed was pressed; EotW keeps
+a narration that played over a preview on screen until that preview goes.
+
 ### Player reactions during AI movement
 
 Before selecting or playing a turn, the background process also waits for

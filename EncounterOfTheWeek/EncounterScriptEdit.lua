@@ -1336,6 +1336,30 @@ function E.ReinforcementBlock(name)
     return { "## Reinforcements: " .. E.LineText(name), "", "Arrive: Round 3", "", "[[encounter]]" }
 end
 
+--- combat narration ("## Narration:" under "# Encounter") ---
+
+function E.NarrationHeading(name)
+    return "## Narration: " .. E.LineText(name)
+end
+
+--`whenText` is EncounterScript.NarrationEventText of the moment.
+function E.NarrationWhenLine(whenText)
+    return "When: " .. E.LineText(whenText)
+end
+
+function E.NarrateLine(text)
+    return string.format("Narrate: \"%s\"", (string.gsub(E.LineText(text), "\"", "'")))
+end
+
+--`repeatText` is EncounterScript.NarrationRepeatText of the setting.
+function E.NarrationRepeatLine(repeatText)
+    return "Repeat: " .. E.LineText(repeatText)
+end
+
+function E.NarrationBlock(name, whenText, text)
+    return { E.NarrationHeading(name), "", E.NarrationWhenLine(whenText), "", E.NarrateLine(text) }
+end
+
 --- negotiation beats ---------------------------------------------------------------
 
 function E.NegotiationHeading(name)

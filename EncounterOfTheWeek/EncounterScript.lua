@@ -2000,6 +2000,344 @@ function EncounterScript.ParseShout(text)
     return s
 end
 
+--- combat narration ------------------------------------------------------------
+--A "## Narration: <name>" section under "# Encounter" is read-aloud text the
+--table sees while the fight plays, typed out on the banner at the top of the
+--screen (EncounterCombatNarration.lua):
+--  ## Narration: Zombies close in
+--  When: Zombie moves and uses Clobber and Clutch
+--  Narrate: The zombies lurch forward...
+--  Narrate: (another version; one is picked at random)
+--  Repeat: once
+--"When:" names the moment (ParseNarrationEvent); each "Narrate:" line is one
+--version; "Repeat:" says how often it may play (ParseNarrationRepeat, once
+--when left out).
+
+--Who a narration's moment is about when it names no one in particular.
+local g_narrationAnyMonster = {
+    ["a monster"] = true, ["any monster"] = true, ["the monsters"] = true, ["monsters"] = true,
+    ["an enemy"] = true, ["any enemy"] = true, ["the enemies"] = true, ["enemies"] = true,
+    ["a creature"] = true, ["the creatures"] = true, ["the enemy"] = true,
+}
+local g_narrationAnyHero = {
+    ["a hero"] = true, ["any hero"] = true, ["the heroes"] = true, ["heroes"] = true,
+    ["one of the heroes"] = true, ["a player"] = true,
+}
+
+--The moments a narration can be tied to, for the builder's menus and the docs:
+--`monster` = it names monsters (or "a monster"); `ability` = it names one;
+--`hero` = it is about the heroes; `ai` = the Monster AI plays it as the
+--monster acts (the rest are noticed as the fight goes on).
+EncounterScript.NARRATION_EVENTS = {
+    { kind = "firstturn", ai = true },
+    { kind = "act", monster = true, ai = true },
+    { kind = "move", monster = true, ai = true },
+    { kind = "advance", monster = true, ai = true },
+    { kind = "charge", monster = true, ai = true },
+    { kind = "attack", monster = true, ai = true },
+    { kind = "use", monster = true, ability = true, ai = true },
+    { kind = "malice", monster = true, ai = true },
+    { kind = "villain", monster = true, ai = true },
+    { kind = "retreat", monster = true, ai = true },
+    { kind = "fightstart" },
+    { kind = "round" },
+    { kind = "winded", monster = true },
+    { kind = "destroyed", monster = true },
+    { kind = "lastdestroyed", monster = true },
+    { kind = "captain" },
+    { kind = "half" },
+    { kind = "oneleft" },
+    { kind = "reinforcements" },
+    { kind = "herowinded", hero = true },
+    { kind = "herodying", hero = true },
+    { kind = "herodies", hero = true },
+}
+
+--"Zombies", "the Decrepit Skeletons", "Zombie or Skeleton" -> { "zombies", ... }
+--(lower case; nil = any monster). Plurals are matched at play time.
+local function NarrationNames(text)
+    local t = lower(trim(text or ""))
+    if t == "" or g_narrationAnyMonster[t] then
+        return nil
+    end
+    local names = {}
+    local work = string.gsub(t, "%s+and%s+", ",")
+    work = string.gsub(work, "%s+or%s+", ",")
+    for part in string.gmatch(work, "[^,]+") do
+        local name = trim(part)
+        name = string.gsub(name, "^the%s+", "")
+        name = string.gsub(name, "^an?%s+", "")
+        name = string.gsub(name, "^any%s+", "")
+        name = string.gsub(name, "^every%s+", "")
+        name = string.gsub(name, "^each%s+", "")
+        name = trim(name)
+        if name ~= "" then
+            names[#names + 1] = name
+        end
+    end
+    if #names == 0 then
+        return nil
+    end
+    return names
+end
+
+--Text with a leading "the first " taken off ("the first zombie is destroyed").
+local function DropFirst(s)
+    return (string.gsub(s, "^the first%s+", ""))
+end
+
+--Read a narration's "When:" line. Returns an event table, or nil + why:
+--  { kind = "use", names = {"zombie"} | nil, ability = "Clobber and Clutch",
+--    moved = true | false | nil }
+--  kinds: see NARRATION_EVENTS. `names` lists the monsters it is about
+--  (nil = any monster), `round` the round for "round 3 begins",
+--  `reinforcements` the section name for "The Choir arrive".
+--- @param text string
+--- @return table|nil event
+--- @return string|nil why
+function EncounterScript.ParseNarrationEvent(text)
+    local t = trim(text or "")
+    t = trim((string.gsub(t, "[%.!]$", "")))
+    local l = lower(t)
+    if l == "" then
+        return nil, "it is empty"
+    end
+
+    --moments of the fight as a whole.
+    if l == "the fight begins" or l == "the fight starts" or l == "combat begins" or l == "combat starts"
+        or l == "the battle begins" or l == "the encounter begins" or l == "the combat begins" then
+        return { kind = "fightstart" }
+    end
+    if l == "the monsters' first turn" or l == "the monsters first turn" or l == "the monsters act for the first time"
+        or l == "the monsters take their first turn" or l == "the enemies' first turn" then
+        return { kind = "firstturn" }
+    end
+    local roundText = string.match(l, "^round%s+(%d+)%s+begins$") or string.match(l, "^round%s+(%d+)%s+starts$")
+    if roundText ~= nil then
+        return { kind = "round", round = tonumber(roundText) }
+    end
+    if l == "each round begins" or l == "every round begins" or l == "a new round begins" or l == "a round begins" then
+        return { kind = "round" }
+    end
+    for _, s in ipairs({ "half the monsters are destroyed", "half of the monsters are destroyed", "half the monsters are defeated",
+        "half of the monsters are defeated", "half the enemies are destroyed", "half the enemies are defeated" }) do
+        if l == s then
+            return { kind = "half" }
+        end
+    end
+    for _, s in ipairs({ "one monster remains", "only one monster remains", "one monster is left", "one enemy remains",
+        "only one enemy remains", "the last monster stands" }) do
+        if l == s then
+            return { kind = "oneleft" }
+        end
+    end
+    --"... while minions remain": only when the captain's squad still has minions standing.
+    local captainText, minionsRemain = l, nil
+    for _, suffix in ipairs({ " while minions remain", " while its minions remain", " while its squad remains",
+        " while the squad remains", " while minions are left", " and minions remain" }) do
+        if #l > #suffix and string.sub(l, -#suffix) == suffix then
+            captainText, minionsRemain = string.sub(l, 1, #l - #suffix), true
+            break
+        end
+    end
+    for _, s in ipairs({ "the captain is destroyed", "a captain is destroyed", "a squad captain is destroyed",
+        "the captain falls", "a captain falls", "the captain dies", "a captain dies", "the captain is defeated" }) do
+        if captainText == s then
+            return { kind = "captain", minionsRemain = minionsRemain }
+        end
+    end
+    if l == "reinforcements arrive" or l == "the reinforcements arrive" or l == "reinforcements come" then
+        return { kind = "reinforcements" }
+    end
+    local arriving = string.match(t, "^(.-)%s+[Aa][Rr][Rr][Ii][Vv][Ee][Ss]?$")
+    if arriving ~= nil and trim(arriving) ~= "" then
+        local name = trim((string.gsub(trim(arriving), "^[Tt]he%s+", "")))
+        return { kind = "reinforcements", reinforcements = name }
+    end
+
+    --"the last <monster> is destroyed".
+    local lastWho = string.match(l, "^the last%s+(.-)%s+is destroyed$") or string.match(l, "^the last%s+(.-)%s+falls$")
+        or string.match(l, "^the last%s+(.-)%s+dies$") or string.match(l, "^the last%s+(.-)%s+is defeated$")
+        or string.match(l, "^the last%s+(.-)%s+is killed$")
+    if lastWho ~= nil then
+        --"the last monster is destroyed": the names drop out as "any monster".
+        return { kind = "lastdestroyed", names = NarrationNames(cond(lastWho == "monster" or lastWho == "enemy", "", lastWho)) }
+    end
+
+    --about the heroes.
+    for phrase, _ in pairs(g_narrationAnyHero) do
+        if string.sub(l, 1, #phrase + 1) == phrase .. " " then
+            local verb = trim(string.sub(l, #phrase + 2))
+            if verb == "is winded" or verb == "are winded" or verb == "becomes winded" then
+                return { kind = "herowinded" }
+            elseif verb == "is dying" or verb == "falls" or verb == "is downed" or verb == "goes down" or verb == "drops" then
+                return { kind = "herodying" }
+            elseif verb == "dies" or verb == "is killed" or verb == "is slain" then
+                return { kind = "herodies" }
+            end
+            return nil, string.format("'%s' is not something a narration can follow a hero doing", verb)
+        end
+    end
+
+    --about monsters: "<who> <verb>". Verbs are tried longest first so
+    --"moves and uses" wins over "moves".
+    l = DropFirst(l)
+    t = DropFirst(t)
+    local verbs = {
+        { " moves and uses ", "use", true }, { " move and use ", "use", true },
+        { " spends malice on ", "malice-use" }, { " spend malice on ", "malice-use" },
+        { " uses ", "use" }, { " use ", "use" },
+    }
+    for _, v in ipairs(verbs) do
+        local a, b = string.find(l, v[1], 1, true)
+        if a ~= nil then
+            local who = string.sub(t, 1, a - 1)
+            local ability = trim(string.sub(t, b + 1))
+            local moved = v[3]
+            local la = lower(ability)
+            for _, suffix in ipairs({ " without moving", " from where it stands", " from where they stand", " in place" }) do
+                if #la > #suffix and string.sub(la, -#suffix) == suffix then
+                    ability = trim(string.sub(ability, 1, #ability - #suffix))
+                    moved = false
+                    la = lower(ability)
+                end
+            end
+            ability = trim((string.gsub(ability, "^[Tt]heir%s+", "")))
+            ability = trim((string.gsub(ability, "^[Ii]ts%s+", "")))
+            la = lower(ability)
+            if la == "a villain action" or la == "villain action" or la == "their villain action" then
+                return { kind = "villain", names = NarrationNames(who) }
+            end
+            if la == "malice" and v[2] == "use" then
+                return { kind = "malice", names = NarrationNames(who) }
+            end
+            if ability == "" then
+                return nil, "it names no ability after 'uses'"
+            end
+            return { kind = "use", names = NarrationNames(who), ability = ability, moved = moved, malice = v[2] == "malice-use" or nil }
+        end
+    end
+    local tails = {
+        { { "acts", "act", "takes its turn", "take their turn", "takes a turn" }, "act" },
+        { { "advances", "advance", "closes in", "close in" }, "advance" },
+        { { "moves", "move" }, "move" },
+        { { "charges", "charge" }, "charge" },
+        { { "attacks", "attack", "strikes", "strike" }, "attack" },
+        { { "spends malice", "spend malice" }, "malice" },
+        { { "retreats", "retreat", "flees", "flee", "runs away", "run away" }, "retreat" },
+        { { "is winded", "are winded", "becomes winded", "become winded" }, "winded" },
+        { { "is destroyed", "are destroyed", "dies", "die", "falls", "fall", "is killed", "is defeated", "is slain" }, "destroyed" },
+    }
+    for _, group in ipairs(tails) do
+        for _, tail in ipairs(group[1]) do
+            local suffix = " " .. tail
+            if #l > #suffix and string.sub(l, -#suffix) == suffix then
+                local who = string.sub(t, 1, #t - #suffix)
+                return { kind = group[2], names = NarrationNames(who) }
+            end
+        end
+    end
+    return nil, "it is not a moment a narration can follow"
+end
+
+--Write an event back as a "When:" line's text (the builder's menus write
+--with this, and ParseNarrationEvent reads it back the same).
+--- @param event table
+--- @return string
+function EncounterScript.NarrationEventText(event)
+    local who = "A monster"
+    if event.names ~= nil and #event.names > 0 then
+        local shown = {}
+        for _, n in ipairs(event.names) do
+            shown[#shown + 1] = n
+        end
+        who = table.concat(shown, " or ")
+    end
+    local k = event.kind
+    if k == "firstturn" then return "The monsters' first turn" end
+    if k == "fightstart" then return "The fight begins" end
+    if k == "round" then
+        if event.round ~= nil then
+            return string.format("Round %d begins", event.round)
+        end
+        return "Each round begins"
+    end
+    if k == "half" then return "Half the monsters are destroyed" end
+    if k == "oneleft" then return "One monster remains" end
+    if k == "captain" then
+        return cond(event.minionsRemain, "The captain is destroyed while minions remain", "The captain is destroyed")
+    end
+    if k == "reinforcements" then
+        if event.reinforcements ~= nil and event.reinforcements ~= "" then
+            return event.reinforcements .. " arrive"
+        end
+        return "Reinforcements arrive"
+    end
+    if k == "herowinded" then return "A hero is winded" end
+    if k == "herodying" then return "A hero is dying" end
+    if k == "herodies" then return "A hero dies" end
+    if k == "lastdestroyed" then
+        return "The last " .. cond(event.names ~= nil and #event.names > 0, who, "monster") .. " is destroyed"
+    end
+    if k == "use" then
+        local ability = event.ability or "?"
+        if event.malice then
+            return who .. " spends Malice on " .. ability
+        elseif event.moved == true then
+            return who .. " moves and uses " .. ability
+        elseif event.moved == false then
+            return who .. " uses " .. ability .. " without moving"
+        end
+        return who .. " uses " .. ability
+    end
+    local verbs = {
+        act = "acts", move = "moves", advance = "advances", charge = "charges", attack = "attacks",
+        malice = "spends Malice", villain = "uses a villain action", retreat = "retreats",
+        winded = "is winded", destroyed = "is destroyed",
+    }
+    return who .. " " .. (verbs[k] or k)
+end
+
+--Read a narration's "Repeat:" line: { kind = "once" | "always" | "round" | "times", times = N }
+--or nil when it is not understood.
+--- @param text string
+--- @return table|nil
+function EncounterScript.ParseNarrationRepeat(text)
+    local l = lower(trim(text or ""))
+    l = trim((string.gsub(l, "%.$", "")))
+    if l == "" or l == "once" or l == "no" or l == "never" or l == "one time" or l == "only once" then
+        return { kind = "once" }
+    end
+    if l == "every time" or l == "always" or l == "each time" or l == "yes" or l == "every time it happens" then
+        return { kind = "always" }
+    end
+    if l == "once per round" or l == "once a round" or l == "once each round" or l == "each round" or l == "every round" then
+        return { kind = "round" }
+    end
+    if l == "twice" then
+        return { kind = "times", times = 2 }
+    end
+    local n = string.match(l, "^up to%s+(%d+)%s+times$") or string.match(l, "^(%d+)%s+times$")
+    if n ~= nil and tonumber(n) ~= nil and tonumber(n) >= 1 then
+        return { kind = "times", times = math.floor(tonumber(n) --[[@as number]]) }
+    end
+    return nil
+end
+
+--The "Repeat:" line's text for a repeat table (the builder writes with it).
+--- @param r table|nil
+--- @return string
+function EncounterScript.NarrationRepeatText(r)
+    if r == nil or r.kind == "once" then return "once" end
+    if r.kind == "always" then return "every time" end
+    if r.kind == "round" then return "once per round" end
+    if r.kind == "times" then
+        if r.times == 2 then return "twice" end
+        return string.format("up to %d times", r.times or 1)
+    end
+    return "once"
+end
+
 --"The encounter begins with a fair roll" and its spellings: take back an
 --UNFAVOURABLE initiative decision and the party's Surprised condition, and
 --leave everything in the party's favour alone. An enemy the montage
@@ -5343,6 +5681,8 @@ function EncounterScript.Parse(text, opts)
     local knack = nil
     --current "## Reinforcements: <Name>" section of an encounter beat.
     local reinforcement = nil
+    --current "## Narration: <Name>" section of an encounter beat.
+    local narration = nil
     local paragraph = {}  --accumulating prose lines
     local paragraphLine = 0
     --lines read as "Secret result:" (any other one gets a warning).
@@ -5536,7 +5876,7 @@ function EncounterScript.Parse(text, opts)
                 if journal ~= nil and not journal.sawHeading then
                     holder = journal
                 elseif beat ~= nil and BRANCHING_BEAT_KINDS[beat.kind] and entry == nil and option == nil
-                    and section == nil and reinforcement == nil and round == nil then
+                    and section == nil and reinforcement == nil and narration == nil and round == nil then
                     holder = beat
                 end
                 if condText == "" or #problems > 0 then
@@ -5819,6 +6159,54 @@ function EncounterScript.Parse(text, opts)
             if text == "" then
                 return
             end
+        end
+        if beat.kind == "encounter" and narration ~= nil then
+            --inside "## Narration: <Name>": the moment, the versions of the
+            --text, and how often it plays. Other prose is the author's notes.
+            local lineIndex = paragraphLine
+            for _, l in ipairs(SplitLines(text)) do
+                local label, rest = string.match(trim(l), "^([%a][%a '%-]*):%s*(.*)$")
+                local key = label ~= nil and lower(trim(label)) or nil
+                if key == "when" then
+                    if narration.whenLine ~= nil then
+                        Warn(lineIndex, "%s", T("author.script.narration.second_when", { name = narration.name }))
+                    else
+                        narration.whenLine = lineIndex
+                        narration.whenText = trim(rest)
+                        local event, why = EncounterScript.ParseNarrationEvent(rest)
+                        if event == nil then
+                            Warn(lineIndex, "%s", T("author.script.narration.when_not_understood", { name = narration.name, when = trim(rest), why = why or "" }))
+                        else
+                            narration.event = event
+                        end
+                    end
+                elseif key == "narrate" or key == "narration" or key == "read" or key == "read aloud" or key == "say" then
+                    local said = EncounterScript.ParseShout(rest)
+                    if said ~= nil then
+                        narration.lines[#narration.lines + 1] = { text = said, line = lineIndex }
+                    end
+                elseif key == "repeat" or key == "repeats" then
+                    if narration.repeatLine ~= nil then
+                        Warn(lineIndex, "%s", T("author.script.narration.second_repeat", { name = narration.name }))
+                    else
+                        narration.repeatLine = lineIndex
+                        local r = EncounterScript.ParseNarrationRepeat(rest)
+                        if r == nil then
+                            Warn(lineIndex, "%s", T("author.script.narration.repeat_not_understood", { name = narration.name, ["repeat"] = trim(rest) }))
+                        else
+                            narration["repeat"] = r
+                        end
+                    end
+                elseif label ~= nil then
+                    Warn(lineIndex, "%s", T("author.script.narration.unknown_label", { name = narration.name, label = trim(label) }))
+                else
+                    narration.text = cond(narration.text == "", trim(l), narration.text .. "\n" .. trim(l))
+                    narration.noteLines = narration.noteLines or {}
+                    narration.noteLines[#narration.noteLines + 1] = lineIndex
+                end
+                lineIndex = lineIndex + 1
+            end
+            return
         end
         if beat.kind == "encounter" and reinforcement ~= nil then
             --inside "## Reinforcements: <Name>": when they arrive, where they
@@ -6235,6 +6623,7 @@ function EncounterScript.Parse(text, opts)
             elseif kind == "encounter" then
                 beat.setup = {}
                 beat.reinforcements = {}
+                beat.narrations = {}
             elseif kind == "negotiation" then
                 EncounterScript.NewNegotiationBeat(beat, negotiationName ~= nil and trim(negotiationName) or "")
             end
@@ -6284,6 +6673,7 @@ function EncounterScript.Parse(text, opts)
             end
             round, entry, section, option = nil, nil, nil, nil
             reinforcement = nil
+            narration = nil
             sceneTarget = nil
         elseif h2 ~= nil then
             FlushParagraph()
@@ -6340,7 +6730,24 @@ function EncounterScript.Parse(text, opts)
                 if name == nil and string.match(lower(title), "^reinforcements?$") then
                     name = title
                 end
-                if name == nil then
+                --"## Narration: <name>": read-aloud text for a moment of the
+                --fight (see "combat narration" above ParseNarrationEvent).
+                local narrationName = string.match(title, "^[Nn][Aa][Rr][Rr][Aa][Tt][Ii][Oo][Nn]%s*:%s*(.*)$")
+                if narrationName == nil and lower(title) == "narration" then
+                    narrationName = ""
+                end
+                narration = nil
+                if narrationName ~= nil then
+                    reinforcement = nil
+                    DropPendingGate()
+                    narration = { name = trim(narrationName), line = i, lines = {}, text = "" }
+                    if narration.name == "" then
+                        narration.name = string.format("Narration %d", #beat.narrations + 1)
+                    end
+                    --no "/" in an id: it becomes a document key.
+                    narration.id = string.format("nr%d-%s", #beat.narrations + 1, Slug(narration.name))
+                    beat.narrations[#beat.narrations + 1] = narration
+                elseif name == nil then
                     reinforcement = nil
                     DropPendingGate()
                     Warn(i, "%s", T("author.script.encounter.unknown_section", { title = title }))
@@ -6501,7 +6908,9 @@ function EncounterScript.Parse(text, opts)
                         beat.sceneLine = i
                     end
                 end
-                if tagName == "encounter" and beat.kind == "encounter" and reinforcement ~= nil then
+                if tagName == "encounter" and beat.kind == "encounter" and narration ~= nil then
+                    Warn(i, "%s", T("author.script.narration.island_inside", { name = narration.name }))
+                elseif tagName == "encounter" and beat.kind == "encounter" and reinforcement ~= nil then
                     --a reinforcement group, not the fight's opening line-up.
                     if pendingGate ~= nil then
                         Warn(pendingGate.line, "'When %s:' above one group of reinforcements is ignored; put it above the '## Reinforcements:' heading to gate the whole section", pendingGate.text)
@@ -7050,6 +7459,14 @@ function EncounterScript.Parse(text, opts)
                 end
                 if r.zone == nil then
                     Warn(r.line, "%s", T("author.script.reinforcements.no_enter", { name = r.name }))
+                end
+            end
+            for _, n in ipairs(b.narrations or {}) do
+                if n.whenLine == nil then
+                    Warn(n.line, "%s", T("author.script.narration.no_when", { name = n.name }))
+                end
+                if #n.lines == 0 then
+                    Warn(n.line, "%s", T("author.script.narration.no_lines", { name = n.name }))
                 end
             end
         end
@@ -8598,6 +9015,11 @@ function EncounterScript.Describe(parse)
                 line("  reinforcements '%s' (%s): %s, enter %s, %d island(s), %d shout(s)", r.name, r.id,
                     r.schedule ~= nil and EncounterScript.DescribeSchedule(r.schedule) or "NO SCHEDULE",
                     tostring(r.zone or "(saved positions)"), #r.islands, #r.shouts)
+            end
+            for _, n in ipairs(b.narrations or {}) do
+                line("  narration '%s' (%s): %s, repeat %s, %d line(s)", n.name, n.id,
+                    n.event ~= nil and EncounterScript.NarrationEventText(n.event) or "NO MOMENT",
+                    EncounterScript.NarrationRepeatText(n["repeat"]), #n.lines)
             end
         end
         if b.kind == "narrative" then

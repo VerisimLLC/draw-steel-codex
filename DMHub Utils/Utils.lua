@@ -113,22 +113,6 @@ function StrictActionEconomyEnforced()
     return (not dmhub.isDM) and dmhub.GetSettingValue("strict:resources") == true
 end
 
---- True when "Strictly Enforce Ability Movement Rules" (strict:movement) binds
---- THIS client. Players are bound. A Director is exempt in plain Director view, but
---- bound while viewing as a player (Show Token Vision, or logged in as a token), so
---- the rules can be tested from the player's side. Unlike StrictRollsEnforced this
---- is not just "not a Director".
---- @return boolean
-function StrictMovementEnforced()
-    if not dmhub.GetSettingValue("strict:movement") then
-        return false
-    end
-    if not dmhub.isDM then
-        return true
-    end
-    return dmhub.tokenVision ~= nil or dmhub.tokensLoggedInAs ~= nil
-end
-
 --- True when the "Automatic Rule Adjudication" game setting is on: rules calls
 --- the table would normally make by hand (e.g. "do you have cover here?") are
 --- decided by the game instead of prompting. Unlike the strict:* settings this

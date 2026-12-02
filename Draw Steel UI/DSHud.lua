@@ -107,7 +107,9 @@ function GameHud.TokenMoving(self, token, path)
 				text = string.format(tr("%s; %s %s in fast terrain"), text, MeasurementSystem.NativeToDisplayString(fastSteps*dmhub.unitsPerSquare), string.lower(MeasurementSystem.UnitName()))
 			end
 
-            if difficultDistance > 0 and path.shifting then
+            --Skipped when the creature can't shift at all: the "You cannot shift currently"
+            --line further down already says so.
+            if difficultDistance > 0 and path.shifting and token.properties:ShiftBlockedIconReason() == nil then
                 local canNavigate = token.properties:CanNavigateDifficultTerrain{shifting = true}
                 if not canNavigate then
                     statusText = statusText .. "\n" .. tr("<color=#ff0000>Cannot shift through difficult terrain</color>")
@@ -217,6 +219,8 @@ function GameHud.TokenMoving(self, token, path)
 	end
 
 	local creature = token.properties
+	--- @type string|nil
+	local cannotShift = nil
 	if creature ~= nil and (not path.teleport) and (not path.forced) and (not path.shifting) then
 		if not path.valid then
 			--No legal route to the destination exists. When the real pathfinder fails the engine
@@ -258,22 +262,12 @@ function GameHud.TokenMoving(self, token, path)
     elseif creature ~= nil and path.shifting then
 		text = string.format(tr('%s\n%s moves %s %s per round when using <b>disengage</b> to shift'), text, creature.GetTokenDescription(token), MeasurementSystem.NativeToDisplayString(creature:CarefulMovementSpeed()), string.lower(MeasurementSystem.UnitName()))
 
-        if (creature:CalculateNamedCustomAttribute("Shift Disabled") or 0) > 0 then
-            local reason = nil
-            for _,modification in ipairs(creature:DescribeModificationsToNamedCustomAttribute("Shift Disabled")) do
-                reason = modification.key
-            end
-            if reason ~= nil then
-                statusText = statusText .. "\n" .. string.format(tr("<color=#ff0000><b>You cannot shift.</b> (%s)</color>"), reason)
-            else
-                statusText = statusText .. "\n" .. tr("<color=#ff0000><b>You cannot shift.</b></color>")
-            end
-        end
-
-        --Strict movement rules only: shifting out of difficult terrain you stand in.
-        local terrainReminder = creature:ShiftBlockedByTerrainReminder()
-        if terrainReminder ~= nil then
-            statusText = statusText .. "\n" .. tr(terrainReminder)
+        --Difficult terrain, or an aura, stopping the shift. Stands in for "No path found"
+        --below. A condition (Slowed) adds its own line, so ShiftBlockedIconReason skips
+        --it. Same red as the other warning lines ("This path requires climbing.").
+        cannotShift = creature:CannotShiftMessage()
+        if cannotShift ~= nil and creature:ShiftBlockedIconReason() ~= nil then
+            statusText = statusText .. "\n" .. string.format("<color=#ff0000>%s</color>", tr(cannotShift))
         end
 	end
 
@@ -397,7 +391,7 @@ function GameHud.TokenMoving(self, token, path)
         end
     end
 
-	if noPath and dmhub.isDM then
+	if noPath and dmhub.isDM and cannotShift == nil then
 		text = string.format('%s\nNo path found, move through walls or hold control to teleport.', text)
 	end
 

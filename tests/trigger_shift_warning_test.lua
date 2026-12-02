@@ -49,7 +49,10 @@ local standard = {
 standard.loop = obj{name = "Loop", targetType = "self", behaviors = {invoke{abilityType = "standard", standardAbility = "loop"}}}
 
 MCDMUtils = {GetStandardAbility = function(id) return standard[id] end}
+dmhub = {LookupToken = function(c) return c._token end}
+creature = {GetTokenDescription = function(token) return token.name end}
 ActiveTrigger = {}
+ActivatedAbility = {}
 
 --Locals the extracted section reads from earlier in the file.
 local triggeredAbilities = {}
@@ -63,8 +66,8 @@ function FindNamedAbility(c, name) return nil end
 
 assert(load(source:sub(start, finish - 1)))()
 
-local reason = "standing in difficult terrain" ---@type string|nil
-local owner = {ShiftBlockedReason = function() return reason end}
+local reason = "Difficult Terrain" ---@type string|nil
+local owner = {ShiftBlockedReason = function() return reason end, _token = {name = "Tactician"}}
 
 local function prompt(fields)
     fields.powerRollModifier = fields.powerRollModifier or false
@@ -78,7 +81,7 @@ local function powerRollTrigger(triggerBefore)
     return obj{powerRollModifier = obj{hasTriggerBefore = true, triggerBefore = triggerBefore}}
 end
 
-local WARNING = "This creature cannot shift (standing in difficult terrain)."
+local WARNING = "Tactician cannot shift (Difficult Terrain)."
 
 --Parry: the trigger-before ability targets self and invokes the standard Shift.
 local parryBefore = obj{targetType = "self", behaviors = {invoke{abilityType = "standard", standardAbility = SHIFT_ID}}}
@@ -88,8 +91,12 @@ check(parry:ShiftBlockedWarning(owner) == WARNING, "Parry while stuck: warns")
 reason = nil
 check(parry:ShiftBlockedWarning(owner) == nil, "Parry on open ground: no warning")
 reason = "Slowed"
-check(parry:ShiftBlockedWarning(owner) == "This creature cannot shift (Slowed).", "Parry while Slowed: names the condition")
-reason = "standing in difficult terrain"
+check(parry:ShiftBlockedWarning(owner) == "Tactician cannot shift (Slowed).", "Parry while Slowed: names the condition")
+reason = "Difficult Terrain"
+
+--Off the map there is no name to give.
+local offMapOwner = {ShiftBlockedReason = function() return "Difficult Terrain" end}
+check(parry:ShiftBlockedWarning(offMapOwner) == "This creature cannot shift (Difficult Terrain).", "no token: generic name")
 
 --hasTriggerBefore off: the before-ability never runs.
 local parryOff = prompt{powerRollModifier = obj{powerRollModifier = obj{hasTriggerBefore = false, triggerBefore = parryBefore}}}
@@ -118,6 +125,57 @@ check(prompt{abilityGuid = "g-custom"}:ShiftBlockedWarning(owner) == WARNING, "c
 check(prompt{abilityGuid = "g-loop"}:ShiftBlockedWarning(owner) == nil, "invoke cycle: ends, no warning")
 check(prompt{abilityGuid = "g-teleport"}:ShiftBlockedWarning(owner) == nil, "teleport is not a shift")
 check(prompt{abilityGuid = "missing"}:ShiftBlockedWarning(owner) == nil, "ability not found: no warning")
+
+--Multi-mode trigger: each mode card is checked on its own. SkippedInMode and
+--SwitchModes mirror ActivatedAbility.lua.
+local function SkippedInMode(self, ability, mode)
+    local modes = rawget(self, "modesSelected")
+    if not ability.multipleModes or modes == nil or #modes == 0 then return false end
+    for _,m in ipairs(modes) do if m == mode then return false end end
+    return true
+end
+local function SwitchModes(self, mode)
+    local entry = self.modeList[mode]
+    if entry == nil or not entry.hasAbility then return self end
+    return entry.variation
+end
+local function modeBehavior(behavior, modes)
+    behavior.modesSelected = modes
+    behavior.SkippedInMode = SkippedInMode
+    return behavior
+end
+local shiftVariation = obj{targetType = "self", multipleModes = true, behaviors = {
+    modeBehavior(invoke{abilityType = "standard", standardAbility = SHIFT_ID, applyto = "caster"}, {}),
+}}
+--Mode 1 strikes, mode 2 shifts (behavior ticked for mode 2 only), mode 3 is a
+--variation that shifts, mode 4 runs every behavior (none ticked for a mode).
+local modalTrigger = obj{guid = "g-modal", targetType = "target", multipleModes = true, SwitchModes = SwitchModes,
+    modeList = {{}, {}, {hasAbility = true, variation = shiftVariation}, {}},
+    behaviors = {
+        modeBehavior(obj{typeName = "ActivatedAbilityDamageBehavior"}, {1}),
+        modeBehavior(invoke{abilityType = "standard", standardAbility = SHIFT_ID, applyto = "caster"}, {2}),
+    }}
+triggeredAbilities[#triggeredAbilities+1] = modalTrigger
+local modal = prompt{abilityGuid = "g-modal"}
+check(modal:ShiftBlockedWarning(owner, 1) == nil, "mode that only strikes: no warning")
+check(modal:ShiftBlockedWarning(owner, 2) == WARNING, "mode whose shift is ticked for it: warns")
+check(modal:ShiftBlockedWarning(owner, 3) == WARNING, "mode variation that shifts: warns")
+check(modal:ShiftBlockedWarning(owner) == WARNING, "no mode given: any shifting mode warns")
+
+local strikeOnly = obj{guid = "g-modal2", targetType = "target", multipleModes = true, SwitchModes = SwitchModes,
+    modeList = {{}, {}},
+    behaviors = {
+        modeBehavior(obj{typeName = "ActivatedAbilityDamageBehavior"}, {}),
+        modeBehavior(invoke{abilityType = "standard", standardAbility = SHIFT_ID, applyto = "caster"}, {2}),
+    }}
+triggeredAbilities[#triggeredAbilities+1] = strikeOnly
+check(prompt{abilityGuid = "g-modal2"}:ShiftBlockedWarning(owner, 1) == nil, "untagged strike, shift only in mode 2: mode 1 clear")
+check(prompt{abilityGuid = "g-modal2"}:ShiftBlockedWarning(owner, 2) == WARNING, "untagged strike, shift only in mode 2: mode 2 warns")
+
+--The ability card's "Cannot shift" banner asks the same question of an ability.
+check(ActivatedAbility.ShiftsCaster(standard[SHIFT_ID], owner), "card: Shift shifts its caster")
+check(not ActivatedAbility.ShiftsCaster(standard.allyshift, owner), "card: Ally Shift moves someone else")
+check(not ActivatedAbility.ShiftsCaster(standard.teleport, owner), "card: Teleport is not a shift")
 
 --An invocation card is cast by the creature it sits on (the ally Ally Shift moves).
 local card = prompt{invocation = obj{abilityType = "standard", standardAbility = SHIFT_ID}}

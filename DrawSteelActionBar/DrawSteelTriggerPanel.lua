@@ -727,8 +727,21 @@ mod.shared.CreateTriggerPanel = function()
 
 						--Red note when the trigger would shift its owner but the owner can't
 						--shift. That can change while the prompt is up (stepping out of terrain).
-						local shiftWarning = trigger:ShiftBlockedWarning(g_token.properties)
-						if panel ~= nil and panel.data.shiftWarning ~= shiftWarning then
+						--A multi-mode trigger is checked per mode: only the modes that shift warn.
+						local usesModes = trigger:UsesModeHeading()
+						local shiftWarning = trigger:ShiftBlockedWarning(g_token.properties, usesModes and trigger:ModeIndexForTriggered(true) or nil)
+						--- @type table<integer, string|false>
+						local modeShiftWarnings = {}
+						local shiftWarningKey = {shiftWarning or ""}
+						if usesModes then
+							for index in ipairs(trigger.modes) do
+								local modeWarning = trigger:ShiftBlockedWarning(g_token.properties, trigger:ModeIndexForTriggered(index))
+								modeShiftWarnings[index] = modeWarning or false
+								shiftWarningKey[#shiftWarningKey+1] = modeWarning or ""
+							end
+						end
+						local shiftWarningsKey = table.concat(shiftWarningKey, "|")
+						if panel ~= nil and panel.data.shiftWarningsKey ~= shiftWarningsKey then
 							panel = nil
 						end
 
@@ -1746,6 +1759,13 @@ mod.shared.CreateTriggerPanel = function()
 								--can always agree to allow it.
 								local unavailable = option.unavailable == true
 
+								--A power-roll trigger's options are extra spends on the same action,
+								--so they share its warning; a mode has its own.
+								local optionShiftWarning = shiftWarning
+								if usesModes then
+									optionShiftWarning = modeShiftWarnings[index] or nil
+								end
+
 								--On a merged card each mode carries the subjects whose own
 								--prompt offers it, since a mode's condition is tested against
 								--each subject. Unmerged prompts have none and show no row.
@@ -1828,9 +1848,9 @@ mod.shared.CreateTriggerPanel = function()
                                             text = tostring(option.conditionReason or ""),
                                         },
                                         gui.Label{
-                                            classes = {"triggerUnavailableNote", cond(shiftWarning == nil, "collapsed")},
+                                            classes = {"triggerUnavailableNote", cond(optionShiftWarning == nil, "collapsed")},
                                             interactable = false,
-                                            text = shiftWarning or "",
+                                            text = optionShiftWarning or "",
                                         },
                                         gui.Panel{
                                             classes = {cond(#modeTargetPanels == 0, "collapsed")},
@@ -2016,7 +2036,7 @@ mod.shared.CreateTriggerPanel = function()
                                 data = {
                                     targetsKey = targetsKey,
                                     noRetargetChoice = noRetargetChoice,
-                                    shiftWarning = shiftWarning,
+                                    shiftWarningsKey = shiftWarningsKey,
                                 },
                                 children = children,
                             }

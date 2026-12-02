@@ -349,8 +349,9 @@ local SHIFT_SCAN_DEPTH = 5
 --- @param ability ActivatedAbility|nil
 --- @param creature creature|nil the creature who would be casting
 --- @param depth number|nil recursion budget; omit at the top level
+--- @param mode number|nil modeList index being cast; nil checks every mode
 --- @return boolean
-local function AbilityShiftsCaster(ability, creature, depth)
+local function AbilityShiftsCaster(ability, creature, depth, mode)
     if ability == nil then
         return false
     end
@@ -358,6 +359,13 @@ local function AbilityShiftsCaster(ability, creature, depth)
     depth = depth or SHIFT_SCAN_DEPTH
     if depth <= 0 then
         return false
+    end
+
+    --A mode can swap in a whole different ability (a mode "variation").
+    if mode ~= nil then
+        pcall(function()
+            ability = ability:SwitchModes(mode)
+        end)
     end
 
     local behaviors = nil
@@ -369,7 +377,9 @@ local function AbilityShiftsCaster(ability, creature, depth)
 
     for _,behavior in ipairs(behaviors or {}) do
         local typeName = behavior.typeName
-        if typeName == "ActivatedAbilityApplyAbilityDurationEffect" then
+        if mode ~= nil and behavior:SkippedInMode(ability, mode) then
+            --Ticked only for other modes in the editor, so it won't run.
+        elseif typeName == "ActivatedAbilityApplyAbilityDurationEffect" then
             --An effect applied before the shift may be what lets it through
             --difficult terrain ("Shift ignore Difficult Terrain"). Too costly to
             --read reliably, so stop: a missed warning beats a wrong one.
@@ -402,14 +412,30 @@ local function AbilityShiftsCaster(ability, creature, depth)
     return false
 end
 
+--- True if casting this ability would make its caster shift (see AbilityShiftsCaster).
+--- Read by the ability card's "Cannot shift" banner. Never raises. A static, called as
+--- ActivatedAbility.ShiftsCaster(ability, caster): abilities loaded before a hot reload
+--- do not see methods added by it.
+--- @param ability ActivatedAbility
+--- @param caster creature
+--- @return boolean
+function ActivatedAbility.ShiftsCaster(ability, caster)
+    local result = false
+    pcall(function()
+        result = AbilityShiftsCaster(ability, caster)
+    end)
+    return result
+end
+
 --- True if accepting this prompt would make the creature it belongs to shift.
 --- Covers the three places a prompt's action lives: a power-roll trigger's
 --- trigger-before ability (Parry), an invocation card's standard ability, and
 --- the TriggeredAbility that raised the prompt.
 --- @param triggerInfo ActiveTrigger
 --- @param creature creature
+--- @param mode number|nil modeList index the card runs; nil checks every mode
 --- @return boolean
-local function TriggerShiftsOwner(triggerInfo, creature)
+local function TriggerShiftsOwner(triggerInfo, creature, mode)
     local powerTableTrigger = triggerInfo.powerRollModifier
     if powerTableTrigger ~= false and powerTableTrigger ~= nil then
         local rollModifier = powerTableTrigger:try_get("powerRollModifier")
@@ -437,20 +463,28 @@ local function TriggerShiftsOwner(triggerInfo, creature)
     end
 
     local ability = FindTriggeredAbilityForPrompt(creature, triggerInfo.abilityGuid, triggerInfo.abilityName)
-    return AbilityShiftsCaster(ability, creature)
+    return AbilityShiftsCaster(ability, creature, nil, mode)
 end
 
 --- Red warning for a trigger prompt card whose action would shift its owner
 --- while the owner can't shift (Slowed, difficult terrain, ...); nil otherwise.
 --- Display only, and never raises: a failed lookup gives nil.
---- @param creature creature the creature the prompt belongs to
+--- @param owner creature the creature the prompt belongs to
+--- @param mode number|nil for a multi-mode trigger, the modeList index this card runs
+--- (ModeIndexForTriggered), so a mode that doesn't shift gets no warning; nil checks every mode
 --- @return string|nil
-function ActiveTrigger:ShiftBlockedWarning(creature)
+function ActiveTrigger:ShiftBlockedWarning(owner, mode)
     local warning = nil
     local ok, err = pcall(function()
-        local reason = creature ~= nil and creature:ShiftBlockedReason() or nil
-        if reason ~= nil and TriggerShiftsOwner(self, creature) then
-            warning = string.format("This creature cannot shift (%s).", reason)
+        local reason = owner ~= nil and owner:ShiftBlockedReason() or nil
+        if reason ~= nil and TriggerShiftsOwner(self, owner, mode) then
+            --Named, because the card shows the trigger's target (often an ally), not its owner.
+            local token = dmhub.LookupToken(owner)
+            local name = token ~= nil and creature.GetTokenDescription(token) or nil
+            if name == nil or name == "" then
+                name = "This creature"
+            end
+            warning = string.format("%s cannot shift (%s).", name, reason)
         end
     end)
     if not ok then

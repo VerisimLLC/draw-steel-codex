@@ -422,11 +422,12 @@ TokenUI.RegisterIcon{
 }
 
 --Red boot: the creature can't shift right now. Worked out when the HUD draws,
---so it follows the creature in and out of difficult terrain at once.
+--so it follows the creature in and out of difficult terrain at once. No boot
+--when a condition such as Slowed is the cause: its own icon already says so.
 TokenUI.RegisterIcon{
     id = "cannotshift",
     Calculate = function(creature)
-        local reason = creature:ShiftBlockedReason()
+        local reason = creature:ShiftBlockedIconReason()
         if reason == nil then
             return nil
         end

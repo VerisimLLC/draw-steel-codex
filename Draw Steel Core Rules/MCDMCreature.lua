@@ -7917,15 +7917,16 @@ function creature:CanShareSpaceWith(otherToken)
     return SharesSpaceByTrait(self, ourToken, otherToken) or SharesSpaceByTrait(otherToken.properties, otherToken, ourToken)
 end
 
---Cannot shift: shared by the token's red boot, the trigger prompt warning and
---the strict-mode shift reminder, so all three always agree. Display only.
+--Cannot shift: shared by the token's red boot, the trigger prompt warning, the
+--shift prompt and the movement tooltip, so they always agree. Display only.
 
---- True if the creature stands in difficult terrain that affects it. Flying or
---- burrowing creatures, and creatures that ignore difficult terrain, are not affected.
+--- True if the creature is in difficult terrain that affects it. A flying creature
+--- is above ground terrain but can still be inside a difficult-terrain cloud (Swamp
+--- Gas); burrowing creatures and creatures that ignore difficult terrain are not affected.
 --- @return boolean
 function creature:InDifficultTerrain()
     local moveType = self:CurrentMoveType()
-    if moveType == "fly" or moveType == "burrow" then
+    if moveType == "burrow" then
         return false
     end
 
@@ -7938,6 +7939,10 @@ function creature:InDifficultTerrain()
         return false
     end
 
+    if moveType == "fly" then
+        return self:InDifficultTerrainAura(token)
+    end
+
     --Any occupied tile counts (tile rules and auras). Passing the token skips
     --terrain it ignores by keyword (e.g. Can't Take Hold vs Magic).
     for _, loc in ipairs(token.locsOccupying) do
@@ -7946,6 +7951,31 @@ function creature:InDifficultTerrain()
         end
     end
 
+    return false
+end
+
+--- True if an aura that makes difficult terrain (a gas cloud) reaches this creature
+--- where it is now. Unlike dmhub.IsLocDifficultTerrain this respects altitude: the
+--- engine only lists auras whose height reaches the creature.
+--- @param token CharacterToken this creature's token
+--- @return boolean
+function creature:InDifficultTerrainAura(token)
+    --Terrain keywords this creature ignores, e.g. Magic for a Human's Can't Take Hold.
+    local ignoredKeywords = self:DifficultTerrainIgnoreKeywords() or {}
+    for _, aura in ipairs(self:GetAurasAffecting(token) or {}) do
+        local instance = aura.auraInstance
+        if instance:GetDifficultTerrain() then
+            local ignored = false
+            for keyword in pairs(instance:GetDifficultTerrainKeywords() or {}) do
+                if ignoredKeywords[keyword] then
+                    ignored = true
+                end
+            end
+            if not ignored then
+                return true
+            end
+        end
+    end
     return false
 end
 
@@ -7963,9 +7993,11 @@ function creature:CannotShiftBecauseOfDifficultTerrain()
     return self:InDifficultTerrain()
 end
 
+local DIFFICULT_TERRAIN_REASON = "Difficult Terrain"
+
 --- Why this creature can't shift right now, as a short phrase for the player,
 --- or nil if it can. "Shift Disabled" names its source (e.g. "Slowed"), the way
---- the movement tooltip does; otherwise standing in difficult terrain.
+--- the movement tooltip does; otherwise "Difficult Terrain".
 --- @return string|nil
 function creature:ShiftBlockedReason()
     if (self:CalculateNamedCustomAttribute("Shift Disabled") or 0) > 0 then
@@ -7976,22 +8008,48 @@ function creature:ShiftBlockedReason()
         return reason or "an effect"
     end
     if self:CannotShiftBecauseOfDifficultTerrain() then
-        return "standing in difficult terrain"
+        return DIFFICULT_TERRAIN_REASON
     end
     return nil
 end
 
---- Red reminder shown when the player tries to shift while standing in difficult
---- terrain, or nil. Strict movement rules only (see StrictMovementEnforced).
+--- The reason the token's red boot gives, or nil for no boot. A condition or
+--- ongoing effect (e.g. Slowed) already shows its own icon saying it stops
+--- shifting, so it gets no boot; other "Shift Disabled" sources (an aura) do.
 --- @return string|nil
-function creature:ShiftBlockedByTerrainReminder()
-    if not StrictMovementEnforced() then
+function creature:ShiftBlockedIconReason()
+    if (self:CalculateNamedCustomAttribute("Shift Disabled") or 0) > 0 then
+        local shownByIcon = {}
+        for _,tableName in ipairs{CharacterCondition.tableName, CharacterOngoingEffect.tableName} do
+            for _,entry in unhidden_pairs(dmhub.GetTable(tableName) or {}) do
+                shownByIcon[entry.name] = true
+            end
+        end
+        for _,modification in ipairs(self:DescribeModificationsToNamedCustomAttribute("Shift Disabled")) do
+            if not shownByIcon[modification.key] then
+                return modification.key
+            end
+        end
         return nil
     end
-    if not self:CannotShiftBecauseOfDifficultTerrain() then
+    if self:CannotShiftBecauseOfDifficultTerrain() then
+        return DIFFICULT_TERRAIN_REASON
+    end
+    return nil
+end
+
+--- What the shift prompt and the movement tooltip say when this creature tries
+--- to shift but can't, or nil if it can. Plain text: callers add the red styling.
+--- @return string|nil
+function creature:CannotShiftMessage()
+    local reason = self:ShiftBlockedReason()
+    if reason == nil then
         return nil
     end
-    return "<color=#ff0000>This creature is in difficult terrain so cannot shift.</color>"
+    if reason == DIFFICULT_TERRAIN_REASON then
+        return "You cannot shift currently due to difficult terrain."
+    end
+    return string.format("You cannot shift currently (%s).", reason)
 end
 --End cannot shift.
 

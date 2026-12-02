@@ -2819,6 +2819,28 @@ function ActivatedAbility:Render(options, params)
         }
     end
 
+    --Display only: the ability would shift the caster, but difficult terrain stops it
+    --shifting. Worded like Disengage's suppressed banner ("Cannot shift: slowed").
+    if suppressPanel == nil and creatureProperties ~= nil then
+        local terrainBlocksShift = false
+        pcall(function()
+            terrainBlocksShift = ActivatedAbility.ShiftsCaster(self, creatureProperties)
+                and creatureProperties:CannotShiftBecauseOfDifficultTerrain()
+        end)
+        if terrainBlocksShift then
+            suppressPanel = gui.Label {
+                bgimage = true,
+                classes = { "bgDanger" },
+                width = "100%",
+                height = "auto",
+                fontSize = sc(14),
+                hpad = 16,
+                vpad = 4,
+                text = "Cannot shift: difficult terrain",
+            }
+        end
+    end
+
     --Conditional reminders: non-blocking notes shown in the ability tooltip only
     --when their GoblinScript condition is currently true for the caster (e.g. the
     --Dig maneuver warns a burrowing creature that is grabbing a conscious creature

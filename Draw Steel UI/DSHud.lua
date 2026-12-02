@@ -109,7 +109,7 @@ function GameHud.TokenMoving(self, token, path)
 
             --Skipped when the creature can't shift at all: the "You cannot shift currently"
             --line further down already says so.
-            if difficultDistance > 0 and path.shifting and token.properties:ShiftBlockedIconReason() == nil then
+            if difficultDistance > 0 and path.shifting and token.properties:ShiftBlockedReason() == nil then
                 local canNavigate = token.properties:CanNavigateDifficultTerrain{shifting = true}
                 if not canNavigate then
                     statusText = statusText .. "\n" .. tr("<color=#ff0000>Cannot shift through difficult terrain</color>")
@@ -262,11 +262,10 @@ function GameHud.TokenMoving(self, token, path)
     elseif creature ~= nil and path.shifting then
 		text = string.format(tr('%s\n%s moves %s %s per round when using <b>disengage</b> to shift'), text, creature.GetTokenDescription(token), MeasurementSystem.NativeToDisplayString(creature:CarefulMovementSpeed()), string.lower(MeasurementSystem.UnitName()))
 
-        --Difficult terrain, or an aura, stopping the shift. Stands in for "No path found"
-        --below. A condition (Slowed) adds its own line, so ShiftBlockedIconReason skips
-        --it. Same red as the other warning lines ("This path requires climbing.").
+        --Whatever stops the shift (Slowed, an aura, difficult terrain). Stands in for
+        --"No path found" below. Same red as the other warning lines ("This path requires climbing.").
         cannotShift = creature:CannotShiftMessage()
-        if cannotShift ~= nil and creature:ShiftBlockedIconReason() ~= nil then
+        if cannotShift ~= nil then
             statusText = statusText .. "\n" .. string.format("<color=#ff0000>%s</color>", tr(cannotShift))
         end
 	end

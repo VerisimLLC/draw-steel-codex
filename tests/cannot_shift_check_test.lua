@@ -16,20 +16,23 @@ local function check(value, message) assert(value, message); checks = checks + 1
 
 --Engine stubs. Slowed is a condition and Dazed an ongoing effect, so each
 --shows its own icon; anything else (an aura) does not.
+--Engine globals are set with rawset so LuaLS does not read these fakes as
+--their real types across the codex.
+local function stub(name, value) rawset(_G, name, value) end
 local terrainLocs = {}
 local tables = {
     charConditions = {a = {name = "Slowed"}},
     characterOngoingEffects = {b = {name = "Dazed"}},
 }
-dmhub = {
+stub("dmhub", {
     LookupToken = function(c) return c._token end,
     IsLocDifficultTerrain = function(loc) return terrainLocs[loc] == true end,
     GetTable = function(name) return tables[name] end,
-}
-unhidden_pairs = pairs
-CharacterCondition = {tableName = "charConditions"}
-CharacterOngoingEffect = {tableName = "characterOngoingEffects"}
-creature = {}
+})
+stub("unhidden_pairs", pairs)
+stub("CharacterCondition", {tableName = "charConditions"})
+stub("CharacterOngoingEffect", {tableName = "characterOngoingEffects"})
+stub("creature", {})
 
 assert(load(extract("Draw Steel Core Rules/MCDMCreature.lua", "--Cannot shift: shared by", "--End cannot shift.")))()
 

@@ -48,21 +48,24 @@ local standard = {
 --A cycle: invokes itself with applyto caster.
 standard.loop = obj{name = "Loop", targetType = "self", behaviors = {invoke{abilityType = "standard", standardAbility = "loop"}}}
 
-MCDMUtils = {GetStandardAbility = function(id) return standard[id] end}
-dmhub = {LookupToken = function(c) return c._token end}
-creature = {GetTokenDescription = function(token) return token.name end}
-ActiveTrigger = {}
-ActivatedAbility = {}
+--Engine globals are set with rawset so LuaLS does not read these fakes as
+--their real types across the codex.
+local function stub(name, value) rawset(_G, name, value) end
+stub("MCDMUtils", {GetStandardAbility = function(id) return standard[id] end})
+stub("dmhub", {LookupToken = function(c) return c._token end})
+stub("creature", {GetTokenDescription = function(token) return token.name end})
+stub("ActiveTrigger", {})
+stub("ActivatedAbility", {})
 
 --Locals the extracted section reads from earlier in the file.
 local triggeredAbilities = {}
-function FindTriggeredAbilityForPrompt(c, guid, name)
+stub("FindTriggeredAbilityForPrompt", function(c, guid, name)
     for _,ability in ipairs(triggeredAbilities) do
         if guid and ability.guid == guid then return ability end
     end
     return nil
-end
-function FindNamedAbility(c, name) return nil end
+end)
+stub("FindNamedAbility", function(c, name) return nil end)
 
 assert(load(source:sub(start, finish - 1)))()
 
@@ -185,9 +188,9 @@ check(card:ShiftBlockedWarning(owner) == WARNING, "invocation card to shift: war
 local broken = prompt{abilityGuid = "g-self"}
 local brokenOwner = {ShiftBlockedReason = function() error("boom") end}
 local realPrint = print
-print = function() end
+stub("print", function() end)
 check(broken:ShiftBlockedWarning(brokenOwner) == nil, "errors are swallowed")
-print = realPrint
+stub("print", realPrint)
 check(broken:ShiftBlockedWarning(nil) == nil, "no creature: no warning")
 
 print(string.format("trigger_shift_warning_test: %d checks passed", checks))

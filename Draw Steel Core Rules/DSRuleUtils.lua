@@ -683,6 +683,62 @@ RuleUtils = {
         return powerMod:try_get("changeTargetAllowOriginal", false) == true
     end,
 
+    --Everything a retarget picker needs: the creatures to list, why some of
+    --them can't be picked, and where the range is measured from and how far.
+    --- @param triggerModifier CharacterModifier the powertabletrigger modifier
+    --- @param ownerToken CharacterToken the trigger's owner
+    --- @param casterToken CharacterToken the striker
+    --- @param targetToken CharacterToken the creature the strike is being moved away from
+    --- @param abilityRange number the strike's range
+    --- @param trigger? ActiveTrigger pass it so creatures the strike already hits are left out
+    --- @return CharacterToken[] targets
+    --- @return table<string, string> reasons tooltip per charid for creatures that can't be picked
+    --- @return CharacterToken sourceToken
+    --- @return number|nil range
+    --- @return string rangeType "none", "ability" or "distance"
+    RetargetCandidates = function(triggerModifier, ownerToken, casterToken, targetToken, abilityRange, trigger)
+        local powerMod = triggerModifier.powerRollModifier --[[@as CharacterModifier]]
+        local symbols = {
+            current = targetToken.properties:LookupSymbol{},
+            triggerer = ownerToken.properties:LookupSymbol{},
+            caster = casterToken.properties:LookupSymbol{},
+        }
+        local targets, reasons = RuleUtils.BuildRetargetCandidates(powerMod, symbols)
+        RuleUtils.RemoveRetargetStrikeTargets(targets, trigger, targetToken.charid)
+        local sourceToken, range, rangeType = RuleUtils.RetargetRange(triggerModifier, ownerToken, casterToken, abilityRange, symbols)
+        --the new target must be one the striking creature could actually
+        --hit: inside the strike's distance and in its line of effect.
+        if rangeType == "ability" then
+            RuleUtils.AddRetargetRangeReasons(targets, reasons, sourceToken, range)
+        end
+        return targets, reasons, sourceToken, range, rangeType
+    end,
+
+    --True if a retarget trigger (Shield!) has at least one creature it could
+    --move the strike onto. Used to skip offering the trigger when it has none,
+    --and to grey out its no-cost option in the prompt.
+    --- @param triggerModifier CharacterModifier the powertabletrigger modifier
+    --- @param ownerToken CharacterToken the trigger's owner
+    --- @param casterToken CharacterToken the striker
+    --- @param targetToken CharacterToken the creature the strike is being moved away from
+    --- @param abilityRange number the strike's range
+    --- @param trigger? ActiveTrigger pass it so creatures the strike already hits are not counted
+    --- @return boolean
+    HasLegalRetarget = function(triggerModifier, ownerToken, casterToken, targetToken, abilityRange, trigger)
+        local powerMod = triggerModifier.powerRollModifier --[[@as CharacterModifier]]
+        --Keeping the original target is a legal choice, so there is always one.
+        if powerMod:try_get("changeTargetAllowOriginal", false) then
+            return true
+        end
+        local candidates, reasons = RuleUtils.RetargetCandidates(triggerModifier, ownerToken, casterToken, targetToken, abilityRange, trigger)
+        for _, tok in ipairs(candidates) do
+            if tok.charid ~= targetToken.charid and reasons[tok.charid] == nil then
+                return true
+            end
+        end
+        return false
+    end,
+
     --- Squares of height between two creatures, counting how tall each one is: 0 when
     --- their heights overlap, 1 when one stands right on top of the other. A Size 2
     --- creature on the ground is in melee reach of one standing 2 squares up (PEK8NNCT).

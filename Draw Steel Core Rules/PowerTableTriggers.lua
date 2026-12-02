@@ -1128,6 +1128,28 @@ CharacterModifier.TypeInfo.powertabletrigger = {
 
 }
 
+--- False for a retarget trigger that has no way to move the strike: nobody in
+--- reach to take it, and no option whose own ability picks or makes the new
+--- target (Shield!'s summon, Devilish Charm). Any other trigger returns true.
+--- @param triggerModifier CharacterModifier the powertabletrigger modifier
+--- @param token CharacterToken the trigger's owner
+--- @param casterToken CharacterToken the striker
+--- @param targetToken CharacterToken the creature the strike targets
+--- @param ability ActivatedAbility the strike
+--- @return boolean
+local function RetargetTriggerCanBeUsed(triggerModifier, token, casterToken, targetToken, ability)
+    local powerMod = triggerModifier:try_get("powerRollModifier")
+    if powerMod == nil or not powerMod:try_get("changeTarget", false) or powerMod:try_get("hasTriggerBefore", false) then
+        return true
+    end
+    for _, option in ipairs(token.properties:GetAdditionalCostModifiersForPowerTableTrigger(triggerModifier)) do
+        if option:try_get("hasTriggerBefore", false) then
+            return true
+        end
+    end
+    return RuleUtils.HasLegalRetarget(triggerModifier, token, casterToken, targetToken, ability:GetRange(casterToken.properties))
+end
+
 --- @param modContext table
 --- @param token CharacterToken
 --- @param casterToken CharacterToken
@@ -1139,7 +1161,8 @@ function CharacterModifier:TriggerModsPowerRoll(modContext, token, casterToken, 
 	local typeInfo = CharacterModifier.TypeInfo[self.behavior] or {}
     if typeInfo.applyTriggerToPowerRoll ~= nil then 
         self:InstallSymbolsFromContext(modContext)
-        if typeInfo.applyTriggerToPowerRoll(self, token, casterToken, targetToken, ability, rollProperties, castOptions) then
+        if typeInfo.applyTriggerToPowerRoll(self, token, casterToken, targetToken, ability, rollProperties, castOptions)
+            and RetargetTriggerCanBeUsed(self, token, casterToken, targetToken, ability) then
             output[#output+1] = {
                 modifier = self,
                 charid = token.charid,

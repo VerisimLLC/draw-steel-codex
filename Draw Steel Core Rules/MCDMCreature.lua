@@ -1495,6 +1495,14 @@ function creature:RefreshSquadInfo(token)
         local needInvalidate = self._tmp_minionSquad.hasCaptain ~= newHasCaptain
 
         self._tmp_minionSquad.hasCaptain = newHasCaptain
+        --Logs when this client's per-minion Stamina for the squad is set or changes.
+        if self._tmp_minionSquad.health_single ~= health_single then
+            print(string.format("MINIONSQUAD:: %s healthSingle %s -> %s (%s, summoner=%s)",
+                tostring(squad), tostring(self._tmp_minionSquad.health_single), tostring(health_single),
+                tostring(token ~= nil and token.valid and token.charid or nil),
+                tostring(token ~= nil and token.valid and token.summonerid or nil)))
+        end
+
         self._tmp_minionSquad.liveMinions = liveMinions
         self._tmp_minionSquad.activeMinions = activeMinions
         self._tmp_minionSquad.health_single = health_single
@@ -6902,6 +6910,21 @@ end
 --the minion's token is still valid.
 local g_baseMinionDeath = creature.MinionDeath
 function creature:MinionDeath()
+    --Logs the numbers this client used to decide the minion died.
+    pcall(function()
+        local squad = self:try_get("_tmp_minionSquad")
+        local tok = dmhub.LookupToken(self)
+        local summonerid = tok ~= nil and tok.summonerid or nil
+        local summonerFound = summonerid ~= nil and dmhub.GetCharacterById(summonerid) ~= nil
+        print(string.format("MINIONDEATH:: %s squad=%s healthSingle=%s singleNow=%s damage=%s live=%s summoner=%s found=%s",
+            tostring(tok ~= nil and tok.charid or nil),
+            tostring(squad ~= nil and squad.name or nil),
+            tostring(squad ~= nil and squad.health_single or nil),
+            tostring(self:SingleMinionMaxStamina()),
+            tostring(squad ~= nil and squad.damage_taken or nil),
+            tostring(squad ~= nil and squad.liveMinions or nil),
+            tostring(summonerid), tostring(summonerFound)))
+    end)
     NoteSquadMinionDeathConfirmed(self)
     g_baseMinionDeath(self)
 end

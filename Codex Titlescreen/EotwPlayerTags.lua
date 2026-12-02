@@ -99,6 +99,7 @@ end
 ---@field style string a key of EotwPlayerTags.STYLES
 ---@field hidden boolean|nil
 ---@field steam string|nil the Steam achievement API Name this tag also unlocks
+---@field custom boolean|nil made in the game by an admin (kept by the town server, not in EotwPlayerTagDefs)
 
 --One tag this account has earned.
 ---@class EotwEarnedTag
@@ -114,6 +115,14 @@ function EotwPlayerTags.Defs()
     end
     local local_defs = rawget(_G, "EotwPlayerTagDefs")
     return local_defs ~= nil and local_defs.tags or {}
+end
+
+--Replace the tag list with one the server just sent, e.g. after an admin
+--makes a tag, so it shows here without waiting for the roster to reload.
+---@param defs EotwPlayerTagDef[]
+function EotwPlayerTags.SetDefs(defs)
+    m_defs = defs
+    EotwPlayerTags.revision = EotwPlayerTags.revision + 1
 end
 
 ---@param tagid string|nil
@@ -274,7 +283,8 @@ end
 ---@param tagid string|nil
 ---@param onDone nil|fun(ok: boolean)
 function EotwPlayerTags.Select(tagid, onDone)
-    Request("select-tag", { tagid = tagid }, function(ok)
+    --A nil tagid would drop the key, and the server refuses a missing tagid; false shows none.
+    Request("select-tag", { tagid = tagid or false }, function(ok)
         if ok then
             m_chosen = tagid
             for _, earnedTag in ipairs(m_earned) do

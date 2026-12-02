@@ -134,6 +134,8 @@ MapScript.starterTemplate = [==[
 --   ctx.state     per-client scratch table (lives while the map is active here)
 --   ctx.mapid     the map this script is attached to
 --   ctx.isHost    true while this client is the elected host
+--   ctx.expired   set in onDeactivate when a temporary attachment (e.g. an
+--                 ability's weather) ran out, so an effect can fade away
 -- ctx methods (call with ':'):
 --   ctx:IsLive()          still active on this client (for coroutines)
 --   ctx:IsHost()          currently the elected host
@@ -616,6 +618,48 @@ end
 --- machinery replicates the write to every client, undoably).
 function MapScript.SetAttachedRecords(records)
     pcall(function() dmhub.SetSettingValue("map:scripts", records) end)
+end
+
+--- A temporary attachment, e.g. the rain an ability calls down, carries
+--- rec.expires = { queueGuid = <combat's initiative queue guid>, round = N }.
+--- It runs until combat round N ends; with no round, until that combat ends.
+--- Every client stops running an expired record at once, and the elected host
+--- removes it from the map (DriverTick).
+--- @param rec table
+--- @return boolean
+function MapScript.RecordExpired(rec)
+    local expires = rec.expires
+    if type(expires) ~= "table" then
+        return false
+    end
+    local q = dmhub.initiativeQueue
+    if q == nil or q.hidden then
+        return true
+    end
+    if tostring(q:try_get("guid")) ~= tostring(expires.queueGuid) then
+        return true
+    end
+    if type(expires.round) == "number" and (q.round or 0) > expires.round then
+        return true
+    end
+    return false
+end
+
+--- The expiry stamp for a temporary attachment lasting until the end of the
+--- current combat round ("endround") or the end of the combat ("eoe"). Nil out
+--- of combat: there is no round to time it against.
+--- @param duration "endround"|"eoe"
+--- @return table|nil
+function MapScript.CombatExpiry(duration)
+    local q = dmhub.initiativeQueue
+    if q == nil or q.hidden then
+        return nil
+    end
+    local result = { queueGuid = tostring(q:try_get("guid")) }
+    if duration ~= "eoe" then
+        result.round = q.round or 0
+    end
+    return result
 end
 
 --- Attach a library or built-in script by id.
@@ -1288,8 +1332,30 @@ local function DriverTick()
     --running instances (the record itself does not change).
     local desired = {}
     if mapid ~= nil then
-        for _, rec in ipairs(MapScript.GetAttachedRecords()) do
-            local code = MapScript.GetRecordCode(rec)
+        local records = MapScript.GetAttachedRecords()
+        local anyExpired = false
+        for _, rec in ipairs(records) do
+            if MapScript.RecordExpired(rec) then
+                anyExpired = true
+            end
+        end
+        --temporary records past their time stop here on every client; the
+        --elected host also takes them off the map.
+        if anyExpired and MapScript.IsElectedHost(mapid) then
+            local kept = {}
+            for _, rec in ipairs(records) do
+                if not MapScript.RecordExpired(rec) then
+                    kept[#kept + 1] = DeepCopy(rec)
+                end
+            end
+            MapScript.SetAttachedRecords(kept)
+        end
+
+        for _, rec in ipairs(records) do
+            local code = nil
+            if not MapScript.RecordExpired(rec) then
+                code = MapScript.GetRecordCode(rec)
+            end
             if code ~= nil and code ~= "" then
                 local def = MapScript.CompileDefinition(code)
                 if def ~= nil then
@@ -1312,6 +1378,12 @@ local function DriverTick()
     for key, instance in pairs(g_runtime.instances) do
         local want = desired[key]
         if want == nil or want.code ~= instance.code then
+            --a temporary record that ran out (whether it is still listed or
+            --the host already took it off) tells onDeactivate, so the effect
+            --can fade instead of vanishing.
+            if want == nil and MapScript.RecordExpired(instance.rec) then
+                instance.ctx.expired = true
+            end
             stale = stale or {}
             stale[#stale + 1] = instance
         elseif want.paramsig ~= instance.paramsig then

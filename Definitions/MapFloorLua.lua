@@ -78,10 +78,11 @@ function MapFloorLua:RemoveMarkupZone(zoneid) end
 --- @return any
 function MapFloorLua:CreateObjectCopy(luaObjectInstance) end
 
---- CreateObject
+--- Adds an object to this floor and returns it. obj is the object record: a table, or the JSON text an object's ToJson() returns. objid, if given, is the id the object gets: an object already on this floor with that id is replaced, and a deleted object comes back under its old id. Without it the object gets a new id.
 --- @param obj? any
+--- @param objid? any
 --- @return any
-function MapFloorLua:CreateObject(obj) end
+function MapFloorLua:CreateObject(obj, objid) end
 
 --- CreateLocalObjectFromBlueprint
 --- @param options? any

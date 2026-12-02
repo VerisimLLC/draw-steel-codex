@@ -78,7 +78,9 @@ MonsterAI.supportCapableCoverage = 0.6
 
 --- @class MonsterAISupportAssessment
 --- @field monsterType string
---- @field similarTo string|nil The monster type it borrows AI from ("similar to"), if any.
+--- @field similarTo string|nil The monster type it borrows AI from ("similar to", or the kit match below), if any.
+--- @field similarFromKit boolean similarTo was not set by its author: its ability names match that type (MonsterAI.KitSimilarMonsterType).
+--- @field similarShared string[] With similarFromKit: the ability names it shares with similarTo.
 --- @field minion boolean
 --- @field entries MonsterAISupportEntry[]
 --- @field registrations MonsterAISupportRegistration[]
@@ -375,14 +377,21 @@ function MonsterAI.AssessSupport(props)
     local present = {}
     local allAbilities = {}
     pcall(function() allAbilities = props:GetActivatedAbilities() end)
+    --the same names with surrounding spaces trimmed. A band may register a
+    --villain action under both "Edacity" and "Edacity " for tokens placed
+    --before a data fix; only one spelling can match, and the other is not stale.
+    local presentTrimmed = {}
     for _, ability in ipairs(allAbilities) do
         present[ability.name] = true
+        presentTrimmed[string.match(ability.name, "^%s*(.-)%s*$")] = true
     end
 
     ---@type MonsterAISupportAssessment
     local result = {
         monsterType = monsterType,
         similarTo = ai.SimilarMonsterType(props),
+        similarFromKit = false,
+        similarShared = {},
         minion = minion,
         entries = {},
         registrations = {},
@@ -395,6 +404,12 @@ function MonsterAI.AssessSupport(props)
         level = "Minimal",
         rank = 1,
     }
+
+    if result.similarTo ~= nil and ai.ChosenSimilarMonsterType(props) == nil then
+        result.similarFromKit = true
+        local _, shared = ai.SuggestSimilarMonsterType(props)
+        result.similarShared = shared
+    end
 
     local registrationsSeen = {}
     local function NoteRegistration(kind, registration)
@@ -463,7 +478,8 @@ function MonsterAI.AssessSupport(props)
             local name = (action.abilities or {})[1]
             if name ~= nil and present[name] then
                 villainFor[name] = action
-            elseif name ~= nil and ListsMonsterType(action, ownTypeOnly) then
+            elseif name ~= nil and ListsMonsterType(action, ownTypeOnly)
+                and not presentTrimmed[string.match(name, "^%s*(.-)%s*$")] then
                 result.stale[#result.stale + 1] = { kind = "Villain Action", id = action.id or "?", missing = name }
             end
         end
@@ -978,6 +994,8 @@ end
 --- Forget a remembered assessment (or all of them when monsterid is nil).
 --- @param monsterid? string
 function MonsterAI.InvalidateSupport(monsterid)
+    --kit matches feed the assessment, and are remembered too.
+    MonsterAI.ClearSimilarCache()
     if monsterid == nil then
         g_supportMemo = {}
     else

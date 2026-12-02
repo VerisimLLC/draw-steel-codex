@@ -378,9 +378,9 @@ function MM.BuildZonesMode()
 
         --"Visuals": only for types with a visual representation (Edit
         --Appearance art). Lit = zones drawn with this type display their
-        --art; unlit = they get stripes only. Only a DEFAULT stamped at
-        --paint time - each zone's art then toggles from the Visuals badge
-        --on its list row, so flipping this never disturbs painted zones.
+        --art; unlit = they get stripes only. Flipping it sets the default
+        --stamped on new zones AND switches this type's zones already on
+        --this map; each zone's Visuals badge on its list row overrides it.
         --Always constructed and collapsed when ineligible: a nil positional
         --child would hole the topRow constructor's array and drop the
         --children after it.
@@ -400,7 +400,7 @@ function MM.BuildZonesMode()
             hmargin = 2,
             valign = "center",
             bgimage = "panels/square.png",
-            hover = MM.SideTooltip("This zone type has a visual representation. When lit, zones you draw display it on the map; when unlit, new zones show only their stripes. Each painted zone can still be toggled from its row in the zone list."),
+            hover = MM.SideTooltip("Show this zone type's art on the map."),
 
             click = function(element)
                 --the pill only shows for a resolved keyword (the
@@ -419,14 +419,43 @@ function MM.BuildZonesMode()
                     off = keyword:try_get("appearanceDefaultOff", false) == true
                 end)
                 if off then
-                    --shown is the default; nil-assign clears the field
-                    --(same idiom defaultHeight uses).
-                    keyword.appearanceDefaultOff = nil
+                    --write false, not nil: a nil-assign is dropped by the
+                    --table upload, so the field stayed true and the pill
+                    --could never be turned back on.
+                    keyword.appearanceDefaultOff = false
                 else
                     keyword.appearanceDefaultOff = true
                 end
                 dmhub.SetAndUploadTableItem(K.ENVIRONMENTAL_KEYWORDS_TABLE, keyword)
                 element:SetClass("lit", off)
+
+                --Also apply it to this type's zones already painted on this
+                --map (every floor), e.g. to hide art the map image already
+                --shows. Rows' Visuals badges still override one zone at a time.
+                local hide = not off
+                local floorsById = {}
+                pcall(function()
+                    for _,f in ipairs(game.currentMap.floors or {}) do
+                        floorsById[f.floorid] = f
+                    end
+                end)
+                MM.EnsureZoneCache()
+                local changes = {}
+                for _,zoneEntry in ipairs(m.zoneCache or {}) do
+                    if zoneEntry.keywordid == keywordid and zoneEntry.calculated ~= true
+                        and (zoneEntry.hideAppearance == true) ~= hide
+                        and floorsById[zoneEntry.floorid] ~= nil then
+                        changes[#changes+1] = zoneEntry
+                    end
+                end
+                if #changes > 0 then
+                    dmhub.BeginTransaction()
+                    for _,zoneEntry in ipairs(changes) do
+                        floorsById[zoneEntry.floorid]:SetMarkupZone(zoneEntry.zoneid, MM.BuildZoneRecord(zoneEntry, { hideAppearance = hide }))
+                    end
+                    dmhub.EndTransaction()
+                    RefreshZoneUI()
+                end
             end,
 
             gui.Label{

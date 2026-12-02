@@ -2120,8 +2120,246 @@ function MonsterAI.Sleep(seconds)
     end
 end
 
---Shared initiatives can contain monsters on opposite sides of the map. Focus
---a new actor unless its whole token is already inside the usable map view.
+--Dev gate for the monster-turn camera fixes below (2026-11-28): sync every
+--new actor, sync villain actions, show every hero yet to act at the end of
+--a monster turn. Off, the camera behaves as it did before them. No editor
+--entry, so it never shows in the settings UI; toggle from chat on the
+--machine that runs the AI with /toggle dev:aicamera.
+local g_cameraSetting = setting{
+    id = "dev:aicamera",
+    default = false,
+    storage = "preference",
+}
+
+--- Whether the monster-turn camera fixes are on here (dev:aicamera).
+--- @return boolean
+function MonsterAI.CameraFixesOn()
+    return g_cameraSetting:Get() == true
+end
+
+--With dev:aicamera on, the AI does not pull every player's view with
+--SyncCamera. It publishes each shot here instead, and every machine moves
+--its own camera if its player's "Follow monster turns" choice says so.
+--  seq:     bumped for each shot, so a machine acts on each one once
+--  at:      dmhub.serverTime when it was published; old shots are ignored
+--  kind:    "actor" a monster starts acting; "villain" a villain action;
+--           "beat" a move about to run; "heroes" the heroes yet to act
+--  big:     true for the big moments: turn start, villain action, Malice
+--  charids: the creature(s) for actor, villain and heroes
+--  tiles, world: for a beat, its squares (x2/y2 exclusive) and the world
+--           rectangle round the same things (see BeatSquares)
+local CAMERA_DOC = "monsterAICamera"
+CreatureCache.RegisterRulesNeutralDocument(CAMERA_DOC)
+
+--A shot older than this when a machine sees it (a reconnect, a reload) is
+--left alone rather than yanking the view to something long finished.
+local CAMERA_FOCUS_MAX_AGE = 10
+
+--Each player's own choice, read on their machine. No editor entry while the
+--camera work is a dev feature; set it from chat with /aicamera.
+local g_followSetting = setting{
+    id = "monsterai:followcamera",
+    description = "Follow monster turns",
+    storage = "preference",
+    default = "every",
+    enum = {
+        {value = "every", text = "Every beat"},
+        {value = "big", text = "Big moments"},
+        {value = "off", text = "Off"},
+    },
+}
+
+--- This player's "Follow monster turns" choice: "every", "big" or "off".
+--- @return string
+function MonsterAI.FollowChoice()
+    local value = g_followSetting:Get()
+    if value == "big" or value == "off" then
+        return value
+    end
+    return "every"
+end
+
+--- Whether a player with this choice follows this shot.
+--- @param choice string "every", "big" or "off"
+--- @param focus table a CAMERA_DOC shot
+--- @return boolean
+function MonsterAI.FollowsFocus(choice, focus)
+    if choice == "off" then
+        return false
+    elseif choice == "big" then
+        return focus.big == true
+    end
+    return true
+end
+
+Commands.RegisterMacro{
+    name = "aicamera",
+    summary = "choose when your camera follows monster turns",
+    doc = "Usage: /aicamera every | big | off\nWhen the Director has dev:aicamera on, the Monster AI points the camera at each monster's turn. every (the default) follows every beat: each monster, each move and strike, and the heroes still to act. big follows only a monster starting its turn, villain actions and Malice. off leaves your view alone. Your own choice, on this machine.",
+    command = function(str)
+        local arg = string.lower(string.gsub(str or "", "^%s*(.-)%s*$", "%1"))
+        if arg == "every" or arg == "big" or arg == "off" then
+            g_followSetting:Set(arg)
+        end
+        print(string.format("Follow monster turns: %s; usage /aicamera every|big|off", MonsterAI.FollowChoice()))
+    end,
+}
+
+--- Host: publish a shot for every machine to follow (see CAMERA_DOC).
+--- @param focus {kind: string, big: nil|boolean, charids: nil|string[], tiles: nil|table, world: nil|table}
+function MonsterAI.PublishCameraFocus(focus)
+    local doc = mod:GetDocumentSnapshot(CAMERA_DOC)
+    doc:BeginChange()
+    doc.data.seq = (tonumber(doc.data.seq) or 0) + 1
+    doc.data.at = dmhub.serverTime
+    doc.data.kind = focus.kind
+    doc.data.big = focus.big == true
+    doc.data.charids = focus.charids
+    doc.data.tiles = focus.tiles
+    doc.data.world = focus.world
+    doc:CompleteChange("Monster AI camera", {undoable = false})
+end
+
+--- Move this machine's camera for a shot, judged against this machine's own
+--- view: nothing moves when what it shows is already in frame.
+--- @param focus table a CAMERA_DOC shot
+--- @return string what the camera did: "stay", "center", "pan", "zoom" or "none"
+function MonsterAI.ApplyCameraFocus(focus)
+    local frame = MonsterAI.SharedCameraFrame(dmhub.cameraUsableBounds)
+    local kind = focus.kind
+    local charids = focus.charids or {}
+    if kind == "actor" or kind == "villain" then
+        local token = charids[1] ~= nil and dmhub.GetTokenById(charids[1]) or nil
+        if token == nil then
+            return "none"
+        end
+        --a villain action's banner always brings the camera to the villain.
+        if kind == "actor" and MonsterAI.FrameHoldsToken(frame, token) then
+            return "stay"
+        end
+        dmhub.CenterOnToken(token.charid, {smooth = true})
+        return "center"
+    elseif kind == "beat" then
+        if type(focus.tiles) ~= "table" or type(focus.world) ~= "table" then
+            return "none"
+        end
+        local shot = MonsterAI.BeatShot(focus.tiles, focus.world, frame)
+        if shot == nil or shot.kind == "hold" then
+            return shot == nil and "none" or "stay"
+        elseif shot.kind == "pan" then
+            dmhub.CenterOnLoc{x = shot.x, y = shot.y, smooth = true}
+        else
+            dmhub.FrameMapArea{x1 = shot.rect.x1, y1 = shot.rect.y1, x2 = shot.rect.x2, y2 = shot.rect.y2}
+        end
+        return shot.kind
+    elseif kind == "heroes" then
+        local tokens = {}
+        for _,charid in ipairs(charids) do
+            local token = dmhub.GetTokenById(charid)
+            if token ~= nil then
+                tokens[#tokens+1] = token
+            end
+        end
+        if #tokens == 0 then
+            return "none"
+        end
+        for _,token in ipairs(tokens) do
+            if not MonsterAI.FrameHoldsToken(frame, token) then
+                local middle = MonsterAI.TokenNearestMiddle(tokens)
+                if middle == nil then
+                    return "none"
+                end
+                dmhub.CenterOnToken(middle.charid, {smooth = true})
+                return "center"
+            end
+        end
+        return "stay"
+    end
+    return "none"
+end
+
+--- One look at CAMERA_DOC: follow a shot this machine has not seen yet, if
+--- it is recent and this player's choice follows it. The first look only
+--- notes where the sequence is, so joining a game replays nothing.
+--- @param state {seen: nil|number}
+--- @return nil|string what the camera did, nil when there was nothing new
+function MonsterAI.WatchCameraFocus(state)
+    local data = mod:GetDocumentSnapshot(CAMERA_DOC).data
+    local seq = tonumber(data.seq) or 0
+    if state.seen == nil then
+        state.seen = seq
+        return nil
+    end
+    if seq == state.seen then
+        return nil
+    end
+    state.seen = seq
+    if type(data.at) == "number" and dmhub.serverTime - data.at > CAMERA_FOCUS_MAX_AGE then
+        return nil
+    end
+    if not MonsterAI.FollowsFocus(MonsterAI.FollowChoice(), data) then
+        return "off"
+    end
+    return MonsterAI.ApplyCameraFocus(data)
+end
+
+dmhub.Coroutine(function()
+    local state = {}
+    while not mod.unloaded do
+        local ok, err = pcall(MonsterAI.WatchCameraFocus, state)
+        if not ok then
+            print("MonsterAI:: camera focus failed:", err)
+        end
+        coroutine.yield(0.1)
+    end
+end)
+
+--The part of the Director's view the players can be trusted to share: the
+--largest 16:9 frame centred in the usable map view (world units). The
+--Director's own screen is often wider, so a token at its edge can be out of
+--a player's or a stream's view. nil without a usable view.
+---@param bounds nil|{x1: number, y1: number, x2: number, y2: number}
+---@return nil|{x1: number, y1: number, x2: number, y2: number}
+function MonsterAI.SharedCameraFrame(bounds)
+    if bounds == nil then
+        return nil
+    end
+    local width = bounds.x2 - bounds.x1
+    local height = bounds.y2 - bounds.y1
+    if width <= 0 or height <= 0 then
+        return nil
+    end
+    local frameHeight = math.min(height, width*9/16)
+    local frameWidth = frameHeight*16/9
+    local cx = (bounds.x1 + bounds.x2)*0.5
+    local cy = (bounds.y1 + bounds.y2)*0.5
+    return {
+        x1 = cx - frameWidth*0.5, y1 = cy - frameHeight*0.5,
+        x2 = cx + frameWidth*0.5, y2 = cy + frameHeight*0.5,
+    }
+end
+
+--True when the whole token is inside the frame.
+---@param frame nil|{x1: number, y1: number, x2: number, y2: number}
+---@param token CharacterToken
+---@return boolean
+function MonsterAI.FrameHoldsToken(frame, token)
+    local pos = token.pos
+    if frame == nil or pos == nil or not token.hasTokenOnThisMap then
+        return false
+    end
+    local halfSize = (token.tileSize or 1)*0.5
+    return pos.x - halfSize >= frame.x1 and pos.x + halfSize <= frame.x2
+        and pos.y - halfSize >= frame.y1 and pos.y + halfSize <= frame.y2
+end
+
+--Brings the camera to a new actor. Shared initiatives can contain monsters
+--on opposite sides of the map, so each distinct actor is focused.
+--With dev:aicamera on, the AI publishes the shot (a big moment) and each
+--machine follows it by its player's own choice, judged against its own view
+--(ApplyCameraFocus); the wait is longer when the Director's own shared frame
+--did not already hold the actor. Off, an actor anywhere in the Director's
+--usable view is left alone, and otherwise every player's view is synced.
 function MonsterAI:FocusCameraOnActor(token)
     if not self.TokenIsLiveCombatant(token)
         or self:try_get("_tmp_focusedActorId") == token.charid then
@@ -2129,12 +2367,17 @@ function MonsterAI:FocusCameraOnActor(token)
     end
 
     self._tmp_focusedActorId = token.charid
-    local bounds = dmhub.cameraUsableBounds
-    local pos = token.pos
-    local halfSize = (token.tileSize or 1)*0.5
-    if token.hasTokenOnThisMap and bounds ~= nil and pos ~= nil
-        and pos.x - halfSize >= bounds.x1 and pos.x + halfSize <= bounds.x2
-        and pos.y - halfSize >= bounds.y1 and pos.y + halfSize <= bounds.y2 then
+    if self.CameraFixesOn() then
+        self.PublishCameraFocus{kind = "actor", big = true, charids = {token.charid}}
+        if self.FrameHoldsToken(self.SharedCameraFrame(dmhub.cameraUsableBounds), token) then
+            self.Sleep(0.5)
+            return false
+        end
+        self.Sleep(1)
+        return true
+    end
+
+    if self.FrameHoldsToken(dmhub.cameraUsableBounds, token) then
         return false
     end
 
@@ -2147,6 +2390,55 @@ function MonsterAI:FocusCameraOnActor(token)
         speed = 1,
     }
     self.Sleep(1)
+    return true
+end
+
+--Of the tokens on this map, the one nearest the middle of them all, so a
+--camera centred on it shows as many of them as it can. nil when none are.
+---@param tokens CharacterToken[]
+---@return nil|CharacterToken
+function MonsterAI.TokenNearestMiddle(tokens)
+    local onMap = {}
+    local sx, sy = 0, 0
+    for _, token in ipairs(tokens) do
+        if token.hasTokenOnThisMap and token.pos ~= nil then
+            onMap[#onMap+1] = token
+            sx = sx + token.pos.x
+            sy = sy + token.pos.y
+        end
+    end
+    if #onMap == 0 then
+        return nil
+    end
+    local mx, my = sx/#onMap, sy/#onMap
+    local best, bestDist = nil, nil
+    for _, token in ipairs(onMap) do
+        local dx, dy = token.pos.x - mx, token.pos.y - my
+        local dist = dx*dx + dy*dy
+        if bestDist == nil or dist < bestDist then
+            best, bestDist = token, dist
+        end
+    end
+    return best
+end
+
+--After a monster turn, shows the players the heroes who have yet to act:
+--they choose who goes next, so no one hero is the right one to jump to.
+--Published for each machine to follow (every beat, not a big moment): its
+--camera stays put when all of them are already in its frame, and centres on
+--the hero nearest their middle otherwise (ApplyCameraFocus). Returns false
+--when no hero is left to act this round.
+---@param tokens CharacterToken[] the live tokens of hero entries yet to act
+---@return boolean
+function MonsterAI.ShowHeroesYetToAct(tokens)
+    if #tokens == 0 then
+        return false
+    end
+    local charids = {}
+    for _, token in ipairs(tokens) do
+        charids[#charids+1] = token.charid
+    end
+    MonsterAI.PublishCameraFocus{kind = "heroes", big = false, charids = charids}
     return true
 end
 
@@ -2823,8 +3115,48 @@ function MonsterAI:ChooseAvoidingOpportunityAttacks(token, attackers, scoreMoves
     return safeScore, safeMove, safeSynthesized
 end
 
+--- True when walking would cost this creature its main action: it is Dazed
+--- (the condition's move trigger spends the main action and maneuver) and
+--- has not used its main action yet. Such a creature plans its action from
+--- where it stands, and only walks when it has nothing worth doing there.
+--- @param token CharacterToken
+--- @return boolean
+function MonsterAI.MovingCostsMainAction(token)
+    local props = token ~= nil and token.properties or nil
+    if props == nil then
+        return false
+    end
+    local result = false
+    pcall(function()
+        if props:HasNamedCondition("Dazed") then
+            local rid = CharacterResource.actionResourceId
+            result = ((props:GetResources()[rid] or 0) - (props:GetResourceUsage(rid, "turn") or 0)) > 0
+        end
+    end)
+    return result
+end
+
+--- True when the path search is for a shift that is part of an ability, which
+--- acting in place still plans in full: it is the ability moving the creature.
+local function PathFlagsAreShift(flags)
+    for _,flag in ipairs(flags or {}) do
+        if flag == "shift" then
+            return true
+        end
+    end
+    return false
+end
+
 function MonsterAI:CalculateMovementPaths(token, movementAllowanceDecis, flags)
     local movementToken = self:GetMovementToken(token)
+
+    --Acting in place (a Dazed creature, see MovingCostsMainAction): the only
+    --square it may plan to end on is the one it stands on, whichever move asks.
+    if self:try_get("_tmp_inPlaceOnly") == token.charid and not PathFlagsAreShift(flags) then
+        local here = movementToken.loc
+        return {[{here.x, here.y}] = {loc = here, cost = 0}}
+    end
+
     local prof = ProfBegin("engine: CalculatePathfindingArea")
     local paths = movementToken:CalculatePathfindingArea(movementAllowanceDecis, flags or {})
     ProfEnd(prof)
@@ -2967,6 +3299,16 @@ end
 function MonsterAI:CountPendingMinionDeathConfirmations()
     local countedSquads = {}
     local result = 0
+    --minions whose chosen death is stuck (MarkStuckMinionDeaths) no longer
+    --count against their squad's debt.
+    local stuckBySquad = {}
+    for _,token in ipairs(dmhub.GetTokens{haveProperties = true}) do
+        local props = token.properties
+        if token.valid and props ~= nil and props.minion and props:has_key("_tmp_minionSquad")
+            and MonsterAI.IsMinionDeathStuck(token) then
+            stuckBySquad[props._tmp_minionSquad] = (stuckBySquad[props._tmp_minionSquad] or 0) + 1
+        end
+    end
     for _,token in ipairs(dmhub.GetTokens{haveProperties = true}) do
         local props = token.properties
         if token.valid and props ~= nil and props.minion and not props.minionDead
@@ -2988,7 +3330,7 @@ function MonsterAI:CountPendingMinionDeathConfirmations()
                     countedSquads[squad] = true
                     local deathsOwed = math.floor(damageTaken / healthSingle)
                     local liveMinions = math.max(1, squad.liveMinions or deathsOwed)
-                    result = result + math.min(liveMinions, deathsOwed)
+                    result = result + math.max(0, math.min(liveMinions, deathsOwed) - (stuckBySquad[squad] or 0))
                 end
             end
         end
@@ -3043,19 +3385,23 @@ end
 --wait uses this: a monster whose Before Start of Turn trigger is a prompt holds
 --its BeginTurn open until the prompt is answered. minionsOnly limits it to
 --minions (the minion-death wait above); dyingOnly to recent prompts on
---creatures at 0 Stamina still on the map. Each prompt is tried once per wait.
---Returns how many prompts it tried this call.
+--creatures at 0 Stamina still on the map; hostileOf to the hostile prompts
+--(Bleeding's Stamina loss) of that one creature. Each prompt is tried once per
+--wait. Returns how many prompts it tried this call.
 ---@param answered table<string, boolean> prompts already tried this wait
 ---@param minionsOnly? boolean
 ---@param dyingOnly? boolean
+---@param hostileOf? CharacterToken
 ---@return integer
-function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly)
+function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly, hostileOf)
     local work = {}
     for _,token in ipairs(dmhub.allTokens) do
         local props = token.valid and token.properties or nil
         local eligible = false
         if props ~= nil and not token.playerControlled then
-            if dyingOnly then
+            if hostileOf ~= nil then
+                eligible = token.charid == hostileOf.charid
+            elseif dyingOnly then
                 eligible = MonsterAI.TokenIsDyingOnMap(token)
             elseif props.minion then
                 eligible = not props.minionDead
@@ -3068,7 +3414,8 @@ function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly)
             for _,trigger in pairs(props:GetAvailableTriggers(true) or {}) do
                 local key = string.format("%s:%s", tostring(token.charid), tostring(trigger.id))
                 if not answered[key] and not trigger.triggered and not trigger.dismissed
-                    and (not dyingOnly or MonsterAI.IsRecentPrompt(trigger)) then
+                    and (not dyingOnly or MonsterAI.IsRecentPrompt(trigger))
+                    and (hostileOf == nil or trigger.hostile == true) then
                     answered[key] = true
                     work[#work+1] = {token = token, trigger = trigger}
                 end
@@ -3162,6 +3509,35 @@ function MonsterAI:ResolveDyingCreatureTriggers(timeout)
     return total
 end
 
+--Answers an AI-run creature's own hostile prompts (Bleeding's Stamina loss after
+--a main action) now. Left to the between-turns trigger check they would wait
+--until End Turn, where the saving throw can end Bleeding first and its damage
+--step then finds nothing to hit (N11, 2026-11-28 playtest). Returns how many it
+--answered; each answer waits for the cast it starts to finish.
+---@param token CharacterToken
+---@param timeout? number seconds, default 10
+---@return integer
+function MonsterAI:ResolveOwnHostileTriggers(token, timeout)
+    if token == nil or not token.valid or token.playerControlled then
+        return 0
+    end
+    local deadline = dmhub.Time() + (timeout or 10)
+    local answered = {}
+    local total = 0
+    while not mod.unloaded do
+        local count = self:AnswerAITriggersDuringWait(answered, false, false, token)
+        total = total + count
+        if count == 0 and not ActivatedAbility.HasDeferredCastFor(token) then
+            return total
+        end
+        if dmhub.Time() >= deadline then
+            return total
+        end
+        coroutine.yield(0.1)
+    end
+    return total
+end
+
 function MonsterAI:WaitForActivityReactionsUnguarded(activityId)
     local pending, status, failure = self:CountPendingActivityReactions(activityId)
     local pendingMinionDeaths = self:CountPendingMinionDeathConfirmations()
@@ -3221,6 +3597,7 @@ function MonsterAI:WaitForActivityReactionsUnguarded(activityId)
                 --Choose which minions our attacks killed now: this wait can't end
                 --until someone chooses them.
                 self:ResolvePendingMinionDeaths(0)
+                self:MarkStuckMinionDeaths()
                 deathsOnlySince = deathsOnlySince or dmhub.Time()
             else
                 deathsOnlySince = nil
@@ -3543,6 +3920,158 @@ local function SkipPromptForMissingToken(ai, abilityClone, invokerToken, casterT
     return "skip"
 end
 
+--Placed areas a prompt answer can aim with one square (the same shapes BuildPlanArea builds).
+local g_promptAreaTargetTypes = {cube = true, line = true, cone = true, sphere = true, cylinder = true}
+
+--The area an AI prompt answer put on a parent cast's shared options, keyed by that
+--options table. Every invoke of one cast shares the table, so Fire Solo's cube would
+--otherwise reach the Roar cast after it. Weak keys: the tables go with their casts.
+local g_aiPromptAreas = setmetatable({}, {__mode = "k"})
+
+--- True when a planned answer (SetTargetsForExpectedPrompt) is for this prompt.
+--- A seed naming an ability waits for that prompt. An unnamed seed is taken by the
+--- next prompt, except a caster burst (`all`): it has nothing to aim, and taking the
+--- seed left Chorus of Destruction's shift without its destination.
+--- @param entry table the seed
+--- @param abilityClone ActivatedAbility the prompt's ability
+--- @return boolean
+function MonsterAI.ExpectedPromptMatches(entry, abilityClone)
+    if entry.abilityName ~= nil then
+        return trim(entry.abilityName) == trim(abilityClone.name or "")
+    end
+    return abilityClone.targetType ~= "all"
+end
+
+--- Every live creature a caster burst (`all`) reaches: within its range and passing
+--- its filter, as ExecuteAbility gathers them for a direct cast.
+--- @param casterToken CharacterToken
+--- @param abilityClone ActivatedAbility
+--- @param symbols nil|table
+--- @return {token: CharacterToken}[]
+function MonsterAI:PromptBurstTargets(casterToken, abilityClone, symbols)
+    local result = {}
+    local range = abilityClone:GetRange(casterToken.properties, symbols)
+    local source = abilityClone:GetRangeSource(casterToken)
+    for _,token in ipairs(dmhub.allTokens) do
+        if self.TokenIsLiveCombatant(token)
+            and MonsterAI.TargetDistance(source, token) <= range
+            and abilityClone:TargetPassesFilter(casterToken, token, symbols or {}) then
+            result[#result+1] = {token = token}
+        end
+    end
+    return result
+end
+
+--- Fill in the creatures an AI prompt answer leaves out. The cast's power roll only
+--- rolls against targets with a token, so a square alone hits nobody (Fire Solo,
+--- 2026-11-29 playtest).
+--- * A caster burst (`all`) answered with a square, or not answered at all, gets every
+---   creature it reaches. With none it is declined. An answer naming creatures, or an
+---   explicit empty list, is the handler's choice and is kept.
+--- * A placed area answered with only a square gets the shape aimed there, as
+---   targetArea, and the creatures inside it.
+--- Anything else, and answers that already name creatures, come back unchanged.
+--- @param casterToken CharacterToken
+--- @param abilityClone ActivatedAbility
+--- @param symbols nil|table the invoke's symbols; a built area is added to them
+--- @param answer nil|table the handler's or seed's answer
+--- @return nil|table answer
+function MonsterAI:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, answer)
+    local namesCreature = false
+    local aimedLoc = nil
+    for _,target in ipairs(answer ~= nil and answer.targets or {}) do
+        if target.token ~= nil then
+            namesCreature = true
+        elseif target.loc ~= nil and aimedLoc == nil then
+            aimedLoc = target.loc
+        end
+    end
+
+    if abilityClone.targetType == "all" then
+        --An explicit empty list is the handler's own choice (the War Dog Amalgamite
+        --turns its rider down that way), so only no answer or a square is filled in.
+        if namesCreature or (answer ~= nil and aimedLoc == nil) then
+            return answer
+        end
+        local targets = self:PromptBurstTargets(casterToken, abilityClone, symbols)
+        if #targets == 0 then
+            return {decline = true, reason = "no creature in the burst passes its filter"}
+        end
+        local result = answer ~= nil and table.shallow_copy(answer) or {}
+        result.targets = targets
+        result.targetArea = nil
+        result.targetAreaList = nil
+        self:LogDecision("PROMPT AREA TARGETS", {
+            ability = abilityClone.name,
+            targets = self.TargetsLogName(targets),
+            result = "every creature the burst reaches",
+        })
+        return result
+    end
+
+    if answer == nil or namesCreature or aimedLoc == nil or answer.targetArea ~= nil
+        or answer.targetAreaList ~= nil or not g_promptAreaTargetTypes[abilityClone.targetType] then
+        return answer
+    end
+
+    local area = self:BuildPlanArea(casterToken, abilityClone, {center = aimedLoc})
+    if area == nil then
+        self:LogDecision("PROMPT AREA TARGETS", {
+            ability = abilityClone.name,
+            to = self.LocLogName(aimedLoc),
+            result = "could not build the area; the square is passed on as it is",
+        })
+        return answer
+    end
+
+    local filterSymbols = table.shallow_copy(symbols or {})
+    filterSymbols.targetArea = area
+    local targets = {}
+    for _,token in pairs(dmhub.tokenInfo.TokensInShape(area)) do
+        if self.TokenIsLiveCombatant(token)
+            and abilityClone:TargetPassesFilter(casterToken, token, filterSymbols) then
+            targets[#targets+1] = {token = token}
+        end
+    end
+    if symbols ~= nil then
+        symbols.targetArea = area
+    end
+    local result = table.shallow_copy(answer)
+    result.targets = targets
+    result.targetArea = area
+    self:LogDecision("PROMPT AREA TARGETS", {
+        ability = abilityClone.name,
+        to = self.LocLogName(aimedLoc),
+        targets = self.TargetsLogName(targets),
+        result = "the creatures in the area aimed at the planned square",
+    })
+    return result
+end
+
+--- Put an AI prompt answer on the parent cast's options, first removing an area an
+--- earlier AI answer left there (see g_aiPromptAreas). An area the cast itself
+--- placed is left alone.
+--- @param options table
+--- @param answer table
+function MonsterAI.ApplyPromptAnswer(options, answer)
+    local stale = g_aiPromptAreas[options]
+    if stale ~= nil then
+        if stale.targetArea ~= nil and options.targetArea == stale.targetArea then
+            options.targetArea = nil
+        end
+        if stale.targetAreaList ~= nil and options.targetAreaList == stale.targetAreaList then
+            options.targetAreaList = nil
+        end
+        g_aiPromptAreas[options] = nil
+    end
+    for k,v in pairs(answer) do
+        options[k] = v
+    end
+    if answer.targetArea ~= nil or answer.targetAreaList ~= nil then
+        g_aiPromptAreas[options] = {targetArea = answer.targetArea, targetAreaList = answer.targetAreaList}
+    end
+end
+
 function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols, options)
     local skipped = SkipPromptForMissingToken(self, abilityClone, invokerToken, casterToken, true --[[checkInvoker]])
     if skipped ~= nil then
@@ -3565,7 +4094,8 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
 
     --the ability directly inserted the expected targets.
     local expectedEntry = self:try_get("_tmp_expectedPromptTarget")
-    if expectedEntry ~= nil and expectedEntry.casterid == invokerToken.charid then
+    if expectedEntry ~= nil and expectedEntry.casterid == invokerToken.charid
+        and MonsterAI.ExpectedPromptMatches(expectedEntry, abilityClone) then
         self._tmp_expectedPromptTarget = nil
 
         --The expected targets were chosen for the position the caster PLANNED
@@ -3587,7 +4117,22 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
             end
         end
 
+        local answer = nil
         if #targets > 0 then
+            answer = self:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, {targets = targets})
+                or {targets = targets}
+            if answer.decline == true then
+                self:LogDecision("PROMPT DECLINED", {
+                    ability = abilityClone.name,
+                    prompt = "expected targets",
+                    reason = answer.reason,
+                })
+                return "skip"
+            end
+            targets = answer.targets or {}
+        end
+
+        if answer ~= nil then
             --line-of-sight rays so viewers can see who is being struck, the
             --same feedback ExecuteAbility draws for direct casts. The prompt
             --path has no cast-finished hook, so clean them up on a timer.
@@ -3608,7 +4153,11 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
             if expectedEntry.sleep then
                 self.Sleep(expectedEntry.sleep)
             end
-            options.targets = targets
+            MonsterAI.ApplyPromptAnswer(options, {
+                targets = targets,
+                targetArea = answer.targetArea,
+                targetAreaList = answer.targetAreaList,
+            })
             self:LogDecision("PROMPT RESOLVED", {
                 ability = abilityClone.name,
                 prompt = "expected targets",
@@ -3684,10 +4233,19 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
                 end
             end
         end
-        if result ~= nil then
-            for k,v in pairs(result) do
-                options[k] = v
+        if result ~= nil and result.abilityOverride == nil then
+            result = self:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, result)
+            if result ~= nil and result.decline == true then
+                self:LogDecision("PROMPT DECLINED", {
+                    ability = abilityClone.name,
+                    prompt = entry.name,
+                    reason = result.reason,
+                })
+                return "skip"
             end
+        end
+        if result ~= nil then
+            MonsterAI.ApplyPromptAnswer(options, result)
 
             self:LogDecision("PROMPT RESOLVED", {
                 ability = abilityClone.name,
@@ -3699,6 +4257,29 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
             })
             return "inherit"
         end
+    end
+
+    --A caster burst (`all`) needs no choice: it hits everyone it reaches, as it
+    --does for a player who confirms it. Roar and Ram's Defiance had no handler and
+    --were skipped (2026-11-29 playtest). A hero's own burst stays with its player.
+    if abilityClone.targetType == "all" and casterToken.playerControlled ~= true then
+        local answer = self:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, nil)
+        if answer == nil or answer.decline == true then
+            self:LogDecision("PROMPT DECLINED", {
+                ability = abilityClone.name,
+                prompt = "caster burst",
+                reason = answer ~= nil and answer.reason or nil,
+            })
+            return "skip"
+        end
+        MonsterAI.ApplyPromptAnswer(options, answer)
+        self:LogDecision("PROMPT RESOLVED", {
+            ability = abilityClone.name,
+            prompt = "caster burst",
+            targets = self.TargetsLogName(answer.targets),
+            result = "automatic",
+        })
+        return "inherit"
     end
 
     --Nobody plays the Director here, so a Director prompt would go to the
@@ -4421,8 +5002,10 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
                         })
 
                         local result = self:FindAndExecuteMove()
-                        --a move limited to safe squares is done with them.
+                        --a move limited to safe squares (or to where a Dazed
+                        --creature stands) is done with them.
                         self._tmp_oaSafeOnly = nil
+                        self._tmp_inPlaceOnly = nil
                         ProfPhaseEnd(cyclePhase, tostring(result))
                         self:LogDecision("MOVE CYCLE FINISHED", {
                             result = result,
@@ -4497,6 +5080,13 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
 			})
 			return
 		end
+        --Any hostile prompt still open on the turn's creatures (Bleeding after an
+        --action the AI did not cast itself) is paid before End Turn's saving throws.
+        for _,turnToken in ipairs(tokens) do
+            if self.TokenIsLiveCombatant(turnToken) then
+                self:ResolveOwnHostileTriggers(turnToken)
+            end
+        end
         self:LogDecision("TURN FINISHED", {
             result = "advancing initiative",
         })
@@ -4740,10 +5330,13 @@ end
 --after Inertial Shield) runs as the hero's own cast with no reaction marker, so
 --WaitForActivityReactions cannot see it (C7YTDXC6). Only player heroes count:
 --an outer AI cast held open by nested casts must not stall the AI.
-function MonsterAI.LiveHeroCast()
+--excludeCo skips one cast coroutine: the hero cast the AI is answering a prompt
+--inside, which cannot finish until the AI returns (SGR7XHNR).
+--- @param excludeCo? thread
+function MonsterAI.LiveHeroCast(excludeCo)
     for co,info in pairs(ActivatedAbility.coroutineStorage) do
         local caster = info.casterToken
-        if coroutine.status(co) ~= "dead" and caster ~= nil and caster.valid
+        if co ~= excludeCo and coroutine.status(co) ~= "dead" and caster ~= nil and caster.valid
             and caster.playerControlled and not creature.IsTokenAIControlled(caster.charid) then
             return info
         end
@@ -4773,8 +5366,11 @@ end
 --so the next monster does not act, and roll dice, under the hero's target
 --prompt or roll. A player can take their time, so the limit is generous, as
 --for end-of-turn casts. Returns false, reason when the AI is stopped meanwhile.
-function MonsterAI:WaitForHeroCasts(timeout)
-    if MonsterAI.LiveHeroCast() == nil and MonsterAI.PendingHeroImmediateAction() == nil then
+--excludeCo: a cast coroutine not to wait for (see LiveHeroCast).
+--- @param timeout? number
+--- @param excludeCo? thread
+function MonsterAI:WaitForHeroCasts(timeout, excludeCo)
+    if MonsterAI.LiveHeroCast(excludeCo) == nil and MonsterAI.PendingHeroImmediateAction() == nil then
         return true
     end
 
@@ -4795,7 +5391,7 @@ function MonsterAI:WaitForHeroCasts(timeout)
                 or "Monster AI stop requested"
         end
 
-        local info = MonsterAI.LiveHeroCast() or MonsterAI.PendingHeroImmediateAction()
+        local info = MonsterAI.LiveHeroCast(excludeCo) or MonsterAI.PendingHeroImmediateAction()
         if info == nil then
             idleSince = idleSince or dmhub.Time()
             if dmhub.Time() - idleSince >= 0.3 then
@@ -4828,9 +5424,82 @@ end
 
 local g_aiMinionDeathPendingTimeout = 125
 
+--charid -> the confirmation time it was marked for: minions whose death the AI
+--chose that are still on the map long after, with no prompt or cast left that
+--could remove them (SK2TESPC: Prevent Death from a summoner who had died). The
+--minion-death waits stop counting them, so one cannot hold a turn forever. A
+--new confirmation (a different time) clears the mark.
+local g_stuckMinionDeaths = {}
+local STUCK_MINION_DEATH_SECONDS = 20
+
+--- @param token CharacterToken|nil
+--- @return boolean
+function MonsterAI.IsMinionDeathStuck(token)
+    if token == nil or token.properties == nil then
+        return false
+    end
+    local marked = g_stuckMinionDeaths[token.charid]
+    return marked ~= nil and marked == token.properties:try_get("_tmp_minionDeathPending")
+end
+
 local function AIMinionDeathPending(creatureProps)
     local confirmedAt = creatureProps:try_get("_tmp_minionDeathPending")
     return confirmedAt ~= nil and dmhub.Time() - confirmedAt < g_aiMinionDeathPendingTimeout
+end
+
+--True when nothing could still be resolving a minion's death: no cast running
+--(other than this coroutine) and no player prompt open anywhere (a hero's
+--Pixie Dust offer to save the minion is a prompt on the summoner).
+local function NothingCouldRemoveMinions()
+    local running = coroutine.running()
+    for co, _ in pairs(ActivatedAbility.coroutineStorage) do
+        if co ~= running then
+            return false
+        end
+    end
+    for _, tok in ipairs(dmhub.allTokens) do
+        if tok.valid and tok.playerControlled and tok.properties ~= nil then
+            for _, t in pairs(tok.properties:GetAvailableTriggers(true) or {}) do
+                if not t.hostile then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+
+--Mark minions whose AI-confirmed death has been stuck for
+--STUCK_MINION_DEATH_SECONDS (see g_stuckMinionDeaths). Called from the
+--minion-death wait; logs each one.
+function MonsterAI:MarkStuckMinionDeaths()
+    local now = dmhub.Time()
+    local quiet = nil
+    for _, token in ipairs(dmhub.GetTokens{haveProperties = true}) do
+        local props = token.properties
+        if token.valid and props ~= nil and props.minion and not props.minionDead
+            and not MonsterAI.IsMinionDeathStuck(token) then
+            local confirmedAt = props:try_get("_tmp_minionDeathPending")
+            if confirmedAt ~= nil and now - confirmedAt >= STUCK_MINION_DEATH_SECONDS
+                and props:GetAvailableTriggers(true) == nil
+                and not ActivatedAbility.HasDeferredCastFor(token) then
+                if quiet == nil then
+                    quiet = NothingCouldRemoveMinions()
+                end
+                if not quiet then
+                    return
+                end
+                g_stuckMinionDeaths[token.charid] = confirmedAt
+                self:LogDecision("MINION DEATH STUCK", {
+                    targets = self.TargetsLogName({{token = token}}),
+                    duration = now - confirmedAt,
+                    result = "death chosen but the minion was never removed; no longer waited on",
+                })
+                dmhub.Error(string.format("MonsterAI: minion %s still on the map %.0fs after its death was chosen; the turn goes on without it",
+                    tostring(token.charid), now - confirmedAt))
+            end
+        end
+    end
 end
 
 local function GetMinionLastAttacker(creatureProps)
@@ -4934,7 +5603,7 @@ function MonsterAI:ResolvePendingMinionDeaths(timeout)
             if entry.attacker ~= nil and deathsOwed > 0 then
                 local pendingDeaths = 0
                 for _,token in ipairs(entry.tokens) do
-                    if AIMinionDeathPending(token.properties) then
+                    if AIMinionDeathPending(token.properties) or MonsterAI.IsMinionDeathStuck(token) then
                         pendingDeaths = pendingDeaths + 1
                     end
                 end
@@ -4953,7 +5622,7 @@ function MonsterAI:ResolvePendingMinionDeaths(timeout)
                             local isDirectTarget = props.minionDamageTime == squad.damage_time
                             local gated = (props:CalculateNamedCustomAttribute("Gated Minion Deaths") or 0) > 0
                             local triggers = props:GetAvailableTriggers(true)
-                            if not AIMinionDeathPending(props) and not gated
+                            if not AIMinionDeathPending(props) and not MonsterAI.IsMinionDeathStuck(token) and not gated
                                 and (isDirectTarget or deathOverflows) and triggers == nil then
                                 local distance = 999999
                                 if entry.attackerToken ~= nil and entry.attackerToken.valid then
@@ -5255,7 +5924,7 @@ function MonsterAI:HandleMaliceAbilityStartOfTurnInternal(initiativeid, actingTo
     })
     self:FocusCameraOnActor(caster)
     self:SetupCombatants(caster, queue)
-    if self.PlanPreviewsOn() and not self:AwaitPlanPreview(
+    if self.BeatPreviewsOn() and not self:AwaitPlanPreview(
         self:BuildMalicePreview(caster, bestCandidate.ability, bestCandidate.scoringInfo)) then
         self:LogDecision("MALICE FINISHED", {
             ability = bestCandidate.ability.name,
@@ -5333,7 +6002,13 @@ function MonsterAI:ExecuteVillainActionCandidate(candidate)
         slot = candidate.slot,
     })
 
-    dmhub.CenterOnToken(token.charid, {smooth = true})
+    --The banner plays on every screen. With dev:aicamera on, it is a big
+    --moment each machine's camera follows by its player's choice.
+    if MonsterAI.CameraFixesOn() then
+        MonsterAI.PublishCameraFocus{kind = "villain", big = true, charids = {token.charid}}
+    else
+        dmhub.CenterOnToken(token.charid, {smooth = true})
+    end
     local subtitle = string.gsub(candidate.slot, "3", "III")
     subtitle = string.gsub(subtitle, "2", "II")
     subtitle = string.gsub(subtitle, "1", "I")
@@ -5886,9 +6561,12 @@ function MonsterAI:FindValidTargetsOfStrike(token, ability, loc, range)
     end
 
     ProfCount("strike target evaluations (tile x enemy)", #filteredTokens)
-    --a retreating creature's parting strike (RetreatStrikeInPlace) never charges.
+    --a retreating creature's parting strike (RetreatStrikeInPlace) never
+    --charges, nor does a creature acting in place (Dazed: the AI walks a charge
+    --before casting it, and the walk would spend the main action).
     local hasCharge = (ability:HasKeyword("Charge") or ability.name == "Melee Free Strike")
         and not self:try_get("_tmp_noCharge", false)
+        and self:try_get("_tmp_inPlaceOnly") ~= token.charid
     range = range or ability:GetRange(token.properties)
     local chargeRange = MonsterAI.StrikeChargeRange(token, ability, range)
     local result = {}
@@ -6256,10 +6934,25 @@ function MonsterAI:ExecuteSquadStrike(ability)
             --Rebuild the lists before planning.
             self:RefreshCombatants(queue, memberToken)
         end
+        --A Dazed member would spend its main action walking, so it strikes only
+        --from where it stands, with no charge; with no target there it advances
+        --with the members who could reach none.
+        local inPlace = MonsterAI.MovingCostsMainAction(memberToken)
+        if inPlace then
+            self._tmp_inPlaceOnly = memberId
+        end
         --Extra main actions do not restore movement already spent this turn.
         squadMember.paths = self:CalculateRemainingMovementPaths(memberToken)
 
         local options = self:FindSquadMemberStrikeOptions(squadMember, memberAbility, reserved)
+        if inPlace then
+            self._tmp_inPlaceOnly = nil
+            self:LogDecision("DAZED ACTS IN PLACE", {
+                actor = memberName,
+                actorId = memberId,
+                result = "squad member strikes only from where it stands",
+            })
+        end
         local bestOption = nil
         local bestScore = nil
         local targetLimitReached = false
@@ -6471,7 +7164,7 @@ function MonsterAI:ExecuteSquadStrike(ability)
 
         --The whole squad's plan is shown before anyone moves; members planned
         --again in round 2 (after the squad moved) go without another pause.
-        if round == 1 and (#plans > 0 or #advancers > 0) and self.PlanPreviewsOn() then
+        if round == 1 and (#plans > 0 or #advancers > 0) and self.BeatPreviewsOn() then
             if not self:AwaitPlanPreview(self:BuildSquadPreview(plans, advancers, ability)) then
                 return false
             end
@@ -6944,7 +7637,8 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited)
             local targeting = behavior:try_get("targeting", "prompt")
             if targeting == "prompt" or targeting == "prompt_inherit" then
                 local prompt = self.prompts[invokedAbility.name]
-                if prompt == nil then
+                --HandlePrompt answers a caster burst (`all`) itself: everyone it reaches.
+                if prompt == nil and invokedAbility.targetType ~= "all" then
                     return false, string.format("has no AI prompt handler for %s", invokedAbility.name)
                 end
             end
@@ -6953,7 +7647,8 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited)
             --ability itself, so the invoked ability's own prompts never come up.
             local resolvedByPrompt = false
             if targeting == "prompt" or targeting == "prompt_inherit" then
-                resolvedByPrompt = self.prompts[invokedAbility.name].resolvesInvokedAbility == true
+                local prompt = self.prompts[invokedAbility.name]
+                resolvedByPrompt = prompt ~= nil and prompt.resolvesInvokedAbility == true
             end
             if not resolvedByPrompt then
                 local handled, reason = self:SynthesizedAbilityPromptsAreHandled(invokedAbility, visited)
@@ -7580,12 +8275,18 @@ end
 --still spends it. The Monster AI panel's per-type switches stay keyed by the
 --monster's own type.
 --Set in the Monster AI tab of the character sheet in an EotW authoring game.
+--When it is not set, a monster whose ability names clearly match one
+--hand-written type plays as that type (KitSimilarMonsterType, below).
 
---- The monster type this creature's properties are similar to for AI
---- purposes, or nil when they name none.
---- @param props any creature properties (a bestiary entry's work too)
+--Stored in aiSimilarTo to keep a monster on its own AI even when its ability
+--names match another type ("None" in the Monster AI tab).
+MonsterAI.similarToOwnAI = "(own)"
+
+--- The aiSimilarTo value its author set (possibly MonsterAI.similarToOwnAI),
+--- or nil when it is not set.
+--- @param props any
 --- @return string|nil
-function MonsterAI.SimilarMonsterType(props)
+function MonsterAI.ChosenSimilarMonsterType(props)
     if props == nil then
         return nil
     end
@@ -7596,6 +8297,22 @@ function MonsterAI.SimilarMonsterType(props)
         return similar
     end
     return nil
+end
+
+--- The monster type this creature plays as for AI purposes: the "similar
+--- to" type its author set, else the hand-written type its ability names
+--- match, or nil for neither.
+--- @param props any creature properties (a bestiary entry's work too)
+--- @return string|nil
+function MonsterAI.SimilarMonsterType(props)
+    local chosen = MonsterAI.ChosenSimilarMonsterType(props)
+    if chosen == MonsterAI.similarToOwnAI then
+        return nil
+    end
+    if chosen ~= nil then
+        return chosen
+    end
+    return MonsterAI.KitSimilarMonsterType(props)
 end
 
 --- The monster type the AI plays this creature as: its "similar to" type when
@@ -7661,6 +8378,165 @@ function MonsterAI.SimilarMonsterGroup(props)
     end
     g_similarGroupCache[similar] = {group = group, time = now}
     return group
+end
+
+--"Similar to" from the kit. A homebrew monster built from a book stat block
+--usually keeps that monster's ability names, but its author may never set
+--"similar to" (the Prince of Slime is a Human Blackguard by every ability
+--name, and without it never used a villain action). This finds the
+--hand-written monster type whose registered abilities it shares the most,
+--and with no "similar to" set the AI plays the monster as that type. The
+--assessment and the Monster AI tab say so, and the tab can turn it off.
+
+--A suggestion needs at least this many shared registered ability names, and
+--no other type may share as many.
+MonsterAI.similarSuggestMinimumMatches = 3
+
+--Names in the monster's own kit: innate abilities, its traits, and what the
+--traits grant or fire. Standard abilities every creature has are left out.
+--- @param props any
+--- @return table<string, boolean>
+local function OwnKitNames(props)
+    local names = {}
+    local function Add(item)
+        local name = nil
+        pcall(function() name = item.name end)
+        if type(name) == "string" then
+            name = string.match(name, "^%s*(.-)%s*$")
+            if name ~= "" then
+                names[name] = true
+            end
+        end
+    end
+    pcall(function()
+        for _, ability in ipairs(props:try_get("innateActivatedAbilities", {})) do
+            Add(ability)
+        end
+        for _, feature in ipairs(props:try_get("characterFeatures", {})) do
+            Add(feature)
+            for _, modifier in ipairs(feature:try_get("modifiers", {})) do
+                Add(modifier:try_get("activatedAbility"))
+                Add(modifier:try_get("triggeredAbility"))
+                Add(modifier:try_get("ability"))
+            end
+        end
+    end)
+    return names
+end
+
+--Ability and trigger names that hand-written registrations name, by monster
+--type: moves, villain actions, and monster-qualified trigger handlers.
+--- @return table<string, table<string, boolean>>
+local function RegisteredNamesByMonsterType()
+    local result = {}
+    local function Add(monsterType, name)
+        if type(monsterType) ~= "string" or monsterType == "" or type(name) ~= "string" then
+            return
+        end
+        result[monsterType] = result[monsterType] or {}
+        result[monsterType][name] = true
+    end
+    for _, registry in ipairs({ MonsterAI.moves or {}, MonsterAI.villainActions or {} }) do
+        for _, registration in pairs(registry) do
+            for _, monsterType in ipairs(registration.monsters or {}) do
+                for _, name in ipairs(registration.abilities or {}) do
+                    Add(monsterType, name)
+                end
+            end
+        end
+    end
+    --keys look like "Human Blackguard:Parry!".
+    for _, registry in ipairs({ MonsterAI.triggerHandlersByMonsterAbility or {}, MonsterAI.triggerHandlersByMonsterText or {} }) do
+        for key, _ in pairs(registry) do
+            local monsterType, name = string.match(key, "^(.-):(.+)$")
+            Add(monsterType, name)
+        end
+    end
+    return result
+end
+
+--- The hand-written monster type this monster's kit matches best, judged by
+--- the ability names they share, or nil when none matches clearly or its own
+--- type has hand-written AI.
+--- @param props any creature properties (a bestiary entry's work too)
+--- @return string|nil monsterType
+--- @return string[] shared The shared names, sorted.
+function MonsterAI.SuggestSimilarMonsterType(props)
+    if props == nil then
+        return nil, {}
+    end
+    local own = ""
+    pcall(function() own = props:try_get("monster_type", "") end)
+    local kit = OwnKitNames(props)
+
+    --the types sharing the most names. Types listed together in the same
+    --registrations (Goblin Assassin and Goblin Pirate Assassin) tie with the
+    --same names; that is no real choice, so the first alphabetically is taken.
+    local registered = RegisteredNamesByMonsterType()
+    if registered[own] ~= nil then
+        --it has hand-written AI of its own.
+        return nil, {}
+    end
+    local topCount, top = 0, {}
+    for monsterType, names in pairs(registered) do
+        if monsterType ~= own then
+            local shared = {}
+            for name, _ in pairs(names) do
+                if kit[name] then
+                    shared[#shared + 1] = name
+                end
+            end
+            table.sort(shared)
+            if #shared > topCount then
+                topCount, top = #shared, {}
+            end
+            if #shared == topCount and #shared > 0 then
+                top[#top + 1] = {monsterType = monsterType, shared = shared, key = table.concat(shared, "\n")}
+            end
+        end
+    end
+    if topCount < MonsterAI.similarSuggestMinimumMatches then
+        return nil, {}
+    end
+    table.sort(top, function(a, b) return a.monsterType < b.monsterType end)
+    for i = 2, #top do
+        if top[i].key ~= top[1].key then
+            return nil, {}
+        end
+    end
+    return top[1].monsterType, top[1].shared
+end
+
+--Registration matching asks for a monster's types once per registration, so
+--kit matches are remembered by monster type for similarGroupCacheSeconds.
+local g_kitSimilarCache = {}
+
+--- SuggestSimilarMonsterType for AI use: remembered per monster type, and
+--- nil for creatures with no monster type (heroes, objects).
+--- @param props any
+--- @return string|nil
+function MonsterAI.KitSimilarMonsterType(props)
+    if props == nil then
+        return nil
+    end
+    local own = ""
+    pcall(function() own = props:try_get("monster_type", "") end)
+    if type(own) ~= "string" or own == "" then
+        return nil
+    end
+    local now = dmhub.Time()
+    local cached = g_kitSimilarCache[own]
+    if cached ~= nil and now - cached.time < MonsterAI.similarGroupCacheSeconds then
+        return cached.monsterType
+    end
+    local monsterType = MonsterAI.SuggestSimilarMonsterType(props)
+    g_kitSimilarCache[own] = {time = now, monsterType = monsterType}
+    return monsterType
+end
+
+--- Forget remembered kit matches (after a monster's kit or the registrations change).
+function MonsterAI.ClearSimilarCache()
+    g_kitSimilarCache = {}
 end
 
 --- Does a registration's `monsters` list name any of these types?
@@ -8017,7 +8893,7 @@ function MonsterAI:ExecuteAdvanceFallback(token, previewed)
     end
     if plan == nil then return false end
 
-    if not previewed and self.PlanPreviewsOn() then
+    if not previewed and self.BeatPreviewsOn() then
         --an advance attacks no one, whatever Use Move Action's targeting says.
         local preview = self:BuildPlanPreview(token, {advance}, {loc = plan.loc}, function() return {} end)
         preview.title = string.format("%s advances toward %s", PreviewName(token), PreviewName(plan.enemy))
@@ -8204,7 +9080,7 @@ function MonsterAI:ExecuteLeaveAvoidZone(token)
     end
     if best == nil then return false end
 
-    if self.PlanPreviewsOn() then
+    if self.BeatPreviewsOn() then
         local preview = self:BuildPlanPreview(token, {}, {loc = best.loc}, function() return {} end)
         preview.title = string.format("%s moves out of a zone it avoids", PreviewName(token))
         preview.moveOnly = true
@@ -8491,7 +9367,7 @@ function MonsterAI:ExecuteReturnToHoldZone(token)
         return false
     end
 
-    if self.PlanPreviewsOn() then
+    if self.BeatPreviewsOn() then
         local preview = self:BuildPlanPreview(token, plan.ability ~= nil and {plan.ability} or {},
             {loc = plan.loc}, function() return {} end)
         preview.title = string.format("%s returns to the zone it holds", PreviewName(token))
@@ -9314,6 +10190,202 @@ function MonsterAI:PlanAreaDocument(area, center, ability)
     }
 end
 
+--dev:aicamera frames each beat of a monster turn from its preview: before a
+--move runs, the camera fits where its actors stand, where they will move,
+--whom they target and the area they hit. A previewed move is the one about
+--to execute, so the AI already knows all of this before anything happens.
+
+--- The squares a previewed move involves, as a tile rectangle (x2/y2
+--- exclusive) and a world rectangle around the same things, for checking
+--- what is already in view. Hidden creatures are left out so the camera
+--- never gives one away. Returns nil when nothing the players can see is
+--- involved.
+--- @param preview table see BuildPlanPreview
+--- @return nil|{x1: number, y1: number, x2: number, y2: number} tiles
+--- @return nil|{x1: number, y1: number, x2: number, y2: number} world
+function MonsterAI:BeatSquares(preview)
+    local tiles, world = nil, nil
+    local function addTile(loc)
+        if loc == nil then
+            return
+        end
+        if tiles == nil then
+            tiles = {x1 = loc.x, y1 = loc.y, x2 = loc.x + 1, y2 = loc.y + 1}
+        else
+            tiles.x1 = math.min(tiles.x1, loc.x)
+            tiles.y1 = math.min(tiles.y1, loc.y)
+            tiles.x2 = math.max(tiles.x2, loc.x + 1)
+            tiles.y2 = math.max(tiles.y2, loc.y + 1)
+        end
+    end
+    local function addWorld(pos, half)
+        if pos == nil then
+            return
+        end
+        if world == nil then
+            world = {x1 = pos.x - half, y1 = pos.y - half, x2 = pos.x + half, y2 = pos.y + half}
+        else
+            world.x1 = math.min(world.x1, pos.x - half)
+            world.y1 = math.min(world.y1, pos.y - half)
+            world.x2 = math.max(world.x2, pos.x + half)
+            world.y2 = math.max(world.y2, pos.y + half)
+        end
+    end
+    --a creature where it stands now.
+    local function addToken(token)
+        if not self.TokenIsLiveCombatant(token) or HiddenFromPlayers(token) then
+            return
+        end
+        local locs = token.locsOccupying
+        if locs == nil or #locs == 0 then
+            locs = {token.loc}
+        end
+        for _,loc in ipairs(locs) do
+            addTile(loc)
+        end
+        addWorld(token.pos, (token.tileSize or 1)*0.5)
+    end
+    --a creature where a move will put it.
+    local function addTokenAt(token, loc)
+        if loc == nil or token == nil or not token.valid or HiddenFromPlayers(token) then
+            return
+        end
+        for _,occupied in ipairs(token:LocsOccupyingWhenAt(loc) or {loc}) do
+            addTile(occupied)
+        end
+        addWorld(token:PosAtLoc(loc), (token.tileSize or 1)*0.5)
+    end
+
+    local actors = preview.actors
+    if actors == nil or #actors == 0 then
+        actors = {preview.actor}
+    end
+    for _,actor in ipairs(actors) do
+        addToken(actor)
+    end
+    for _,move in ipairs(preview.moves or {}) do
+        addTokenAt(move.token, move.via)
+        addTokenAt(move.token, move.to)
+    end
+    for _,target in ipairs(preview.targets or {}) do
+        addToken(target)
+    end
+    for _,attack in ipairs(preview.attacks or {}) do
+        addToken(attack.target)
+    end
+    local area = preview.area
+    local caster = preview.actor
+    if area ~= nil and caster ~= nil and caster.valid then
+        local ok, locs = pcall(function() return area.locations end)
+        if ok and type(locs) == "table" then
+            for _,loc in ipairs(locs) do
+                addTile(loc)
+                addWorld(caster:PosAtLoc(loc), 0.5)
+            end
+        end
+    end
+    if tiles == nil or world == nil then
+        return nil
+    end
+    return tiles, world
+end
+
+--- The shot for one beat, from the squares it involves (BeatSquares) and the
+--- shared frame (SharedCameraFrame). One square of margin goes round them.
+---   hold: everything is already in the frame, so the camera stays and only
+---         the players are brought to it.
+---   pan:  it fits at this zoom, so the camera glides to the square x, y.
+---   zoom: it is too big, so the camera fits rect, a 16:9 block of squares.
+--- hold is how long to wait for the camera: 0.5 s when it stays, else 1.5 s
+--- plus up to 1.5 s more for a camera that travels a frame's width or more.
+--- @param tiles {x1: number, y1: number, x2: number, y2: number}
+--- @param world {x1: number, y1: number, x2: number, y2: number}
+--- @param frame nil|{x1: number, y1: number, x2: number, y2: number}
+--- @return nil|{kind: string, x: nil|number, y: nil|number, rect: nil|table, hold: number}
+function MonsterAI.BeatShot(tiles, world, frame)
+    if frame == nil then
+        return nil
+    end
+    local margin = 1
+    local wx1, wy1 = world.x1 - margin, world.y1 - margin
+    local wx2, wy2 = world.x2 + margin, world.y2 + margin
+    if wx1 >= frame.x1 and wx2 <= frame.x2 and wy1 >= frame.y1 and wy2 <= frame.y2 then
+        return {kind = "hold", hold = 0.5}
+    end
+
+    local frameWidth, frameHeight = frame.x2 - frame.x1, frame.y2 - frame.y1
+    local dx = (wx1 + wx2)*0.5 - (frame.x1 + frame.x2)*0.5
+    local dy = (wy1 + wy2)*0.5 - (frame.y1 + frame.y2)*0.5
+    local travel = math.sqrt(dx*dx + dy*dy)
+    local hold = 1.5 + 1.5*math.min(1, travel/frameWidth)
+
+    if wx2 - wx1 <= frameWidth and wy2 - wy1 <= frameHeight then
+        return {
+            kind = "pan",
+            x = math.floor((tiles.x1 + tiles.x2 - 1)*0.5 + 0.5),
+            y = math.floor((tiles.y1 + tiles.y2 - 1)*0.5 + 0.5),
+            hold = hold,
+        }
+    end
+
+    local x1, y1 = tiles.x1 - margin, tiles.y1 - margin
+    local x2, y2 = tiles.x2 + margin, tiles.y2 + margin
+    local width, height = x2 - x1, y2 - y1
+    if width*9 < height*16 then
+        width = height*16/9
+    else
+        height = width*9/16
+    end
+    local cx, cy = (x1 + x2)*0.5, (y1 + y2)*0.5
+    return {
+        kind = "zoom",
+        rect = {
+            x1 = math.floor(cx - width*0.5), y1 = math.floor(cy - height*0.5),
+            x2 = math.ceil(cx + width*0.5), y2 = math.ceil(cy + height*0.5),
+        },
+        hold = math.max(hold, 2),
+    }
+end
+
+--- dev:aicamera: publish a previewed move as a shot before it runs (each
+--- machine frames it from its own view by its player's choice; a Malice
+--- move is a big moment), then wait for the cameras. The wait is judged
+--- from the Director's shared frame. With plan previews on, the card's
+--- Proceed is the wait, so only a moment is spent here. Never throws.
+--- @param preview table see BuildPlanPreview
+--- @return boolean true when a shot was published
+function MonsterAI:FrameBeat(preview)
+    local ok, shot = pcall(function()
+        local tiles, world = self:BeatSquares(preview)
+        if tiles == nil or world == nil then
+            return nil
+        end
+        self.PublishCameraFocus{kind = "beat", big = preview.malice ~= nil, tiles = tiles, world = world}
+        return self.BeatShot(tiles, world, self.SharedCameraFrame(dmhub.cameraUsableBounds))
+            or {kind = "hold", hold = 0.5}
+    end)
+    if not ok or shot == nil then
+        return false
+    end
+    self:LogDecision("CAMERA", {
+        shot = shot.kind,
+        hold = shot.hold,
+    })
+    local hold = shot.hold
+    if MonsterAI.PlanPreviewsOn() then
+        hold = math.min(hold, 0.5)
+    end
+    self.Sleep(hold)
+    return true
+end
+
+--- Whether a move should build its preview: to show it (PlanPreviewsOn) or
+--- to frame it (dev:aicamera).
+--- @return boolean
+function MonsterAI.BeatPreviewsOn()
+    return MonsterAI.PlanPreviewsOn() or MonsterAI.CameraFixesOn()
+end
+
 --- Show `preview` to the table and wait until someone presses Proceed.
 --- Returns true to go ahead, which is immediate when previews are off
 --- (PlanPreviewsOn) or nothing the players can see would be shown.
@@ -9322,6 +10394,9 @@ end
 --- @param preview nil|table see BuildPlanPreview
 --- @return boolean
 function MonsterAI:AwaitPlanPreview(preview)
+    if preview ~= nil and MonsterAI.CameraFixesOn() then
+        self:FrameBeat(preview)
+    end
     if preview == nil or not MonsterAI.PlanPreviewsOn() then
         return true
     end
@@ -9485,6 +10560,7 @@ function MonsterAI:FindAndExecuteMove()
     self._tmp_moveFailure = nil
     self._tmp_moveFellShort = nil
     self._tmp_oaSafeOnly = nil
+    self._tmp_inPlaceOnly = nil
     local token = self.token
     local searchContext = {}
     for key,value in pairs(self:try_get("_tmp_aiLogContext") or {}) do
@@ -9573,12 +10649,34 @@ function MonsterAI:FindAndExecuteMove()
         return ability:HasKeyword("Strike") or IsMeleeStrike(ability) or IsRangedStrike(ability)
     end
 
+    --Dazed: walking spends the main action, so every move is planned and run
+    --from where the creature stands, with no charge (the AI walks a charge
+    --before casting it). If nothing scores there, the advance below spends the
+    --turn walking instead. EndInPlace runs before any walking fallback.
+    local inPlace = MonsterAI.MovingCostsMainAction(token)
+    local function EndInPlace()
+        if inPlace then
+            inPlace = false
+            self._tmp_inPlaceOnly = nil
+        end
+    end
+    if inPlace then
+        self._tmp_inPlaceOnly = token.charid
+        self.paths = self:CalculateMovementPaths(token, 0)
+        self:LogDecision("DAZED ACTS IN PLACE", {
+            reason = "walking would spend the main action",
+            result = "planning every move from where it stands, with no charge",
+        })
+    end
+
     local function ScoreMoves()
         local bestScore = {score = 0}
         local bestMove = nil
         --far from melee with only a weak ranged attack: no strikes this
-        --turn, so the advance spends the main action on movement.
-        local dashing = not strikeOnly and self:ShouldDashInsteadOfShooting(token, abilities)
+        --turn, so the advance spends the main action on movement. Not while
+        --Dazed: a strike from where it stands is its one thing, and with none
+        --the advance walks it anyway.
+        local dashing = not strikeOnly and not inPlace and self:ShouldDashInsteadOfShooting(token, abilities)
         for _,moveid in ipairs(self:MovesInScoringOrder()) do
             local move = self.moves[moveid]
             local registeredForMonster = self.MoveMatchesMonster(token, move, true)
@@ -9797,7 +10895,7 @@ function MonsterAI:FindAndExecuteMove()
         })
         local executed = false
         ProfEnd(chooseProf)
-        if self.PlanPreviewsOn() then
+        if self.BeatPreviewsOn() then
             local synthesizedPreview = self:BuildPlanPreview(token, {synthesizedMove.ability}, synthesizedMove,
                 function(actor, ability, loc)
                     if synthesizedMove.profile.targetType ~= "target" then
@@ -9872,7 +10970,7 @@ function MonsterAI:FindAndExecuteMove()
         })
         local executeResult
         ProfEnd(chooseProf)
-        if self.PlanPreviewsOn()
+        if self.BeatPreviewsOn()
             and not self:AwaitPlanPreview(self:BuildPlanPreview(token, bestScore.usingAbilities, bestScore)) then
             return g_moveResultNone
         end
@@ -9912,6 +11010,15 @@ function MonsterAI:FindAndExecuteMove()
         })
         ProfEnd(chooseProf)
         return g_moveResultNone
+    end
+
+    --Dazed with nothing worth doing from where it stands: walking is its one
+    --thing this turn, so the fallbacks below plan with its full movement.
+    if inPlace then
+        self:LogDecision("DAZED ACTS IN PLACE", {
+            result = "nothing to do from where it stands; moving instead",
+        })
+        EndInPlace()
     end
 
     --Off the post it holds with nothing better to do: head back before advancing.
@@ -10055,6 +11162,88 @@ function MonsterAI:StrikePairIsLegal(ability, actor, target, symbols)
         and actor:GetLineOfSight(target, actor.properties:GetPierceWalls()) > 0
 end
 
+--The most channel steps the AI considers for one ability; each costs a
+--GetCost call while planning.
+MonsterAI.maxChannelCharges = 5
+
+--- The most channel steps the creature can pay for now without its resource
+--- going below zero. Malice may go negative in the rules engine, so
+--- GetCost alone would let the AI spend into debt.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param mode? integer
+--- @return integer
+function MonsterAI.AffordableChannelCharges(token, ability, mode)
+    local resourceid = ability:try_get("channeledResource", "none")
+    if resourceid == "none" or token == nil or token.properties == nil then
+        return 0
+    end
+    local info = dmhub.GetTable(CharacterResource.tableName)[resourceid]
+    if info == nil then
+        return 0
+    end
+    local creature = token.properties
+    local spendable = (creature:GetResources()[resourceid] or 0)
+        - creature:GetResourceUsage(resourceid, info.usageLimit)
+    --the ability's own cost may come out of the same resource.
+    for _, detail in ipairs(ability:GetCost(token, {charges = 0, mode = mode or 1}).details or {}) do
+        if detail.cost == resourceid then
+            spendable = spendable - (detail.quantity or 0)
+        end
+    end
+    local limit = math.min(MonsterAI.maxChannelCharges, ability:MaxChannel(creature))
+    return math.max(0, math.min(limit, math.floor(spendable / ability:ChannelIncrement())))
+end
+
+--- @class MonsterAIChannelTargetPlan
+--- @field maxCharges integer The most channel steps the creature can afford now.
+--- @field maxTargets integer The target count those steps give.
+--- @field planAbility ActivatedAbility A clone allowing maxTargets targets, for the strike planners.
+--- @field ChargesFor fun(numTargets: integer): integer The fewest steps that allow numTargets targets.
+
+--- For an ability that buys extra targets with a channeled resource ("2+
+--- Malice: one more target for every 2 Malice spent", numTargets "1 +
+--- Charges"): what the creature can afford now. Plan the strike with
+--- planAbility, then cast the real ability with
+--- `ExecuteAbility(token, ability, targets, {channelCharges = plan.ChargesFor(#targets)})`,
+--- so Malice is only spent on targets the strike actually has.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @return MonsterAIChannelTargetPlan|nil plan nil when channeling would add no target.
+function MonsterAI.ChannelTargetPlan(token, ability)
+    if ability:try_get("channeledResource", "none") == "none" or ability.targetType ~= "target"
+        or token == nil or token.properties == nil then
+        return nil
+    end
+    local function TargetsFor(charges)
+        return ability:GetNumTargets(token, {mode = 1, charges = charges})
+    end
+    local baseTargets = TargetsFor(0)
+    local maxCharges = MonsterAI.AffordableChannelCharges(token, ability, 1)
+    local maxTargets = TargetsFor(maxCharges)
+    if maxCharges == 0 or maxTargets <= baseTargets then
+        return nil
+    end
+
+    --DeepCopy, not MakeTemporaryClone: the abilities the AI holds are already
+    --temporary clones, for which MakeTemporaryClone returns the same object.
+    local planAbility = DeepCopy(ability)
+    planAbility.numTargets = maxTargets
+    return {
+        maxCharges = maxCharges,
+        maxTargets = maxTargets,
+        planAbility = planAbility,
+        ChargesFor = function(numTargets)
+            for charges = 0, maxCharges do
+                if TargetsFor(charges) >= numTargets then
+                    return charges
+                end
+            end
+            return maxCharges
+        end,
+    }
+end
+
 function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     --the board is about to change; forget planning answers (see PlanningMemo).
     self._tmp_planningMemo = nil
@@ -10095,6 +11284,27 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     local symbols = options.symbols or {}
     symbols.mode = symbols.mode or 1
 
+    --options.channelCharges: extra Malice (or other channeled resource) to put
+    --into the ability, in channel steps ("2+ Malice: one more target per 2").
+    --ExecuteInvoke prices it into the cast; {Charges} reads it.
+    if options.channelCharges ~= nil then
+        local charges = options.channelCharges
+        if ability:try_get("channeledResource", "none") == "none" or charges <= 0 then
+            options.channelCharges = nil
+        elseif charges > MonsterAI.AffordableChannelCharges(casterToken, ability, symbols.mode)
+            or not ability:GetCost(casterToken, {charges = charges, mode = symbols.mode}).canAfford then
+            self:LogDecision("CHANNEL DROPPED", {
+                actor = self.TokenLogName(casterToken),
+                ability = ability.name,
+                charges = charges,
+                reason = "cannot afford the channeled cost",
+            })
+            options.channelCharges = nil
+        else
+            symbols.charges = charges
+        end
+    end
+
     --Target filters read the symbols while cast behaviors read the options.
     --Keep both views on the exact area the AI selected.
     local targetArea = options.targetArea or symbols.targetArea
@@ -10125,7 +11335,8 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     elseif not hasTargetArea then
         --Placed areas already supply every creature inside the shape. Area
         --abilities report one target, so resizing would discard valid targets.
-        local numTargets = ability:GetNumTargets(casterToken)
+        --The symbols carry any channeled charges ("1 + Charges" targets).
+        local numTargets = ability:GetNumTargets(casterToken, symbols)
         --A charge strikes every target from one landing. When a band's target
         --list plans different landings, keep the targets one landing reaches,
         --in the order the caller ranked them.
@@ -10367,6 +11578,18 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         maliceKey = MaliceAbilityHistoryKey(ability)
     end
 
+    --Set when the cast actually starts. ExecuteInvoke can return without ever
+    --casting (its invoker died first: a hero's reaction killed the squad
+    --minion about to strike, KHP6WT3V), and then OnFinishCast never comes.
+    local began = false
+    local OnBeginCast = ability:try_get("OnBeginCast")
+    ability.OnBeginCast = function(ability, options)
+        began = true
+        if OnBeginCast then
+            OnBeginCast(ability, options)
+        end
+    end
+
 	local OnFinishCast = ability:try_get("OnFinishCast")
     ability.OnFinishCast = function (ability, options)
         if maliceHistory ~= nil and not options.abort and not options.atexit then
@@ -10401,7 +11624,9 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     local castOk, castErr = RunYieldingFunction(function()
         ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(casterToken, ability, casterToken, "inherit", symbols, options)
 
-        while not finished do
+        --ExecuteInvoke waits out the cast itself, so a cast that never began
+        --by the time it returns never will: stop waiting for its finish.
+        while not finished and began do
             coroutine.yield(0.1)
         end
     end)
@@ -10425,21 +11650,31 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         ability = ability.name,
         action = self.AbilityActionLogName(ability),
         targets = self.TargetsLogName(targets),
-        result = "OnFinishCast received",
+        result = cond(finished, "OnFinishCast received", "never began (caster gone or invoke ended)"),
         duration = dmhub.Time() - startedAt,
     })
+
+    --When the AI answers a prompt a hero's cast raised (To the Death!'s free
+    --strike speaks first), this runs inside that hero's cast coroutine. That
+    --cast waits on this answer, so waiting for it here deadlocks (SGR7XHNR).
+    local enclosingCo = coroutine.running()
 
     local completed, reason
     local waitOk, waitErr = RunYieldingFunction(function()
         completed, reason = self:WaitForActivityReactions(activityId)
         --A hero's cast this one set off may still be resolving (C7YTDXC6).
         if completed then
-            completed, reason = self:WaitForHeroCasts()
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
         end
         --A monster this cast killed may explode now (Loyalty Collar). Only the
         --outermost cast waits, since a collar can't go off while an outer cast runs.
         if completed and previousInProgress == nil and self:ResolveDyingCreatureTriggers() > 0 then
-            completed, reason = self:WaitForHeroCasts()
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
+        end
+        --Bleeding costs Stamina right after the action, before the creature does
+        --anything else and before End Turn's save can end it.
+        if completed and previousInProgress == nil and self:ResolveOwnHostileTriggers(casterToken) > 0 then
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
         end
     end)
     if not waitOk then
@@ -10477,18 +11712,103 @@ function MonsterAI:FindReachableConcealment()
     return bestLoc
 end
 
+--------------------------------------------------------------------------------
+-- Speech audiences. A monster talking to its own side (or to itself) speaks its
+-- group's tongue, so players whose heroes don't know it see scrambled text. A
+-- line meant for the heroes -- a taunt, a threat, rules feedback -- is spoken in
+-- the language the most heroes share (Caelian, usually); see
+-- creature:LanguageForHeroes. Mark such a line by wrapping it:
+--
+--   local H = MonsterAI.ToHeroes
+--   knockback = {"Knockback!", H"I'll give you a good shove"},
+--
+-- Plain strings stay in the creature's own tongue. options.to = "heroes" on a
+-- Speech/SpeakNow call marks every line of that call; options.language (an id or
+-- a name) overrides both.
+--------------------------------------------------------------------------------
+
+---@class MonsterAISpeechLine
+---@field text string
+---@field to string "heroes"
+
+--- Wraps a speech line so it is said to the heroes, in a language they share.
+--- @param text string
+--- @return MonsterAISpeechLine
+function MonsterAI.ToHeroes(text)
+    return {text = text, to = "heroes"}
+end
+
+--- Picks the line to say from a string, a wrapped line, or a list of either,
+--- and who it is for ("heroes", or nil for the creature's own side).
+--- @param text string|MonsterAISpeechLine|(string|MonsterAISpeechLine)[]|nil
+--- @param options table|nil
+--- @return string|nil text
+--- @return string|nil to
+function MonsterAI.PickSpeechLine(text, options)
+    local entry = text
+    if type(entry) == "table" and entry.text == nil then
+        if #entry == 0 then
+            return nil, nil
+        end
+        entry = entry[math.random(1, #entry)]
+    end
+    local to = options ~= nil and options.to or nil
+    if type(entry) == "table" then
+        ---@cast entry MonsterAISpeechLine
+        return entry.text, entry.to or to
+    end
+    ---@cast entry string|nil
+    return entry, to
+end
+
+--- The language a line is spoken in: options.language when given, the one the
+--- heroes share for to = "heroes", else the creature's own (or its voice's).
+--- nil when it speaks none.
+--- @param token CharacterToken
+--- @param to string|nil
+--- @param language string|nil
+--- @return string|nil
+function MonsterAI.SpeechLanguage(token, to, language)
+    if language ~= nil then
+        local id = MonsterAI.FindLanguageId(language)
+        if id ~= nil then
+            return id
+        end
+    end
+    local result = nil
+    if to == "heroes" then
+        result = token.properties:LanguageForHeroes()
+    else
+        result = token.properties:CurrentlySpokenLanguage()
+    end
+    return result or MonsterAI.VoiceLanguage(token)
+end
+
+local function LogSpeech(token, text, to, language)
+    local languageName = "none"
+    if language ~= nil then
+        local info = (dmhub.GetTable(Language.tableName) or {})[language]
+        languageName = info ~= nil and tostring(info.name) or language
+    end
+    print(string.format("AI:: SPEECH actor=%s to=%s language=%s text=%s",
+        MonsterAI.TokenLogName(token), to or "allies", AILogText(languageName), AILogText(text or "")))
+end
+
 function MonsterAI:Speech(token, text, options)
     if not token.valid then
         return
     end
-    if type(text) == "table" then
-        text = text[math.random(1, #text)]
+    local line, to = MonsterAI.PickSpeechLine(text, options)
+    if line == nil then
+        return
     end
+    local language = MonsterAI.SpeechLanguage(token, to, options ~= nil and options.language or nil)
+
     --A creature with no language of its own whose voice names one (undead
     --speak Caelian) would only say "..." through the Speech ability, so its
     --line is shown directly, with the same pause the cast would have taken.
     if MonsterAI.VoiceLanguage(token) ~= nil then
-        self:SpeakNow(token, text)
+        self:SpeakNow(token, line, {to = to, language = language})
         self.Sleep((options ~= nil and options.sleep) or 1.0)
         return
     end
@@ -10499,8 +11819,25 @@ function MonsterAI:Speech(token, text, options)
     end
     ability = ability:MakeTemporaryClone()
 
-    MCDMUtils.DeepReplace(ability, "<<text>>", text)
-    self:ExecuteAbility(token, ability, {}, options)
+    MCDMUtils.DeepReplace(ability, "<<text>>", line)
+    --The Speech ability picks the creature's own language; tell it ours instead.
+    if language ~= nil then
+        for _,behavior in ipairs(ability.behaviors) do
+            if behavior.typeName == "ActivatedAbilityCharacterSpeechBehavior" then
+                ---@cast behavior ActivatedAbilityCharacterSpeechBehavior
+                behavior.languageOverride = language
+            end
+        end
+    end
+    LogSpeech(token, line, to, language)
+
+    local castOptions = {}
+    for k,v in pairs(options or {}) do
+        if k ~= "to" and k ~= "language" then
+            castOptions[k] = v
+        end
+    end
+    self:ExecuteAbility(token, ability, {}, castOptions)
 end
 
 --The id of a language given by id or by name (case-insensitive), or nil.
@@ -10523,26 +11860,22 @@ end
 --Show a speech bubble over a token straight away. Speech() casts an ability
 --and waits for it, so several tokens could not talk at once; this writes the
 --bubble directly, as the Character Speech behavior does. A creature that
---speaks no language says "...".
---options.language: a language id or name (e.g. "Caelian") to speak in
---instead of the creature's own, so players who know it can read the line.
+--speaks no language says "...". Lines and options.to / options.language work
+--as for Speech (see "Speech audiences" above).
 function MonsterAI:SpeakNow(token, text, options)
-    if not self.TokenIsLiveCombatant(token) then
+    if not MonsterAI.TokenIsLiveCombatant(token) then
         return
     end
-    if type(text) == "table" then
-        text = text[math.random(1, #text)]
+    local line, to = MonsterAI.PickSpeechLine(text, options)
+    if line == nil then
+        return
     end
-    local language = nil
-    if options ~= nil and options.language ~= nil then
-        language = MonsterAI.FindLanguageId(options.language)
-    end
+    text = line
+    local language = MonsterAI.SpeechLanguage(token, to, options ~= nil and options.language or nil)
     if language == nil then
-        language = token.properties:CurrentlySpokenLanguage() or MonsterAI.VoiceLanguage(token)
-        if language == nil then
-            text = "..."
-        end
+        text = "..."
     end
+    LogSpeech(token, text, to, language)
     token:ModifyProperties{
         description = "Speech",
         undoable = false,
@@ -10921,7 +12254,9 @@ function MonsterAI:Analysis()
 end
 
 
---- @param options {casterid: string, targets: {token: nil|CharacterToken, loc: nil|Loc}[], sleep: nil|number}
+--- Plan the answer to the next prompt the caster's cast raises. With abilityName set,
+--- only the prompt for that ability takes it (see MonsterAI.ExpectedPromptMatches).
+--- @param options {casterid: string, targets: {token: nil|CharacterToken, loc: nil|Loc}[], sleep: nil|number, abilityName: nil|string}
 function MonsterAI:SetTargetsForExpectedPrompt(options)
    self._tmp_expectedPromptTarget = options
 end

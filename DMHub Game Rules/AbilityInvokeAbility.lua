@@ -1789,10 +1789,21 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
 
     options = options or {}
 
+    --options.channelCharges: how much of the ability's channeled resource the
+    --caller has already chosen to spend (the Monster AI's extra Malice). It is
+    --kept, and the immediate cast below pays for it.
+    local channelCharges = nil
+    if type(options.channelCharges) == "number" and abilityClone:try_get("channeledResource", "none") ~= "none" then
+        channelCharges = options.channelCharges
+        --a copy, as below: the caller's symbols may be its own cast's.
+        symbols = symbols ~= nil and table.shallow_copy(symbols) or {}
+        symbols.charges = channelCharges
+    end
+
     --When the invoked ability has its own channeledResource, the player chooses how much
     --of that resource to spend, so a charges value handed down by the invoker must not
     --carry over. Otherwise In All This Confusion opened with 1 Insight spent (report 5Y6BKQZ4).
-    if symbols ~= nil and symbols.charges ~= nil and abilityClone:try_get("channeledResource", "none") ~= "none" then
+    if channelCharges == nil and symbols ~= nil and symbols.charges ~= nil and abilityClone:try_get("channeledResource", "none") ~= "none" then
         --Work on a copy: some callers pass in their own cast's symbols, and changing
         --charges there would change that cast's charges too.
         symbols = table.shallow_copy(symbols)
@@ -2219,6 +2230,15 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
                     OnFinishCastHandlers = { finishHandler },
                     markLineOfSight = options.invokeMarkLineOfSight,
                 }
+                --A chosen channel amount is priced into the cost the cast pays,
+                --as the action bar's channel chips do.
+                if channelCharges ~= nil then
+                    castOptions.charges = channelCharges
+                    castOptions.costOverride = abilityClone:GetCost(casterToken, {
+                        charges = channelCharges,
+                        mode = symbols ~= nil and symbols.mode or 1,
+                    })
+                end
                 abilityClone:Cast(casterToken, targets, castOptions)
             end
         end

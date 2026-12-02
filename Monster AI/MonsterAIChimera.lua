@@ -191,9 +191,22 @@ local function NearestEnemyDistance(token, loc)
     return result
 end
 
-local function FindVolantDestination(token)
+--The squares the chimera can end a move on. The raw pathfinding area includes
+--squares other creatures stand on, and closeness to an enemy made the enemy's own
+--square the best: the chimera landed on a hero (2026-11-29 playtest).
+local function DestinationPaths(ai, token, movementDecis, flags)
+    local result = {}
+    for key,info in pairs(token:CalculatePathfindingArea(movementDecis, flags)) do
+        if not ai:MovementLocOverlapsCreature(token, info.loc) then
+            result[key] = info
+        end
+    end
+    return result
+end
+
+local function FindVolantDestination(ai, token)
     local currentDistance = NearestEnemyDistance(token, token.loc)
-    local paths = token:CalculatePathfindingArea(
+    local paths = DestinationPaths(ai, token,
         token.properties:CurrentMovementSpeed()*10,
         {})
     local best = nil
@@ -207,8 +220,8 @@ local function FindVolantDestination(token)
     return best
 end
 
-local function FindRamDefianceDestination(token, target)
-    local paths = token:CalculatePathfindingArea(50, {"shift"})
+local function FindRamDefianceDestination(ai, token, target)
+    local paths = DestinationPaths(ai, token, 50, {"shift"})
     local best = nil
     for _,info in pairs(paths) do
         local distance = target ~= nil and target:Distance(info.loc)
@@ -222,8 +235,8 @@ local function FindRamDefianceDestination(token, target)
     return best
 end
 
-local function FindChorusDestination(token)
-    local paths = token:CalculatePathfindingArea(
+local function FindChorusDestination(ai, token)
+    local paths = DestinationPaths(ai, token,
         token.properties:CurrentMovementSpeed()*10,
         {"shift"})
     local enemies = EnemyTokens(token)
@@ -372,7 +385,7 @@ MonsterAI:RegisterTrigger{
     triggers = {"Volant"},
     description = "Use Volant after winding or defeating an enemy to move toward the next enemy.",
     handler = function(ai, token, triggerInfo)
-        local plan = FindVolantDestination(token)
+        local plan = FindVolantDestination(ai, token)
         if plan == nil then
             return {dismiss = true}
         end
@@ -380,6 +393,7 @@ MonsterAI:RegisterTrigger{
             activate = true,
             expectedPrompt = {
                 casterid = token.charid,
+                abilityName = "Volant",
                 targets = {{loc = plan.loc}},
                 sleep = movementPause,
             },
@@ -403,7 +417,7 @@ MonsterAI:RegisterTrigger{
             end
         end
 
-        local plan = FindRamDefianceDestination(token, target)
+        local plan = FindRamDefianceDestination(ai, token, target)
         if plan == nil then
             return {activate = true}
         end
@@ -411,6 +425,7 @@ MonsterAI:RegisterTrigger{
             activate = true,
             expectedPrompt = {
                 casterid = token.charid,
+                abilityName = "Ram's Defiance Shift",
                 targets = {{loc = plan.loc}},
                 sleep = movementPause,
             },
@@ -461,16 +476,22 @@ MonsterAI:RegisterPrompt{
     prompts = {"Chimera:Dragon's Eruption - No Malice"},
     handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
         local plan = FindBestCubePlan(casterToken, abilityClone, EnemyTokens(casterToken))
-        if plan ~= nil then
-            return {targets = {{loc = plan.center}}}
+        if plan ~= nil and plan.numEnemies > 0 and plan.value > 0 then
+            --The power roll only rolls against creatures, so answer with the cube
+            --and everyone in it, not just the square it is aimed at.
+            local area = BuildCubeArea(casterToken, abilityClone, plan.center)
+            symbols.targetArea = area
+            return {targets = TokensInArea(casterToken, abilityClone, area, {}), targetArea = area}
         end
     end,
 }
 
+--The shift inside Chorus of Destruction. Its free strikes come from the move
+--itself (every enemy it passes within 1 of), so the answer is just where to end.
 MonsterAI:RegisterPrompt{
-    prompts = {"Chimera:Chorus of Destruction "},
+    prompts = {"Chimera:Chorus Shift"},
     handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
-        local plan = FindChorusDestination(casterToken)
+        local plan = FindChorusDestination(ai, casterToken)
         if plan ~= nil then
             return {targets = {{loc = plan.loc}}}
         end
@@ -516,13 +537,8 @@ MonsterAI:RegisterVillainAction{
         end
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)
-        if scoringInfo.center ~= nil then
-            ai:SetTargetsForExpectedPrompt{
-                casterid = token.charid,
-                targets = {{loc = scoringInfo.center}},
-                sleep = movementPause,
-            }
-        end
+        --No planned answer: the Dragon's Eruption prompt handler aims the cube when
+        --it comes up, and Roar hits everyone in its burst on its own.
         ai:ExecuteAbility(token, ability, nil, {sleep = abilityPause})
     end,
 }
@@ -540,10 +556,12 @@ MonsterAI:RegisterVillainAction{
         end
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)
-        local plan = FindChorusDestination(token)
+        local plan = FindChorusDestination(ai, token)
         if plan ~= nil then
+            --Named: Roar's prompt comes first and must not take the shift's square.
             ai:SetTargetsForExpectedPrompt{
                 casterid = token.charid,
+                abilityName = "Chorus Shift",
                 targets = {{loc = plan.loc}},
                 sleep = movementPause,
             }

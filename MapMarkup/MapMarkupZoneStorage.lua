@@ -273,8 +273,8 @@ local function CreateZone(keywordid, locs, fallbackInfo)
     --Same deal for the type's "draw with visuals" toggle (the Visuals pill on
     --the palette chip): pill off = the new zone starts with its visual
     --representation hidden. The zone owns the flag from here on (the Visuals
-    --badge on its list row), so flipping the pill later leaves painted zones
-    --alone. Shown is the default and stays off the record.
+    --badge on its list row); flipping the pill later rewrites it on this
+    --map's zones of the type. Shown is the default and stays off the record.
     pcall(function()
         if kw ~= nil and kw:try_get("appearanceDefaultOff", false) == true then
             record.hideAppearance = true

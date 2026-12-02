@@ -661,6 +661,8 @@ function S.OpenCombatBuilder(ctx, line)
         tag.encounter:CreateEditorDialog{
             mode = "Save",
             journal = true,
+            --a new custom objective document is filed beside the script.
+            folder = doc:try_get("parentFolder"),
             save = function()
                 local live = DocsTable()[docid]
                 if live == nil then

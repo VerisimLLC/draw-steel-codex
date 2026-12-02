@@ -121,6 +121,11 @@ Encounter.victoryDestroyKeyword = nil
 --victory screen (DSVictoryScreen). Defaults to 1.
 Encounter.victories = 1
 
+--The id of a journal document holding the encounter's own rules and objectives,
+--or "". When set, the initiative bar's objective tooltip shows that document
+--instead of the generated explanation. Made by the builder's "Custom Text" button.
+Encounter.objectiveDocId = ""
+
 --The named encounter rule-sets attached to this encounter, stored as a set of EncounterRuleSet
 --ids ({[id]=true}; authored in the compendium under Rules -> Encounter Rules). Activating these
 --rules while the encounter is running is a future phase; for now this just stores the attachments.
@@ -4505,10 +4510,14 @@ function Encounter:GetBookInfo()
 end
 
 --The start tiles that lie on the current map's floors, as placeable locs.
---Tiles on a floor the map no longer has are skipped.
+--Tiles on a floor the map no longer has are skipped. Pass orphanFloorIndex
+--to keep them instead when EVERY tile is on a missing floor: they are put on
+--that floor at the same x,y (an author deleted the floor they were drawn on,
+--HKF2PSU4), rather than coming back empty.
 --- @param startLocs EncounterStartLoc[]
+--- @param orphanFloorIndex? integer
 --- @return Loc[]
-function Encounter.StartLocsOnCurrentMap(startLocs)
+function Encounter.StartLocsOnCurrentMap(startLocs, orphanFloorIndex)
     local floorIndexById = {}
     local map = game.currentMap
     if map ~= nil then
@@ -4528,7 +4537,47 @@ function Encounter.StartLocsOnCurrentMap(startLocs)
             result[#result + 1] = core.Loc { x = l.x, y = l.y, floorIndex = floorIndex }
         end
     end
+    if #result == 0 and orphanFloorIndex ~= nil and map ~= nil then
+        for _, l in ipairs(startLocs or {}) do
+            result[#result + 1] = core.Loc { x = l.x, y = l.y, floorIndex = orphanFloorIndex }
+        end
+    end
     return result
+end
+
+--How many of the start tiles are on a floor the map (default: the current
+--map) does not have. 0 when the map's floors cannot be read, so a map that
+--has not loaded is never reported as wrong.
+--- @param startLocs EncounterStartLoc[]
+--- @param map? MapManifestLua
+--- @return integer
+function Encounter.CountStartLocsOffMap(startLocs, map)
+    local floorids = {}
+    local any = false
+    map = map or game.currentMap
+    if map ~= nil then
+        for _, floor in ipairs(map.floors or {}) do
+            pcall(function()
+                --a negative index is a floor the map does not use (as in
+                --StartLocsOnCurrentMap); a map not loaded may not report one.
+                local okIndex, index = pcall(function() return floor.floorIndex end)
+                if floor.floorid ~= nil and (not okIndex or index == nil or index >= 0) then
+                    floorids[floor.floorid] = true
+                    any = true
+                end
+            end)
+        end
+    end
+    if not any then
+        return 0
+    end
+    local count = 0
+    for _, l in ipairs(startLocs or {}) do
+        if not floorids[l.floor or ""] then
+            count = count + 1
+        end
+    end
+    return count
 end
 
 --{ [mapid] = {x1, y1, x2, y2, appliedAt} }: the bounds a map had before an
@@ -5695,9 +5744,11 @@ function LiveEncounter:CheckVictory()
     elseif condition == "nonminions_defeated" then
         return self:CountLiveNonMinions() + self:CountPendingReinforcements(numHeroes, "*") <= 0
     elseif condition == "heroes_outnumber" then
-        return heroes > 0 and heroes > monstersRemaining
+        --no monsters left is always a win. heroes counts only those above 0
+        --Stamina, so without this a fight where every hero is dying never ends.
+        return monstersRemaining <= 0 or (heroes > 0 and heroes > monstersRemaining)
     elseif condition == "heroes_outnumber_two_to_one" then
-        return heroes > 0 and heroes >= 2 * monstersRemaining
+        return monstersRemaining <= 0 or (heroes > 0 and heroes >= 2 * monstersRemaining)
     elseif condition == "half_defeated" then
         local defeated = onset - monstersRemaining
         return defeated * 2 >= onset
@@ -5803,6 +5854,39 @@ function LiveEncounter:GetObjectiveText()
         return string.format("Objective: Defeat %d/%d non-minions to win", defeated, needed)
     end
     return string.format("Objective: Defeat %d/%d monsters to win", defeated, needed)
+end
+
+--- The journal document linked as this encounter's custom objective text, or nil
+--- when none is linked or the document has since been deleted.
+--- @return CustomDocument|nil
+function Encounter:ObjectiveDocument()
+    local docid = self:try_get("objectiveDocId", "")
+    if docid == "" or rawget(_G, "CustomDocument") == nil then
+        return nil
+    end
+    local doc = (dmhub.GetTable(CustomDocument.tableName) or {})[docid]
+    if doc == nil or doc:try_get("hidden", false) then
+        return nil
+    end
+    return doc
+end
+
+--- Live lines the attached scripts' objective functions last returned, in
+--- script order. Host-resolved and networked, so any client can read them.
+--- @return string[]
+function LiveEncounter:GetScriptObjectiveLines()
+    local result = {}
+    for _, instance in ipairs(self:try_get("scripts", {})) do
+        local st = self:GetScriptState(instance:try_get("guid", ""))
+        if st ~= nil and type(st.objectiveLines) == "table" then
+            for _, line in ipairs(st.objectiveLines) do
+                if type(line) == "string" then
+                    result[#result + 1] = line
+                end
+            end
+        end
+    end
+    return result
 end
 
 -- The full explanatory text for the objective, shown as a tooltip: states the actual
@@ -6156,6 +6240,12 @@ end
 -- in the networked script state (victoryRemaining). The objective tooltip lists
 -- them under "Still to defeat:". Strings pass through, e.g. "2 more from the tombs".
 --
+-- objective (optional) is function(ctx) returning a string or a list of strings.
+-- When the encounter links a custom objective document (Encounter.objectiveDocId),
+-- the objective tooltip shows that document followed by these lines. The host
+-- runs it each heartbeat and the lines ride in the networked script state
+-- (objectiveLines), so they can carry live progress.
+--
 -- Parameter types: "number" (min/max/default), "string", "boolean",
 -- "choice" (options = {{id=..., text=...}, ...}), and "wave" (one of the
 -- encounter's reinforcement waves; the value is the wave id).
@@ -6282,6 +6372,13 @@ return {
     --         tooltip = "The ceiling falls in 2 rounds.",
     --         timer = { remaining = 2, total = 3 },
     --     }
+    -- end,
+
+    -- Uncomment to add live lines under the encounter's custom objective
+    -- document (the builder's "Custom Text"). Runs on the host each heartbeat
+    -- while combat is live; return a string or a list of strings.
+    -- objective = function(ctx)
+    --     return string.format("Rounds survived: %d", ctx.round - 1)
     -- end,
 
     -- Uncomment to make monsters retreat. The Monster AI asks it on the host
@@ -6476,6 +6573,11 @@ local function NormalizeDefinition(def)
     end
     norm.status = def.status
 
+    if def.objective ~= nil and type(def.objective) ~= "function" then
+        return nil, "objective must be a function"
+    end
+    norm.objective = def.objective
+
     if def.retreat ~= nil and type(def.retreat) ~= "function" then
         return nil, "retreat must be a function"
     end
@@ -6563,6 +6665,9 @@ function EncounterScript.DescribeDefinition(def)
     end
     if def.status ~= nil then
         parts[#parts + 1] = "initiative bar status"
+    end
+    if def.objective ~= nil then
+        parts[#parts + 1] = "live objective lines"
     end
     if def.retreat ~= nil then
         parts[#parts + 1] = "decides when monsters retreat"
@@ -7668,6 +7773,34 @@ local function ResolveLiveStatus(instance, def, ctx)
     return list
 end
 
+--Run a script's objective function against the live host ctx. Returns a list
+--of plain strings (a single string becomes one line), false when the script
+--declares no objective function, or nil when it errored (the caller then keeps
+--the last good list).
+local function ResolveLiveObjective(instance, def, ctx)
+    if def.objective == nil then
+        return false
+    end
+    local ok, result = pcall(def.objective, ctx)
+    if not ok then
+        PrintScriptError(instance, "objective error: " .. tostring(result))
+        return nil
+    end
+    if type(result) == "string" then
+        result = { result }
+    end
+    if type(result) ~= "table" then
+        return {}
+    end
+    local lines = {}
+    for _, line in ipairs(result) do
+        if type(line) == "string" and line ~= "" then
+            lines[#lines + 1] = line
+        end
+    end
+    return lines
+end
+
 --Run a victory script's remaining function against the live host ctx and turn
 --what it returns (tokens and/or strings) into player-safe display lines.
 --Returns the list, false when the script declares no remaining function, or nil
@@ -7777,6 +7910,13 @@ local function RunInstanceTick(liveEncounter, instance, q, isLive)
             st.victoryRemaining = nil
         elseif remaining ~= nil then
             st.victoryRemaining = remaining
+        end
+        --lines under the custom objective document (the script's objective function).
+        local objectiveLines = ResolveLiveObjective(instance, def, ctx)
+        if objectiveLines == false then
+            st.objectiveLines = nil
+        elseif objectiveLines ~= nil then
+            st.objectiveLines = objectiveLines
         end
     end
 

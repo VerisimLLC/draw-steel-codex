@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 local movementPause = 0.6
 local stationaryPause = 0.35
 local abilityPause = 0.9
@@ -425,13 +429,13 @@ MonsterAI:RegisterTactic{
 local dwarfGunnerSpeech = {
     portableBallista = {
         "Let's line up this shot...",
-        "Now where's a wall I can nail you to?",
-        "You're on the wrong end of a Dwarvish Ballista",
+        H"Now where's a wall I can nail you to?",
+        H"You're on the wrong end of a Dwarvish Ballista",
     },
     newlyRestrained = {
-        "Huh, got you all tied up!",
-        "All fun and games until you get nailed to something.",
-        "Won't be getting out of that easily.",
+        H"Huh, got you all tied up!",
+        H"All fun and games until you get nailed to something.",
+        H"Won't be getting out of that easily.",
     },
 }
 
@@ -697,14 +701,14 @@ RegisterCube{
 
 local dwarfTrapperSpeech = {
     concussiveBolts = {
-        "I'll knock you into next week!",
-        "You won't see this coming!",
-        "Everyone has a plan until a Dwarf nails them to a wall!",
+        H"I'll knock you into next week!",
+        H"You won't see this coming!",
+        H"Everyone has a plan until a Dwarf nails them to a wall!",
     },
     steamPoweredSnare = {
-        "Now, I'll ensnare you!",
-        "Let's see you escape from this!",
-        "You won't get away!",
+        H"Now, I'll ensnare you!",
+        H"Let's see you escape from this!",
+        H"You won't get away!",
     },
 }
 

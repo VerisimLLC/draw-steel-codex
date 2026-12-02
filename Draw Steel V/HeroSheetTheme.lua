@@ -1379,6 +1379,7 @@ end
 
 --- @class HeroSheetButtonsArgs
 --- @field onDone nil|fun() a save-as-you-go window: one Done button
+--- @field doneButton nil|fun(button: Panel) given the Done button once built (a window that relabels it)
 --- @field onCancel nil|fun() a commit window: Cancel...
 --- @field onSave nil|fun() ...and Save
 --- @field saveText nil|string Save's words when the window commits something else ("Delete")
@@ -1457,6 +1458,9 @@ function HeroSheetTheme.WindowButtons(args)
         buttons[#buttons+1] = HeroSheetTheme.WindowButton(args.saveText or "Save", args.onSave, true)
     else
         buttons[#buttons+1] = HeroSheetTheme.WindowButton("Done", args.onDone or function() end, true)
+        if args.doneButton ~= nil then
+            args.doneButton(buttons[#buttons])
+        end
     end
     return gui.Panel{
         width = "auto",

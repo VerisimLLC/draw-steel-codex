@@ -39,6 +39,7 @@ end
 --- @field _tmp_boundCaster nil|creature The creature a temporary clone was generated for.
 --- @field _tmp_partOfAbility nil|string On the clone of an invoked Custom Ability: the name of the ability that invoked it, whose step it is.
 --- @field _tmp_usedAsAbility nil|boolean On the clone of an invoked ability that is one of the creature's own (named, or chosen from a list), used as part of the invoker.
+--- @field _tmp_pickedChoice nil|boolean On a choice the action bar offers from a list (Practical Magic's options), when the player picks it as their own action rather than inside an invoked ability.
 --- @field _tmp_forcedMoveStability nil|{requested: number, stability: number, ignored: boolean} On a forced-movement clone: the push before stability and what stability took off, for play observers (see ActivatedAbilityInvokeAbilityBehavior.NoteStability).
 --- @field forcedMovementStraightUp boolean A forced-movement clone that moves its creature straight up ("vertical push straight up N").
 --- @field promptDeciderId nil|string Charid of the creature who picks the answer to this ability's prompt, when that is not the invoker (Behold the Face of Justice!'s push). Usually unset: read with try_get.
@@ -1689,6 +1690,16 @@ function ActivatedAbility.FormatFilterReason(reasonedFilter, symbols)
 	return string.format("%s (%s)%s", reason, sourceName, terminator)
 end
 
+--- True when targetToken is an object hidden from players (a concealed Snare Trap)
+--- and the local user is not in the Director experience. Such an object is no
+--- target and must get no targeting marker or reason either: any of those would
+--- give its position away. Revealing the object, or being the Director, makes it false.
+--- @param targetToken CharacterToken
+--- @return boolean
+function ActivatedAbility.ObjectHiddenFromLocalPlayer(targetToken)
+	return targetToken.isObject and targetToken.objectInvisibleToPlayers and not dmhub.isDM
+end
+
 --- @param casterToken CharacterToken
 --- @param targetToken CharacterToken
 --- @param symbols table
@@ -1746,7 +1757,7 @@ function ActivatedAbility:TargetPassesFilter(casterToken, targetToken, symbols, 
 	--An object hidden from players (a concealed Snare Trap) is not a target
 	--outside the Director experience, like an invisible creature. Targeting it
 	--would reveal it.
-	if targetToken.isObject and targetToken.objectInvisibleToPlayers and not dmhub.isDM then
+	if ActivatedAbility.ObjectHiddenFromLocalPlayer(targetToken) then
 		return false
 	end
 

@@ -23,7 +23,7 @@ local mod = dmhub.GetModLoading()
 --- @field fastTerrain boolean If true, an area marked with this keyword is Fast Terrain: entering its squares on foot or swimming costs half, and half a square left over at the end of a move is lost. Engine: Aura.fastTerrain, read by CharacterToken.GetMoveCostFn.
 --- @field water boolean If true, an area marked with this keyword counts as water. Uses the same terrain rule flag name as tiles (asset.rules.water).
 --- @field concealment boolean If true, an area marked with this keyword grants concealment. Uses the same terrain rule flag name as tiles (asset.rules.concealment).
---- @field coversSky boolean If true, an area marked with this keyword shelters creatures from the sky (a tree canopy, an awning): a creature in it is not "Exposed To Sky" even on a floor with no ceiling. No terrain effect of its own.
+--- @field coversSky boolean If true, an area marked with this keyword shelters creatures from the sky (a tree canopy, an awning): a creature in it is not "Exposed To Sky" even on a floor with no ceiling, and weather (rain, snow) is not drawn over it. No terrain effect of its own.
 --- @field climbable boolean If true, an area marked with this keyword can be climbed, like a climbable wall: creatures in it may climb up to the ceiling of the floor.
 --- @field climbersOnly boolean Only meaningful when climbable is true: restricts climbing to natural climbers (climb speed >= walk speed), matching walls' "Climbable (Climbers Only)". Uses the same terrain rule flag name as tiles (rules.climbersOnly).
 --- @field stepped boolean "Stepped Terrain": a 1-square change in ground height whose HIGHER tile is in an area marked with this keyword is a sharp step, not a slope. Forced movement bangs into the step going up (a collision) and is carried out over it going down (falling at the end), exactly like a cliff. Walking is unaffected. Solid building blocks are always stepped without it. Engine: Aura.stepped -> TileGameRules.stepped, read by CharacterToken.FindStraightLinePath.
@@ -1695,6 +1695,32 @@ mod.unloadHandlers[#mod.unloadHandlers+1] = function()
 	ZoneScripts.StopAll()
 end
 
+--Every zone whose type has "Covers the Sky" also keeps weather off its tiles
+--(rain stops at a tree canopy's edge), the way Sheltered zones do. It runs as
+--a built-in zone script beside the keyword's own one, so it shares the same
+--create/locsChanged/destroy guarantees.
+ZoneScripts.skyCoverCode = [[
+local def = {}
+
+def.create = function(zone)
+	zone.data.shelter = dmhub.CreateWeatherShelter{ locs = zone.locs }
+end
+
+def.locsChanged = function(zone)
+	if zone.data.shelter ~= nil then
+		zone.data.shelter:SetLocs(zone.locs)
+	end
+end
+
+def.destroy = function(zone)
+	if zone.data.shelter ~= nil then
+		zone.data.shelter:Destroy()
+		zone.data.shelter = nil
+	end
+end
+
+return def]]
+
 --- Called by MapMarkupPanel at the end of every zone-cache rebuild with the
 --- rebuilt entry lists (painted zones and Entire Map blankets); {} tears
 --- everything down (no map). Instances are keyed by mapid|floorid|zoneid, so
@@ -1718,12 +1744,18 @@ function EnvironmentalKeyword.SyncZoneScripts(entryLists)
 				and entry.locsUserdata ~= nil and #entry.locsUserdata > 0
 				and entry.keywordInfo ~= nil then
 
+				local key = string.format("%s|%s|%s", tostring(mapid), tostring(entry.floorid), tostring(entry.zoneid))
 				local code = entry.keywordInfo:try_get("script")
 				if code ~= nil and code ~= "" then
 					local def = ZoneScripts.Compile(code)
 					if def ~= nil then
-						local key = string.format("%s|%s|%s", tostring(mapid), tostring(entry.floorid), tostring(entry.zoneid))
 						desired[key] = { entry = entry, code = code, def = def }
+					end
+				end
+				if entry.keywordInfo:try_get("coversSky", false) then
+					local def = ZoneScripts.Compile(ZoneScripts.skyCoverCode)
+					if def ~= nil then
+						desired[key .. "|sky"] = { entry = entry, code = ZoneScripts.skyCoverCode, def = def }
 					end
 				end
 			end
@@ -2117,7 +2149,8 @@ local SetData = function(tableName, keywordPanel, keyid)
 	}
 
 	--creatures in an area marked with this keyword are sheltered from the
-	--sky (the "Exposed To Sky" symbol), e.g. under a tree canopy.
+	--sky (the "Exposed To Sky" symbol), e.g. under a tree canopy, and weather
+	--stays off it (ZoneScripts.skyCoverCode).
 	children[#children+1] = gui.Panel{
 		classes = {"formStackedRow"},
 		gui.Check{
@@ -4102,5 +4135,103 @@ GameSystem.RegisterGoblinScriptField{
 		end
 
 		return false
+	end,
+}
+
+--------------------------------------------------------------------------------
+-- WaterSpace: true when a square is water. Water from the caster's own aura
+-- doesn't count, so a nixie can't teleport into its own pool.
+--------------------------------------------------------------------------------
+GameSystem.RegisterGoblinScriptField{
+	target = Loc,
+	name = "WaterSpace",
+	type = "boolean",
+	desc = "True if this location contains water (water terrain, deep map water, a water markup zone, or an aura with the Water keyword). Water from an aura owned by the creature using the ability does not count.",
+	seealso = {"AdjacentToWater", "Environment"},
+	examples = {"target.WaterSpace"},
+	calculate = function(symbolLoc)
+		local engineLoc = rawget(symbolLoc, "_tmp_loc")
+		if engineLoc == nil then
+			return false
+		end
+		local casterid = rawget(symbolLoc, "_tmp_casterid")
+
+		--Look at each aura first, so water from the caster's own aura can be left out.
+		local ownWaterAura = false
+		for _,instance in ipairs(AuraInstancesCoveringSquare(engineLoc)) do
+			local ok, water = pcall(function() return instance:GetWater() end)
+			if ok and water then
+				if casterid ~= nil and instance:try_get("casterid") == casterid then
+					ownWaterAura = true
+				else
+					return true
+				end
+			end
+		end
+
+		--GetTileRulesAtLoc returns nil off-map / where there is no terrain.
+		local rules = dmhub.GetTileRulesAtLoc(engineLoc)
+		return rules ~= nil and rules.water == true and not ownWaterAura
+	end,
+}
+
+--The name of an aura placed on the map (an aura instance), or nil if it has none.
+local function AuraInstanceName(instance)
+	local auraDef = instance:try_get("aura")
+	return auraDef ~= nil and auraDef:try_get("name") or nil
+end
+
+--------------------------------------------------------------------------------
+-- Which auras cover a square, and who controls them. Same names as the
+-- creature symbols, so formulas read the same for creatures and squares.
+--------------------------------------------------------------------------------
+GameSystem.RegisterGoblinScriptField{
+	target = Loc,
+	name = "Auras Affecting",
+	type = "set",
+	desc = "The names of the auras covering this location.",
+	seealso = {"AurasCaster", "Environment"},
+	examples = {"target.AurasAffecting has \"Seafoam Pool\""},
+	calculate = function(symbolLoc)
+		local result = {}
+		local engineLoc = rawget(symbolLoc, "_tmp_loc")
+		if engineLoc ~= nil then
+			for _,instance in ipairs(AuraInstancesCoveringSquare(engineLoc)) do
+				local name = AuraInstanceName(instance)
+				if name ~= nil then
+					result[#result+1] = name
+				end
+			end
+		end
+		return StringSet.new{ strings = result }
+	end,
+}
+
+GameSystem.RegisterGoblinScriptField{
+	target = Loc,
+	name = "AurasCaster",
+	type = "function",
+	desc = "Given the name of an aura covering this location, returns the creature controlling it. Nothing if no aura of that name covers the location, or if it has no controlling creature (map zones).",
+	seealso = {"Auras Affecting"},
+	examples = {"target.AurasCaster(\"Seafoam Pool\")"},
+	calculate = function(symbolLoc)
+		return function(auraname)
+			local engineLoc = rawget(symbolLoc, "_tmp_loc")
+			if engineLoc == nil or type(auraname) ~= "string" then
+				return nil
+			end
+			auraname = string.lower(auraname)
+			for _,instance in ipairs(AuraInstancesCoveringSquare(engineLoc)) do
+				local name = AuraInstanceName(instance)
+				local casterid = instance:try_get("casterid")
+				if name ~= nil and casterid ~= nil and string.lower(name) == auraname then
+					local casterToken = dmhub.GetTokenById(casterid)
+					if casterToken ~= nil then
+						return casterToken.properties
+					end
+				end
+			end
+			return nil
+		end
 	end,
 }

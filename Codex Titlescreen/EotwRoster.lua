@@ -41,7 +41,32 @@ setting{
     storage = "preference",
 }
 
+--A debug "New Player Window" child is told its parent's server on the
+--command line (--eotw-staging / --eotw-release; see
+--EncounterOfTheWeek.CodexMenuItems). It signs in as the secondary account,
+--which has its own eotw:server preference and may not be an admin, so the
+--flag wins over both. nil when launched without one. Read once.
+local m_launchServer = nil ---@type string|nil
+local m_launchServerRead = false
+function EotwRoster.LaunchServer()
+    if not m_launchServerRead then
+        m_launchServerRead = true
+        for _,arg in ipairs(dmhub.commandLineArguments or {}) do
+            if arg == "--eotw-staging" then
+                m_launchServer = "staging"
+            elseif arg == "--eotw-release" then
+                m_launchServer = "release"
+            end
+        end
+    end
+    return m_launchServer
+end
+
 function EotwRoster.UseStaging()
+    local launched = EotwRoster.LaunchServer()
+    if launched ~= nil then
+        return launched == "staging"
+    end
     return dmhub.isAdminAccount == true and dmhub.GetSettingValue("eotw:server") == "staging"
 end
 
@@ -888,6 +913,20 @@ local function ResetToNewHeroLevel(props)
     if props:try_get("victories", 0) ~= 0 then
         props.victories = 0
     end
+end
+
+--A recruited hero also arrives as if fresh from a respite: no conditions or
+--ongoing effects, full Stamina, Recoveries refilled. Effects go first, since
+--one (e.g. Cannot Regain Stamina) can block healing. Call after
+--ResetToNewHeroLevel (Victories 0, so Rest banks no XP; keepLevel holds the
+--Level), inside a ModifyProperties.
+---@param props character
+local function ResetToFreshFromRespite(props)
+    props.inflictedConditions = {}
+    props.ongoingEffects = {}
+    props.temporary_hitpoints = 0
+    props.damage_taken = 0
+    props:Rest("long", true, true)
 end
 
 --Import one hero's record from the city into its working copy.
@@ -2085,6 +2124,7 @@ function EotwRoster.RecruitPregen(pregenId, name, onDone)
             undoable = false,
             execute = function()
                 ResetToNewHeroLevel(tok.properties --[[@as character]])
+                ResetToFreshFromRespite(tok.properties --[[@as character]])
             end,
         }
         JoinRoster(tok, onDone, "pregen")
@@ -2151,6 +2191,7 @@ function EotwRoster.RecruitTitlescreenHero(source, name, onDone)
                 --saves this stripped copy over the original's char-cache.
                 props.originalid = charid
                 ResetToNewHeroLevel(props)
+                ResetToFreshFromRespite(props)
                 --no items: the pack and every equipment slot.
                 props.inventory = {}
                 props.equipment = {}

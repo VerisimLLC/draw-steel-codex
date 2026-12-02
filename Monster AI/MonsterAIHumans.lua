@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 local humanGroup = {"Human"}
 local deathCultistMonster = {"Human Death Cultist"}
 
@@ -8,7 +12,7 @@ local abilityPause = 1.0
 
 local speechLines = {
     riseMyMinions = {"Rise! Your work is not done!", "Death is no excuse!"},
-    drainingScythe = {"Your life is mine!"},
+    drainingScythe = {H"Your life is mine!"},
 }
 
 local deathScytheDrainMode = 2

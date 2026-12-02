@@ -1603,16 +1603,35 @@ function g_chrome.FullScreenDialogOpen()
     return false
 end
 
---The strip shows while a window owns it, except under the character sheet
---or another full-screen dialog: those live in the main dialog layer, below
---this one, so the strip would cover their close buttons.
+--True while a full-screen page is up in the game hud's shop layer: the Shop,
+--the Inventory and the Codex Library all open there (OpenShopScreen in
+--CodexTitleBar.lua, OpenLibraryScreen in CodexLibraryScreen.lua) and destroy
+--themselves on close. That layer is below this one, so the strip would cover
+--the top right of their headers ("Browse Free Items" in the Shop).
+function g_chrome.ShopLayerPageOpen()
+    local hud = GameHud.instance
+    local layer = hud ~= nil and hud.shopPanel or nil
+    if not layer or not layer.valid then
+        return false
+    end
+    for _, child in ipairs(layer.children) do
+        if child.valid and not child:HasClass("hidden") and not child:HasClass("collapsed") then
+            return true
+        end
+    end
+    return false
+end
+
+--The strip shows while a window owns it, except under the character sheet,
+--another full-screen dialog or a page in the shop layer: those all sit below
+--this layer, so the strip would cover their close buttons and headers.
 function g_chrome.SyncShown()
     local strip = g_chrome.strip
     if strip == nil or not strip.valid then
         return
     end
     local hide = g_chrome.owner == nil or dmhub.inCharacterSheet or g_chrome.suppressed == true
-        or g_chrome.FullScreenDialogOpen()
+        or g_chrome.FullScreenDialogOpen() or g_chrome.ShopLayerPageOpen()
     if strip:HasClass("collapsed") ~= hide then
         strip:SetClass("collapsed", hide)
     end
@@ -1708,12 +1727,26 @@ function g_chrome.ShowImage(holder, image, color, saturation)
                 height = "100%",
                 bgimage = image,
                 bgcolor = color or "white",
+                --a fit that needs the picture's own shape (loading art) runs
+                --again once it is known.
+                imageLoaded = function(element)
+                    local w, h = element.bgimageWidth, element.bgimageHeight
+                    if holder.valid and holder.data.imagePanel == element and w ~= nil and h ~= nil and w > 0 and h > 0 then
+                        holder.data.imageAspect = w / h
+                        if holder.data.refit ~= nil then
+                            holder.data.refit()
+                        end
+                    end
+                end,
             }
             holder:AddChild(child)
         end
         holder.data.imagePanel = child
         holder.data.image = image
         holder.data.imageRect = nil
+        holder.data.imageBox = nil
+        holder.data.imageAspect = nil
+        holder.data.refit = nil
     end
     if child ~= nil then
         child.selfStyle.bgcolor = color or "white"
@@ -1721,12 +1754,28 @@ function g_chrome.ShowImage(holder, image, color, saturation)
     end
 end
 
---Crops the image ShowImage put in holder so a whole-map picture covers the
---window without being stretched (the picture has the map's shape).
-function g_chrome.CoverFit(holder, body, mapid)
+--The crop (0-1 image coordinates) that makes a picture of shape imageAspect
+--(width over height) cover a w x h box without being stretched.
+function g_chrome.CoverRect(imageAspect, w, h)
+    local boxAspect = w / h
+    if imageAspect > boxAspect then
+        local f = boxAspect / imageAspect
+        return {x1 = (1 - f) / 2, y1 = 0, x2 = (1 + f) / 2, y2 = 1}
+    end
+    local f = imageAspect / boxAspect
+    return {x1 = 0, y1 = (1 - f) / 2, x2 = 1, y2 = (1 + f) / 2}
+end
+
+--Crops the image ShowImage put in holder so it covers the window without
+--being stretched: by the picture's own shape once it has loaded, until then
+--by the map's (a whole-map picture's shape; other art, source "art", waits).
+function g_chrome.CoverFit(holder, body, mapid, source)
     local child = holder ~= nil and holder.valid and holder.data.imagePanel or nil
     if child == nil or not child.valid or body == nil or not body.valid then
         return
+    end
+    holder.data.refit = function()
+        g_chrome.CoverFit(holder, body, mapid, source)
     end
     local w = body.renderedWidth
     local h = body.renderedHeight
@@ -1734,17 +1783,25 @@ function g_chrome.CoverFit(holder, body, mapid)
     if w == nil or h == nil or w <= 0 or h <= 0 or thumbnails == nil then
         return
     end
-    local imageAspect = thumbnails.Aspect(mapid)
-    local boxAspect = w / h
-    local rect
-    if imageAspect > boxAspect then
-        local f = boxAspect / imageAspect
-        rect = {x1 = (1 - f) / 2, y1 = 0, x2 = (1 + f) / 2, y2 = 1}
-    else
-        local f = imageAspect / boxAspect
-        rect = {x1 = 0, y1 = (1 - f) / 2, x2 = 1, y2 = (1 + f) / 2}
+    local imageAspect = holder.data.imageAspect
+    if imageAspect == nil and source ~= "art" then
+        imageAspect = thumbnails.Aspect(mapid)
     end
-    g_chrome.SetImageRect(holder, rect)
+    if imageAspect == nil then
+        return
+    end
+    g_chrome.SetImageRect(holder, g_chrome.CoverRect(imageAspect, w, h))
+end
+
+--Whether the picture in holder has the shape of box, as far as is known
+--(true until it has loaded). A thumbnail taken before its map was resized
+--does not, and would be stretched into the map's place.
+function g_chrome.PictureFitsBox(holder, box)
+    local aspect = holder.data.imageAspect
+    if aspect == nil or box.width <= 0 or box.height <= 0 then
+        return true
+    end
+    return math.abs(aspect / (box.width / box.height) - 1) <= 0.03
 end
 
 --Crops the image ShowImage put in holder to rect (0-1 image coordinates),
@@ -1754,8 +1811,155 @@ function g_chrome.SetImageRect(holder, rect)
     if child == nil or not child.valid then
         return
     end
+    if holder.data.imageBox ~= nil then
+        g_chrome.SetImageBox(holder, nil)
+    end
     child.selfStyle.imageRect = rect
     holder.data.imageRect = rect
+end
+
+--Places the image ShowImage put in holder at box {x, y, width, height}
+--(pixels from the holder's top left), uncropped; nil fills the holder again.
+--Remembered so a cover can show the picture the same way.
+function g_chrome.SetImageBox(holder, box)
+    local child = holder ~= nil and holder.valid and holder.data.imagePanel or nil
+    if child == nil or not child.valid then
+        return
+    end
+    if holder.data.imageRect ~= nil then
+        child.selfStyle.imageRect = {x1 = 0, y1 = 0, x2 = 1, y2 = 1}
+        holder.data.imageRect = nil
+    end
+    holder.data.imageBox = box
+    if box == nil then
+        child.selfStyle.width = "100%"
+        child.selfStyle.height = "100%"
+        child.x = 0
+        child.y = 0
+        return
+    end
+    child.selfStyle.width = box.width
+    child.selfStyle.height = box.height
+    child.x = box.x
+    child.y = box.y
+end
+
+--Whether two image boxes are the same to within half a pixel.
+function g_chrome.SameBox(a, b)
+    if a == nil or b == nil then
+        return a == b
+    end
+    return math.abs(a.x - b.x) < 0.5 and math.abs(a.y - b.y) < 0.5
+        and math.abs(a.width - b.width) < 0.5 and math.abs(a.height - b.height) < 0.5
+end
+
+--Map pictures placed where the map itself will be. A window opened by a drop
+--zooms its map to fit (Tabletop.FrameWhenLive): until then it shows the
+--map's thumbnail, and if the thumbnail filled the window the picture jumped
+--and ghosted as the live map faded in under it. Placed at the map's real
+--size and spot, the live map lands exactly on it.
+
+--The world rectangle the camera shows in a w x h window body once
+--dmhub.FrameMapArea(area) has framed it ({} = the whole map): the area
+--grown by FrameMapArea's 1.04 margin, fitted, centred. Square tiles, one
+--world unit each. nil when the map is gone.
+function g_chrome.FramedView(mapid, area, w, h)
+    local map = game.GetMap(mapid)
+    if map == nil or not map.valid or w <= 0 or h <= 0 then
+        return nil
+    end
+    local d = map.dimensions
+    local x1, y1, x2, y2 = d.x, d.y, d.z, d.w
+    if area ~= nil and area.x1 ~= nil then
+        x1, y1 = math.min(area.x1, area.x2), math.min(area.y1, area.y2)
+        x2, y2 = math.max(area.x1, area.x2), math.max(area.y1, area.y2)
+    end
+    --tiles x1..x2-1 (x2 exclusive), each centred on its coordinate.
+    local cx, cy = (x1 + x2 - 1) / 2, (y1 + y2 - 1) / 2
+    local scale = math.min(w / ((x2 - x1) * 1.04), h / ((y2 - y1) * 1.04))
+    local hw, hh = w / scale / 2, h / scale / 2
+    return {x1 = cx - hw, y1 = cy - hh, x2 = cx + hw, y2 = cy + hh}
+end
+
+--Where a whole-map picture lies in a w x h window body showing view (world
+--units, as dmhub.cameraUsableBounds), as a box for g_chrome.SetImageBox.
+--source is MapThumbnail.Image's: a captured thumbnail shows the map shrunk
+--about its centre by (H-1)/H for a map H tiles high (MapExportCamera frames
+--the outer tiles' centres); pack art is taken to be the whole map. nil for
+--any other picture.
+function g_chrome.MapPictureBox(mapid, source, view, w, h)
+    local map = game.GetMap(mapid)
+    if map == nil or not map.valid or view == nil or (source ~= "thumbnail" and source ~= "pack") then
+        return nil
+    end
+    local d = map.dimensions
+    local mapW, mapH = d.z - d.x, d.w - d.y
+    if mapW <= 0 or mapH <= 1 then
+        return nil
+    end
+    local cx, cy = (d.x + d.z - 1) / 2, (d.y + d.w - 1) / 2
+    local pw, ph = mapW, mapH
+    if source == "thumbnail" then
+        ph = mapH - 1
+        pw = ph * mapW / mapH
+    end
+    local vw, vh = view.x2 - view.x1, view.y2 - view.y1
+    if vw <= 0 or vh <= 0 then
+        return nil
+    end
+    --world y runs up the screen; panel y runs down.
+    return {
+        x = (cx - pw / 2 - view.x1) / vw * w,
+        y = (view.y2 - (cy + ph / 2)) / vh * h,
+        width = pw / vw * w,
+        height = ph / vh * h,
+    }
+end
+
+--The size of a window's map body. Worked out from the window's size, since
+--a body that was just made has not been laid out yet and reports a default
+--size; a maximized window is not its stored size, so it uses whichever of
+--its bodies is laid out.
+function g_chrome.BodySize(rec)
+    if rec.maximized then
+        for _, body in ipairs({rec.liveBody, rec.frozenBody}) do
+            if body ~= nil and body.valid and (body.renderedWidth or 0) > 0 and (body.renderedHeight or 0) > 0 then
+                return body.renderedWidth, body.renderedHeight
+            end
+        end
+    end
+    return rec.width or 0, (rec.height or 0) - TITLE_HEIGHT
+end
+
+--Fits the whole-map picture (thumbnail, pack or loading art) a frozen
+--window shows: where the map will land when the window has a frame waiting
+--for its map (rec.pendingFrame, set by Tabletop.FrameWhenLive), else
+--cropped to cover the window.
+function g_chrome.FitFrozenPicture(rec, source)
+    local holder = rec.snapHolder
+    if holder == nil or not holder.valid then
+        return
+    end
+    local pending = rec.pendingFrame
+    if pending ~= nil and pending.mapid == rec.mapid and (source == "thumbnail" or source == "pack") then
+        local w, h = g_chrome.BodySize(rec)
+        local box = g_chrome.MapPictureBox(rec.mapid, source, g_chrome.FramedView(rec.mapid, pending.area, w, h), w, h)
+        if box ~= nil and g_chrome.PictureFitsBox(holder, box) then
+            --checked again once the picture has loaded.
+            holder.data.refit = function()
+                if holder.valid and rec.snapHolder == holder then
+                    g_chrome.FitFrozenPicture(rec, source)
+                end
+            end
+            if not g_chrome.SameBox(box, holder.data.imageBox) then
+                g_chrome.SetImageBox(holder, box)
+            end
+            holder.data.fit = {source = source, frame = pending}
+            return
+        end
+    end
+    holder.data.fit = nil
+    g_chrome.CoverFit(holder, rec.frozenBody, rec.mapid, source)
 end
 
 --Adds or removes a class on a panel and everything inside it (opacity does
@@ -1789,14 +1993,23 @@ g_chrome.coverFadeSeconds = 0.3
 function g_chrome.CoverPanel(rec)
     local imageHolder = HolderPanel()
     local tokenSlot = HolderPanel()
+    --the window's own colour, so the map void looks as it does live. Its
+    --own layer: under a picture it goes when the fade starts, since a
+    --backing and a picture fading together let the map show through both
+    --and the window darkens halfway.
+    local backing = gui.Panel{
+        floating = true,
+        interactable = false,
+        halign = "left",
+        valign = "top",
+        width = "100%",
+        height = "100%",
+        bgimage = "panels/square.png",
+        bgcolor = "#100d0bff",
+    }
     return gui.Panel{
         classes = {"tabletopCover", "collapsed"},
         styles = {
-            {
-                selectors = {"tabletopCover"},
-                --the window's own colour, so the map void looks as it does live.
-                bgcolor = "#100d0bff",
-            },
             {
                 selectors = {"coverFading"},
                 opacity = 0,
@@ -1810,13 +2023,13 @@ function g_chrome.CoverPanel(rec)
         valign = "center",
         width = "100%",
         height = "100%",
-        bgimage = "panels/square.png",
-        data = { imageHolder = imageHolder, tokenSlot = tokenSlot, tokenLayer = nil, fading = false },
+        data = { backing = backing, imageHolder = imageHolder, tokenSlot = tokenSlot, tokenLayer = nil, fading = false },
         --only while shown: a collapsed panel does not think.
         thinkTime = 0.02,
         think = function(element)
             g_chrome.UpdateCover(rec)
         end,
+        backing,
         imageHolder,
         tokenSlot,
     }
@@ -1866,6 +2079,7 @@ function g_chrome.UpdateCover(rec)
             g_chrome.ReturnCoverTokens(rec, panel)
             panel:SetClass("collapsed", true)
             g_chrome.SetTreeClass(panel, "coverFading", false)
+            panel.data.backing:SetClass("collapsed", false)
             panel.data.fading = false
         end
         return
@@ -1873,13 +2087,24 @@ function g_chrome.UpdateCover(rec)
 
     if not cover.placeholder then
         local holder = panel.data.imageHolder
-        if cover.imageRect == nil and holder.data.imageRect ~= nil then
-            --an earlier cover's crop: start the picture afresh, uncropped.
+        if (cover.imageRect == nil and holder.data.imageRect ~= nil) or (cover.imageBox == nil and holder.data.imageBox ~= nil) then
+            --an earlier cover's crop or placement: start the picture afresh.
             g_chrome.ShowImage(holder, nil)
         end
         g_chrome.ShowImage(holder, cover.image)
         if cover.imageRect ~= nil then
             g_chrome.SetImageRect(holder, cover.imageRect)
+        end
+        local box = cover.imageBox
+        local fit = cover.fit --[[@as nil|{source: string, frame: {applied: boolean}}]]
+        if box ~= nil and fit ~= nil and fit.frame.applied and rec.id == g_liveId then
+            --the frame has landed: placed on the map as the camera really
+            --shows it (the same spot, unless the zoom limits stopped the frame).
+            local w, h = g_chrome.BodySize(rec)
+            box = g_chrome.MapPictureBox(cover.mapid, fit.source, dmhub.cameraUsableBounds, w, h) or box
+        end
+        if box ~= nil and not g_chrome.SameBox(box, holder.data.imageBox) then
+            g_chrome.SetImageBox(holder, box)
         end
     else
         g_chrome.ShowImage(panel.data.imageHolder, nil)
@@ -1901,6 +2126,9 @@ function g_chrome.UpdateCover(rec)
         --a little past the fade, so the cover is fully clear when it goes.
         panel.data.fadeEnd = dmhub.Time() + g_chrome.coverFadeSeconds + 0.05
         g_chrome.SetTreeClass(panel, "coverFading", fading)
+        --a picture fades straight onto the live map, which has the
+        --backing's colour around the map.
+        panel.data.backing:SetClass("collapsed", fading and not cover.placeholder)
     end
 end
 
@@ -3546,26 +3774,27 @@ local function ResolveLive()
 end
 
 --What a frozen window shows, whether that is just a placeholder (no
---snapshot this session and no loading-screen art), and whether it is the
---map's snapshot (the map as the window last showed it).
+--snapshot this session and no loading-screen art), whether it is the
+--map's snapshot (the map as the window last showed it), and otherwise what
+--picture it is: MapThumbnail.Image's source ("thumbnail", "pack", "art").
 local function FrozenImage(rec)
     if dmhub.HasMapSnapshot(rec.mapid) then
-        return "#MapSnapshot:" .. rec.mapid, false, true
+        return "#MapSnapshot:" .. rec.mapid, false, true, "snapshot"
     end
     --no snapshot yet (the engine is about to visit the map for one): the
     --map's thumbnail, else its pack art, else its loading art.
     local thumbnails = rawget(_G, "MapThumbnail")
     if thumbnails ~= nil then
-        local image = thumbnails.Image(rec.mapid)
+        local image, source = thumbnails.Image(rec.mapid)
         if image ~= nil then
-            return image, false, false
+            return image, false, false, source
         end
     end
     local map = game.GetMap(rec.mapid)
     if map ~= nil and map.valid and type(map.loadingScreenImage) == "string" and map.loadingScreenImage ~= "" then
-        return map.loadingScreenImage, false, false
+        return map.loadingScreenImage, false, false, "art"
     end
-    return "panels/square.png", true, false
+    return "panels/square.png", true, false, nil
 end
 
 Tabletop.FrozenImage = FrozenImage
@@ -3693,7 +3922,7 @@ Refresh = function()
             end
             local round = nil
             if not live then
-                local image, placeholder, snapshot = FrozenImage(rec)
+                local image, placeholder, snapshot, source = FrozenImage(rec)
                 if placeholder then
                     g_chrome.ShowImage(rec.snapHolder, nil)
                 elseif snapshot then
@@ -3701,9 +3930,9 @@ Refresh = function()
                 else
                     --a picture of the whole map (its thumbnail, pack art or
                     --loading art) until the engine visits the map for its
-                    --snapshot: cropped to the window's shape, not stretched.
+                    --snapshot: never stretched (g_chrome.FitFrozenPicture).
                     g_chrome.ShowImage(rec.snapHolder, image)
-                    g_chrome.CoverFit(rec.snapHolder, rec.frozenBody, rec.mapid)
+                    g_chrome.FitFrozenPicture(rec, source)
                 end
                 rec.frozenSnapshot = snapshot
                 rec.frozenBody:SetClass("tabletopPlaceholder", placeholder)
@@ -4127,20 +4356,23 @@ local function OnCurrentMapChanged(newMapId, fromMapId)
     g_chrome.cover = nil
     if target ~= nil and dmhub.mapTransitionMapId == newMapId then
         local image, placeholder
-        local imageRect = nil
+        local imageRect, imageBox, fit = nil, nil, nil
         if target.id == prevLiveId and fromMapId ~= nil and dmhub.HasMapSnapshot(fromMapId) then
             image, placeholder = "#MapSnapshot:" .. fromMapId, false
         else
             image, placeholder = FrozenImage({mapid = prevMapIds[target.id] or newMapId})
-            --a whole-map picture (thumbnail, pack art) is cropped to the
-            --window's shape; uncropped, the picture jumped as the cover
+            --a whole-map picture (thumbnail, pack art) is shown as the
+            --frozen window showed it (cropped, or placed where the map
+            --will land); otherwise the picture jumped as the cover
             --replaced the frozen window.
             local shown = target.snapHolder
             if shown ~= nil and shown.valid and shown.data.image == image then
                 imageRect = shown.data.imageRect
+                imageBox = shown.data.imageBox
+                fit = shown.data.fit
             end
         end
-        g_chrome.cover = {windowId = target.id, mapid = newMapId, image = image, placeholder = placeholder, imageRect = imageRect}
+        g_chrome.cover = {windowId = target.id, mapid = newMapId, image = image, placeholder = placeholder, imageRect = imageRect, imageBox = imageBox, fit = fit}
         --a frozen window showing its map's live tokens: the cover shows them too.
         if target.id ~= prevLiveId and target.tokenLayer ~= nil and target.tokenLayer.valid and not target.tokenLayer:HasClass("collapsed") then
             g_chrome.cover.tokenLayer = target.tokenLayer
@@ -8118,17 +8350,52 @@ end
 --options (optional): name, the title when mapid is nil (a map not in the
 --game yet); loading, show "Loading map..." in the body (Tabletop.ShowLoadingWindow);
 --statusLabel, a line shown under it with a spinner above (an import's progress).
+--wholeMap: the drop opens a new window framed on the whole map, so its
+--picture goes where the map will be (g_chrome.FitFrozenPicture).
 --- @param mapid string|nil
---- @param options nil|{name: nil|string, loading: nil|boolean, statusLabel: nil|Panel}
+--- @param options nil|{name: nil|string, loading: nil|boolean, statusLabel: nil|Panel, wholeMap: nil|boolean}
 local function BuildMapDropPreview(mapid, width, height, options)
     options = options or {}
     local layer = DocumentsLayer()
     if layer == nil then
         return nil
     end
-    local image, placeholder = "panels/square.png", true
+    local image, placeholder, snapshot, source = "panels/square.png", true, false, nil
     if mapid ~= nil then
-        image, placeholder = FrozenImage({mapid = mapid})
+        image, placeholder, snapshot, source = FrozenImage({mapid = mapid})
+    end
+    --the picture, fitted as the window the drop makes will show it: never
+    --stretched (loading art keeps its own shape).
+    local holder = g_chrome.HolderPanel()
+    if not placeholder then
+        g_chrome.ShowImage(holder, image, "#8a8a8aff", 0.12)
+    end
+    if not placeholder and not snapshot and mapid ~= nil then
+        local bodyW, bodyH = width, height - TITLE_HEIGHT
+        local box = nil
+        if options.wholeMap then
+            box = g_chrome.MapPictureBox(mapid, source, g_chrome.FramedView(mapid, {}, bodyW, bodyH), bodyW, bodyH)
+        end
+        if box ~= nil then
+            g_chrome.SetImageBox(holder, box)
+        end
+        --placed where the map will be, unless the picture turns out not to
+        --have the map's shape; otherwise cropped to cover, by its own shape
+        --once it has loaded.
+        local function Fit()
+            if box ~= nil and g_chrome.PictureFitsBox(holder, box) then
+                return
+            end
+            local aspect = holder.data.imageAspect
+            if aspect == nil and source ~= "art" then
+                aspect = Tabletop.MapAspect(mapid)
+            end
+            if aspect ~= nil and aspect > 0 and bodyW > 0 and bodyH > 0 then
+                g_chrome.SetImageRect(holder, g_chrome.CoverRect(aspect, bodyW, bodyH))
+            end
+        end
+        holder.data.refit = Fit
+        Fit()
     end
     local loadingChildren = {}
     if options.statusLabel ~= nil then
@@ -8179,9 +8446,9 @@ local function BuildMapDropPreview(mapid, width, height, options)
         gui.Panel{
             width = "100%",
             height = "100% available",
-            bgimage = image,
-            bgcolor = cond(placeholder, "#1b1814ff", "#8a8a8aff"),
-            saturation = cond(placeholder, 1, 0.12),
+            bgimage = "panels/square.png",
+            bgcolor = cond(placeholder, "#1b1814ff", "#100d0bff"),
+            holder,
             gui.Panel{
                 classes = {cond(options.loading, nil, "collapsed")},
                 width = "auto",
@@ -8274,7 +8541,10 @@ function Tabletop.MapRowDragging(row, mapid, options)
 
     local x, y, width, height = MapDropRect(mapid, options.aspect)
     if drag.preview == nil or not drag.preview.valid then
-        drag.preview = BuildMapDropPreview(mapid, width, height, {name = options.name})
+        --as Tabletop.MapRowDropped decides: a new window with no shape given
+        --is framed on the whole map.
+        local wholeMap = mapid ~= nil and options.aspect == nil and WindowForMap(mapid) == nil and Tabletop.MapAspect(mapid) ~= nil
+        drag.preview = BuildMapDropPreview(mapid, width, height, {name = options.name, wholeMap = wholeMap})
     end
     local preview = drag.preview
     if preview ~= nil and preview.valid then
@@ -8420,6 +8690,21 @@ end
 --- @param area {x1: nil|number, y1: nil|number, x2: nil|number, y2: nil|number} tiles, x2/y2 exclusive; {} = the whole map
 function Tabletop.FrameWhenLive(rec, mapid, area)
     local deadline = dmhub.Time() + 60
+    --the window's picture of the map, until then, goes where the frame will
+    --put the map (g_chrome.FitFrozenPicture); applied marks when it has.
+    local pending = {mapid = mapid, area = area, applied = false}
+    rec.pendingFrame = pending
+    if rec.id ~= g_liveId and rec.snapHolder ~= nil and rec.snapHolder.valid and rec.mapid == mapid then
+        local _, placeholder, snapshot, source = FrozenImage(rec)
+        if not placeholder and not snapshot then
+            g_chrome.FitFrozenPicture(rec, source)
+        end
+    end
+    local function Done()
+        if rec.pendingFrame == pending then
+            rec.pendingFrame = nil
+        end
+    end
     dmhub.ScheduleWhen(function()
         return mod.unloaded or dmhub.Time() > deadline
             or (Tabletop.LiveWindowId() == rec.id and game.currentMapId == mapid)
@@ -8427,9 +8712,12 @@ function Tabletop.FrameWhenLive(rec, mapid, area)
         --a frame for the window's new size to reach the camera.
         dmhub.Schedule(0.1, function()
             if mod.unloaded or Tabletop.LiveWindowId() ~= rec.id or game.currentMapId ~= mapid then
+                Done()
                 return
             end
             dmhub.FrameMapArea({x1 = area.x1, y1 = area.y1, x2 = area.x2, y2 = area.y2})
+            pending.applied = true
+            Done()
         end)
     end)
 end

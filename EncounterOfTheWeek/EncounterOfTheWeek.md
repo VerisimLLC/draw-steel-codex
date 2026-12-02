@@ -71,6 +71,15 @@ City is NOT built (waits on David's series City source), so real games start
 every later part with an empty story. See "Encounter series" -> "Carrying
 the story forward".
 
+**Branching scripts, phase 1 (2026-11-24):** a script can fork between
+beats -- `Go to: <beat>` / `Conclusion` / `Defeat`, `Only if:` on a beat or
+a journal, conditions that remember the part's choices, montage results and
+deals, one fight per path, start-only zones, victories without a fight --
+with validator errors and a Paths list, and `/eotwstartat` to test a branch.
+Parser and graph unit-tested (script 1382, edit 1006, negotiation 59); type
+check clean; NOTHING run in the app yet; UNCOMMITTED. See "Branching
+scripts".
+
 **Encounter Rules (2026-10-20):** an optional `Encounter Rules` journal
 document in the map's folder, shown read-only from a book button above
 Journal once combat begins. Verified live 2026-10-20 in an authoring test
@@ -2808,7 +2817,7 @@ Events (fields beyond the run fields):
 | `eotw_town_open` / `eotw_town_close` | client | `seconds`, `reason` (enter_game / close) |
 | `eotw_welcome` | client | `action` shown (first visit on this machine) / discord |
 | `eotw_location_open` / `_close` | client | `location`, `seconds` |
-| `eotw_party_create` / `_join` / `_launch` / `_leave` | client | `runid` (create: from 2026-10-28, sent once the game exists), `encounter`, `board`, `public`; `members`, `slotsFilled`/`slotsTotal`; leave `how` leave / disband |
+| `eotw_party_create` / `_join` / `_launch` / `_leave` | client | `runid` (create: from 2026-10-28, sent once the game exists), `encounter`, `board`, `public` (create, from 2026-12-01: also `playing` solo/friends/public, `observers`, `partyTag`); `members`, `slotsFilled`/`slotsTotal`; leave `how` leave / disband |
 | `eotw_enter_game` | client | `resume`, `members`, `slotsFilled`, `myHeroes`, `host`, `fastLaunch` |
 | `eotw_run_start` / `_resume` | client | `host`, `sittings`, `players`, `partyHeroes`, `heroCount`, `heroClasses`/`heroAncestries`/`heroLevels` (comma lists), `combatStarted`, `lastPhase` (resume) |
 | `eotw_run_end` | client | `outcome`, `how`, `lastPhase`, `lastPhaseSeconds`, `minutes`/`seconds` (this machine's play time in this run, all sittings: for a series part played on in the same game, that part alone, timed from its `eotw_run_start`; before 2026-11-16 a later part reported the whole game), `gameMinutes`/`gameSeconds` (the whole game, every part played in it), `heroesDied`/`heroesSurvived`, `victoriesEarned`, `treasuresEarned`, `rounds`, `combatStarted` |
@@ -5742,7 +5751,22 @@ On every member's client, inside the arrival coroutine:
    - Vacancy across separate paste calls needs a wait: pasted characters
      reach the local mirror only on the server echo, so `WaitForPastedCharacters`
      waits for them to resolve, then `game.UpdateCharacterTokens()`.
-     `UnstackPlacedHeroes` repairs the cross-client race (two players pasting
+   - The paste fans out from the anchor with no idea the zone exists, so a
+     narrow zone (a corridor, an L) spills heroes over its edge. Before
+     returning, `PlaceMyHeroes` runs `EncounterOfTheWeekGame.SeatPastedHeroes`:
+     each of this client's heroes outside the zone moves at once to the next
+     free Start tile in distance order, then one frame's yield lets the moves
+     upload before the arrival record (which reveals the map to the others).
+     This is behind the loading screen, and it covers the encounter test's
+     placement too, which runs no unstack pass. Before 2026-11-28 only
+     `UnstackPlacedHeroes` moved them, about 1 s after the reveal, so players
+     saw heroes jump (David's logs showed it in every solo run on a narrow
+     zone). Built 2026-11-28, UNCOMMITTED. Live-tested the same day in an
+     encounter test of Goblin Ambush (12-tile strip): one of 5 pregens
+     spilled and was seated before arrival, all 5 alone in the zone at
+     ground height. A real launch from the town (behind the held loading
+     screen, several players) has not been run.
+   - `UnstackPlacedHeroes` repairs the cross-client race (two players pasting
      onto the same tile in the same instant) deterministically: sort the pile
      by charid, the lowest keeps the tile, the rest move to the Nth free Start
      tile in a shared order.
@@ -7231,6 +7255,42 @@ to it is `EOTW_MONTAGE_KNACKS.md` at the dmhub repo root. Decisions:
 - The host fixes the version a hero takes at `choose` (`t.knackIndex`);
   `EncounterMontage.TurnOption` is the one way runtime code reads the turn's
   option. A free version resolves as tier 0.
+
+## Branching scripts (phase 1 BUILT 2026-11-24, not run in the app)
+
+The authoring grammar is in the /eotw skill's `script-reference.md`,
+"Branching between beats". In short:
+
+- **Parser** (`EncounterScript.lua`): named beat headings, `Only if:` (beat
+  and journal header, using include spans from `ExpandIncludes`), beat and
+  offer exits, quoted names in conditions, the remembered-part conditions,
+  the start-only clause; `NextBeat`, `BeatExits`, `BeatPaths`,
+  `CheckBranches` (its errors go in `parse.errors`).
+- **Memory** (`EncounterMontage.lua`): `data.path`, `choices`,
+  `beatResults`, `deals`, `fought` in the script document, through
+  `Story()`; cleared by `ResetTest`.
+- **Sequencing** (`EncounterOfTheWeek.lua`, `EncounterGauntlet.lua`): the
+  host follows `NextBeatAfter` (the exit a beat took, skipped beats); a
+  narrative route to another beat ends the narrative (`GauntletLeave`);
+  "Draw Steel!", the after-fight beats and Skip to Combat follow the path.
+- **The fight** is the encounter beat reached (`FightBeatIndex`): its
+  islands, reinforcements, bystanders, AI lines, play area; a start-only
+  zone replaces the Start zone and heroes are moved into it.
+- **Endings without a fight**: `scriptEnding` in the script document,
+  `HostFinishScriptEnding`, and every client's Conclusion watcher; a full
+  victory in town.
+- **Authoring**: validator errors first and a Paths list; `/eotwstartat`.
+
+Not built (phase 2-3): the builder's "leads to" lines, Paths tab, goes-to
+picker, + Branch; path feedback for creators (City). Gaps: the City must keep
+a part's `fought` for `Part N ended without a fight` across games; the
+character sheet's Victory count is not raised by a fightless victory.
+
+To test (after a restart): Goblin Ambush still plays as before; a two-branch
+fixture reaches the right beat and fight on both votes, with "Draw Steel!" on
+both; a peaceful `Go to: Conclusion` from an offer shows the Conclusion and
+records a victory; a failed montage routing to `Go to: Defeat`; a start-only
+clause moves heroes; resume mid-branch; a second client sees the same stage.
 
 ## The document, discovery and sub-documents
 

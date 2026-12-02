@@ -91,14 +91,78 @@ local function KeepAlive(ctx)
     end
 end
 
+--How long weather that ran out (an ability's rain at the end of the round)
+--takes to die away. Weather removed any other way stops at once.
+local FADE_SECONDS = 4
+local FADE_STEP = 0.25
+
+--Thins the particles out to nothing over FADE_SECONDS, lets the ones already
+--in the air finish, then stops the systems. Each system is also given a
+--duration, so the engine stops it on its own if this never finishes.
+local function FadeParticles(ctx, systems)
+    local ok, particles = pcall(Look, ctx.params)
+    if not ok then
+        for _, system in ipairs(systems) do
+            system:Stop()
+        end
+        return
+    end
+    local layers = particles or {}
+    if particles ~= nil and particles[1] == nil then
+        layers = { particles }
+    end
+    local linger = 0
+    for _, options in ipairs(layers) do
+        local life = options.lifetime
+        if type(life) == "table" then
+            life = life.maxVal or life.val
+        end
+        if type(life) == "number" and life > linger then
+            linger = life
+        end
+    end
+    for _, system in ipairs(systems) do
+        if system.alive then
+            system:Set{ duration = FADE_SECONDS + linger + 0.5 }
+        end
+    end
+
+    local elapsed = 0
+    local function Step()
+        elapsed = elapsed + FADE_STEP
+        local left = math.max(0, 1 - elapsed / FADE_SECONDS)
+        for i, system in ipairs(systems) do
+            local options = layers[i]
+            if system.alive and options ~= nil and type(options.rate) == "number" then
+                system:Set{ rate = options.rate * left }
+            end
+        end
+        if left > 0 then
+            dmhub.Schedule(FADE_STEP, Step)
+        end
+    end
+    dmhub.Schedule(FADE_STEP, Step)
+end
+
 local function Stop(ctx)
-    for _, system in ipairs(ctx.state.particles or {}) do
+    local systems = ctx.state.particles or {}
+    ctx.state.particles = nil
+    local atmosphere = ctx.state.atmosphere
+    ctx.state.atmosphere = nil
+
+    if ctx.expired then
+        if atmosphere ~= nil then
+            atmosphere:Stop(FADE_SECONDS)
+        end
+        FadeParticles(ctx, systems)
+        return
+    end
+
+    for _, system in ipairs(systems) do
         system:Stop()
     end
-    ctx.state.particles = nil
-    if ctx.state.atmosphere ~= nil then
-        ctx.state.atmosphere:Stop(1)
-        ctx.state.atmosphere = nil
+    if atmosphere ~= nil then
+        atmosphere:Stop(1)
     end
 end
 ]==]

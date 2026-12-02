@@ -1,0 +1,46 @@
+#!/bin/sh
+# draw-steel-data pre-commit hook: block a commit that changes a YAML asset's content
+# without bumping its top-level mtime (stamp_mtime.py --check --staged).
+#
+# Why: modules and games that override an asset only get our later rules changes when our
+# mtime is newer than their copy (AM93B7SB). See "Compendium YAML: keep mtime current" in
+# the codex CLAUDE.md.
+#
+# Installed into the data repo by tools/data/git-hooks/install.sh, which points the data
+# repo's core.hooksPath at this folder. Skip one commit with `git commit --no-verify`.
+#
+# Fails open: if Python or the script is missing, or the script itself breaks, it says so
+# and lets the commit through. Only unstamped edits block.
+
+hooks=$(cd "$(dirname "$0")" && { pwd -W 2>/dev/null || pwd; })
+script="$hooks/../stamp_mtime.py"
+root=$(git rev-parse --show-toplevel)
+
+# Nothing to do (and no Python start-up) unless the commit modifies YAML.
+if [ -z "$(git diff --cached --name-only --diff-filter=M -- '*.yaml')" ]; then
+    exit 0
+fi
+if [ ! -f "$script" ]; then
+    echo "mtime pre-commit: $script not found; mtime check skipped." >&2
+    exit 0
+fi
+python=$(command -v python || command -v python3)
+if [ -z "$python" ]; then
+    echo "mtime pre-commit: no python on PATH; mtime check skipped." >&2
+    exit 0
+fi
+
+"$python" "$script" --check --staged --repo "$root" >&2
+rc=$?
+
+case $rc in
+    0) exit 0 ;;
+    1)
+        echo "mtime pre-commit: commit blocked -- these files changed but kept their old mtime." >&2
+        echo "  Stamp them, re-stage, and commit again:" >&2
+        echo "    python \"$script\" --repo \"$root\"" >&2
+        exit 1 ;;
+    *)
+        echo "mtime pre-commit: the checker failed (exit $rc); mtime check skipped." >&2
+        exit 0 ;;
+esac

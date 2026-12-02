@@ -5048,7 +5048,10 @@ local function AbilityHeading(args)
                 menu:FireEvent("showability", m_ability, CasterToken())
             else
                 print("MENU:: DIRECT ABILITY")
-                m_showingAbility = CharacterPanel.DisplayAbility(CasterToken(), m_ability)
+                --preview: a choice chip's option is usually Hidden, and must get its
+                --own card rather than ride on the previous chip's (moving chip to chip
+                --fires this hover before that chip's dehover).
+                m_showingAbility = CharacterPanel.DisplayAbility(CasterToken(), m_ability, nil, { preview = true })
             end
 
             if m_sightlineFilter then
@@ -5060,6 +5063,7 @@ local function AbilityHeading(args)
             if m_showingAbility then
                 print("MENU:: DEHOVER")
                 CharacterPanel.HideAbility(m_ability)
+                m_showingAbility = false
             end
 
             if g_filterSightlines.owner == element then
@@ -8671,7 +8675,7 @@ function DrawSteelActionBar._MovementModePanel()
     for _, moveType in ipairs(creature.selectableMoveTypes) do
         local info = creature.movementTypeById[moveType]
         m_modeButtons[#m_modeButtons + 1] = gui.Panel {
-            classes = { "moveModeButton" },
+            classes = { "moveModeButton", cond(moveType == "teleport", "collapsed", nil) },
             data = { moveType = moveType, reason = nil },
             gui.Panel {
                 classes = { "moveModeIcon" },
@@ -8701,6 +8705,11 @@ function DrawSteelActionBar._MovementModePanel()
             end,
         }
     end
+
+    local m_buttonRow = gui.Panel {
+        classes = { "moveModeButtonRow" },
+        children = m_modeButtons,
+    }
 
     local m_nameLabel = gui.Label { classes = { "moveModeName" }, text = "" }
     local m_speedLabel = gui.Label { classes = { "moveModeSpeed" }, text = "" }
@@ -8801,6 +8810,13 @@ function DrawSteelActionBar._MovementModePanel()
                 bgcolor = "#1D1D1D",
                 borderColor = "#606060",
                 borderWidth = 1.5,
+            },
+            {
+                --With Teleport showing there are six buttons, and six at 33 overflow the card.
+                selectors = { "moveModeButton", "parent:sixModes" },
+                width = 31,
+                height = 31,
+                valign = "center",
             },
             {
                 selectors = { "moveModeButton", "hover" },
@@ -8969,6 +8985,8 @@ function DrawSteelActionBar._MovementModePanel()
             for i, button in ipairs(m_modeButtons) do
                 reasons[i] = props:MoveTypeUnavailableReason(button.data.moveType)
             end
+            --Teleport is shown only to a creature that can teleport, not dimmed like the rest.
+            local canTeleport = props:CanTeleport()
 
             local depthMode = current == "swim" or current == "burrow"
             local showAltitude = current == "climb" or depthMode or (current == "fly" and props:CanFlyVertically())
@@ -8987,7 +9005,7 @@ function DrawSteelActionBar._MovementModePanel()
             end
 
             --Rebuild only when something shown has changed (this runs 5 times a second).
-            local signature = string.format("%s|%s|%s|%s|%s", current, tostring(showAltitude), tostring(altitude), tostring(speed), tostring(doubled))
+            local signature = string.format("%s|%s|%s|%s|%s|%s", current, tostring(showAltitude), tostring(altitude), tostring(speed), tostring(doubled), tostring(canTeleport))
             for i = 1, #m_modeButtons do
                 signature = signature .. "|" .. (reasons[i] or "")
             end
@@ -9000,7 +9018,11 @@ function DrawSteelActionBar._MovementModePanel()
                 button.data.reason = reasons[i]
                 button:SetClass("unavailable", reasons[i] ~= nil)
                 button:SetClass("selected", button.data.moveType == current)
+                if button.data.moveType == "teleport" then
+                    button:SetClass("collapsed", not canTeleport)
+                end
             end
+            m_buttonRow:SetClass("sixModes", canTeleport)
 
             local info = creature.movementTypeById[current] or creature.movementTypeById["walk"]
             m_nameLabel.text = info.verb
@@ -9032,10 +9054,7 @@ function DrawSteelActionBar._MovementModePanel()
 
         gui.Panel {
             classes = { "moveModeCard" },
-            gui.Panel {
-                classes = { "moveModeButtonRow" },
-                children = m_modeButtons,
-            },
+            m_buttonRow,
             gui.Panel {
                 classes = { "moveModeStatusRow" },
                 gui.Panel {
@@ -11886,6 +11905,11 @@ local function CreateSynthesizedSpellsPanel()
                 --that cast, so strict rules must not refuse it as a hand-used trigger.
                 if g_currentSymbols ~= nil and g_currentSymbols.invoked and a:try_get("_tmp_temporaryClone", false) then
                     a._tmp_invokedChoice = true
+                end
+                --A choice picked on its own (Practical Magic's Hurl) is the action itself, so
+                --History gives it a row even when it is a Hidden ability that shows no card.
+                if not (g_currentSymbols ~= nil and g_currentSymbols.invoked) then
+                    a._tmp_pickedChoice = true
                 end
                 --A picked choice replaces the prompt as the current cast, so it must
                 --keep the prompt's Skip: Overwatch's free strike may have no legal
@@ -16152,9 +16176,9 @@ local function CalculateSpellTargetFocusing(symbols)
 
                 local canTarget = true
 
-                --An attackable object this ability can't pick (it can't target objects, or object
-                --targeting is switched off). Shown as invalid with a reason, only within range,
-                --so a strike doesn't light up every object on the map.
+                --An attackable, non-mundane object this ability can't pick because it can't target
+                --objects. Shown as invalid with a reason, only within range, so a strike doesn't
+                --light up every object on the map.
                 local objectReason = nil
                 if spell.targetType == "target" and range ~= nil
                     and targetToken:Distance(g_token) <= range + dmhub.unitsPerSquare then
@@ -16172,9 +16196,9 @@ local function CalculateSpellTargetFocusing(symbols)
                         -- "Creatures" mode: exclude creature-objects.
                         canTarget = false
                     elseif targeting == false and targetToken.isObject
-                        and (not ActivatedAbility.ObjectShownWithCreatures(targetToken))
+                        and ActivatedAbility.IsMundaneTarget(targetToken)
                         and (not g_currentAbility:ObjectGrantsTargeting(g_token, targetToken, symbols)) then
-                        -- "Creatures" mode: exclude plain objects.
+                        -- "Creatures" mode: exclude mundane objects (no marker).
                         canTarget = false
                     elseif targeting == true and (not treatAsObject) and (not targetToken.isObject) then
                         -- "Objects" mode: exclude regular creatures.

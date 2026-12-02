@@ -1602,8 +1602,49 @@ end
 
 --The party the encounter is balanced against plus the author's target:
 --Heroes / Level / Victories steppers, the live party Encounter Strength
---readout, and the target-difficulty dropdown.
-local function CreatePartyBar(encounter, party, refresh, rebuild, budgetDial)
+--readout, and the target-difficulty dropdown. options is the editor's
+--(options.folder: where a new custom objective document is filed).
+local function CreatePartyBar(encounter, party, refresh, rebuild, budgetDial, options)
+    options = options or {}
+
+    --"Custom Text": opens the encounter's objective document for editing,
+    --making it first (hidden from players' journals) when there is none.
+    local customTextButton = gui.Button {
+        classes = { "sizeXs" },
+        width = 84,
+        height = 28,
+        fontSize = 12,
+        lmargin = 6,
+        valign = "center",
+        text = "Custom Text",
+        hover = gui.Tooltip("Write the rules and objectives players see."),
+        press = function(element)
+            local doc = encounter:ObjectiveDocument()
+            if doc == nil then
+                local docid = dmhub.GenerateGuid()
+                local folder = options.folder
+                if folder == nil or folder == "" then
+                    folder = game.currentMapId
+                end
+                dmhub.SetAndUploadTableItem(MarkdownDocument.tableName, MarkdownDocument.new{
+                    id = docid,
+                    description = string.format("%s Objectives", encounter.name),
+                    parentFolder = folder,
+                    hiddenFromPlayers = true,
+                    content = "Describe the rules and objectives of this encounter.",
+                    annotations = {},
+                })
+                encounter.objectiveDocId = docid
+                doc = encounter:ObjectiveDocument()
+                --lights Save: the link is only kept when the plan is saved.
+                refresh()
+            end
+            if doc ~= nil then
+                doc:ShowDocument{ edit = true }
+            end
+        end,
+    }
+
     local esValueLabel = gui.Label {
         classes = { "number", "sizeXl", "bold" },
         width = "auto",
@@ -1869,79 +1910,90 @@ local function CreatePartyBar(encounter, party, refresh, rebuild, budgetDial)
 
                 FieldCaption("Victory condition"),
 
-                gui.Dropdown {
-                    classes = { "form" },
-                    width = 260,
-                    height = 28,
-                    fontSize = 12,
-                    options = Encounter.GetVictoryConditions(encounter),
-                    idChosen = encounter:try_get("victoryCondition", "all_defeated"),
-
-                    --The "Leader Defeated" option only exists while the encounter contains a
-                    --Leader monster, and the roster is edited live in the group cards, so poll
-                    --for that presence flipping and rebuild the option list (re-asserting the
-                    --current selection) when it changes. Cheap: only reassigns on a change.
-                    data = { hasLeader = nil },
-                    thinkTime = 0.5,
-                    think = function(element)
-                        ---@cast element Dropdown
-                        local hasLeader = Encounter.HasMonsterWithOrganization(encounter, "leader")
-                        if hasLeader ~= element.data.hasLeader then
-                            element.data.hasLeader = hasLeader
-                            element.options = Encounter.GetVictoryConditions(encounter)
-                            element.idChosen = encounter:try_get("victoryCondition", "all_defeated")
-                        end
-                    end,
-
-                    change = function(element)
-                        ---@cast element Dropdown
-                        encounter.victoryCondition = element.idChosen
-                        partyBar:FireEventTree("refreshDestroy")
-                    end,
-
-                    --Collapsed in favor of the script-victory label when an
-                    --attached encounter script declares a victory condition.
-                    refreshBuilder = function(element)
-                        element:SetClass("collapsed", encounter:ScriptVictoryText() ~= nil)
-                    end,
-                    create = function(element)
-                        element:FireEvent("refreshBuilder")
-                    end,
-                },
-
-                --Shown INSTEAD of the dropdown when an attached encounter script
-                --declares a victory condition. The stored victoryCondition field is
-                --left untouched underneath, so detaching the script restores the
-                --previously-chosen dropdown value.
-                gui.Label {
-                    classes = { "fgStrong" },
+                --the condition (dropdown, or the script's label) beside the
+                --Custom Text button; together as wide as the panels below.
+                gui.Panel {
+                    flow = "horizontal",
                     width = 260,
                     height = "auto",
-                    fontSize = 12,
-                    textWrap = true,
-                    text = "",
-                    data = { tip = nil },
 
-                    refreshBuilder = function(element)
-                        local text, scriptInstance = encounter:ScriptVictoryText()
-                        element:SetClass("collapsed", text == nil)
-                        if text ~= nil then
-                            element.text = string.format("%s (set by script)", text)
-                            local scriptName = "Encounter Script"
-                            if scriptInstance ~= nil then
-                                scriptName = scriptInstance:try_get("name", scriptName)
+                    gui.Dropdown {
+                        classes = { "form" },
+                        width = 170,
+                        height = 28,
+                        fontSize = 12,
+                        options = Encounter.GetVictoryConditions(encounter),
+                        idChosen = encounter:try_get("victoryCondition", "all_defeated"),
+
+                        --The "Leader Defeated" option only exists while the encounter contains a
+                        --Leader monster, and the roster is edited live in the group cards, so poll
+                        --for that presence flipping and rebuild the option list (re-asserting the
+                        --current selection) when it changes. Cheap: only reassigns on a change.
+                        data = { hasLeader = nil },
+                        thinkTime = 0.5,
+                        think = function(element)
+                            ---@cast element Dropdown
+                            local hasLeader = Encounter.HasMonsterWithOrganization(encounter, "leader")
+                            if hasLeader ~= element.data.hasLeader then
+                                element.data.hasLeader = hasLeader
+                                element.options = Encounter.GetVictoryConditions(encounter)
+                                element.idChosen = encounter:try_get("victoryCondition", "all_defeated")
                             end
-                            element.data.tip = string.format("Victory condition set by the encounter script \"%s\".", scriptName)
-                        end
-                    end,
-                    create = function(element)
-                        element:FireEvent("refreshBuilder")
-                    end,
-                    hover = function(element)
-                        if element.data.tip ~= nil then
-                            gui.Tooltip(element.data.tip)(element)
-                        end
-                    end,
+                        end,
+
+                        change = function(element)
+                            ---@cast element Dropdown
+                            encounter.victoryCondition = element.idChosen
+                            partyBar:FireEventTree("refreshDestroy")
+                        end,
+
+                        --Collapsed in favor of the script-victory label when an
+                        --attached encounter script declares a victory condition.
+                        refreshBuilder = function(element)
+                            element:SetClass("collapsed", encounter:ScriptVictoryText() ~= nil)
+                        end,
+                        create = function(element)
+                            element:FireEvent("refreshBuilder")
+                        end,
+                    },
+
+                    --Shown INSTEAD of the dropdown when an attached encounter script
+                    --declares a victory condition. The stored victoryCondition field is
+                    --left untouched underneath, so detaching the script restores the
+                    --previously-chosen dropdown value.
+                    gui.Label {
+                        classes = { "fgStrong" },
+                        width = 170,
+                        height = "auto",
+                        valign = "center",
+                        fontSize = 12,
+                        textWrap = true,
+                        text = "",
+                        data = { tip = nil },
+
+                        refreshBuilder = function(element)
+                            local text, scriptInstance = encounter:ScriptVictoryText()
+                            element:SetClass("collapsed", text == nil)
+                            if text ~= nil then
+                                element.text = string.format("%s (set by script)", text)
+                                local scriptName = "Encounter Script"
+                                if scriptInstance ~= nil then
+                                    scriptName = scriptInstance:try_get("name", scriptName)
+                                end
+                                element.data.tip = string.format("Victory condition set by the encounter script \"%s\".", scriptName)
+                            end
+                        end,
+                        create = function(element)
+                            element:FireEvent("refreshBuilder")
+                        end,
+                        hover = function(element)
+                            if element.data.tip ~= nil then
+                                gui.Tooltip(element.data.tip)(element)
+                            end
+                        end,
+                    },
+
+                    customTextButton,
                 },
 
                 --Shown only when the "Destroy the Thing!" victory condition is selected. Lets the
@@ -4951,6 +5003,13 @@ local function CreateEncounterAreaBadges(encounter, refresh)
                 element.text = "No Starting Zone"
             else
                 element.text = string.format("Starting Zone: %d %s", count, cond(count == 1, "tile", "tiles"))
+                --tiles on a floor the map no longer has (the author deleted it,
+                --HKF2PSU4) are invisible and unusable, so say how many.
+                local off = 0
+                pcall(function() off = Encounter.CountStartLocsOffMap(encounter:GetHeroStartLocs(), game.GetMap(encounter.mapid)) end)
+                if off > 0 then
+                    element.text = element.text .. string.format(" (%d on a missing floor)", off)
+                end
             end
         end,
 
@@ -7345,7 +7404,7 @@ function Encounter.Editor(self, options)
             CreateEncounterAreaBadges(self, refresh),
         },
 
-        CreatePartyBar(self, party, refresh, rebuild, CreateBudgetDial(self, party)),
+        CreatePartyBar(self, party, refresh, rebuild, CreateBudgetDial(self, party), options),
 
         --the two-pane body: bestiary browser left, composition right. Monsters
         --dragged off the map and dropped here join the plan as if staged

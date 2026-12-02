@@ -1550,6 +1550,7 @@ end
 --- @field saveText nil|string Save's words for a window that commits something else (a confirm's "Delete")
 --- @field onCancel nil|fun() runs on Cancel, Esc, or the window closing any other way before Save
 --- @field onDone nil|fun() a window that saves as you go gets Done instead
+--- @field doneButton nil|fun(button: Panel) given the Done button once built, to change its words
 --- @field note nil|string muted words before the footer's buttons ("Saved as you type.")
 --- @field footerLeft nil|Panel at the footer's left, apart from the buttons (a note's Delete)
 
@@ -1581,6 +1582,7 @@ function HeroSheetWindow.ShowDialog(args)
         onSave = onSave,
         saveText = args.saveText,
         note = args.note,
+        doneButton = args.doneButton,
         onCancel = function()
             HeroSheetWindow.ClosePopup(frame)
         end,

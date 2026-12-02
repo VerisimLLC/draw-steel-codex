@@ -212,26 +212,12 @@ end
 --- @param token CharacterToken
 --- @return string
 local function BuildKey(token)
-    local props = token.properties
+    --the key the Hero sheet card also uses, plus what only the Builder needs:
+    --the Appearance step shows the name and portrait, and a compendium edit
+    --can change what a step offers.
     return table.concat({
-        dmhub.ToJson(props:GetLevelChoices() or {}),
-        dmhub.ToJson(props:try_get("classes", {})),
-        tostring(props:try_get("raceid")), tostring(props:try_get("subraceid")), tostring(props:try_get("backgroundid")),
-        dmhub.ToJson(props:try_get("complications", {})),
-        tostring(props:try_get(Engine().NO_COMPLICATION_FIELD)),
-        tostring(props:try_get("kitid")), tostring(props:try_get("kitid2")),
-        dmhub.ToJson(props:try_get("culture") or {}),
-        dmhub.ToJson(props:try_get("attributeBuild") or {}),
-        tostring(props:CharacterLevel()), dmhub.ToJson(props:try_get("extraLevelInfo") or {}),
+        Engine().hero.BuildKey(token.properties --[[@as character]]),
         tostring(token.name), tostring(token.portrait),
-        --not built here, but they offer choices (Titles and Other choices)
-        --and make skills and languages known: a change must show here too.
-        dmhub.ToJson(props:try_get("titles", {})), dmhub.ToJson(props:try_get("characterFeatures", {})),
-        dmhub.ToJson(props:try_get("creatureFeats", {})), dmhub.ToJson(props:try_get("creatureTemplates", {})),
-        tostring(props:try_get("chartypeid")), dmhub.ToJson(props:try_get("innateLanguages", {})),
-        --a treasure pick (Amnesia's, Secret Twin's) is stored here, not in levelChoices.
-        dmhub.ToJson(props:try_get("treasureGrants", {})),
-        --a compendium edit can change what a step offers.
         tostring(dmhub.tablesUpdateId),
     }, "|")
 end
@@ -2344,11 +2330,16 @@ end
 --- The (i)'s card: the option in full. Pinned, it has the light edge
 --- and an x and scrolls once it is taller than it may be; on hover a long
 --- one is cut short, with a line saying how to read the rest.
+--- An ability on the card has the glossary terms its rules mention (a
+--- condition, Save Ends, Potency...) explained on small cards hung off it.
 --- @param spec HeroBuilderDetail
 --- @param pinned boolean
 --- @param close fun()
+--- @param placement nil|{anchor: Panel, side: string} the (i) the card opens against, to place the term cards
 --- @return Panel
-function HeroBuilder.DetailCard(spec, pinned, close)
+function HeroBuilder.DetailCard(spec, pinned, close, placement)
+    --- @type GlossaryTerm[]
+    local terms = {}
     --pinned, room for a scroll bar; the x sits over the top-right corner,
     --so the heading leaves it room unless a picture is there.
     local width = cond(pinned, POPUP_INNER - 12, POPUP_INNER)
@@ -2517,6 +2508,7 @@ function HeroBuilder.DetailCard(spec, pinned, close)
     if spec.panelFn ~= nil then
         local ok, panel = pcall(spec.panelFn)
         if ok and panel ~= nil and type(panel) ~= "function" then
+            terms = HeroBuilder.AbilityTerms(panel)
             desc[#desc+1] = gui.Panel{
                 width = width,
                 height = "auto",
@@ -2621,13 +2613,182 @@ function HeroBuilder.DetailCard(spec, pinned, close)
             hint:SetClass("collapsed", pinned)
         end
     end)
-    return HeroSheetTheme.CardFrame(gui.Panel{
+    local frame = HeroSheetTheme.CardFrame(gui.Panel{
         width = POPUP_INNER,
         height = "auto",
         flow = "vertical",
         scroller,
         hint,
     }, pinned, close)
+    if #terms == 0 then
+        return frame
+    end
+    return HeroBuilder.WithTermCards(frame, terms, placement, function(over)
+        --the term cards below take room from the card's scrolling body.
+        scroller.selfStyle.maxHeight = math.max(160, scroller.renderedHeight - over)
+        HeroSheetWindow.AfterLayout(function()
+            if scroller.valid and body.valid then
+                hint:SetClass("collapsed", pinned or body.renderedHeight <= scroller.renderedHeight + 0.5)
+            end
+        end)
+    end)
+end
+
+--Term cards: the glossary terms an ability's rules mention, each on a small
+--card hung off the (i) card, to its right when the screen has room, else below.
+local TERM_CARD_WIDTH = 250
+local TERM_CARD_GAP = 8
+local TERM_CARDS_MAX = 5
+--the (i) card's outer width: its body plus the frame's 16-unit sides.
+local POPUP_OUTER = POPUP_INNER + 32
+
+--- The glossary terms the ability cards in a panel explain, in reading order;
+--- none while the player has turned glossary hints off.
+--- @param panel Panel
+--- @return GlossaryTerm[]
+function HeroBuilder.AbilityTerms(panel)
+    local markdownDocument = rawget(_G, "MarkdownDocument")
+    if markdownDocument ~= nil and markdownDocument.GlossaryHintsSetting ~= nil
+            and markdownDocument.GlossaryHintsSetting:Get() == "off" then
+        return {}
+    end
+    local ok, terms = pcall(ActivatedAbility.GlossaryTermsOnCard, panel)
+    if not ok or terms == nil then
+        return {}
+    end
+    while #terms > TERM_CARDS_MAX do
+        terms[#terms] = nil
+    end
+    return terms
+end
+
+--- One term's card: its name and the glossary's definition.
+--- @param term GlossaryTerm
+--- @param width number
+--- @return Panel
+local function TermCard(term, width)
+    return HeroSheetTheme.CardFrame(gui.Panel{
+        width = width - 32,
+        height = "auto",
+        flow = "vertical",
+        gui.Label{
+            classes = {"heroSheetCardStrong"},
+            text = term.name,
+            fontSize = 15,
+            bold = true,
+            width = "100%",
+            height = "auto",
+        },
+        gui.Label{
+            classes = {"heroSheetCardText"},
+            text = term.definition,
+            fontSize = 13,
+            width = "100%",
+            height = "auto",
+            tmargin = 4,
+            textAlignment = "topleft",
+        },
+    }, false, function() end)
+end
+
+--- Whether the screen has room for the term cards to the right of a card
+--- opening to the right of anchor.
+--- @param placement nil|{anchor: Panel, side: string}
+--- @return boolean
+local function TermCardsFitRight(placement)
+    if placement == nil or placement.side ~= "right" or placement.anchor == nil or not placement.anchor.valid then
+        return false
+    end
+    local anchor = placement.anchor
+    local width = anchor.renderedWidth
+    if width <= 0 then
+        return false
+    end
+    --distancesToScreenEdge is (left, bottom, right, top) in screen pixels;
+    --the anchor's own size gives screen pixels per layout unit.
+    local d = anchor.distancesToScreenEdge
+    local perUnit = (dmhub.screenWidth - d.x - d.z) / width
+    return d.z >= (POPUP_OUTER + TERM_CARD_GAP + TERM_CARD_WIDTH + 24) * perUnit
+end
+
+--- The (i) card with its term cards hung off it: to its right when the screen
+--- has room, else below it, the whole kept on screen. Below, a card too tall
+--- for the screen with them gives up height from its body (fitBody).
+--- @param frame Panel the (i) card
+--- @param terms GlossaryTerm[]
+--- @param placement nil|{anchor: Panel, side: string}
+--- @param fitBody fun(over: number) shrink the card's body by this many layout units
+--- @return Panel
+function HeroBuilder.WithTermCards(frame, terms, placement, fitBody)
+    if TermCardsFitRight(placement) then
+        local cards = {}
+        for i, term in ipairs(terms) do
+            local card = TermCard(term, TERM_CARD_WIDTH)
+            card.selfStyle.tmargin = cond(i == 1, 0, TERM_CARD_GAP)
+            cards[#cards+1] = card
+        end
+        return gui.Panel{
+            width = "auto",
+            height = "auto",
+            flow = "horizontal",
+            frame,
+            gui.Panel{
+                width = TERM_CARD_WIDTH,
+                height = "auto",
+                flow = "vertical",
+                valign = "top",
+                lmargin = TERM_CARD_GAP,
+                children = cards,
+            },
+        }
+    end
+
+    --below: two to a row under the card (one alone takes the row).
+    local half = (POPUP_OUTER - TERM_CARD_GAP) / 2
+    local cards = {}
+    for i, term in ipairs(terms) do
+        local card = TermCard(term, cond(#terms == 1, POPUP_OUTER, half))
+        card.selfStyle.tmargin = TERM_CARD_GAP
+        card.selfStyle.lmargin = cond(i % 2 == 0, TERM_CARD_GAP, 0)
+        cards[#cards+1] = card
+    end
+    local result
+    result = gui.Panel{
+        width = POPUP_OUTER,
+        height = "auto",
+        flow = "vertical",
+        frame,
+        gui.Panel{
+            width = POPUP_OUTER,
+            height = "auto",
+            flow = "horizontal",
+            wrap = true,
+            children = cards,
+        },
+    }
+    --kept on screen, the card moving up to make room; taller than the
+    --screen, the card's body gives up the difference.
+    HeroSheetWindow.AfterLayout(function()
+        if not result.valid or result.renderedHeight <= 0 then
+            return
+        end
+        --set once placed: given at construction, the engine fails for want of a parent.
+        result.constrainToScreen = true
+        --distancesToScreenEdge's vertical parts share one unit with
+        --dmhub.screenHeight; the panel's own size converts them to layout units.
+        local d = result.distancesToScreenEdge
+        local screenHeight = dmhub.screenHeight
+        local shown = screenHeight - d.y - d.w
+        if shown <= 0 then
+            return
+        end
+        local room = screenHeight * result.renderedHeight / shown - 16
+        local over = result.renderedHeight - room
+        if over > 0 then
+            fitBody(over)
+        end
+    end)
+    return result
 end
 
 --The (i) pinned now: one at a time.
@@ -2661,7 +2822,8 @@ end
 --- @return Panel
 function HeroBuilder.InfoButton(args)
     local side = args.side or "right"
-    local function Card(pinned, close)
+    --- @param anchor Panel the (i), which the term cards are placed against
+    local function Card(pinned, close, anchor)
         local ok, spec = pcall(args.detail)
         if not ok or spec == nil then
             return nil
@@ -2669,7 +2831,7 @@ function HeroBuilder.InfoButton(args)
         if args.shown ~= nil then
             args.shown()
         end
-        return HeroBuilder.DetailCard(spec, pinned, close)
+        return HeroBuilder.DetailCard(spec, pinned, close, {anchor = anchor, side = side})
     end
     local panelArgs = {
         classes = {"heroBuilderInfo", "hoverable", cond(args.onArt, "heroBuilderOnArt", nil)},
@@ -2685,7 +2847,7 @@ function HeroBuilder.InfoButton(args)
             if element.popup ~= nil then
                 return
             end
-            local frame = Card(false, function() end)
+            local frame = Card(false, function() end, element)
             if frame ~= nil then
                 frame.selfStyle.halign = side
                 frame.selfStyle.valign = "center"
@@ -2714,7 +2876,7 @@ function HeroBuilder.InfoButton(args)
                     g_pinnedInfo = nil
                 end
             end
-            local frame = Card(true, close)
+            local frame = Card(true, close, element)
             if frame == nil then
                 return
             end

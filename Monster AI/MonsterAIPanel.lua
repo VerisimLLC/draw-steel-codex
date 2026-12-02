@@ -31,6 +31,24 @@ local g_thread = nil
 local g_terminate = false
 local g_status = nil
 
+--The id of a tip registered with holdsMonsterAI that this client still has to
+--learn, or nil. Monster turns wait for it, so the player reads what the tip
+--points at (the encounter's rules) before the monsters move. Only this client's
+--tips count: the AI runs on the host, which cannot see other players' tips.
+--- @return string|nil
+local function HeldForTip()
+    local tip = rawget(_G, "Tip")
+    if tip == nil or tip.registry == nil or tip.IsPending == nil then
+        return nil
+    end
+    for id, spec in pairs(tip.registry) do
+        if spec.holdsMonsterAI and tip.IsPending(id) then
+            return id
+        end
+    end
+    return nil
+end
+
 --Save cards disappear on acceptance, but their shared reaction markers remain
 --until the roll finishes on the accepting client. Neither state has a timer.
 local function FindPendingPlayerSave(queue)
@@ -330,6 +348,8 @@ local function MonsterAIThread(process)
     local lastPlayedTurnKey = nil
     local stuckTurnLogged = nil
     local playersGoneLogged = false
+    --the tip id the last "held for a tip" log line was for.
+    local tipHoldLogged = nil
     --The monster turn this process last began. The turn is not played until its
     --start-of-turn triggers have finished. nil for turns begun by anyone else.
     ---@type {initiativeid: string, activityId: string, pending: {count: integer}}|nil
@@ -499,6 +519,20 @@ local function MonsterAIThread(process)
                 return
             end
             playersGoneLogged = false
+
+            local heldTip = HeldForTip()
+            if heldTip ~= nil then
+                if tipHoldLogged ~= heldTip then
+                    tipHoldLogged = heldTip
+                    lifecycleAI:SetLogContext(nil, {round = queue.round})
+                    lifecycleAI:LogDecision("TURNS HELD", {
+                        reason = "the player has not done the tip " .. heldTip .. " yet",
+                        result = "not playing monster turns until they do",
+                    })
+                end
+                return
+            end
+            tipHoldLogged = nil
 
             local initiativeid = queue:CurrentInitiativeId()
             if initiativeid == nil then
@@ -732,25 +766,44 @@ local function MonsterAIThread(process)
                     lastPlayedTurnKey = nil
                 end
 
-                --center back on a player.
-                local centerOn = nil
-                local entriesUnmoved = queue:EntriesUnmoved()
-                for k,_ in pairs(entriesUnmoved) do
-                    if queue:IsEntryPlayer(k) then
-                        local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
-                        for i,tok in ipairs(tokens) do
-                            if centerOn == nil or not tok.properties.minion then
-                                centerOn = tok
+                if MonsterAI.CameraFixesOn() then
+                    --dev:aicamera: show the players the heroes still to act.
+                    --They choose who goes next, so the camera frames them
+                    --all, not just one.
+                    local yetToAct = {}
+                    local entriesUnmoved = queue:EntriesUnmoved()
+                    for k,_ in pairs(entriesUnmoved) do
+                        if queue:IsEntryPlayer(k) then
+                            local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
+                            for _,tok in ipairs(tokens) do
+                                if MonsterAI.TokenIsLiveCombatant(tok) then
+                                    yetToAct[#yetToAct+1] = tok
+                                end
                             end
                         end
                     end
-                end
+                    MonsterAI.ShowHeroesYetToAct(yetToAct)
+                else
+                    --center back on a player.
+                    local centerOn = nil
+                    local entriesUnmoved = queue:EntriesUnmoved()
+                    for k,_ in pairs(entriesUnmoved) do
+                        if queue:IsEntryPlayer(k) then
+                            local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
+                            for i,tok in ipairs(tokens) do
+                                if centerOn == nil or not tok.properties.minion then
+                                    centerOn = tok
+                                end
+                            end
+                        end
+                    end
 
-                if centerOn ~= nil then
-                    dmhub.CenterOnToken(centerOn.charid, {smooth = true})
-                    dmhub.SyncCamera{
-                        speed = 1,
-                    }
+                    if centerOn ~= nil then
+                        dmhub.CenterOnToken(centerOn.charid, {smooth = true})
+                        dmhub.SyncCamera{
+                            speed = 1,
+                        }
+                    end
                 end
             end
         end

@@ -55,8 +55,13 @@ MonsterAI = {
 }
 --Plan previews (Continue to go on) are off in these tests.
 MonsterAI.PlanPreviewsOn = function() return false end
+--dev:aicamera off: no move builds a preview just to frame it.
+MonsterAI.CameraFixesOn = function() return false end
+MonsterAI.BeatPreviewsOn = function() return false end
 --No hero takes the turn mid-move in these tests.
 MonsterAI.TurnTakenBeforeMove = function() return false end
+--Dazed members are marked by the fixture (hooks.dazed).
+MonsterAI.MovingCostsMainAction = function(t) return t.dazed == true end
 assert(load(section("MonsterAI.squadCallLines = {", "MonsterAI.abilities = {}")))()
 assert(load(section("function MonsterAI.TargetDistance", "-- Use the real token volume")))()
 assert(load(section("function MonsterAI:RunConcurrently", "--The control is kept in Creature.lua")))()
@@ -150,6 +155,7 @@ end
 --The volley: plan everyone, call the attack, move together, then strike once.
 --hooks.move / hooks.charge(t, tokens), when set, run as a member's move or
 --charge begins (to kill a squad-mate, or to fail the way a real error would).
+--hooks.dazed is a set of member charids that are Dazed.
 local function fixture(starts, enemyLoc, charges, hooks)
     hooks = hooks or {}
     clock = 0
@@ -172,7 +178,7 @@ local function fixture(starts, enemyLoc, charges, hooks)
     local function Chebyshev(a, b) return math.max(math.abs(a.x - b.x), math.abs(a.y - b.y)) end
     for i,start in ipairs(starts) do
         local t = {charid = tostring(i), name = "Minion " .. i, valid = true, altitude = 0, tileSize = 1,
-            actions = 1, loc = start, start = start}
+            actions = 1, loc = start, start = start, dazed = (hooks.dazed or {})[tostring(i)] == true}
         function t:Distance(other) return Chebyshev(self.loc, other.loc) end
         function t:GetLineOfSight() return 1 end
         function t:LocsOccupyingWhenAt(loc) return {loc} end
@@ -189,7 +195,8 @@ local function fixture(starts, enemyLoc, charges, hooks)
     function ai:ExecuteAdvanceFallback() return false end
     function ai:MovementTokenIsAtLoc(t, loc) return t.loc.str == loc.str end
     function ai:CalculateRemainingMovementPaths(t)
-        if charges then return {{loc = t.loc, cost = 0}} end
+        --the real path search keeps an acting-in-place member where it stands.
+        if charges or self:try_get("_tmp_inPlaceOnly") == t.charid then return {{loc = t.loc, cost = 0}} end
         --every square next to the enemy, priced by distance from the minion.
         local paths = {}
         for dx=-1,1 do
@@ -359,6 +366,22 @@ do
     local strikers = {}
     for _,pair in ipairs(casts[1].extra) do strikers[pair.a] = true end
     check(strikers["1"] and strikers["3"], "the members whose moves succeeded join the volley")
+end
+
+do
+    math.randomseed(7)
+    --Member 2 is Dazed and out of reach: walking would spend its main action,
+    --so it does not plan to walk in and strike. Member 3 is Dazed but already
+    --next to the enemy, so it strikes from where it stands.
+    local events, tokens, executed = fixture({L(0, 4), L(0, 5), L(4, 6)}, L(5, 5), nil,
+        {dazed = {["2"] = true, ["3"] = true}})
+    local casts = all(events, "cast")
+    local strikers = {}
+    for _,pair in ipairs(executed and casts[1] and casts[1].extra or {}) do strikers[pair.a] = true end
+    check(strikers["1"] and strikers["3"] and not strikers["2"],
+        "a Dazed member strikes only from where it stands")
+    check(tokens["3"].loc.str == "4,6", "a Dazed member in reach does not move before striking")
+    check(tokens["2"].loc.str == "0,5", "a Dazed member out of reach is not walked in to strike")
 end
 
 print(string.format("PASS: %d squad volley checks", checks))

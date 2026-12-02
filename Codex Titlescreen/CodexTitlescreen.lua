@@ -608,7 +608,6 @@ local function MakeStoreBannerRollDie()
             destroy = function(element)
                 pcall(function() element:CancelDicePreviewRoll() end)
                 pcall(function() element:SetAsDicePreviewPanel(false) end)
-                pcall(function() dice.SetRollPreviewModel(nil) end)
             end,
 
             --Slow reconciliation: catches shop dialogs opening/closing over
@@ -714,15 +713,15 @@ local function MakeStoreBannerRollDie()
                 element:FireEventOnParents("storeBannerSetSeeded", item)
 
                 --Clear any existing resting die first so the freshly seeded
-                --die always picks up the new set's look, then override the
-                --roll appearance with the set (bypasses the equipped-dice
-                --ownership check, so unowned sets can be rolled too).
+                --die always picks up the new set's look. diceModel skins only
+                --this local roll in the store set (unowned sets included);
+                --every other roll keeps the player's own dice.
                 pcall(function() element:CancelDicePreviewRoll() end)
-                pcall(function() dice.SetRollPreviewModel(item.assetid) end)
                 element.data.seeded = true
                 dmhub.Roll{
                     preview = true, ["local"] = true, silent = true,
                     previewPanel = element,
+                    diceModel = item.assetid,
                     numDice = 1, numFaces = 10, numKeep = 0, description = "Try Dice",
                     complete = function()
                         --The seeded preview roll only executes when the user
@@ -748,14 +747,6 @@ local function MakeStoreBannerRollDie()
                 element.data.seeded = false
                 element.data.reseedPending = false
                 pcall(function() element:CancelDicePreviewRoll() end)
-                --Hand back the roll-appearance override -- but not while a
-                --shop screen is open: the shop's details view owns the
-                --override then and clears it itself when it closes.
-                local shopOpen = false
-                pcall(function() shopOpen = ShopDiceBanner.ShopScreenOpen() end)
-                if not shopOpen then
-                    pcall(function() dice.SetRollPreviewModel(nil) end)
-                end
             end,
 
             --advance passes through to seedBannerDie: true when the reseed

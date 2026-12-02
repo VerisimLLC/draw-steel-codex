@@ -21,6 +21,14 @@ local T = UIText.T
 --make each write slow once there are a few hundred; a string is one value, and cheap.
 --The document is not registered for checkpoints: Revert Turn must not erase it.
 
+--- What immunity or weakness did to a hit, on a target or a damage line.
+--- @class HistoryImmunity
+--- @field damagetype string The hit's type word, "damage" when untyped.
+--- @field amount number What immunity took off; negative for what weakness added.
+--- @field rating? number The immunity's (or weakness's) own value, "fire immunity 6". Missing on older entries, and when several entries changed the hit.
+--- @field entrytype? string With rating: the entry's own type, "fire", or "all" for a damage immunity. Monster Info reveals it under this type.
+--- @field mk? string A monster's stat block immunity: its Monster Info key ("" when Monster Info can't learn about it). Players see the rating only once that entry is revealed.
+
 --- One event in History. Stored as JSON, so plain data only: no game types, no tokens.
 --- @class HistoryEntry
 --- @field id string Unique id. A second write with the same id and t replaces the first.
@@ -34,7 +42,7 @@ local T = UIText.T
 --- @field owner? HistoryCreature Whose turn it was; nil between turns.
 --- @field actor? HistoryCreature Who acted.
 --- @field targets? HistoryCreature[] Who it was aimed at.
---- @field ability? {name: string, icon: string|nil, action: string|nil, free: boolean|nil, area: boolean|nil, villainaction: string|nil, triggertext: string|nil} What was used; triggertext is a triggered action's Trigger line; villainaction is the stat block slot, "Villain Action 1"; the tag reads only "Villain Action".
+--- @field ability? {name: string, icon: string|nil, action: string|nil, free: boolean|nil, area: boolean|nil, villainaction: string|nil, triggertext: string|nil} What was used; triggertext is a triggered action's Trigger line, or the rule of a feature that fired by itself (Tooth and Claw, action "automatic"); villainaction is the stat block slot, "Villain Action 1"; the tag reads only "Villain Action".
 --- @field player? string On an action: the player who used it. Nil means the Director.
 --- @field roll? {total: number, low: number|nil, high: number|nil, edges: number, banes: number, tier: number, natural: number|nil, characteristic: {name: string, value: number}|nil, bonus: number|nil, sources: HistoryEdgeSource[]|nil, hidden: boolean|nil, revealed: boolean|nil, overridden: {by: string|nil, dicetier: number}|nil} The power roll. overridden: someone chose the tier after the dice landed. hidden: the players could not see it; revealed: the Director has since shown it to them. natural is the dice; bonus is what the total adds past the dice, the characteristic and an edge or bane; sources are what gave it its edges and banes.
 --- @field rolltriggers? {name: string, who: HistoryCreature|nil, targets: table[]}[] On an action: triggered actions used from its roll dialog, each target with delta (damage it changed) or edges, banes and tiers.
@@ -91,6 +99,7 @@ local T = UIText.T
 --- @field costs? table<string, {amount: number, style: string, icon: string|nil}> On an action: resources it spent; icon is a heroic resource's.
 --- @field gains? table<string, {amount: number, style: string, icon: string|nil}> On an action: resources it gave its user, shaped like costs.
 --- @field state? string On a threshold line: "winded", "dying" or "killed".
+--- @field isobject? boolean On a threshold line, or a target with a state: it is an object, so "killed" reads as destroyed.
 --- @field killed? integer On a minions line: how many died.
 --- @field left? integer On a minions line: how many of the squad are left.
 --- @field each? number On a minions line: one minion's Stamina.
@@ -120,6 +129,7 @@ local T = UIText.T
 --- @field healed? number On a heal line: what was regained.
 --- @field soaked? number On a damage line: how much of it temporary Stamina took.
 --- @field damagetype? string On a damage line: the type, if it has one.
+--- @field immunity? HistoryImmunity On a damage line: what immunity took off, or weakness added (negative). Taken can be 0.
 --- @field before? number On a temporary Stamina line: the pool before. On a victories, renown or wealth award line: the score before. On a staminaset line: Stamina before.
 --- @field after? number On a temporary Stamina line: the pool after. On a victories, renown or wealth award line: the score after. On a staminaset line: Stamina after.
 
@@ -212,6 +222,59 @@ History.NO_MAP = "game"
 --- @return string
 function History.CurrentMap()
     return game.currentMapId or History.NO_MAP
+end
+
+--- Content text trimmed, or nil when it is missing or only whitespace.
+--- @param value any
+--- @return string|nil
+function History.NonBlank(value)
+    if type(value) ~= "string" or string.find(value, "%S") == nil then
+        return nil
+    end
+    return trim(value)
+end
+
+--- The creature's feature that grants a trigger (a class feature, an ancestry trait, a
+--- monster's trait), or nil for a trigger the game rules give everyone (Collision, Fall
+--- Damage, End Turn Effects).
+--- @param creature creature The trigger's owner.
+--- @param modifier table|nil The modifier that grants the trigger.
+--- @return table|nil
+function History.TriggerFeature(creature, modifier)
+    local guid = modifier ~= nil and modifier:try_get("sourceguid") or nil
+    if guid == nil then
+        return nil
+    end
+    for _, feature in ipairs(creature:GetFeatures() or {}) do
+        if feature.guid == guid then
+            return feature
+        end
+    end
+    return nil
+end
+
+--- The rules text of an automatic trigger: its own description, else the description of the
+--- feature it comes from, else its modifier's. Nil when the content has none of these.
+--- @param creature creature The trigger's owner.
+--- @param ability table The triggered ability.
+--- @param modifier table|nil The modifier that grants it.
+--- @param feature? table|nil The feature that grants it, when the caller already has it.
+--- @return string|nil
+function History.AutomaticTriggerText(creature, ability, modifier, feature)
+    local NonBlank = History.NonBlank
+    local text = NonBlank(ability:try_get("description"))
+    if text == nil and modifier ~= nil then
+        feature = feature or History.TriggerFeature(creature, modifier)
+        if feature ~= nil then
+            text = NonBlank(feature:try_get("description"))
+        end
+        text = text or NonBlank(modifier:try_get("description"))
+    end
+    if text ~= nil then
+        --StringInterpolateGoblinScript returns nil only when given nil, so text stays a string.
+        text = StringInterpolateGoblinScript(text, creature) --[[@as string]]
+    end
+    return text
 end
 
 --- The document id for a map's History.
@@ -538,8 +601,10 @@ function History.Write(entry)
     end
     entry.id = entry.id or dmhub.GenerateGuid()
     --a token on no map (a Hero away from the table) files under the map being looked at, and
-    --with no map at all, under the game-wide record.
-    entry.map = entry.map or History.CurrentMap()
+    --with no map at all, under the game-wide record. Objects report their map as "".
+    if entry.map == nil or entry.map == "" then
+        entry.map = History.CurrentMap()
+    end
     --entries sort by their stamp, so two written in the same millisecond would fall in a
     --random order: each new stamp is at least one past the last this client gave out.
     if entry.t == nil then
@@ -900,6 +965,27 @@ function History.Entry(mapid, key)
         parsedMap[key] = parsed
     end
     return parsed.entry
+end
+
+--- An entry exactly as a player reads it, whoever asks: always the players' cut
+--- (ForPlayers), decoded fresh rather than from the Entry cache, whose cut depends
+--- on the local user. For pages players see away from the table, such as the
+--- Streamer Kit's viewer feed (EncounterOfTheWeek/StreamOverlay.lua), which the
+--- Director's client may be the one to publish. Nil when players get no row.
+--- @param mapid string
+--- @param key string
+--- @return HistoryEntry|nil
+function History.PlayerEntry(mapid, key)
+    local entries = mod:GetDocumentSnapshot(History.DocId(mapid)).data.entries
+    local raw = type(entries) == "table" and entries[key] or nil
+    if raw == nil then
+        return nil
+    end
+    local ok, decoded = pcall(dmhub.FromJson, raw)
+    if not ok or not decoded.success then
+        return nil
+    end
+    return ForPlayers(decoded.result)
 end
 
 --- A modifier's roll dialog hover text, by the id its source keeps in hover. Spoiler markup

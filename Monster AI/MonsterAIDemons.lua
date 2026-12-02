@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 --Monster AI for the echelon 1 demons: the Ensnarer, Frenzied and Pitling
 --minions, the Ruinant, Torlas, Bendrak, Remasch and Muceron horde demons, the
 --Chorogaunt leader (and the Lesser Demon Chorogaunt variant), and the level 1+
@@ -67,21 +71,21 @@ local abyssalRiftMinimumMalice = 12
 --Spoken lines, kept together so they are easy to revise after playtesting.
 local speech = {
     hunger = {"Hungry... so hungry...", "Your soul smells sweet.", "Feed us!"},
-    floorToFlesh = {"The ground hungers!", "Sink into us!", "Flesh! Flesh!"},
-    tendons = {"Come closer.", "Into the meat!"},
-    tongue = {"Come here, morsel.", "Mine!"},
-    saltWounds = {"Let them burn.", "Your wounds sing to me."},
-    vanish = {"Gone...", "You never saw me."},
-    abyssalStrike = {"From the dark!", "Behind you."},
-    graspingShadow = {"The shadows take you!", "Again!"},
-    harmony = {"SING WITH US!", "Hear the choir of souls!", "Scream for me!"},
-    entrancing = {"Dance, little souls.", "Come into the song."},
-    frighteningTones = {"Choose: your mind or your flesh.", "Tremble!"},
-    bullyTheWeak = {"Weakling. Feed the strong!", "You are fodder."},
-    runningCacophony = {"The song never ends!", "Cacophony!"},
+    floorToFlesh = {H"The ground hungers!", H"Sink into us!", "Flesh! Flesh!"},
+    tendons = {H"Come closer.", H"Into the meat!"},
+    tongue = {H"Come here, morsel.", H"Mine!"},
+    saltWounds = {"Let them burn.", H"Your wounds sing to me."},
+    vanish = {"Gone...", H"You never saw me."},
+    abyssalStrike = {H"From the dark!", H"Behind you."},
+    graspingShadow = {H"The shadows take you!", "Again!"},
+    harmony = {H"SING WITH US!", H"Hear the choir of souls!", H"Scream for me!"},
+    entrancing = {H"Dance, little souls.", H"Come into the song."},
+    frighteningTones = {H"Choose: your mind or your flesh.", H"Tremble!"},
+    bullyTheWeak = {H"Weakling. Feed the strong!", H"You are fodder."},
+    runningCacophony = {H"The song never ends!", "Cacophony!"},
     soulburn = {"Burn the souls! Burn them!", "More! MORE!"},
     evolution = {"Grow, little one. Grow!", "Become more!"},
-    rift = {"The Abyss opens!", "Home calls to us."},
+    rift = {H"The Abyss opens!", "Home calls to us."},
 }
 
 --------------------------------------------------------------------------------

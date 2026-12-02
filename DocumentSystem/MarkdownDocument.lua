@@ -1070,12 +1070,11 @@ local function SkinBodyMarkup(body, content)
     return SkinAlign(body.align, SkinFont(body.font, open .. content .. close))
 end
 
--- Unordered bullet. `defmarker` is the original marker character ("-" or "*"),
--- used as the glyph when no skin glyph is set so unstyled journals are unchanged.
+-- Always a real glyph, never the typed marker: the engine only bullets a bare "* " (our tags hide it), never "- ".
 local function SkinBulletMarkup(bullet, defmarker, content, bodyColor, bodyFont)
     bullet = bullet or {}
     local glyph = bullet.glyph
-    if glyph == nil or glyph == false or glyph == "" then glyph = defmarker end
+    if glyph == nil or glyph == false or glyph == "" then glyph = "\u{2022}" end
     local bodyCol = SkinColor(bodyColor)
     -- Marker uses its own color if set, else the body text color so it stays as
     -- readable as the item text.
@@ -1093,7 +1092,13 @@ local function SkinBulletMarkup(bullet, defmarker, content, bodyColor, bodyFont)
     if bodyCol then
         body = string.format("<color=%s>%s</color>", bodyCol, content)
     end
-    local line = SkinFont(bullet.font or bodyFont, prefix .. " " .. body)
+    --Hanging indent so wrapped lines sit under the text, as the engine's own "* " bullet does.
+    --Skipped with a skin indent: TMP indents don't nest, so this would override it.
+    local sep, closeSep = " ", ""
+    if indent == 0 then
+        sep, closeSep = "<indent=0.8em>", "</indent>"
+    end
+    local line = SkinFont(bullet.font or bodyFont, prefix .. sep .. body .. closeSep)
     if indent ~= 0 then
         line = string.format("<indent=%dpx>%s</indent>", indent, line)
     end
@@ -3448,20 +3453,23 @@ end
 --(most words) first. Built lazily from the glossaryTerms table; unhidden,
 --non-commonWord terms only. Invalidated when tables refresh.
 local g_glossaryIndex = nil
+--the same, holding only the terms explained beside ability cards.
+local g_abilityGlossaryIndex = nil
 
 dmhub.RegisterEventHandler("refreshTables", function(keys)
     g_glossaryIndex = nil
+    g_abilityGlossaryIndex = nil
 end)
 
-local function GetGlossaryIndex()
-    if g_glossaryIndex ~= nil then
-        return g_glossaryIndex
-    end
+--- Build a term index from the unhidden glossary terms that include(term) accepts.
+--- @param include fun(term: GlossaryTerm): boolean
+--- @return table
+local function BuildGlossaryIndex(include)
     local index = {}
     local dataTable = dmhub.GetTable("glossaryTerms")
     if dataTable ~= nil then
         for id, term in pairs(dataTable) do
-            if (not term:try_get("hidden", false)) and (not term:try_get("commonWord", false)) then
+            if (not term:try_get("hidden", false)) and include(term) then
                 local words = {}
                 for w in string.gmatch(string.lower(term.name or ""), "[%w']+") do
                     words[#words + 1] = w
@@ -3480,8 +3488,27 @@ local function GetGlossaryIndex()
             table.sort(bucket, function(a, b) return #a.words > #b.words end)
         end
     end
-    g_glossaryIndex = index
     return index
+end
+
+--Documents mark every term except common English words.
+local function GetGlossaryIndex()
+    if g_glossaryIndex == nil then
+        g_glossaryIndex = BuildGlossaryIndex(function(term)
+            return not term:try_get("commonWord", false)
+        end)
+    end
+    return g_glossaryIndex
+end
+
+--Ability cards explain only the curated terms (GlossaryTerm:IsAbilityTerm).
+local function GetAbilityGlossaryIndex()
+    if g_abilityGlossaryIndex == nil then
+        g_abilityGlossaryIndex = BuildGlossaryIndex(function(term)
+            return term:IsAbilityTerm()
+        end)
+    end
+    return g_abilityGlossaryIndex
 end
 
 local function GlossaryTermById(id)
@@ -6024,6 +6051,56 @@ local function ScrollFindTargetIntoView(target)
     --vscrollPosition: 1 = top, 0 = bottom.
     scrollPanel.vscrollPosition = 1 - desiredTop / range
     return true
+end
+
+--- The glossary terms some rich text mentions, in reading order, each once.
+--- Text inside <...> tags is skipped, and each run between tags is matched on
+--- its own, as documents do. scope "ability" finds only the terms explained
+--- beside ability cards (GlossaryTerm:IsAbilityTerm); nil finds those documents mark.
+--- @param texts string[]
+--- @param scope nil|"ability"
+--- @return GlossaryTerm[]
+function MarkdownDocument.FindGlossaryTerms(texts, scope)
+    local result = {}
+    local index
+    if scope == "ability" then
+        index = GetAbilityGlossaryIndex()
+    else
+        index = GetGlossaryIndex()
+    end
+    if index == nil or next(index) == nil then
+        return result
+    end
+    local seen = {}
+    local washed = {}
+    local function Scan(seg)
+        for _, m in ipairs(GlossaryMatchRanges(seg, index, washed)) do
+            if not seen[m.id] then
+                seen[m.id] = true
+                local term = GlossaryTermById(m.id)
+                if term ~= nil then
+                    result[#result + 1] = term
+                end
+            end
+        end
+    end
+    for _, text in ipairs(texts) do
+        local pos = 1
+        local n = #text
+        while pos <= n do
+            local open = string.find(text, "<", pos, true)
+            Scan(string.sub(text, pos, (open or n + 1) - 1))
+            if open == nil then
+                break
+            end
+            local close = string.find(text, ">", open, true)
+            if close == nil then
+                break
+            end
+            pos = close + 1
+        end
+    end
+    return result
 end
 
 --Glossary hints for a label drawn outside the markdown renderer (a class

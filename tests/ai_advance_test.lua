@@ -18,6 +18,9 @@ MonsterAI = {TokenIsLiveCombatant = function(t) return t.valid end,
     TargetsLogName = tostring, Sleep = noop}
 --Plan previews (Continue to go on) are off in these tests.
 MonsterAI.PlanPreviewsOn = function() return false end
+--dev:aicamera off: no move builds a preview just to frame it.
+MonsterAI.CameraFixesOn = function() return false end
+MonsterAI.BeatPreviewsOn = function() return false end
 --No hero takes the turn mid-move in these tests.
 MonsterAI.TurnTakenBeforeMove = function() return false end
 function RunYieldingFunction(fn)
@@ -116,6 +119,8 @@ print("AI advance route and action-economy tests passed")
 local prefix = 'local g_moveResultExecuted="executed"; local g_moveResultNone="none";\n'
 assert(load(prefix .. section("function MonsterAI:FindAndExecuteMove()", "function MonsterAI:DistanceFromNearestEnemy")))()
 assert(load(section("function MonsterAI:MovesInScoringOrder()", "function MonsterAI.MoveMatchesMonster")))()
+CharacterResource = {actionResourceId = "main"}
+assert(load(section("function MonsterAI.MovingCostsMainAction", "--- True when the path search")))()
 --the score weight helpers are file locals in MonsterAI.lua.
 WeightedScoringInfo, ScoreWeightLogSuffix = assert(load(
     section("local function WeightedScoringInfo", "local function FindMaliceAbilityByName")
@@ -259,3 +264,50 @@ selector.advanced = false
 for _=1,4 do selector:FindAndExecuteMove() end
 assert(shortfalls == 2 and selector.advanced, "a quarantined move is never tried again this turn")
 print("AI failed move fallback tests passed")
+
+-- Dazed: walking spends the main action, so moves are planned from where the
+-- creature stands, and it walks only when nothing scores there.
+local here = loc(0, 0)
+actor.loc = here
+local dazed, mainUsed = true, 0
+actor.properties.HasNamedCondition = function(_, name) return name == "Dazed" and dazed end
+actor.properties.GetResources = function() return {main = 1} end
+actor.properties.GetResourceUsage = function(_, rid, refresh)
+    assert(rid == "main" and refresh == "turn")
+    return mainUsed
+end
+function selector:CalculateMovementPaths(token, budget)
+    assert(budget == 0 and self._tmp_inPlaceOnly == token.charid, "in-place paths come from the flagged path search")
+    return {{loc = here, cost = 0}}
+end
+selector._tmp_failedMoves = {}
+local scoredInPlace, advancedInPlace = nil, nil
+selector.moves.strike.execute = function() selector.attacked = true end
+selector.moves.strike.score = function(_, ai)
+    scoredInPlace = ai._tmp_inPlaceOnly == "actor" and #ai.paths == 1 and ai.paths[1].loc == here
+    return {score = 0.2}
+end
+function selector:ExecuteAdvanceFallback()
+    advancedInPlace = self:try_get("_tmp_inPlaceOnly") ~= nil
+    self.advanced = true
+    return true
+end
+selector.attacked, selector.advanced = false, false
+assert(selector:FindAndExecuteMove() == "executed" and selector.attacked and not selector.advanced,
+    "a dazed creature with something to do where it stands does it")
+assert(scoredInPlace, "a dazed creature scores its moves from where it stands")
+selector.attacked = false
+selector.moves.strike.score = function() return nil end
+assert(selector:FindAndExecuteMove() == "executed" and selector.advanced and not selector.attacked,
+    "a dazed creature with nothing to do where it stands walks instead")
+assert(advancedInPlace == false and selector._tmp_inPlaceOnly == nil, "the walk plans with full movement")
+mainUsed = 1
+selector.moves.strike.score = function(_, ai)
+    scoredInPlace = ai:try_get("_tmp_inPlaceOnly") ~= nil
+    return {score = 0.2}
+end
+assert(selector:FindAndExecuteMove() == "executed" and not scoredInPlace,
+    "once the main action is spent, Dazed no longer limits planning")
+mainUsed, dazed = 0, false
+assert(selector:FindAndExecuteMove() == "executed" and not scoredInPlace, "a creature not dazed plans as usual")
+print("AI dazed in-place tests passed")

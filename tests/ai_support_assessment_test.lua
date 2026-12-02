@@ -240,4 +240,57 @@ local plain = MonsterAI.AssessSupport(Monster{
 check(plain.similarTo == nil and EntryNamed(plain, "Spear Charge").status ~= status.tailored,
     "without similar to the move is not borrowed")
 
+--"similar to" from the kit (N13 2026-11-28: the Prince of Slime had every
+--Human Blackguard ability by name, no "similar to", and never used a villain
+--action). Goblin Warrior registrations name Spear Charge, Kill! and Skitter.
+--With no "similar to" set the AI plays a clear match as that type.
+local function PrinceKit(args)
+    args.type = "Prince of Slime"
+    args.abilities = {
+        Ability{ name = "Spear Charge", categorization = "Signature Ability" },
+        Ability{ name = "Kill!", categorization = "Villain Action", villainAction = "Villain Action 1" },
+    }
+    return Monster(args)
+end
+MonsterAI.ClearSimilarCache()
+local princeProps = PrinceKit{ features = { TriggerFeature("Skitter", false) } }
+local prince = MonsterAI.AssessSupport(princeProps)
+check(prince.similarTo == "Goblin Warrior" and prince.similarFromKit, "a clear kit match plays as that type")
+check(table.concat(prince.similarShared, ",") == "Kill!,Skitter,Spear Charge", "shared names are listed")
+check(EntryNamed(prince, "Kill!").status == status.tailored and prince.villainActionsHandled,
+    "the matched type's villain action runs")
+check(table.concat(MonsterAI.AIMonsterTypes(princeProps), ",") == "Prince of Slime,Goblin Warrior",
+    "registrations match its own type and the matched one")
+check(MonsterAI.AIMonsterType(princeProps) == "Goblin Warrior", "band code sees the matched type")
+--matches are remembered per monster type until the cache is cleared.
+check(MonsterAI.SimilarMonsterType(PrinceKit{}) == "Goblin Warrior", "a remembered match is reused")
+MonsterAI.ClearSimilarCache()
+local twoShared = MonsterAI.AssessSupport(PrinceKit{})
+check(twoShared.similarTo == nil and not twoShared.similarFromKit, "two shared names are not enough")
+check(EntryNamed(twoShared, "Kill!").status == status.unused, "with no match the villain action is unused")
+MonsterAI.ClearSimilarCache()
+local optedOut = MonsterAI.AssessSupport(PrinceKit{ similarTo = MonsterAI.similarToOwnAI, features = { TriggerFeature("Skitter", false) } })
+check(optedOut.similarTo == nil and not optedOut.similarFromKit and EntryNamed(optedOut, "Kill!").status == status.unused,
+    "None in the Monster AI tab keeps its own AI")
+local chosen = MonsterAI.AssessSupport(PrinceKit{ similarTo = "Ghoul", features = { TriggerFeature("Skitter", false) } })
+check(chosen.similarTo == "Ghoul" and not chosen.similarFromKit, "a type its author chose beats the kit match")
+check(MonsterAI.SimilarMonsterType(Monster{ abilities = { Ability{ name = "Spear Charge" }, Ability{ name = "Kill!" } },
+    features = { TriggerFeature("Skitter", false) } }) == nil, "no kit match without a monster type")
+check(MonsterAI.SuggestSimilarMonsterType(Monster{
+    type = "Goblin Warrior",
+    abilities = { Ability{ name = "Spear Charge" }, Ability{ name = "Kill!" } },
+    features = { TriggerFeature("Skitter", false) },
+}) == nil, "a type with its own hand-written AI gets no suggestion")
+--one registration listing two types: they tie with the same names, so the
+--first alphabetically is suggested. Types tying on different names: none.
+MonsterAI.moves["Shadow Chains"] = { id = "Shadow Chains", monsters = { "Goblin Pirate Assassin", "Goblin Assassin" }, abilities = { "Sword Stab", "Shadow Chains", "Vanish" } }
+local assassinKit = { Ability{ name = "Sword Stab" }, Ability{ name = "Shadow Chains" }, Ability{ name = "Vanish" } }
+check(MonsterAI.SuggestSimilarMonsterType(Monster{ type = "Slime Assassin", abilities = assassinKit }) == "Goblin Assassin",
+    "types sharing one registration tie harmlessly")
+MonsterAI.moves["Rival"] = { id = "Rival", monsters = { "Bugbear Rival" }, abilities = { "Maul", "Roar", "Stomp" } }
+local mixedKit = { Ability{ name = "Sword Stab" }, Ability{ name = "Shadow Chains" }, Ability{ name = "Vanish" },
+    Ability{ name = "Maul" }, Ability{ name = "Roar" }, Ability{ name = "Stomp" } }
+check(MonsterAI.SuggestSimilarMonsterType(Monster{ type = "Odd Mix", abilities = mixedKit }) == nil,
+    "an ambiguous match suggests nothing")
+
 print(string.format("ai_support_assessment_test: %d checks passed", checks))

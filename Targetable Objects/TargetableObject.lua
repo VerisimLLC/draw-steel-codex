@@ -23,10 +23,10 @@ TargetableObject.no_collision_damage = false
 --When true, push, pull and slide never move this object.
 TargetableObject.immune_to_forced_movement = false
 
---When true (a scenario objective), abilities that can target objects offer this
---one even with the targeting slider on "Enemies" or "Creatures". Targeting rules
---are unchanged. See ActivatedAbility.ObjectShownWithCreatures.
-TargetableObject.showWithCreatures = false
+--When true (a barrel, a door), abilities offer this object only with the targeting
+--slider on "Objects" or "All", and abilities that cannot target objects ignore it.
+--When false, it is offered alongside creatures. See ActivatedAbility.IsMundaneTarget.
+TargetableObject.mundaneTarget = false
 
 --- @return boolean
 function TargetableObject:CannotBeForceMoved()
@@ -1219,15 +1219,15 @@ function TargetableObject.CreateMultiPropertiesEditor(components)
             flow = "vertical",
             minHeight = 0,
             gui.Check{
-                text = "Show With Creatures",
-                value = components[1].properties:try_get("showWithCreatures", false),
+                text = "Mundane Target",
+                value = components[1].properties:try_get("mundaneTarget", false),
                 fontSize = 14,
                 change = function(element)
                     local val = element.value
                     for _, component in ipairs(components) do
                         component:BeginChanges()
-                        component.properties.showWithCreatures = val
-                        component:CompleteChanges("Change show with creatures")
+                        component.properties.mundaneTarget = val
+                        component:CompleteChanges("Change mundane target")
                     end
                 end,
             },

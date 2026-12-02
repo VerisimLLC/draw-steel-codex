@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 local shadowElves = {
     "Brush Stalker",
     "Shadow Elf Assassin",
@@ -81,7 +85,7 @@ local fromTheShadowsStrikeSpeechByAncestry = {
 local shadowElfCinematicSpeech = {
     ["Shadow Elf: Hide in Darkness"] = {
         "Let darkness take me.",
-        "You saw nothing.",
+        H"You saw nothing.",
         "The shadows close.",
     },
     ["Shadow Elf: Return to Darkness"] = {
@@ -98,19 +102,19 @@ local shadowElfCinematicSpeech = {
         "GRAAAH!",
     },
     ["Shadow Elf Assassin: Lumina Assault"] = {
-        "Your light betrays you.",
-        "Marked for death.",
-        "Now they all see you.",
+        H"Your light betrays you.",
+        H"Marked for death.",
+        H"Now they all see you.",
     },
     ["Shadow Elf Assassin: Splitbow"] = {
-        "One arrow. Many deaths.",
-        "Stand together. Die together.",
-        "The dark finds every heart.",
+        H"One arrow. Many deaths.",
+        H"Stand together. Die together.",
+        H"The dark finds every heart.",
     },
     ["Shadow Elf Duskcaller: Night Knife"] = {
-        "Night cuts deepest.",
-        "A blade from darkness.",
-        "You will not see the second.",
+        H"Night cuts deepest.",
+        H"A blade from darkness.",
+        H"You will not see the second.",
     },
     ["Shadow Elf Duskcaller: The Lay of Cor'thoroth"] = {
         "Cor'thoroth, veil us.",
@@ -118,28 +122,28 @@ local shadowElfCinematicSpeech = {
         "Let the Lay swallow the light.",
     },
     ["Shadow Elf Knightfell: Suffusing Strike"] = {
-        "Your guard is an illusion.",
-        "The dark seeps through steel.",
-        "I strike from every shadow.",
+        H"Your guard is an illusion.",
+        H"The dark seeps through steel.",
+        H"I strike from every shadow.",
     },
     ["Shadow Elf Moondancer: Crescent Sweep"] = {
-        "Dance beneath the dying moon.",
-        "The crescent claims you.",
-        "Follow my blade.",
+        H"Dance beneath the dying moon.",
+        H"The crescent claims you.",
+        H"Follow my blade.",
     },
     ["Shadow Elf Mournblade: Knife in the Dark"] = {
-        "Grief has a sharp edge.",
-        "This knife remembers the dark.",
-        "Mourn the light.",
+        H"Grief has a sharp edge.",
+        H"This knife remembers the dark.",
+        H"Mourn the light.",
     },
     ["Shadow Elf Mournblade: Shadow Step"] = {
-        "One shadow is every shadow.",
-        "Distance means nothing in darkness.",
-        "I step between heartbeats.",
+        H"One shadow is every shadow.",
+        H"Distance means nothing in darkness.",
+        H"I step between heartbeats.",
     },
     ["Shadow Elf Luminator: Lumina Mark"] = {
-        "The light marks you for death.",
-        "Shine brightly. Die quickly.",
+        H"The light marks you for death.",
+        H"Shine brightly. Die quickly.",
         "I paint the target.",
     },
     ["Shadow Elf Luminator: Mourning Till Dusk"] = {
@@ -148,64 +152,64 @@ local shadowElfCinematicSpeech = {
         "Let mourning make you strong.",
     },
     ["Shadow Elf Noctis Mage: Blotting Bolt"] = {
-        "Your aim dies with the light.",
-        "Let darkness cloud your hand.",
-        "Miss, and remember me.",
+        H"Your aim dies with the light.",
+        H"Let darkness cloud your hand.",
+        H"Miss, and remember me.",
     },
     ["Shadow Elf Panther: Dusk Cleave"] = {
-        "The dusk has claws.",
-        "Two cuts. One shadow.",
-        "I cleave the light from you.",
+        H"The dusk has claws.",
+        H"Two cuts. One shadow.",
+        H"I cleave the light from you.",
     },
     ["Shadow Elf Panther: Bladestorm"] = {
-        "Stand close. It makes this easier.",
-        "A storm of steel and shadow!",
-        "Let every blade find flesh.",
+        H"Stand close. It makes this easier.",
+        H"A storm of steel and shadow!",
+        H"Let every blade find flesh.",
     },
     ["Shadow Elf Shade: Gloom Dagger"] = {
-        "A little gloom for your heart.",
-        "You cannot parry a shadow.",
-        "My dagger arrives before I do.",
+        H"A little gloom for your heart.",
+        H"You cannot parry a shadow.",
+        H"My dagger arrives before I do.",
     },
     ["Shadow Elf Shade: Duskfall"] = {
-        "Dusk falls at my command.",
+        H"Dusk falls at my command.",
         "Hide us, merciful night.",
         "Let darkness shield my mentor.",
     },
     ["Shadow Elf Eclipse: Manifold Blade"] = {
-        "One blade is never enough.",
-        "Every shadow holds a knife.",
-        "Choose which edge kills you.",
+        H"One blade is never enough.",
+        H"Every shadow holds a knife.",
+        H"Choose which edge kills you.",
     },
     ["Shadow Elf Eclipse: Grasping Shadow"] = {
-        "Come closer.",
-        "The shadows have hands.",
-        "There is no escape from the dark.",
+        H"Come closer.",
+        H"The shadows have hands.",
+        H"There is no escape from the dark.",
     },
     ["Shadow Elf Eclipse: Cast Away All Hope"] = {
-        "Hope is the first thing darkness devours.",
-        "Cast away your courage.",
-        "Despair, and be still.",
+        H"Hope is the first thing darkness devours.",
+        H"Cast away your courage.",
+        H"Despair, and be still.",
     },
     ["Shadow Elf Eclipse: Umbral Hunger"] = {
-        "The darkness is hungry.",
+        H"The darkness is hungry.",
         "Let the umbra feed.",
         "Night, devour them.",
     },
     ["Shadow Elf Malice: Watch Me Disappear"] = {
         "Disappear, children of shadow.",
         "Let the darkness hide us.",
-        "Now you see us. Now you do not.",
+        H"Now you see us. Now you do not.",
     },
     ["Shadow Elf Malice: Extra Dimension"] = {
-        "Bleed between worlds.",
-        "The manifold cuts deeper.",
-        "One wound, two dimensions.",
+        H"Bleed between worlds.",
+        H"The manifold cuts deeper.",
+        H"One wound, two dimensions.",
     },
     ["Shadow Elf Malice: Home Is Where the Hurt Is"] = {
         "Let Equinox consume this battlefield.",
-        "Two worlds become one.",
-        "Behold the manifold of our home.",
+        H"Two worlds become one.",
+        H"Behold the manifold of our home.",
     },
 }
 

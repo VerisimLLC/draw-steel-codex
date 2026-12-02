@@ -92,6 +92,30 @@ Run `../dependencies/lua/bin/lua.exe tests/ai_advance_test.lua` and
 `../dependencies/lua/bin/lua.exe tests/ai_minion_critical_test.lua` from the codex
 root to check route selection, action economy, attack priority, and squad retries.
 
+### Dazed: act in place, or move
+
+Dazed (`charconditions/dazed-14fe1a12.yaml`) spends the main action and the
+maneuver on any non-forced move, so "walk there, then strike" leaves a dazed
+monster with nothing to strike with. `MonsterAI.MovingCostsMainAction(token)`
+is true while the creature is Dazed and its main action is unspent. Then
+`FindAndExecuteMove` sets `_tmp_inPlaceOnly` to its charid:
+
+- `CalculateMovementPaths` returns only the square it stands on, for every
+  caller (band moves that compute their own paths included). A `{"shift"}`
+  search is left alone, since that is a shift inside an ability.
+- Strike planning never charges (the AI walks a charge before casting it), and
+  it never dashes instead of shooting.
+- The best move that scores above zero from there is its one thing this turn.
+  With none, the flag is cleared before the fallbacks, so the advance walks it
+  toward the enemy with full movement (logged `DAZED ACTS IN PLACE`).
+
+Minion squads do the same per member in `ExecuteSquadStrike`'s `PlanMember`: a
+dazed member strikes only from its square, and with no target there it
+advances with the members who could reach none. Once it has acted, Dazed's own
+Immobilized modifier (movement 0 with the main action spent) keeps it put. The
+flag is cleared at the start of each `FindAndExecuteMove` and after each move
+cycle. Tests: `tests/ai_advance_test.lua`, `tests/ai_squad_volley_test.lua`.
+
 ### Zone directives (Avoid, Force Into, Hold, Retreat)
 
 A zone type (Environmental Keyword) can carry "Monster AI Directives": a list
@@ -321,6 +345,14 @@ Leapfrog; QNT42FK4). A trigger with no AI handler is still covered: the
 "choose-minion-deaths" banner in `DrawSteelTokenHud.lua` counts minions whose
 skull a trigger hides, so "Choose for me" can resolve them.
 
+A minion whose death the AI chose but that is still on the map 20s later
+(`STUCK_MINION_DEATH_SECONDS`), with no prompt or deferred cast on it, no cast
+running anywhere and no player prompt open, is marked stuck by
+`MarkStuckMinionDeaths` (`MINION DEATH STUCK` in the log, plus an error). The
+wait stops counting it and `ResolvePendingMinionDeaths` stops re-choosing it, so
+one minion nothing can remove cannot hold the turn (SK2TESPC: Prevent Death from
+a summoner who had died). It stays on the board for the Director to deal with.
+
 Delivery failures, orphaned prompt markers, and evaluation errors stop the AI
 without advancing initiative. The panel explains the specific client/ability
 being awaited; a failure also opens a message even if the panel is closed. Check
@@ -439,6 +471,11 @@ Fodder Run's runners are moved by the ability's own Shift prompts. The AI puts
 each runner's square in `MonsterAI.plannedShiftDestinations[charid]` before the
 cast and clears it after; the generic `Shift` prompt (`MonsterAIPrompts.lua`)
 uses a planned square when one is set, so it works for any caster type.
+With no planned square it takes `MonsterAI.BestShiftDestination`: never its own
+square, then no drop of 2+ squares, then fewest adjacent enemies (random ties),
+and declines the shift when nothing else is reachable (`SHIFT DESTINATION` in
+the log). This is what answers "the target can shift" results on heroes'
+abilities, such as Instantaneous Excavation's tier 1.
 
 ### "AI is running" status for every client
 
@@ -574,6 +611,14 @@ A **prompt** handles abilities that require a secondary targeting choice during 
 - `resolvesInvokedAbility` -- optional registration flag. Set it when the handler carries out the whole invoked ability itself (and returns `{targets = {}}`), so the synthesizer does not reject an ability for prompts inside the invoked ability that never come up
 - `answersForCaster` -- optional registration flag. When a hero's ability invokes this prompt on an AI-run monster (the monster is the caster), the AI answers it instead of the hero's player. Only for prompts where the monster acts on its own (To the Death!'s free strike); forced movement and other choices about the target stay with the invoker (`MonsterAI.PromptAnswersForCaster`)
 
+**Invoked area abilities** (`MonsterAI:CompletePromptAreaAnswer`, 2026-11-29 Chimera playtest). The power roll only rolls against targets that have a token, so a square alone hits nobody. `HandlePrompt` fills in the creatures for every answer, from a handler or a planned seed:
+- A caster burst (`targetType = "all"`) gets every live creature within its range that passes its filter (`PromptBurstTargets`, as `ExecuteAbility` gathers them) when it is answered with only a square or not answered at all. An answer naming creatures is kept, and so is an explicit `{targets = {}}`: the War Dog Amalgamite's Several Arms rider uses it to turn the rider down. With nobody it reaches it is declined (`PROMPT DECLINED`). It needs **no handler**: with none, `HandlePrompt` answers it this way before falling back to the Director or the directorless skip (a player-controlled caster's burst still goes to its player). The Chimera's `Roar - No Malice` and Ram's Defiance (`Target.ID = <<targetid>>`, so only the striker within 2) rely on this. `SynthesizedAbilityPromptsAreHandled` counts it as handled.
+- A placed area (cube, line, cone, sphere, cylinder) answered with only `{loc = ...}` gets the shape aimed there (`BuildPlanArea`) as `targetArea` and the creatures inside it. An answer that already names creatures, or carries `targetArea`, is used as it is; a handler can still build its own shape (the Gemstone Dragons' cube follow-ups and the Chimera's Eruption do).
+- Every invoke of one cast shares the parent's options table, so an area an AI answer put there is removed before the next answer is applied (`MonsterAI.ApplyPromptAnswer`); an area the cast placed itself is left. Without that, Fire Solo's cube reached the Roar after it.
+- Log line: `PROMPT AREA TARGETS`. Test: `../dependencies/lua/bin/lua.exe tests/ai_prompt_area_answer_test.lua`.
+
+**Planned answers** (`ai:SetTargetsForExpectedPrompt{casterid, targets, sleep, abilityName}`, or a trigger handler's `expectedPrompt`). Taken by the next prompt the caster's cast raises. Give `abilityName` when the cast raises more than one prompt: only the prompt for that ability then takes it (`MonsterAI.ExpectedPromptMatches`). An unnamed seed is never taken by a caster burst, which has nothing to aim; before this, Chorus of Destruction's Roar took the shift's square.
+
 The generic `Adjacent Enemy Free Strike Me` handler uses `resolvesInvokedAbility`.
 That standard ability is the "one ally adjacent to the target can make a free
 strike against them" rider (Goblin Underboss Swordplay, Human Bandit Chief). The
@@ -690,7 +735,7 @@ The handler receives `(ai, token, triggerInfo)` and returns one of:
 - `{dismiss = true}` -- dismiss the trigger.
 - `nil` -- leave the trigger for the Director. With no handler at all, a directorless game dismisses the trigger instead (see "Rolls of the monsters the AI plays").
 
-It can also return `expectedPrompt = {targets = ..., casterid = ..., sleep = ...}` to pre-seed one nested targeting prompt. Registered prompt handlers remain available while the out-of-turn triggered cast resolves.
+It can also return `expectedPrompt = {targets = ..., casterid = ..., sleep = ..., abilityName = ...}` to pre-seed one nested targeting prompt (see "Planned answers" under Prompts). Registered prompt handlers remain available while the out-of-turn triggered cast resolves.
 
 ```lua
 MonsterAI:RegisterTrigger{
@@ -833,8 +878,8 @@ that load sections of `MonsterAI.lua`; add them to any new test that does so.
 | `ai:FindBestLinePlan(token, ability, options?)` | Scores line areas aimed at candidate tokens or locations. Supports `candidates`, `scorefn`, `symbols`, `checklos`, and placed-line `locOverride`; returns the best plan with its endpoint, targets, and score |
 | `ai:FindValidTargetsOfStrike(token, ability, loc, range?)` | Returns sorted array of `{token, loc, charge, edges}` for valid targets from a position |
 | `ai:ExecuteAbility(casterToken, ability, targets?, options?)` | Displays a three-pulse labeled telegraph for placed target areas, preserves the full area target list, invokes the original target type, and waits for resolution |
-| `ai:Speech(token, text, options?)` | Makes a token say something (text can be a string or array for random selection) |
-| `ai:SpeakNow(token, text, options?)` | Shows the speech bubble at once without casting, so several tokens can talk together. `options.language` (an id or a name such as `"Caelian"`) speaks in that language instead of the creature's own, so players who know it are not shown scrambled text |
+| `ai:Speech(token, text, options?)` | Makes a token say something (text can be a string or array for random selection). See "Speech audiences" below |
+| `ai:SpeakNow(token, text, options?)` | Shows the speech bubble at once without casting, so several tokens can talk together. Same lines and options as `Speech` |
 | `ai:RunConcurrently(fns, stagger?)` | Runs yielding actions side by side, each starting `stagger` seconds after the last; raises the first error once all finish |
 | `ai:FindMostSeniorInitiativeGroupMember(tokens)` | Chooses a live initiative-group leader by non-minion status, squad captain status, then highest EV; exact ties retain token order |
 | `ai:FindReachableConcealment()` | Finds the nearest reachable concealed tile |
@@ -843,6 +888,33 @@ that load sections of `MonsterAI.lua`; add them to any new test that does so.
 | `ai:DistanceFromNearestEnemy(token)` | Returns distance to the closest enemy |
 | `ai:SetTargetsForExpectedPrompt(options)` | Pre-sets targets for the next prompt callback (used for complex combos) |
 | `MonsterAI.Sleep(seconds)` | Coroutine yield for pacing/animation |
+
+### Speech audiences
+
+A monster's line is in its group's tongue by default (`CurrentlySpokenLanguage`
+favours the language whose `speakers` names its group: goblins speak Szetch), so
+players whose heroes don't know it see scrambled text. That is right for orders,
+rallying cries, ability-name callouts, self-talk and roars. A line said **to the
+heroes** -- a taunt, a threat, a boast meant to scare them -- is wrapped with
+`MonsterAI.ToHeroes`, by convention aliased `H` at the top of each band file:
+
+```lua
+local H = MonsterAI.ToHeroes
+ai:Speech(token, {"Knockback!", H"I'll give you a good shove"})
+```
+
+A wrapped line is spoken in `creature:LanguageForHeroes()` (`ChatPanel.lua`): the
+language the speaker knows that the most live heroes on the map know, the higher
+`commonality` on a tie (Caelian 10, others 5), else its own tongue. A demon that
+shares none with the heroes stays scrambled. It ignores a language the Director
+picked in the chat panel. `options.to = "heroes"` marks every line of one call;
+`options.language` (an id or a name) overrides both. Each bubble logs
+`AI:: SPEECH actor=... to=heroes|allies language=...`. `Speech` passes the language
+to the Speech ability through `languageOverride` on its temporary clone. Rules
+feedback outside the AI ("I can't be Frightened!") also uses `LanguageForHeroes`.
+The marks for every existing line and the rules behind them are in
+`../MONSTER_SPEECH_AUDIENCE_PLAN.md` (parent repo). Run
+`../dependencies/lua/bin/lua.exe tests/ai_speech_language_test.lua`.
 
 ### Standard Score/Execute Generators
 
@@ -1065,6 +1137,33 @@ The helpers are at the "Similar to" section of `MonsterAI.lua`:
   by the monster's own type.
 - `AssessSupport` counts the similar type's registrations as the monster's
   own, and never reports them as stale. Its result carries `similarTo`.
+
+An unset "Similar to" used to cost a homebrew monster all of that AI silently:
+the Prince of Slime (playtest 2026-11-28, N13) had every Human Blackguard ability
+by name, no "Similar to", and never used a villain action, Parry! or the swing
+moves. Now, with "Similar to" unset, the monster plays as the hand-written type
+its kit clearly matches (David 2026-11-28):
+
+- `MonsterAI.SuggestSimilarMonsterType(props)` finds the hand-written type whose
+  registered move, villain-action and monster-qualified trigger names the
+  monster's own kit shares: at least `MonsterAI.similarSuggestMinimumMatches`
+  (3), and no other type with as many on different names. Never for a type with
+  hand-written AI of its own, and never with no `monster_type` (heroes, objects).
+- `MonsterAI.SimilarMonsterType` returns the author's choice
+  (`MonsterAI.ChosenSimilarMonsterType`, the raw `aiSimilarTo`) or else that
+  match (`MonsterAI.KitSimilarMonsterType`, remembered per monster type for
+  `similarGroupCacheSeconds`; `MonsterAI.ClearSimilarCache()` forgets, and
+  `InvalidateSupport` calls it). So `AIMonsterTypes`, `AIMonsterType` and
+  `SimilarMonsterGroup` all use the match.
+- `aiSimilarTo = MonsterAI.similarToOwnAI` ("(own)") turns the match off: the
+  Monster AI tab's dropdown shows the match as the unset choice and "None (its
+  own AI)" stores it.
+- `AssessSupport` reports `similarFromKit` and `similarShared`; the EotW
+  assessment lists a low-severity note naming the match so its author checks it.
+
+Across the bestiary (2026-11-28) 4 of the 617 monsters with no AI of their own
+match a type, all sensible (Dame Cornelia -> Human Blackguard, Ankheg -> Arixx,
+Last Laugh -> Gnoll Carnage, War Dog Portalite -> War Dog Teletalite).
 
 Band Malice (`monsterGroups` registrations) matches the monster's own group or
 the group of the bestiary monster it is similar to

@@ -111,7 +111,15 @@ end
 --- @param modContext any The active-modifier entry.
 --- @return boolean
 function DSImbuement.IsTriggerWeaponRangeMismatch(trigger, symbols, modContext)
-    if symbols == nil or not string.find(string.lower(trigger:try_get("conditionFormula", "")), "weapon", 1, true) then
+    --A condition can be a level-keyed GoblinScriptTable (Flowering Bed): string.lower
+    --on it threw and killed End Turn (XSDSMXVD). Search its text instead.
+    local formula = trigger:try_get("conditionFormula", "")
+    if type(formula) ~= "string" then
+        local text = nil
+        pcall(function() text = GoblinScriptTable.tostring(formula) end)
+        formula = type(text) == "string" and text or ""
+    end
+    if symbols == nil or not string.find(string.lower(formula), "weapon", 1, true) then
         return false
     end
 

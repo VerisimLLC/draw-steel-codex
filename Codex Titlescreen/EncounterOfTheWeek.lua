@@ -3117,10 +3117,12 @@ function EncounterOfTheWeek.CodexMenuItems()
             text = "New Player Window",
             icon = "phosphor/users-three.png",
             click = function()
+                --the child follows this window's server (EotwRoster.LaunchServer).
+                local server = cond(EotwRoster.UseStaging(), "--eotw-staging", "--eotw-release")
                 dmhub.DuplicateWindowInNewProcess{
                     asplayer = true,
                     connect = false,
-                    args = "--eotw",
+                    args = "--eotw " .. server,
                 }
             end,
         },
@@ -4323,6 +4325,41 @@ end
 --The town screen's late-join pieces (joining a party under way), filled in
 --by CreateScreen for each screen it builds.
 local Late = {}
+
+--What a party's host chose when forming it (ShowCreateDialog): who plays,
+--whether anyone may watch, and a public party's tag. Records made by older
+--clients carry only `public`, and always allowed watchers.
+local PartyChoice = {}
+
+--"solo", "friends" or "public".
+function PartyChoice.Playing(record)
+    local p = record ~= nil and record.playing or nil
+    if p == "solo" or p == "friends" or p == "public" then
+        return p
+    end
+    return cond(record ~= nil and record.public == true, "public", "friends")
+end
+
+function PartyChoice.Watchable(record)
+    return record ~= nil and record.observers ~= false
+end
+
+--What follows a party's name in lists: "(solo)" / "(private)", or a public
+--party's tag; "" when there is nothing to add. Starts with spaces.
+function PartyChoice.NameSuffix(record, privateKey)
+    if record.public ~= true then
+        if PartyChoice.Playing(record) == "solo" then
+            return "  " .. T("eotw.party.row_tag_solo")
+        end
+        return "  " .. T(privateKey)
+    end
+    if record.partyTag == "beginners" then
+        return "  <color=#a9d48a>" .. T("eotw.party.tag_beginners") .. "</color>"
+    elseif record.partyTag == "experienced" then
+        return "  <color=#ffb27a>" .. T("eotw.party.tag_experienced") .. "</color>"
+    end
+    return ""
+end
 
 --The town screen's social rail (EotwSocialRail.lua) and the layout around
 --it, filled in by CreateScreen for each screen it builds: width is the
@@ -5674,18 +5711,18 @@ CreateScreen = function(args)
                     end
                 end)
             end
-            buttons[#buttons+1] = RowButton(T("eotw.late.row_watch_button"), function()
-                Late.Send(gameid, "observe")
-                if OpenGameView ~= nil then
-                    OpenGameView(gameid)
-                end
-            end)
+            --only when its host lets people watch.
+            if PartyChoice.Watchable(record) then
+                buttons[#buttons+1] = RowButton(T("eotw.late.row_watch_button"), function()
+                    Late.Send(gameid, "observe")
+                    if OpenGameView ~= nil then
+                        OpenGameView(gameid)
+                    end
+                end)
+            end
         end
 
-        local tagText = ""
-        if record.public ~= true then
-            tagText = "  " .. T("eotw.party.row_tag_private")
-        end
+        local tagText = PartyChoice.NameSuffix(record, "eotw.party.row_tag_private")
         if not isOpen then
             local late = not isMember and Late.Of(record) or nil
             if late == "join" then
@@ -6301,10 +6338,7 @@ CreateScreen = function(args)
         local children = {}
 
         --header: game name, host, privacy, membership summary.
-        local tagText = ""
-        if record.public ~= true then
-            tagText = "  " .. T("eotw.party.view_tag_private")
-        end
+        local tagText = PartyChoice.NameSuffix(record, "eotw.party.view_tag_private")
         if not isOpen then
             tagText = tagText .. "  " .. T("eotw.party.view_tag_launched")
         end
@@ -6808,10 +6842,51 @@ CreateScreen = function(args)
                 height = 44,
                 hmargin = 6,
                 click = function()
-                    if not m_enteringWorld then
-                        m_enteringWorld = true
-                        EnterWorld(gameid)
+                    if m_enteringWorld then
+                        return
                     end
+                    m_enteringWorld = true
+                    --The town roster can still list us after the game itself
+                    --dropped us; entering then bounced straight back to the
+                    --title screen with no message (K45PAPZE). Check the game.
+                    --A lookup that fails or never answers enters as before;
+                    --only a record that leaves us out stops the Re-join.
+                    local decided = false
+                    dmhub.Schedule(8, function()
+                        if mod.unloaded or decided then
+                            return
+                        end
+                        decided = true
+                        EnterWorld(gameid)
+                    end)
+                    lobby:LookupGame(gameid, function(gameinfo)
+                        if mod.unloaded or decided then
+                            return
+                        end
+                        decided = true
+                        if gameinfo == nil then
+                            EnterWorld(gameid)
+                            return
+                        end
+                        local me = dmhub.loginUserid
+                        local listed = false
+                        pcall(function() listed = gameinfo:IsOwner(nil) == true end)
+                        for _,userid in ipairs(gameinfo.players or {}) do
+                            if userid == me then listed = true end
+                        end
+                        for _,userid in ipairs(gameinfo.dm or {}) do
+                            if userid == me then listed = true end
+                        end
+                        if not listed then
+                            m_enteringWorld = false
+                            printf("EotW: Re-join refused, %s no longer lists this player", gameid)
+                            --drop the stale roster entry so Re-join stops being offered.
+                            CityLeaves.Leave(gameid)
+                            ShowGamesError(T("eotw.party.rejoin_removed"))
+                            return
+                        end
+                        EnterWorld(gameid)
+                    end)
                 end,
             }
         end
@@ -6823,7 +6898,8 @@ CreateScreen = function(args)
         local discordFriends = rawget(_G, "DiscordFriends")
         local canSteam = dmhub.IsSteamOverlayRunning()
         local canDiscord = discordFriends ~= nil and discordFriends.CanInvite()
-        if isMember and isOpen and (canSteam or canDiscord) then
+        --a solo party invites no one.
+        if isMember and isOpen and (canSteam or canDiscord) and PartyChoice.Playing(record) ~= "solo" then
             local tooltip = T("eotw.party.invite_tooltip")
             if canSteam and canDiscord then
                 tooltip = T("eotw.party.invite_tooltip_both")
@@ -6903,18 +6979,21 @@ CreateScreen = function(args)
                         end,
                     }
                 end
-                --a public party lets anyone watch without asking its host.
-                buttons[#buttons+1] = gui.Button{
-                    text = cond(record.public == true, T("eotw.late.row_watch_button"), T("eotw.late.ask_watch_button")),
-                    fontSize = 20,
-                    width = 180,
-                    height = 44,
-                    hmargin = 6,
-                    click = function()
-                        Late.Send(gameid, "observe")
-                        RefreshGames()
-                    end,
-                }
+                --a public party lets anyone watch without asking its host;
+                --no watching at all when its host turned observers off.
+                if PartyChoice.Watchable(record) then
+                    buttons[#buttons+1] = gui.Button{
+                        text = cond(record.public == true, T("eotw.late.row_watch_button"), T("eotw.late.ask_watch_button")),
+                        fontSize = 20,
+                        width = 180,
+                        height = 44,
+                        hmargin = 6,
+                        click = function()
+                            Late.Send(gameid, "observe")
+                            RefreshGames()
+                        end,
+                    }
+                end
             end
             if not waiting then
                 buttons[#buttons+1] = gui.Button{
@@ -7918,6 +7997,22 @@ CreateScreen = function(args)
             if badge ~= nil then
                 lineText = body .. edited
             end
+            --admins: right-click a player's name or line to warn or ban them
+            --(not lines bridged in from Discord, which have no account here).
+            local ShowLineMenu = function(element)
+                if msg.source == "discord" then
+                    return
+                end
+                local entries = EotwModeration.ChatLineMenu(msg.userid, msg.name)
+                if #entries == 0 then
+                    return
+                end
+                element.popup = gui.ContextMenu{
+                    width = 260,
+                    entries = entries,
+                    click = function() element.popup = nil end,
+                }
+            end
             local line = gui.Label{
                 text = lineText,
                 fontSize = 16,
@@ -7939,22 +8034,7 @@ CreateScreen = function(args)
                     end
                     dmhub.OpenURL(url)
                 end,
-                --admins: right-click a player's line to warn or ban them
-                --(not lines bridged in from Discord, which have no account here).
-                rightClick = function(element)
-                    if msg.source == "discord" then
-                        return
-                    end
-                    local entries = EotwModeration.ChatLineMenu(msg.userid, msg.name)
-                    if #entries == 0 then
-                        return
-                    end
-                    element.popup = gui.ContextMenu{
-                        width = 260,
-                        entries = entries,
-                        click = function() element.popup = nil end,
-                    }
-                end,
+                rightClick = ShowLineMenu,
             }
             if badge ~= nil then
                 children[#children+1] = gui.Panel{
@@ -7977,6 +8057,7 @@ CreateScreen = function(args)
                             valign = "center",
                             textWrap = false,
                             rmargin = 6,
+                            rightClick = ShowLineMenu,
                         },
                         badge,
                     },
@@ -8287,7 +8368,13 @@ CreateScreen = function(args)
         end
         local partUnlocked, partLockedWhy = EncounterOfTheWeek.PartUnlocked(encounterKey)
 
-        local m_public = true
+        --Who the party plays with: "solo" (no one else joins or is invited),
+        --"friends" (private, invites) or "public". Watchers and a public
+        --party's tag ("beginners" / "experienced") are separate choices.
+        local m_playing = "solo"
+        local m_observers = false
+        ---@type string|nil
+        local m_partyTag = nil
         --Challenge Mode, offered once this account has won the normal mode
         --(unless the board already chose the difficulty).
         local challengeOffered = difficulty == nil and EncounterOfTheWeek.ChallengeUnlocked(encounterKey)
@@ -8345,16 +8432,31 @@ CreateScreen = function(args)
             m_busy = true
             SetDialogStatus(T("eotw.create.reserving"))
 
+            --public stays for servers that predate `playing`.
+            local isPublic = m_playing == "public"
+            local partyTag = cond(isPublic, m_partyTag, nil)
             m_conn:Request{
                 action = "create-game",
-                args = { name = name, public = m_public, encounter = m_encounter, challenge = m_challenge and challengeAllowed, deadly = m_deadly },
+                args = {
+                    name = name,
+                    public = isPublic,
+                    playing = m_playing,
+                    observers = m_observers,
+                    partyTag = partyTag,
+                    encounter = m_encounter,
+                    challenge = m_challenge and challengeAllowed,
+                    deadly = m_deadly,
+                },
                 success = function()
                     --sent once the game exists, so it carries the party's
                     --runid like the join and launch events.
                     local createEvent = {
                         encounter = m_encounter,
                         board = EncounterOfTheWeek.AnalyticsBoard(m_encounter),
-                        public = m_public,
+                        public = isPublic,
+                        playing = m_playing,
+                        observers = m_observers,
+                        partyTag = partyTag,
                         challenge = m_challenge and challengeAllowed,
                         deadly = m_deadly,
                     }
@@ -8436,18 +8538,319 @@ CreateScreen = function(args)
             }
         end
 
+        --The town's dialog look (as EotwTownHall's dialogs): an opaque dark
+        --panel with a bronze border, gold section headings, cream text, and
+        --choice cards that select like the series part chips.
+        local TEXT = "#efe4cc"
+        local CREAM = "#f6ead0"
+        local DIM = "#b8ad96"
+        local GOLD = "#d9b56a"
+        local RULE = "#e6dcc622"
+        local DIALOG_WIDTH = 640
+        local BODY_WIDTH = 600
+        --shorter in the Proving Pits, whose practice note makes the dialog tall.
+        local BANNER_HEIGHT = cond(practice, 96, 140)
+        local CARD_WIDTH = 193
+        --the tag row's slot keeps its height when the row is hidden, so the
+        --dialog does not change size as the Playing choice changes.
+        local TAG_SLOT_HEIGHT = 84
+        local createStyles = {
+            {
+                selectors = { "playCard" },
+                bgcolor = "#ffffff0e",
+                borderWidth = 1,
+                borderColor = "#8f8a7f88",
+                cornerRadius = 6,
+            },
+            {
+                selectors = { "playCard", "hover" },
+                borderColor = "#e6dcc6",
+            },
+            {
+                selectors = { "playCard", "selected" },
+                bgcolor = "#5a4a2acc",
+                borderColor = CREAM,
+            },
+            {
+                selectors = { "playIcon" },
+                bgcolor = "#8f8a7f",
+            },
+            {
+                selectors = { "playIcon", "parent:selected" },
+                bgcolor = CREAM,
+            },
+            {
+                selectors = { "tagChip" },
+                bgcolor = "#ffffff0e",
+                borderWidth = 1,
+                borderColor = "#8f8a7f88",
+                cornerRadius = 6,
+            },
+            {
+                selectors = { "tagChip", "hover" },
+                borderColor = "#e6dcc6",
+            },
+            {
+                selectors = { "tagChip", "selected" },
+                bgcolor = "#5a4a2acc",
+                borderColor = CREAM,
+            },
+            {
+                selectors = { "tagChipIcon" },
+                bgcolor = DIM,
+            },
+            {
+                selectors = { "tagChipIcon", "parent:selected" },
+                bgcolor = CREAM,
+            },
+            {
+                selectors = { "optionRow" },
+                bgcolor = "#00000000",
+            },
+            {
+                selectors = { "optionRow", "hover" },
+                bgcolor = "#ffffff0a",
+            },
+            {
+                selectors = { "switchTrack" },
+                bgcolor = "#0b0907",
+                borderWidth = 1,
+                borderColor = "#8f8a7f88",
+                cornerRadius = 12,
+            },
+            {
+                selectors = { "switchTrack", "on" },
+                bgcolor = GOLD,
+                borderColor = GOLD,
+            },
+            {
+                selectors = { "switchTrack", "on", "danger" },
+                bgcolor = "#e8743e",
+                borderColor = "#e8743e",
+            },
+            {
+                selectors = { "switchKnob" },
+                bgcolor = "#8f8a7f",
+                halign = "left",
+            },
+            {
+                selectors = { "switchKnob", "parent:on" },
+                bgcolor = "#14110d",
+                halign = "right",
+            },
+        }
+
+        --the banner: where the party forms (the Gate, the Proving Pits, the
+        --Great Forge's siege), cropped to a strip.
+        local bannerArt = GATE_ART
+        if EncounterOfTheWeek.IsSiegeEncounter(m_encounter) then
+            bannerArt = GREAT_FORGE_SCENES.siege.art
+        elseif practice then
+            bannerArt = DANGER_ART
+        end
+        local bannerHalf = (16 / 9) / (BODY_WIDTH / BANNER_HEIGHT) / 2
+
+        --A gold heading over a group of controls (as the boards' ListSectionTitle).
+        local SectionTitle = function(text)
+            return gui.Label{
+                text = string.upper(text),
+                fontSize = 17,
+                bold = true,
+                color = GOLD,
+                width = "auto",
+                height = "auto",
+                halign = "left",
+            }
+        end
+
+        local Rule = function()
+            return gui.Panel{ bgimage = "panels/square.png", bgcolor = RULE, width = BODY_WIDTH, height = 1 }
+        end
+
+        --The three "Playing" cards; RefreshChoices marks the chosen one.
+        local playCards = {}
+        local tagChips = {}
+        local tagRow = nil
+        local observersSwitch = nil
+        local challengeSwitch = nil
+        local createButton = nil
+
+        local RefreshChoices = function()
+            for _,card in ipairs(playCards) do
+                card:SetClass("selected", card.data.playing == m_playing)
+            end
+            for _,chip in ipairs(tagChips) do
+                chip:SetClass("selected", chip.data.tag == m_partyTag)
+            end
+            if tagRow ~= nil then
+                tagRow:SetClass("collapsed", m_playing ~= "public")
+            end
+            if observersSwitch ~= nil then
+                observersSwitch:SetClass("on", m_observers)
+            end
+            if challengeSwitch ~= nil then
+                challengeSwitch:SetClass("on", m_challenge)
+            end
+            if createButton ~= nil then
+                createButton.text = cond(m_playing == "solo", T("eotw.create.begin_button"), T("eotw.create.create_button"))
+            end
+        end
+
+        local PlayCard = function(playing, icon, title)
+            return gui.Panel{
+                classes = { "playCard" },
+                bgimage = "panels/square.png",
+                width = CARD_WIDTH,
+                height = 92,
+                flow = "vertical",
+                data = { playing = playing },
+                create = function(element)
+                    playCards[#playCards+1] = element
+                end,
+                click = function(element)
+                    m_playing = playing
+                    RefreshChoices()
+                end,
+                gui.Panel{
+                    classes = { "playIcon" },
+                    bgimage = icon,
+                    width = 32,
+                    height = 32,
+                    halign = "center",
+                    tmargin = 14,
+                    interactable = false,
+                },
+                gui.Label{
+                    text = title,
+                    fontSize = 19,
+                    bold = true,
+                    color = TEXT,
+                    width = CARD_WIDTH - 12,
+                    height = "auto",
+                    halign = "center",
+                    textAlignment = "center",
+                    tmargin = 8,
+                    interactable = false,
+                },
+            }
+        end
+
+        local TagChip = function(tag, icon, text)
+            return gui.Panel{
+                classes = { "tagChip" },
+                bgimage = "panels/square.png",
+                width = "auto",
+                height = 38,
+                hpad = 14,
+                borderBox = true,
+                flow = "horizontal",
+                rmargin = 10,
+                data = { tag = tag },
+                create = function(element)
+                    tagChips[#tagChips+1] = element
+                end,
+                --a second click on the chosen tag clears it: a tag is optional.
+                click = function(element)
+                    if m_partyTag == tag then
+                        m_partyTag = nil
+                    else
+                        m_partyTag = tag
+                    end
+                    RefreshChoices()
+                end,
+                gui.Panel{
+                    classes = { "tagChipIcon" },
+                    bgimage = icon,
+                    width = 16,
+                    height = 16,
+                    valign = "center",
+                    rmargin = 8,
+                    interactable = false,
+                },
+                gui.Label{
+                    text = text,
+                    fontSize = 17,
+                    color = TEXT,
+                    width = "auto",
+                    height = "auto",
+                    valign = "center",
+                    interactable = false,
+                },
+            }
+        end
+
+        --A whole-row switch: icon, label, and an on/off track on the right.
+        --onCreate receives the track, which carries the "on" class.
+        local SwitchRow = function(args)
+            return gui.Panel{
+                classes = { "optionRow", cond(args.hidden, "collapsed", nil) },
+                bgimage = "panels/square.png",
+                width = BODY_WIDTH,
+                height = 50,
+                flow = "horizontal",
+                borderWidth = 0,
+                linger = args.tooltip ~= nil and gui.Tooltip(args.tooltip) or nil,
+                click = args.click,
+                gui.Panel{
+                    bgimage = args.icon,
+                    bgcolor = args.iconColor,
+                    width = 22,
+                    height = 22,
+                    valign = "center",
+                    lmargin = 6,
+                    rmargin = 12,
+                    interactable = false,
+                },
+                gui.Label{
+                    text = args.text,
+                    fontSize = 19,
+                    color = TEXT,
+                    width = BODY_WIDTH - 120,
+                    height = "auto",
+                    valign = "center",
+                    interactable = false,
+                },
+                gui.Panel{
+                    classes = { "switchTrack", cond(args.danger, "danger", nil) },
+                    bgimage = "panels/square.png",
+                    width = 44,
+                    height = 24,
+                    valign = "center",
+                    halign = "right",
+                    rmargin = 6,
+                    hpad = 3,
+                    borderBox = true,
+                    interactable = false,
+                    create = args.onCreate,
+                    gui.Panel{
+                        classes = { "switchKnob" },
+                        bgimage = "panels/square.png",
+                        width = 16,
+                        height = 16,
+                        cornerRadius = 8,
+                        valign = "center",
+                        interactable = false,
+                    },
+                },
+            }
+        end
+
         dlg = gui.Panel{
             floating = true,
-            width = 600,
+            width = DIALOG_WIDTH,
             height = "auto",
             halign = "center",
             valign = "center",
             bgimage = "panels/square.png",
-            bgcolor = "#111111ff",
+            --opaque: near-opaque alphas still let the scene show through.
+            bgcolor = "#14110dff",
             borderWidth = 2,
-            borderColor = Styles.textColor,
+            borderColor = "#8c7a55",
+            cornerRadius = 10,
             flow = "vertical",
-            styles = { Styles.Default },
+            pad = 20,
+            borderBox = true,
+            styles = { Styles.Default, createStyles },
 
             captureEscape = true,
             --above the town's own escape (see the screen below).
@@ -8456,40 +8859,66 @@ CreateScreen = function(args)
                 element:DestroySelf()
             end,
 
-            gui.Label{
-                text = T("eotw.create.title"),
-                fontSize = 32,
-                bold = true,
-                color = Styles.textColor,
-                width = "auto",
-                height = "auto",
+            --the banner: the location's art, with the title over it the way
+            --the town's scenes title themselves.
+            gui.Panel{
+                width = BODY_WIDTH,
+                height = BANNER_HEIGHT,
                 halign = "center",
-                tmargin = 16,
+                bgimage = bannerArt,
+                bgcolor = "#ffffff",
+                cornerRadius = 8,
+                imageRect = { x1 = 0, x2 = 1, y1 = 0.5 - bannerHalf, y2 = 0.5 + bannerHalf },
+                --a shade so the title reads on any art.
+                gui.Panel{
+                    width = "100%",
+                    height = "100%",
+                    bgimage = "panels/square.png",
+                    bgcolor = "#0e0b08a8",
+                    borderWidth = 1,
+                    borderColor = "#e6dcc644",
+                    cornerRadius = 8,
+                    flow = "vertical",
+                    gui.Panel{
+                        width = "auto",
+                        height = "auto",
+                        halign = "center",
+                        valign = "center",
+                        flow = "vertical",
+                        gui.Label{
+                            text = string.format("<cspace=0.25em>%s</cspace>", string.upper(T("eotw.create.title"))),
+                            fontSize = 15,
+                            bold = true,
+                            color = "#e6dcc6",
+                            width = "auto",
+                            height = "auto",
+                            halign = "center",
+                        },
+                        gui.Label{
+                            text = EncounterOfTheWeek.EncounterTitle(m_encounter),
+                            fontFace = "display",
+                            fontSize = 40,
+                            color = CREAM,
+                            width = BODY_WIDTH - 40,
+                            height = "auto",
+                            halign = "center",
+                            textAlignment = "center",
+                        },
+                    },
+                },
             },
 
-            --where the party is going.
-            gui.Label{
-                text = EncounterOfTheWeek.EncounterTitle(m_encounter),
-                fontFace = "display",
-                fontSize = 30,
-                color = "#f6ead0",
-                width = 520,
-                height = "auto",
-                halign = "center",
-                textAlignment = "center",
-                vmargin = 4,
-            },
             gui.Label{
                 classes = { cond(credit == nil, "collapsed", nil) },
                 text = credit or "",
                 fontSize = 15,
-                color = "#b8ad96",
-                width = 520,
+                color = DIM,
+                width = BODY_WIDTH,
                 height = "auto",
                 halign = "center",
                 textAlignment = "center",
                 textWrap = true,
-                vmargin = 2,
+                tmargin = 8,
             },
             --the difficulty the board chose (the Forge's siege).
             gui.Label{
@@ -8498,7 +8927,7 @@ CreateScreen = function(args)
                 fontSize = 22,
                 bold = true,
                 color = cond(difficulty == "normal", "#d9b56a", "#ff9a7a"),
-                width = 520,
+                width = BODY_WIDTH,
                 height = "auto",
                 halign = "center",
                 textAlignment = "center",
@@ -8514,24 +8943,26 @@ CreateScreen = function(args)
             end),
             gui.Panel{
                 classes = { cond(backstory == nil, "collapsed", nil) },
-                width = 520,
+                width = BODY_WIDTH,
                 height = "auto",
                 halign = "center",
-                BackstoryLabel(backstory or "", 520),
+                BackstoryLabel(backstory or "", BODY_WIDTH),
             },
             gui.Panel{
                 classes = { cond(not practice, "collapsed", nil) },
-                width = 520,
+                width = BODY_WIDTH,
                 height = "auto",
                 halign = "center",
-                PracticeNote(520),
+                PracticeNote(BODY_WIDTH),
             },
 
+            --the party's name.
+            SectionTitle(T("eotw.create.name_label")),
             gui.Input{
-                width = 460,
-                height = 36,
-                halign = "center",
-                vmargin = 8,
+                width = BODY_WIDTH,
+                height = 40,
+                borderBox = true,
+                tmargin = 6,
                 fontSize = 20,
                 characterLimit = 80,
                 placeholderText = T("eotw.create.name_placeholder"),
@@ -8542,42 +8973,112 @@ CreateScreen = function(args)
                 end,
             },
 
-            gui.Check{
-                text = T("eotw.create.public_check"),
-                value = true,
-                fontSize = 20,
-                styles = g_CheckboxStyles,
-                halign = "center",
-                vmargin = 8,
-                change = function(element)
-                    m_public = element.value
-                end,
+            --who the party plays with.
+            gui.Panel{ width = 1, height = 14 },
+            SectionTitle(T("eotw.create.playing_label")),
+            gui.Panel{
+                width = BODY_WIDTH,
+                height = "auto",
+                tmargin = 8,
+                flow = "horizontal",
+                PlayCard("solo", "phosphor/user-fill.png", T("eotw.create.playing_solo")),
+                gui.Panel{ width = 10, height = 1 },
+                PlayCard("friends", "phosphor/users-fill.png", T("eotw.create.playing_friends")),
+                gui.Panel{ width = 10, height = 1 },
+                PlayCard("public", "phosphor/flag-banner-fill.png", T("eotw.create.playing_public")),
             },
 
-            --only once the normal mode has been won (ChallengeUnlocked).
-            gui.Check{
-                classes = { cond(not challengeOffered, "collapsed", nil) },
-                text = T("eotw.create.challenge_check"),
-                value = false,
-                fontSize = 20,
-                styles = g_CheckboxStyles,
-                halign = "center",
-                vmargin = 8,
-                linger = gui.Tooltip(T("eotw.create.challenge_tooltip")),
-                change = function(element)
-                    m_challenge = element.value
+            --a public party's optional tag. The slot keeps its height when
+            --the row inside it is collapsed.
+            gui.Panel{
+                width = BODY_WIDTH,
+                height = TAG_SLOT_HEIGHT,
+                flow = "vertical",
+                gui.Panel{
+                    classes = { "collapsed" },
+                    width = BODY_WIDTH,
+                    height = "auto",
+                    flow = "vertical",
+                    tmargin = 14,
+                    create = function(element)
+                        tagRow = element
+                    end,
+                    gui.Panel{
+                        width = "auto",
+                        height = "auto",
+                        flow = "horizontal",
+                        SectionTitle(T("eotw.create.tag_label")),
+                        gui.Label{
+                            text = T("eotw.create.tag_optional"),
+                            fontSize = 15,
+                            italics = true,
+                            color = DIM,
+                            width = "auto",
+                            height = "auto",
+                            valign = "center",
+                            lmargin = 8,
+                        },
+                    },
+                    gui.Panel{
+                        width = BODY_WIDTH,
+                        height = "auto",
+                        tmargin = 6,
+                        flow = "horizontal",
+                        TagChip("beginners", "phosphor/plant-fill.png", T("eotw.create.tag_beginners")),
+                        TagChip("experienced", "phosphor/sword-fill.png", T("eotw.create.tag_experienced")),
+                    },
+                },
+            },
+
+            --the switches.
+            Rule(),
+            SwitchRow{
+                icon = "phosphor/eye-fill.png",
+                iconColor = GOLD,
+                text = T("eotw.create.observers_check"),
+                onCreate = function(element)
+                    observersSwitch = element
                 end,
+                click = function(element)
+                    m_observers = not m_observers
+                    RefreshChoices()
+                end,
+            },
+            Rule(),
+            --only once the normal mode has been won (ChallengeUnlocked).
+            SwitchRow{
+                hidden = not challengeOffered,
+                icon = "phosphor/skull-fill.png",
+                iconColor = "#e8743e",
+                danger = true,
+                text = T("eotw.create.challenge_check"),
+                tooltip = T("eotw.create.challenge_tooltip"),
+                onCreate = function(element)
+                    challengeSwitch = element
+                end,
+                click = function(element)
+                    m_challenge = not m_challenge
+                    RefreshChoices()
+                end,
+            },
+            gui.Panel{
+                classes = { cond(not challengeOffered, "collapsed", nil) },
+                bgimage = "panels/square.png",
+                bgcolor = RULE,
+                width = BODY_WIDTH,
+                height = 1,
             },
 
             gui.Label{
                 text = "",
                 fontSize = 18,
                 color = Styles.textColor,
-                width = 460,
+                width = BODY_WIDTH,
                 height = "auto",
                 minHeight = 24,
                 halign = "center",
                 textAlignment = "center",
+                textWrap = true,
                 vmargin = 8,
                 create = function(element)
                     dialogStatusLabel = element
@@ -8594,16 +9095,17 @@ CreateScreen = function(args)
                 width = "auto",
                 height = "auto",
                 halign = "center",
-                valign = "bottom",
-                vmargin = 16,
                 flow = "horizontal",
-
                 gui.Button{
-                    text = T("eotw.create.create_button"),
+                    text = T("eotw.create.begin_button"),
                     fontSize = 22,
-                    width = 160,
+                    width = 180,
                     height = 46,
                     hmargin = 8,
+                    create = function(element)
+                        createButton = element
+                        RefreshChoices()
+                    end,
                     click = function(element)
                         DoCreate()
                     end,
@@ -12583,6 +13085,16 @@ CreateScreen = function(args)
         local public = record.public == true
         local slots = { host = record.hostName or "?", filled = filled, total = total }
         local detail = cond(public, T("eotw.rail.party_detail_public", slots), T("eotw.rail.party_detail_private", slots))
+        --a public party's tag ("Beginners Welcome"), when it has one. The rail
+        --gives it a line of its own: it gets cut off at the end of detail.
+        ---@type string|nil
+        local tag = nil
+        if public and record.partyTag ~= nil then
+            tag = trim(PartyChoice.NameSuffix(record, "eotw.party.row_tag_private"))
+            if tag == "" then
+                tag = nil
+            end
+        end
 
         local buttons = {}
         local joinable = false
@@ -12608,13 +13120,15 @@ CreateScreen = function(args)
                         Rail.ShowParty(gameid, record)
                     end }
                 end
-                buttons[#buttons+1] = { text = cond(public, T("eotw.rail.watch_button"), T("eotw.rail.ask_watch_button")), click = function()
-                    Late.Send(gameid, "observe")
-                    Rail.ShowParty(gameid, record)
-                end }
+                if PartyChoice.Watchable(record) then
+                    buttons[#buttons+1] = { text = cond(public, T("eotw.rail.watch_button"), T("eotw.rail.ask_watch_button")), click = function()
+                        Late.Send(gameid, "observe")
+                        Rail.ShowParty(gameid, record)
+                    end }
+                end
             end
         end
-        return { encounter = encounter, detail = detail, buttons = buttons, member = member, joinable = joinable }
+        return { encounter = encounter, detail = detail, tag = tag, buttons = buttons, member = member, joinable = joinable }
     end
 
     --Into a party's board (the Gate's or the Proving Pits') and its view.

@@ -59,6 +59,11 @@ canonical name from `data/docs/reference/CORE.md`, not the lowercased folder nam
   inside, not the filename.
 - **Editing existing content**: Find the file in `data/` (by slug filename, or grep for its
   `id:`/name) and edit it in place. It is already the live content.
+- **Always bump `mtime`.** After any hand edit to an existing file, run
+  `python tools/data/stamp_mtime.py` (it stamps every YAML changed vs HEAD whose content
+  changed but whose `mtime` did not; `--check` only reports). A new file copied from a
+  template must get a fresh `id` and `ctime`/`mtime` set to the current epoch millis. See
+  "Compendium YAML: keep `mtime` current" in the codex `CLAUDE.md` for why.
 
 **Working files** (extracted PDF text, analysis, implementation plans -- NOT content): keep
 these OUT of the `data/` submodule. Use `compendium/temp/` or your scratchpad.

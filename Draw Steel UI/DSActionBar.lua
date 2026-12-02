@@ -3683,6 +3683,10 @@ function GameHud.CreateActionBar(self, dialog, tokenInfo)
 				if currentSymbols ~= nil then
 					cast = currentSymbols.cast
 				end
+				--A choice picked on its own is the action itself: History gives it a row.
+				if not (currentSymbols ~= nil and currentSymbols.invoked) then
+					a._tmp_pickedChoice = true
+				end
 
 				local spellOptions = {
 					synthesized = true,

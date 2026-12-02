@@ -1386,6 +1386,10 @@ function GameHud.CreateEmbeddedRollDialog()
     end
 
     local RelinquishPanel = function()
+        local phoneRolls = rawget(_G, "PhoneRolls")
+        if phoneRolls ~= nil then
+            phoneRolls.Close(resultPanel.data.rollid, "done")
+        end
         --relinquish the coroutine owning this panel.
         resultPanel:FireEventTree("closedialog")
         m_rollInfo = nil
@@ -1643,6 +1647,19 @@ function GameHud.CreateEmbeddedRollDialog()
     local proceedAfterRollButton
     local rollAgainButton
     local m_triggerProgressDice
+
+    --Phone rolls (PhoneRolls.lua): the phone inputs already applied to this
+    --roll, and the faces the phone rolled for a re-roll it asked for.
+    local m_phoneInputsSeen = {}
+    local m_phoneRerollDice = nil
+    --Accept Result's press is bound only once the roll completes.
+    local m_acceptBound = false
+    --m_phoneDriven: the card is on a phone, so this copy shows a short notice
+    --instead of the dialog until the dice are thrown. m_phoneOverridden: this
+    --copy took the roll back ("Roll here").
+    local m_phoneDriven = false
+    local m_phoneOverridden = false
+    local SetPhoneView = function(on) end
 
     local modifierChecks = {}
     local modifierDropdowns = {}
@@ -2486,6 +2503,169 @@ function GameHud.CreateEmbeddedRollDialog()
         return roll
     end
 
+    local m_lastCalculationOptions = nil
+
+    --Surges the roller can put on multitarget row `row` (or on the roll when
+    --there are no rows): the same sum the surge icons show, capped as a press is.
+    local function PhoneSurgesAvailable(row)
+        if creature == nil then
+            return 0
+        end
+        local available = creature:GetAvailableSurges()
+        if rollProperties ~= nil then
+            available = available + rollProperties:try_get("surges", 0)
+        end
+        for i, target in ipairs(m_multitargets or {}) do
+            if i ~= row then
+                available = available - (target.surges or 0)
+            end
+        end
+        return math.min(available, creature:GetMaxSurgeCount())
+    end
+
+    --Surges on the roll for a single-target card.
+    local function PhoneMainSurges()
+        local current = GetCurrentMultiTarget()
+        if current ~= nil and m_multitargets ~= nil then
+            return m_multitargets[current].surges or 0
+        end
+        if m_lastCalculationOptions ~= nil and m_lastCalculationOptions.surges ~= nil then
+            return m_lastCalculationOptions.surges
+        end
+        return rollProperties ~= nil and rollProperties:try_get("surges", 0) or 0
+    end
+
+    --The roll card for a phone player (PhoneRolls.lua): the broadcast state plus
+    --what the phone needs to offer the same choices -- each modifier's index in
+    --m_options.modifiers and whether the roller may toggle it, and which buttons
+    --are live. The phone draws only what is here.
+    local PublishPhoneCard = function(dialogState)
+        local phoneRolls = rawget(_G, "PhoneRolls")
+        if phoneRolls == nil or creature == nil then
+            return
+        end
+
+        local preparing = dialogState.rollState == "preparing"
+        local finished = dialogState.rollState == "finished"
+
+        local modifiers = {}
+        for index, m in ipairs(m_options and m_options.modifiers or {}) do
+            if m.modifier ~= nil and not m.isAfterRoll and not m.failsRequirement then
+                local force = m.modifier:try_get("force", false)
+                local checked = false
+                if m.override ~= nil then
+                    checked = m.override
+                elseif force then
+                    checked = true
+                elseif m.hint ~= nil then
+                    checked = m.hint.result and true or false
+                end
+                --the same rule as the badges: under Strictly Enforce Rolls only
+                --the roller's own choices stay pressable.
+                local rollerChoice = m.rollerDecides == true
+                if not rollerChoice and m.hint ~= nil and m.hint.optIn == true then
+                    local maxCharges = m.modifier:MaxAffordableCharges(creature, m_options.expectedCostOfCurrentCast)
+                    rollerChoice = maxCharges == nil or maxCharges >= 1
+                end
+                local strictChip = m_strictRolls and not rollerChoice
+                if not (strictChip and not checked) then
+                    local text = m.modifier.name or ""
+                    if PowerRollSpoilers.HasSpoiler(text) then
+                        text = PowerRollSpoilers.Format(text, PowerRollSpoilers.IsRevealed(PowerRollSpoilers.Key(text), PowerRollSpoilers.DefaultRevealed(text)))
+                    end
+                    if m.modFromTarget then
+                        text = string.format("Target is %s", text)
+                    end
+                    modifiers[#modifiers + 1] = {
+                        key = index,
+                        name = text,
+                        enabled = checked and true or false,
+                        buffOrDebuff = m.modifier:BuffOrDebuff(m),
+                        canToggle = preparing and not force and not strictChip,
+                    }
+                end
+            end
+        end
+
+        local title = nil
+        if m_options ~= nil then
+            if m_options.ability ~= nil then
+                title = m_options.ability.name
+            end
+            title = title or m_options.title or m_options.description
+        end
+
+        local card = {
+            title = title or "",
+            casterName = _G.creature.TokenDisplayName(dmhub.LookupToken(creature)) or "",
+            rollState = dialogState.rollState,
+            rollText = dialogState.rollText,
+            rollType = dialogState.rollType,
+            boonValue = dialogState.boonValue,
+            canEdges = GameSystem.UseBoons and GameSystem.AllowBoonsForRoll(m_options) and not m_strictRolls,
+            modifiers = modifiers,
+            tierTexts = dialogState.tierTexts,
+            highlightedTier = dialogState.highlightedTier,
+            dice = dialogState.dice,
+            total = dialogState.total,
+            canRoll = preparing and rollDiceButton ~= nil and not rollDiceButton:HasClass("hidden"),
+            canAccept = finished and m_acceptBound and proceedAfterRollButton ~= nil and not proceedAfterRollButton:HasClass("collapsed"),
+            reroll = nil,
+        }
+        if finished and m_rerollGhost ~= nil and m_rerollGhost.visible and rollAgainButton ~= nil
+                and not rollAgainButton:HasClass("collapsed") then
+            card.reroll = { text = m_rerollGhost.text, enabled = m_rerollGhost.enabled }
+        end
+
+        --surges, as the surge icons offer them; per target on a multitarget roll.
+        local surgesUsable = m_surgeDamageAllowed and rollProperties ~= nil
+            and rollProperties.typeName == "RollPropertiesPowerTable" and dialogState.rollState ~= "rolling"
+        local multi = m_multitargets ~= nil and #m_multitargets > 1
+        if surgesUsable and not multi then
+            local value = PhoneMainSurges()
+            local most = PhoneSurgesAvailable(GetCurrentMultiTarget())
+            if most > 0 or value > 0 then
+                card.surges = { value = value, max = math.max(most, value) }
+            end
+        end
+        if multi then
+            local current = GetCurrentMultiTarget()
+            local targets = {}
+            for i, target in ipairs(m_multitargets or {}) do
+                if target.token ~= nil and target.token.valid then
+                    local entry = {
+                        key = i,
+                        name = _G.creature.TokenDisplayName(target.token) or "",
+                        current = i == current,
+                    }
+                    if surgesUsable then
+                        entry.surges = target.surges or 0
+                        entry.maxSurges = math.max(PhoneSurgesAvailable(i), entry.surges)
+                    end
+                    if finished then
+                        local roll = EffectiveRollForTarget(target)
+                        if roll ~= nil then
+                            entry.tier = RollUtils.DiceResultToTier(roll)
+                            local tiers = target.rollProperties ~= nil and target.rollProperties:try_get("tiers") or nil
+                            if tiers ~= nil and tiers[entry.tier] ~= nil then
+                                entry.result = tiers[entry.tier]
+                            end
+                        end
+                    end
+                    targets[#targets + 1] = entry
+                end
+            end
+            card.targets = targets
+        end
+
+        if m_phoneOverridden then
+            return
+        end
+        m_phoneDriven = phoneRolls.Publish(resultPanel.data.rollid, creature, card)
+        --with phone dice off the player only chooses; the dice stay here.
+        SetPhoneView(m_phoneDriven and preparing and card.phoneDice == true)
+    end
+
     -- Broadcast the current roll dialog state to the shared ability document
     -- so remote players can see a read-only view of the dialog.
     BroadcastDialogState = function(extraFields)
@@ -2709,6 +2889,8 @@ function GameHud.CreateEmbeddedRollDialog()
             end
             dialogState.pingButtons = { accept = { text = "Accept Result" }, reroll = reroll }
         end
+
+        PublishPhoneCard(dialogState)
 
         CharacterPanel.UpdateAbilitySharing({ dialogState = dialogState })
     end
@@ -3806,10 +3988,8 @@ function GameHud.CreateEmbeddedRollDialog()
     }
 
 
-    local m_lastCalculationOptions = nil
-
     local multitokenContainer = gui.Panel {
-        styles = {
+        styles = ThemeEngine.MergeTokens{
             {
                 selectors = { "tokenContainer" },
                 bgimage = "panels/square.png",
@@ -3838,20 +4018,12 @@ function GameHud.CreateEmbeddedRollDialog()
                 bgcolor = "white",
             },
 
+            --Target names and boon notes sit on the dialog's dark surface in every
+            --roll state, so one theme text colour covers them all.
             {
                 selectors = {"label"},
                 priority = 5,
-                color = "black",
-            },
-            {
-                selectors = {"label","rolling"},
-                priority = 5,
-                color = Styles.textColor,
-            },
-            {
-                selectors = {"label","finishedRolling"},
-                priority = 5,
-                color = Styles.textColor,
+                color = "@fgStrong",
             },
         },
         width = "auto",
@@ -4013,6 +4185,24 @@ function GameHud.CreateEmbeddedRollDialog()
                     }
                 end
 
+                --Hovering a portrait shows which creature it is on the map with the amber
+                --"locate" ring (styled in TokenUI.lua; the action bar's cast prompt uses it
+                --for hovered choices). The engine pulse alone is too brief to see.
+                local targetid = target.token.charid
+                local function SetLocateRing(element, on)
+                    element.data.locating = on
+                    local tok = dmhub.GetTokenById(targetid)
+                    if tok == nil or not tok.valid then
+                        return
+                    end
+                    if on then
+                        dmhub.PulseHighlightToken(targetid)
+                    end
+                    if tok.bottomsheet ~= nil and tok.bottomsheet.valid then
+                        tok.bottomsheet:SetClassTree("locate", on)
+                    end
+                end
+
                 local tokenPanel = gui.Panel {
                     classes = { "tokenContainer", "hideWhenMinimized", cond(targetCreature == target.token.properties, "selected") },
                     width = 80,
@@ -4021,6 +4211,23 @@ function GameHud.CreateEmbeddedRollDialog()
                     height = "auto",
                     flow = "vertical",
                     halign = "center",
+                    data = { locating = false },
+
+                    hover = function(element)
+                        SetLocateRing(element, true)
+                    end,
+
+                    dehover = function(element)
+                        SetLocateRing(element, false)
+                    end,
+
+                    --The row is rebuilt on every prepare and the dialog can close under the
+                    --pointer, so a portrait that goes away while hovered takes its ring with it.
+                    destroy = function(element)
+                        if element.data.locating then
+                            SetLocateRing(element, false)
+                        end
+                    end,
 
                     press = function(element)
                         for i, child in ipairs(element.parent.children) do
@@ -4282,8 +4489,12 @@ function GameHud.CreateEmbeddedRollDialog()
     end
 
 
+    --The main row's surge icons by count, pressed for a phone player.
+    local m_surgeIcons = {}
+
     local CreateSurgeIcon = function(index)
-        return gui.Panel {
+        local icon
+        icon = gui.Panel {
             classes = { "icon", "surges" },
             --Surges a modifier grants for this roll only (e.g. Trained Assassin) are lost if
             --unused; say so when hovering one of those icons.
@@ -4388,6 +4599,8 @@ function GameHud.CreateEmbeddedRollDialog()
                 RecalculateMultiTargets()
             end,
         }
+        m_surgeIcons[index] = icon
+        return icon
     end
 
     surgesBar = gui.Panel {
@@ -5333,6 +5546,10 @@ function GameHud.CreateEmbeddedRollDialog()
     end
 
     local CancelRollDialog = function()
+        local phoneRolls = rawget(_G, "PhoneRolls")
+        if phoneRolls ~= nil then
+            phoneRolls.Close(resultPanel.data.rollid, "cancelled")
+        end
         --Tell intercepting mods (physical dice etc.) the roll was cancelled
         --so they can abandon any pending external roll request.
         if RollDialog.OnRollCancelled then
@@ -5410,6 +5627,8 @@ function GameHud.CreateEmbeddedRollDialog()
                     element:SetClass("collapsed", true)
                     rollAgainButton:SetClass("collapsed", false)
                     proceedAfterRollButton:SetClass("collapsed", false)
+                    --a phone's card learns its buttons are live.
+                    BroadcastDialogState()
                     return
                 end
 
@@ -5430,6 +5649,7 @@ function GameHud.CreateEmbeddedRollDialog()
                     proceedAfterRollButton:SetClass("collapsed", false)
                     element:SetClass("collapsed", true)
                     element.thinkTime = nil
+                    BroadcastDialogState()
                 end
             end,
         }
@@ -5470,6 +5690,7 @@ function GameHud.CreateEmbeddedRollDialog()
                 begin = function(rollInfo)
                     m_rollInfo = rollInfo
                     m_rerolling = true
+                    m_acceptBound = false
                     ClearDiceFaces()
                     resultPanel:FireEventTree("beginRoll", rollInfo, guid)
 
@@ -5492,6 +5713,14 @@ function GameHud.CreateEmbeddedRollDialog()
                 amendArgs[k] = v
             end
             m_activeRoll = m_activeRoll:Amend(amendArgs)
+        end
+
+        --A re-roll the phone asked for lands on the faces it rolled.
+        if m_phoneRerollDice ~= nil then
+            local forcedDice = m_phoneRerollDice
+            m_phoneRerollDice = nil
+            doRerollAmend(m_activeRollArgs.originalRoll or m_activeRollArgs.roll, { forcedDice = forcedDice })
+            return
         end
 
         -- Hook for external mods to intercept re-rolls
@@ -5791,6 +6020,120 @@ function GameHud.CreateEmbeddedRollDialog()
         end,
     }
 
+    --A phone player's action on the roll card (PhoneRolls.lua), done through
+    --the same control a click would use, so the dialog's own rules decide.
+    local ApplyPhoneInput = function(input)
+        if m_options == nil then
+            return
+        end
+        local op = input.op
+        local preparing = not m_rerolling and not resultPanel:HasClass("finishedRolling")
+        local finished = resultPanel:HasClass("finishedRolling") and not m_rerolling
+        if op == "edges" then
+            local v = tonumber(input.value)
+            if preparing and boonBar ~= nil and not m_strictRolls and v ~= nil and v >= -2 and v <= 2 then
+                local entry = boonBar.children[math.floor(v) + 3]
+                if entry ~= nil then
+                    entry:FireEvent("press")
+                end
+            end
+        elseif op == "modifier" then
+            if not preparing then
+                return
+            end
+            local key = tonumber(input.key)
+            for _, check in ipairs(modifierChecks) do
+                if check.valid and check.data ~= nil and check.data.modifierIndex == key then
+                    if (check.value == true) ~= (input.value == true) then
+                        check:FireEvent("press")
+                    end
+                    break
+                end
+            end
+        elseif op == "roll" or op == "virtual" then
+            if preparing and rollDiceButton ~= nil and not rollDiceButton:HasClass("hidden") then
+                SetPhoneView(false)
+                if op == "roll" then
+                    local forcedDice = PhoneRolls.ForcedDice(input.faces)
+                    if forcedDice == nil then
+                        return
+                    end
+                    m_options.forcedDice = forcedDice
+                else
+                    m_options.forcedDice = nil
+                end
+                m_options.phoneRolled = true
+                rollDiceButton:FireEvent("press")
+            end
+        elseif op == "reroll" then
+            if finished and rollAgainButton ~= nil and not rollAgainButton:HasClass("collapsed") then
+                m_phoneRerollDice = PhoneRolls.ForcedDice(input.faces)
+                rollAgainButton:FireEvent("press")
+                --a rule that bought something else never reached PerformReroll.
+                m_phoneRerollDice = nil
+            end
+        elseif op == "accept" then
+            if finished and m_acceptBound and proceedAfterRollButton ~= nil and not proceedAfterRollButton:HasClass("collapsed") then
+                proceedAfterRollButton:FireEvent("press")
+            end
+        elseif op == "target" then
+            --the target tile a click would press: shows that target's modifiers.
+            local tile = multitokenContainer.children[tonumber(input.key) or 0]
+            if tile ~= nil and m_multitargets ~= nil and #m_multitargets > 1 then
+                tile:FireEvent("press")
+            end
+        elseif op == "surges" then
+            local value = tonumber(input.value)
+            if value == nil or m_rerolling or resultPanel:HasClass("rolling") or not m_surgeDamageAllowed then
+                return
+            end
+            value = math.floor(value)
+            local row = tonumber(input.key)
+            if row ~= nil and m_multitargets ~= nil and #m_multitargets > 1 then
+                local target = m_multitargets[row]
+                if target == nil or value < 0 or value > PhoneSurgesAvailable(row) then
+                    return
+                end
+                --what a target tile's surge icon does.
+                target.surges = value
+                RecalculateMultiTargets()
+            else
+                --press the main row's icon: an unlit one lights up to its count,
+                --a lit one goes out down to one below it.
+                local now = PhoneMainSurges()
+                local icon = nil
+                if value > now then
+                    icon = m_surgeIcons[value]
+                elseif value < now then
+                    icon = m_surgeIcons[value + 1]
+                end
+                if icon ~= nil and icon.valid and not icon:HasClass("collapsed") then
+                    icon:FireEvent("press")
+                end
+            end
+        elseif op == "cancel" then
+            if preparing and resultPanel.data.Cancel ~= nil then
+                resultPanel.data.Cancel()
+            end
+        end
+    end
+
+    local phoneInputWatcher = gui.Panel {
+        floating = true,
+        width = 1,
+        height = 1,
+        interactable = false,
+        monitorGame = rawget(_G, "PhoneRolls") ~= nil and PhoneRolls.InputsDocPath() or nil,
+        refreshGame = function(element)
+            if rawget(_G, "PhoneRolls") == nil then
+                return
+            end
+            for _, input in ipairs(PhoneRolls.TakeInputs(resultPanel.data.rollid, m_phoneInputsSeen)) do
+                ApplyPhoneInput(input)
+            end
+        end,
+    }
+
     local buttonPanel = gui.Panel {
         styles = {
             {
@@ -5814,6 +6157,7 @@ function GameHud.CreateEmbeddedRollDialog()
             rollDiceButton,
             proceedAfterRollButton,
             pingWatcher,
+            phoneInputWatcher,
         },
     }
 
@@ -6545,6 +6889,56 @@ function GameHud.CreateEmbeddedRollDialog()
     local m_tableRoll_choicePanel
     local m_tableRoll_formulaLabel
     local tableModePanel
+
+    local phoneNoticeLabel = gui.Label {
+        classes = { "sizeM" },
+        width = "100%",
+        height = "auto",
+        textAlignment = "center",
+        text = "",
+    }
+    local phoneNoticePanel = gui.Panel {
+        classes = { "collapsed" },
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        vpad = 8,
+        phoneNoticeLabel,
+        gui.PrettyButton {
+            text = "Roll Here",
+            width = 140,
+            height = 30,
+            fontSize = 18,
+            halign = "center",
+            tmargin = 6,
+            press = function(element)
+                m_phoneOverridden = true
+                m_phoneDriven = false
+                local phoneRolls = rawget(_G, "PhoneRolls")
+                if phoneRolls ~= nil then
+                    phoneRolls.Close(resultPanel.data.rollid, "taken")
+                end
+                SetPhoneView(false)
+            end,
+        },
+    }
+    SetPhoneView = function(on)
+        if not phoneNoticePanel.valid then
+            return
+        end
+        if on then
+            local name = creature ~= nil and _G.creature.TokenDisplayName(dmhub.LookupToken(creature)) or ""
+            phoneNoticeLabel.text = string.format("%s is rolling on their phone.", name)
+        end
+        phoneNoticePanel:SetClass("collapsed", not on)
+        mainPanel:SetClass("collapsed", on)
+        --real 3D resting dice draw over all UI; drawn virtually they hide
+        --with the collapsed cage.
+        if m_diceCagePanel ~= nil and m_diceCagePanel.valid then
+            local cage = m_diceCagePanel
+            pcall(function() cage.dicePreviewVirtual = on end)
+        end
+    end
     local DoTableRoll
     local ArmTableDice
     local SetProceedForRollInfo
@@ -7576,6 +7970,7 @@ function GameHud.CreateEmbeddedRollDialog()
 
         mainPanel,
         tableModePanel,
+        phoneNoticePanel,
 
         data = {
 
@@ -7631,6 +8026,12 @@ function GameHud.CreateEmbeddedRollDialog()
                 if not resultPanel.valid then
                     return
                 end
+                m_phoneInputsSeen = {}
+                m_phoneRerollDice = nil
+                m_acceptBound = false
+                m_phoneDriven = false
+                m_phoneOverridden = false
+                SetPhoneView(false)
 
                 print("RollDialog:: SHOW", options)
 
@@ -8160,7 +8561,9 @@ function GameHud.CreateEmbeddedRollDialog()
                                                 if trigger.resolving then
                                                     resolvingTrigger = trigger
                                                     resolvingToken = tok
-                                                elseif not trigger.dismissed then
+                                                elseif not trigger.dismissed and not trigger.triggered then
+                                                    --an activated trigger is answered: once every
+                                                    --prompt is activated or dismissed the roll goes on.
                                                     haveTriggers = true
                                                 end
                                             end
@@ -8799,6 +9202,8 @@ function GameHud.CreateEmbeddedRollDialog()
                             resultPanel:SetClassTree("finishedRolling", true)
                             ShowDiceFaces(rollInfo)
                             UpdateArrowLabelsWithTierResults()
+                            --Accept is bound (above, when the dice were thrown).
+                            m_acceptBound = true
                             BroadcastDialogState()
                             resultPanel:SetClassTree("rollPending", true)
                             --The result is now known; a rule that depends on it
@@ -8809,6 +9214,7 @@ function GameHud.CreateEmbeddedRollDialog()
                             else
                                 rollAgainButton:SetClass("collapsed", false)
                                 proceedAfterRollButton:SetClass("collapsed", false)
+                                BroadcastDialogState()
                             end
 
                             -- On re-roll, strip any stale after-roll entries that were
@@ -8967,6 +9373,9 @@ function GameHud.CreateEmbeddedRollDialog()
 
                                 completeFunction(rollInfo)
                             end
+                            --Accept works from here on; tell the phone card.
+                            m_acceptBound = true
+                            BroadcastDialogState()
 
                             print("AI:: ROLL COMPLETE...")
                             --aiRoll: a monster's roll requested while the Monster AI is
@@ -9050,9 +9459,10 @@ function GameHud.CreateEmbeddedRollDialog()
                 m_activeRollArgs = rollArgs
                 m_activeRollArgs.originalRoll = rollArgs.roll
 
-                -- Hook for external mods to intercept rolls
+                -- Hook for external mods to intercept rolls. Not for dice the
+                -- phone already rolled: those are the roll.
                 local hookResult = nil
-                if RollDialog.OnBeforeRoll then
+                if RollDialog.OnBeforeRoll and not m_options.phoneRolled then
                     hookResult = RollDialog.OnBeforeRoll({
                         rollArgs = rollArgs,
                         roll = rollArgs.roll,

@@ -336,6 +336,10 @@ text("eotw.pits.creator_feedback_button", [[Feedback on Your Encounters]])
 
 --After the party's name.
 text("eotw.party.row_tag_private", [[(private)]])
+text("eotw.party.row_tag_solo", [[(solo)]])
+--A public party's tag, after its name in party lists.
+text("eotw.party.tag_beginners", [[Beginners Welcome]])
+text("eotw.party.tag_experienced", [[Experienced Players Only]])
 text("eotw.party.row_tag_launched", [[(launched)]])
 --Under the party's name. {host} is the host's name, {filled}/{total} the
 --hero slots; {encounter} is " -- " and the encounter's name, or nothing.
@@ -461,6 +465,8 @@ text("eotw.party.horn_full", [[The horn has sounded and the party is full.]])
 text("eotw.party.join_button", [[Join Game]])
 text("eotw.party.begin_button", [[Begin]])
 text("eotw.party.rejoin_button", [[Re-join]])
+--Re-join pressed, but the game no longer lists this player.
+text("eotw.party.rejoin_removed", [[You are no longer in this party's game.]])
 text("eotw.party.invite_button", [[Invite Friends]])
 text("eotw.party.invite_tooltip", [[Invite Steam friends to join this party.]])
 text("eotw.party.invite_tooltip_discord", [[Invite Discord friends to join this party.]])
@@ -506,14 +512,29 @@ text("eotw.create.name_placeholder", [[Name your party...]])
 text("eotw.create.default_name_player", [[{player}'s Party]])
 --The party's name when the player's name is unknown.
 text("eotw.create.default_name", [[Encounter of the Week]])
-text("eotw.create.public_check", [[Public party (anyone can join)]])
---The Challenge Mode checkbox, offered once the player has won the
+--Section labels (shown in capitals).
+text("eotw.create.name_label", [[Party Name]])
+text("eotw.create.playing_label", [[Playing]])
+--The three "Playing" cards: who the party plays with, and a line under each.
+text("eotw.create.playing_solo", [[By Myself]])
+text("eotw.create.playing_friends", [[With Friends]])
+text("eotw.create.playing_public", [[Anyone May Join]])
+--A public party's optional tag, and its two choices.
+text("eotw.create.tag_label", [[Tag]])
+text("eotw.create.tag_optional", [[Optional]])
+text("eotw.create.tag_beginners", [[Beginners Welcome]])
+text("eotw.create.tag_experienced", [[Experienced Players Only]])
+--Lets other players watch the game.
+text("eotw.create.observers_check", [[Allow Observers]])
+--The Challenge Mode switch, offered once the player has won the
 --encounter, and its tooltip.
 text("eotw.create.challenge_check", [[Challenge Mode]])
 text("eotw.create.challenge_tooltip", [[Play an especially lethal version of this encounter. Gain an extra victory point the first time you win!]])
 --A warning, when the player already has a game.
 text("eotw.create.replace_warning", [[Creating a new game will permanently delete your current Encounter of the Week game.]])
-text("eotw.create.create_button", [[Create]])
+--The create button: "Begin" when playing alone, "Form Party" otherwise.
+text("eotw.create.begin_button", [[Begin]])
+text("eotw.create.create_button", [[Form Party]])
 text("eotw.create.cancel_button", [[Cancel]])
 --Status lines while the party is made.
 text("eotw.create.part_locked", [[That part is locked.]])

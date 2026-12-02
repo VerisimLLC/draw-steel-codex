@@ -9,6 +9,18 @@ RichEncounter = RegisterGameType("RichEncounter", "RichTag")
 RichEncounter.tag = "encounter"
 
 
+--The journal folder of the document holding this tag, or nil when unknown.
+--The builder files a new custom objective document there.
+--- @param tag RichEncounter
+--- @return string|nil
+local function HostFolder(tag)
+    local doc = tag:GetDocument()
+    if doc == nil then
+        return nil
+    end
+    return doc:try_get("parentFolder")
+end
+
 function RichEncounter.Create()
     return RichEncounter.new{
         encounter = Encounter.new(),
@@ -596,6 +608,7 @@ function RichEncounter.CreateDisplay(self)
             self.encounter:CreateEditorDialog{
                 mode = "Save",
                 journal = true,
+                folder = HostFolder(self),
                 save = function()
                     if resultPanel ~= nil and resultPanel.valid then
                         resultPanel:FireEventTree("refreshTag")
@@ -1244,6 +1257,7 @@ function RichEncounter.CreateEditor(self)
                 self.encounter:CreateEditorDialog{
                     mode = "Save",
                     journal = true,
+                    folder = HostFolder(self),
                     save = function()
                         EncounterChanged()
                     end

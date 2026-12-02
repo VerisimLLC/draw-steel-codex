@@ -44,15 +44,14 @@ local function lower(s)
     return string.lower(tostring(s or ""))
 end
 
---The map script's encounter beat (the first "# Encounter"), and the script.
+--The map script's encounter beat (the fight the party reached, else the
+--first "# Encounter"), and the script.
 function EncounterReinforcements.EncounterBeat(script)
     script = script or EncounterMontage.FindMapScript()
-    for _, b in ipairs((script and script.parse and script.parse.beats) or {}) do
-        if b.kind == "encounter" then
-            return b, script
-        end
+    if script == nil or script.parse == nil then
+        return nil, script
     end
-    return nil, script
+    return EncounterOfTheWeekGame.FightBeat(script), script
 end
 
 --The authored Encounter behind one reinforcement island ({tag, line}).

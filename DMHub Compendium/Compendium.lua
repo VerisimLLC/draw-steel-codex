@@ -7472,6 +7472,7 @@ end
 --- @field new fun(o?: table): GlossaryTerm
 --- @field sourceReference? SourceReference Where the term comes from in the published rules.
 --- @field id string Key of this row in its data table; SetAndUploadTableItem sets it.
+--- @field abilityTerm? boolean Explain this term beside ability cards; unset = DefaultAbilityTerms decides.
 GlossaryTerm = RegisterGameType("GlossaryTerm")
 GlossaryTerm.tableName = "glossaryTerms"
 GlossaryTerm.name = "New Term"
@@ -7480,6 +7481,47 @@ GlossaryTerm.definition = ""
 --hints feature in MarkdownDocument); their definitions stay reachable via
 --/glossary and the compendium.
 GlossaryTerm.commonWord = false
+
+--The terms explained beside ability cards (the Hero Builder hangs a card for
+--each one an ability's rules mention): conditions, durations, potency,
+--movement and the like, never the keywords an ability's header already shows.
+--Lower-case term names. A term's own abilityTerm, set by the compendium's
+--checkbox, overrides this list.
+GlossaryTerm.DefaultAbilityTerms = {
+    --conditions and states
+    ["bleeding"] = true, ["dazed"] = true, ["frightened"] = true, ["grabbed"] = true,
+    ["prone"] = true, ["restrained"] = true, ["slowed"] = true, ["taunted"] = true,
+    ["weakened"] = true, ["winded"] = true, ["dying"] = true, ["strained"] = true,
+    ["surprised"] = true, ["suffocating"] = true,
+    --durations and gates
+    ["save ends"] = true, ["eot"] = true, ["potency"] = true,
+    --forced and special movement
+    ["forced movement"] = true, ["push"] = true, ["pull"] = true, ["slide"] = true,
+    ["vertical"] = true, ["shift"] = true, ["teleport"] = true, ["fly"] = true,
+    ["hover"] = true, ["burrow"] = true, ["climb"] = true, ["swim"] = true,
+    --rolls and strikes
+    ["edge"] = true, ["bane"] = true, ["double edge"] = true, ["double bane"] = true,
+    ["surge"] = true, ["free strike"] = true, ["melee free strike"] = true,
+    ["ranged free strike"] = true, ["opportunity attack"] = true,
+    --stamina and damage
+    ["temporary stamina"] = true, ["recovery value"] = true, ["stability"] = true,
+    ["damage immunity"] = true, ["damage weakness"] = true,
+    --areas and the battlefield
+    ["aura"] = true, ["burst"] = true, ["cube"] = true, ["line"] = true,
+    ["line of effect"] = true, ["cover"] = true, ["concealment"] = true,
+    ["high ground"] = true, ["flanking"] = true, ["difficult terrain"] = true,
+    ["damaging terrain"] = true,
+}
+
+--- Whether ability cards explain this term beside them.
+--- @return boolean
+function GlossaryTerm:IsAbilityTerm()
+    local explicit = self:try_get("abilityTerm")
+    if explicit ~= nil then
+        return explicit == true
+    end
+    return GlossaryTerm.DefaultAbilityTerms[string.lower(self.name or "")] == true
+end
 
 function GlossaryTerm.CreateNew()
     return GlossaryTerm.new{}
@@ -7641,6 +7683,17 @@ local function CreateGlossaryTermEditor(key)
             linger = gui.Tooltip("Applies to all documents, for everyone."),
             change = function(element)
                 term.commonWord = element.value
+                dmhub.SetAndUploadTableItem(GlossaryTerm.tableName, term)
+            end,
+        },
+        gui.Check{
+            text = "Explain on ability cards",
+            halign = "left",
+            vmargin = 8,
+            value = term:IsAbilityTerm(),
+            linger = gui.Tooltip("Shows this term's card beside abilities that mention it."),
+            change = function(element)
+                term.abilityTerm = element.value
                 dmhub.SetAndUploadTableItem(GlossaryTerm.tableName, term)
             end,
         },

@@ -1490,7 +1490,8 @@ end
 --A montage clause can open further zone types to start in ("the Start2 zone
 --becomes a starting area", EncounterZones.UnlockedStartZones): their tiles
 --join the result, so the confinement and its outline grow to cover them.
---Pass baseOnly = true for the Start zone alone (where heroes are placed).
+--Pass baseOnly = true for the Start zone alone (where heroes are placed),
+--or the zone a "start only in" line chose instead of it.
 --
 --The encounter's own play area comes first (EncounterOfTheWeekGame.PlayArea):
 --hero start tiles drawn in the encounter builder replace the Start zone, and
@@ -1511,15 +1512,26 @@ local function StartZoneLocs(baseOnly)
 
     local startNames = { start = true }
     local result = {}
-    if area ~= nil and #area.startLocs > 0 then
+    --"the heroes start only in the Ridge zone": that zone is the start area,
+    --instead of the Start zone and the builder's start tiles.
+    local onlyNames = {}
+    local zones = rawget(_G, "EncounterZones")
+    if zones ~= nil and zones.OnlyStartZones ~= nil then
+        onlyNames = zones.OnlyStartZones()
+    end
+    if #onlyNames > 0 then
+        startNames = {}
+        for _, name in ipairs(onlyNames) do
+            startNames[string.lower(name)] = true
+        end
+    elseif area ~= nil and #area.startLocs > 0 then
         --the builder's start tiles stand in for the Start zone.
         startNames = {}
         for _, l in ipairs(area.startLocs) do
             result[#result+1] = l
         end
     end
-    if not baseOnly then
-        local zones = rawget(_G, "EncounterZones")
+    if not baseOnly and #onlyNames == 0 then
         if zones ~= nil and zones.UnlockedStartZones ~= nil then
             for _, name in ipairs(zones.UnlockedStartZones()) do
                 startNames[string.lower(name)] = true
@@ -1600,9 +1612,18 @@ setting{
     storage = "preference",
 }
 
---Same rule as EotwRoster.UseStaging, which this mod cannot rely on being loaded.
+--Same rule as EotwRoster.UseStaging, which this mod cannot rely on being loaded:
+--a --eotw-staging / --eotw-release launch flag (a debug player window
+--following its parent's server) wins over the account's own choice.
 local function EotwLobbyOptions()
     local staging = dmhub.isAdminAccount == true and dmhub.GetSettingValue("eotw:server") == "staging"
+    for _,arg in ipairs(dmhub.commandLineArguments or {}) do
+        if arg == "--eotw-staging" then
+            staging = true
+        elseif arg == "--eotw-release" then
+            staging = false
+        end
+    end
     return { staging = staging, route = "city" }
 end
 
@@ -3595,6 +3616,21 @@ local function UpdateEncounterConclusion()
         return
     end
 
+    --The script ended this part without a fight, so there is no victory
+    --screen to Proceed from: go straight to the Conclusion or Defeat story.
+    --A test does the same, and a resumed game reads the same record.
+    if not m_outcomeSeen then
+        local ending = nil
+        pcall(function() ending = EncounterMontage.GetDoc().data.scriptEnding end)
+        if type(ending) == "table" and ending.handled and not ending.fought
+            and (ending.outcome == "victory" or ending.outcome == "defeat") then
+            printf("EotW: the part ended without a fight (%s); on to its story", ending.outcome)
+            m_outcomeSeen = true
+            m_outcomeKind = ending.outcome
+            m_localProceeded = true
+        end
+    end
+
     --a resumed game whose fight was decided before this client left: the
     --outcome and this player's Proceed were only in memory, so take them
     --back from the state doc and carry on to the conclusion (J8N2HK6N).
@@ -4244,6 +4280,156 @@ local function CreateArrangePanel()
     return panel
 end
 
+--Tiles of room kept round the heroes when the view frames them.
+EncounterOfTheWeekGame.HERO_FRAME_MARGIN = 3
+
+--- The view that shows every hero on this map, zoomed out, and none of the
+--- black past the map's edge (David, 2026-11-29): the heroes' squares plus a
+--- margin, widened to the screen's shape, then shrunk and slid until the
+--- whole screen (not just the part between the docks; in a map window on
+--- the table, the window) is on the map. If the
+--- heroes spread wider than the map allows, the map's edge wins. World units,
+--- the shape dmhub.FrameMapArea{world} takes; nil when there are no heroes
+--- here or the view cannot be read. A pure function of its arguments.
+--- @param heroes {x: number, y: number, size: number}[] tile locs (size in tiles)
+--- @param map {x1: number, y1: number, x2: number, y2: number} the area to stay inside (the encounter's region, else the map's dimensions) in tiles, x2/y2 exclusive
+--- @param usable {x1: number, y1: number, x2: number, y2: number} dmhub.cameraUsableBounds
+--- @param full {x1: number, y1: number, x2: number, y2: number} dmhub.cameraBounds
+--- @param margin number tiles round the heroes
+--- @return nil|{x1: number, y1: number, x2: number, y2: number}
+function EncounterOfTheWeekGame.HeroFrame(heroes, map, usable, full, margin)
+    if #heroes == 0 then
+        return nil
+    end
+    local uw, uh = usable.x2 - usable.x1, usable.y2 - usable.y1
+    if uw <= 0 or uh <= 0 then
+        return nil
+    end
+    --a tile's square in world units runs from x - 0.5 to x + 0.5.
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    for _, h in ipairs(heroes) do
+        local s = math.max(1, h.size or 1)
+        x1 = math.min(x1, h.x - 0.5)
+        y1 = math.min(y1, h.y - 0.5)
+        x2 = math.max(x2, h.x - 0.5 + s)
+        y2 = math.max(y2, h.y - 0.5 + s)
+    end
+    x1, y1, x2, y2 = x1 - margin, y1 - margin, x2 + margin, y2 + margin
+    --widen the short side to the usable view's shape, about the middle.
+    local aspect = uw / uh
+    local cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    local w, h = x2 - x1, y2 - y1
+    if w / h < aspect then w = h * aspect else h = w / aspect end
+    --the whole screen round that usable view, as fractions of it.
+    local left, right = (usable.x1 - full.x1) / uw, (full.x2 - usable.x2) / uw
+    local below, above = (usable.y1 - full.y1) / uh, (full.y2 - usable.y2) / uh
+    local mx1, my1, mx2, my2 = map.x1 - 0.5, map.y1 - 0.5, map.x2 - 0.5, map.y2 - 0.5
+    local fw, fh = w * (1 + left + right), h * (1 + below + above)
+    local shrink = math.min(1, (mx2 - mx1) / fw, (my2 - my1) / fh)
+    w, h, fw, fh = w * shrink, h * shrink, fw * shrink, fh * shrink
+    --slide the whole screen onto the map.
+    local fx1 = cx - w / 2 - left * w
+    local fy1 = cy - h / 2 - below * h
+    fx1 = math.max(mx1, math.min(fx1, mx2 - fw))
+    fy1 = math.max(my1, math.min(fy1, my2 - fh))
+    local ux1, uy1 = fx1 + left * w, fy1 + below * h
+    return { x1 = ux1, y1 = uy1, x2 = ux1 + w, y2 = uy1 + h }
+end
+
+--Bumped by every FrameHeroes call, so a newer framing stops a glide. (A
+--field, not a local: this file's main chunk is at Lua's 200-local limit.)
+EncounterOfTheWeekGame.frameGeneration = 0
+
+--- Glide the view from where it is to frame over duration seconds, easing in
+--- and out. Size changes geometrically so the zoom reads as steady.
+--- @param frame {x1: number, y1: number, x2: number, y2: number} world units
+--- @param duration number seconds
+function EncounterOfTheWeekGame.GlideToFrame(frame, duration)
+    local start = dmhub.cameraUsableBounds
+    local generation = EncounterOfTheWeekGame.frameGeneration
+    local sx, sy = (start.x1 + start.x2) / 2, (start.y1 + start.y2) / 2
+    local sw, sh = start.x2 - start.x1, start.y2 - start.y1
+    local ex, ey = (frame.x1 + frame.x2) / 2, (frame.y1 + frame.y2) / 2
+    local ew, eh = frame.x2 - frame.x1, frame.y2 - frame.y1
+    if sw <= 0 or sh <= 0 or duration <= 0 then
+        dmhub.FrameMapArea{ world = frame }
+        return
+    end
+    local began = dmhub.Time()
+    dmhub.Coroutine(function()
+        while true do
+            if mod.unloaded or generation ~= EncounterOfTheWeekGame.frameGeneration then
+                return
+            end
+            local t = math.min(1, (dmhub.Time() - began) / duration)
+            local k = t * t * (3 - 2 * t)
+            local cx, cy = sx + (ex - sx) * k, sy + (ey - sy) * k
+            local w = sw * (ew / sw) ^ k
+            local h = sh * (eh / sh) ^ k
+            dmhub.FrameMapArea{ world = { x1 = cx - w / 2, y1 = cy - h / 2, x2 = cx + w / 2, y2 = cy + h / 2 } }
+            if t >= 1 then
+                return
+            end
+            coroutine.yield(0.01)
+        end
+    end)
+end
+
+--- Frame every hero on this map (EncounterOfTheWeekGame.HeroFrame). Falls
+--- back to centring on the start area when there are no heroes to frame.
+--- @param anchor nil|{x: number, y: number} the start area, for the fallback
+--- @param glide nil|number seconds to glide there; nil moves at once
+function EncounterOfTheWeekGame.FrameHeroes(anchor, glide)
+    EncounterOfTheWeekGame.frameGeneration = EncounterOfTheWeekGame.frameGeneration + 1
+    local framed = false
+    pcall(function()
+        local heroes = {}
+        for _, token in ipairs(dmhub.allTokens) do
+            local ok = false
+            pcall(function()
+                ok = token.valid and not token.despawned and token.properties ~= nil and token.properties:IsHero()
+            end)
+            if ok then
+                local loc = token.loc
+                heroes[#heroes + 1] = { x = loc.x, y = loc.y, size = token.tileSize or 1 }
+            end
+        end
+        --in a map window on the table only the window shows the map, and
+        --the table covers the rest of the camera's view.
+        local usable = dmhub.cameraUsableBounds
+        local full = dmhub.cameraBounds
+        local windowed = false
+        pcall(function() windowed = Tabletop.LiveWindowId() ~= nil end)
+        if windowed then
+            full = usable
+        end
+        --a map's dimensions can run well past its art into empty black, so
+        --keep to the encounter's region where it has one.
+        local bounds = game.currentMap.dimensions
+        pcall(function()
+            local r = EncounterOfTheWeekGame.PlayArea().region
+            if r ~= nil then
+                --regions are inclusive tile ranges.
+                bounds = { x1 = math.min(r.x1, r.x2), y1 = math.min(r.y1, r.y2),
+                    x2 = math.max(r.x1, r.x2) + 1, y2 = math.max(r.y1, r.y2) + 1 }
+            end
+        end)
+        local frame = EncounterOfTheWeekGame.HeroFrame(heroes, bounds,
+            usable, full, EncounterOfTheWeekGame.HERO_FRAME_MARGIN)
+        if frame ~= nil then
+            if glide ~= nil then
+                EncounterOfTheWeekGame.GlideToFrame(frame, glide)
+            else
+                dmhub.FrameMapArea{ world = frame }
+            end
+            framed = true
+        end
+    end)
+    if not framed and anchor ~= nil then
+        dmhub.CenterOnLoc{ x = anchor.x, y = anchor.y, smooth = true }
+    end
+end
+
 --Show the arrangement panel to every player with heroes while the heroes
 --are arranging, and take it down when the arrangement ends or combat is
 --already running (Y8US7UC9, EZ5XMXFA: the panel blocked the action bar).
@@ -4260,12 +4446,10 @@ local function UpdateArrangePanel()
         if GameHud.instance ~= nil and GameHud.instance.parentPanel ~= nil then
             m_arrangePanel = CreateArrangePanel()
             GameHud.instance.parentPanel:AddChild(m_arrangePanel)
-            --bring the starting area into view: that is where the moving happens.
+            --bring the heroes into view: that is where the moving happens.
+            --Usually already there from the Draw Steel banner's glide.
             pcall(function()
-                local anchor = StartZoneAnchor()
-                if anchor ~= nil then
-                    dmhub.CenterOnLoc{ x = anchor.x, y = anchor.y, smooth = true }
-                end
+                EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor(), 1)
             end)
         end
     elseif not want and shown then
@@ -4274,6 +4458,35 @@ local function UpdateArrangePanel()
         m_arrangePanel = nil
     end
 end
+
+--Seconds the view takes to glide in to the heroes as the Draw Steel banner
+--comes up.
+EncounterOfTheWeekGame.BANNER_GLIDE = 2.5
+
+--Every client: when the Draw Steel banner that starts combat appears, glide
+--in to the heroes while it plays (Lisa, 2026-11-30), rather than waiting for
+--the roll. A per-round reroll banner (combat already running) is left alone.
+dmhub.Coroutine(function()
+    local wasActive = false
+    while true do
+        coroutine.yield(0.1)
+        if mod.unloaded then
+            return
+        end
+        local active = false
+        pcall(function() active = Encounter.DrawSteelBannerActive() end)
+        if active and not wasActive then
+            local queue = dmhub.initiativeQueue
+            if (EncounterOfTheWeekGame.IsEotwGame() or m_devEncounter)
+                and (queue == nil or queue.hidden) then
+                pcall(function()
+                    EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor(), EncounterOfTheWeekGame.BANNER_GLIDE)
+                end)
+            end
+        end
+        wasActive = active
+    end
+end)
 
 --The per-client driver: a cheap 1s poll self-heals across Lua reloads, the
 --late IsEotwGame flip (the host stamps the doc during setup), and map loads.
@@ -4419,15 +4632,12 @@ end)
 local m_findingMapEncounter = false
 
 --A fight with variants: the first [[encounter]] island whose "When" line
---holds for the story so far. nil when no island has a "When" line.
+--holds for the story so far, under the fight beat the party reached. nil
+--when no island has a "When" line and the script has only one fight (the
+--map's first island is then the fight, as it always was).
 function Series.GatedIslandEntry(script)
-    local beat = nil
-    for _, b in ipairs(script.parse.beats or {}) do
-        if b.kind == "encounter" then
-            beat = b
-            break
-        end
-    end
+    local beat = EncounterOfTheWeekGame.FightBeat(script)
+    local fights = EncounterOfTheWeekGame.FightCount(script)
     local gated = false
     for _, island in ipairs((beat ~= nil and beat.islands) or {}) do
         if island.gate ~= nil then
@@ -4435,10 +4645,14 @@ function Series.GatedIslandEntry(script)
         end
     end
     local reinforcements = rawget(_G, "EncounterReinforcements")
-    if not gated or reinforcements == nil then
+    if reinforcements == nil or beat == nil or #(beat.islands or {}) == 0 then
         return nil
     end
-    ---@cast beat -nil
+    --a branching script's fights each sit under their own beat, so the
+    --island must come from the beat reached even when none is gated.
+    if not gated and fights < 2 then
+        return nil
+    end
     local story = EncounterMontage.Story()
     local chosen = nil
     for _, island in ipairs(beat.islands) do
@@ -4518,6 +4732,25 @@ EncounterOfTheWeekGame.FindMapEncounter = FindMapEncounter
 
 ---@type EotwPlayArea|nil
 local m_playArea = nil
+
+--Log, once per map and part, when every hero start tile of the encounter is
+--on a floor this map does not have, so they are used on the current floor
+--instead. A table field, not a local: this file is at Lua's 200-local limit.
+do
+    local logged = {}
+    function EncounterOfTheWeekGame.LogOrphanedStartLocs(mapid, part, startLocs)
+        local key = tostring(mapid) .. "|" .. tostring(part)
+        if logged[key] or #startLocs == 0 then
+            return
+        end
+        if Encounter.CountStartLocsOffMap(startLocs) < #startLocs then
+            return
+        end
+        logged[key] = true
+        printf("EotW: all %d hero start tiles are on floors this map does not have (floor %s); using them on the current floor", #startLocs, tostring(startLocs[1].floor))
+    end
+end
+
 local PLAY_AREA_CACHE_SECONDS = 2
 
 --- @return EotwPlayArea
@@ -4539,7 +4772,8 @@ function EncounterOfTheWeekGame.PlayArea()
         end
         area.encounter = entry.encounter
         area.region = entry.encounter:GetRegion()
-        area.startLocs = Encounter.StartLocsOnCurrentMap(entry.encounter:GetHeroStartLocs())
+        area.startLocs = Encounter.StartLocsOnCurrentMap(entry.encounter:GetHeroStartLocs(), game.currentFloorIndex)
+        EncounterOfTheWeekGame.LogOrphanedStartLocs(mapid, part, entry.encounter:GetHeroStartLocs())
     end)
     --A member cannot read the map's journal folder, where the encounter
     --lives, so it uses the copy the host shared (Series.SharePlayArea).
@@ -4552,7 +4786,7 @@ function EncounterOfTheWeekGame.PlayArea()
                 if type(stamp.region) == "table" and stamp.region.x1 ~= nil then
                     area.region = { x1 = stamp.region.x1, y1 = stamp.region.y1, x2 = stamp.region.x2, y2 = stamp.region.y2 }
                 end
-                area.startLocs = Encounter.StartLocsOnCurrentMap(stamp.startLocs)
+                area.startLocs = Encounter.StartLocsOnCurrentMap(stamp.startLocs, game.currentFloorIndex)
             end
         end)
     end
@@ -4983,7 +5217,8 @@ end
 --Outside the zone: the engine's paste fans out from the anchor by distance
 --alone (anchor, its neighbours, then rings), with no idea a markup zone
 --exists, so a zone narrower than a 3x3 block around the anchor -- a
---corridor, an L -- spills heroes over its edge. Every such hero (any
+--corridor, an L -- spills heroes over its edge. SeatPastedHeroes fixes this
+--client's before arrival; this is the backstop. Every such hero (any
 --client's) is ranked by charid and takes that rank's free Start-zone tile.
 --
 --Stacked: the paste's vacancy scan cannot see a paste another client sent
@@ -5069,6 +5304,53 @@ local function UnstackPlacedHeroes(charids, anchor)
             return
         end
     end
+end
+
+--Move each hero this client just pasted that landed outside the Start zone
+--onto a free Start-zone tile, nearest the anchor first. The paste fans out
+--from the anchor with no idea the zone exists, so a narrow zone spills
+--heroes over its edge. PlaceMyHeroes runs this before the arrival is
+--recorded, so no one sees the spill and then a jump; UnstackPlacedHeroes is
+--the backstop. Returns true when it moved anyone. A table field, not a
+--local: this file is at Lua's 200-local limit.
+function EncounterOfTheWeekGame.SeatPastedHeroes(charids, anchor)
+    if charids == nil or #charids == 0 or anchor == nil then
+        return false
+    end
+    local ordered = StartZoneTilesByDistance(anchor)
+    if #ordered == 0 then
+        return false
+    end
+    local startSet = {}
+    for _,loc in ipairs(ordered) do
+        startSet[LocKey(loc)] = true
+    end
+
+    --tiles are only walked forward, so a tile given to one hero is never
+    --offered again even before its move shows in the occupancy map.
+    local nextTile = 1
+    local moved = false
+    for _,charid in ipairs(charids) do
+        local token = dmhub.GetCharacterById(charid)
+        if token ~= nil and token.valid and not startSet[LocKey(token.loc)] then
+            local dest = nil
+            while dest == nil and nextTile <= #ordered do
+                local loc = ordered[nextTile]
+                nextTile = nextTile + 1
+                if game.GetTokensAtLoc(loc) == nil then
+                    dest = loc
+                end
+            end
+            if dest == nil then
+                printf("EotW: hero %s landed outside the Start zone and the zone has no free tile", charid)
+            else
+                printf("EotW: hero %s landed outside the Start zone at %s; seating it at %s before arrival", charid, tostring(token.loc), tostring(dest))
+                token:ChangeLocation(dest.withGroundAltitude)
+                moved = true
+            end
+        end
+    end
+    return moved
 end
 
 --Host, on arrival once the region is up: move every hero that cannot play
@@ -5243,17 +5525,36 @@ local function PlaceMyHeroes(heroes, clipboardIds)
     end
 
     local anchor = StartZoneAnchor()
-    if anchor == nil then
-        printf("EotW: no hero start tiles in the encounter and no Start zone on this map; placing heroes at the camera")
-        --the paste APIs need a Loc (a Vector2 fails the engine's cast); world
-        --coordinates map 1:1 to tile coordinates.
-        local cam = dmhub.cameraPosition
-        anchor = core.Loc{ x = round(cam.x), y = round(cam.y), floorIndex = game.currentFloorIndex }
-    end
 
     --the paste stands each hero on the ground under its tile, which reads as
     --altitude 0 until the map's terrain arrives.
     EncounterOfTheWeekGame.WaitForMapTerrain()
+
+    if anchor == nil then
+        --No start tiles and no Start zone. The camera can be anywhere, even
+        --outside the walls (HKF2PSU4), so first ask the engine for open ground
+        --(it needs the terrain, hence after the wait), then the region's centre.
+        local floor = game.currentFloorIndex
+        local spot = nil
+        pcall(function() spot = game.FindOpenArea(floor) end)
+        local area = nil
+        pcall(function() area = EncounterOfTheWeekGame.PlayArea() end)
+        local region = area ~= nil and area.region or nil
+        if spot ~= nil then
+            printf("EotW: no hero start tiles and no Start zone; placing heroes at the most open ground (clearance %d)", spot.clearance or 0)
+            --square grids put a tile's centre at its x,y in world units.
+            anchor = core.Loc{ x = round(spot.x), y = round(spot.y), floorIndex = floor }
+        elseif region ~= nil then
+            printf("EotW: no hero start tiles, no Start zone and no open ground found; placing heroes at the centre of the encounter's region")
+            anchor = core.Loc{ x = math.floor((region.x1 + region.x2) / 2), y = math.floor((region.y1 + region.y2) / 2), floorIndex = floor }
+        else
+            printf("EotW: no hero start tiles in the encounter and no Start zone on this map; placing heroes at the camera")
+            --the paste APIs need a Loc (a Vector2 fails the engine's cast); world
+            --coordinates map 1:1 to tile coordinates.
+            local cam = dmhub.cameraPosition
+            anchor = core.Loc{ x = round(cam.x), y = round(cam.y), floorIndex = floor }
+        end
+    end
 
     local changed = false
     --every hero this call put on the map, for the stacking repair below.
@@ -5343,6 +5644,13 @@ local function PlaceMyHeroes(heroes, clipboardIds)
                 changed = true
             end
         end
+    end
+
+    --a narrow Start zone spills the paste over its edge: seat those heroes
+    --now, behind the loading screen. The yield lets the moves upload ahead
+    --of the arrival record, which is what reveals the map to the others.
+    if EncounterOfTheWeekGame.SeatPastedHeroes(myPasted, anchor) then
+        coroutine.yield(0)
     end
 
     if changed then
@@ -5527,13 +5835,14 @@ local function BystanderNames()
         if montage == nil then
             return
         end
-        for _, beat in ipairs(montage.FindMapScript().parse.beats or {}) do
-            if beat.kind == "encounter" then
-                for _, instruction in ipairs(beat.setup or {}) do
-                    if instruction.kind == "bystanders" then
-                        for _, name in ipairs(instruction.names or {}) do
-                            names[#names + 1] = string.lower(name)
-                        end
+        --only the fight this path reaches: a fight on another path may name
+        --other bystanders.
+        local beat = EncounterOfTheWeekGame.FightBeat(montage.FindMapScript())
+        if beat ~= nil then
+            for _, instruction in ipairs(beat.setup or {}) do
+                if instruction.kind == "bystanders" then
+                    for _, name in ipairs(instruction.names or {}) do
+                        names[#names + 1] = string.lower(name)
                     end
                 end
             end
@@ -5580,19 +5889,20 @@ do
             if montage == nil then
                 return
             end
-            for _, beat in ipairs(montage.FindMapScript().parse.beats or {}) do
-                if beat.kind == "encounter" then
-                    for _, instruction in ipairs(beat.setup or {}) do
-                        if instruction.kind == "aibehavior" then
-                            local names = nil
-                            if instruction.names ~= nil then
-                                names = {}
-                                for _, name in ipairs(instruction.names) do
-                                    names[#names + 1] = string.lower(name)
-                                end
+            --only the fight this path reaches: a fight on another path may
+            --set other AI lines.
+            local beat = EncounterOfTheWeekGame.FightBeat(montage.FindMapScript())
+            if beat ~= nil then
+                for _, instruction in ipairs(beat.setup or {}) do
+                    if instruction.kind == "aibehavior" then
+                        local names = nil
+                        if instruction.names ~= nil then
+                            names = {}
+                            for _, name in ipairs(instruction.names) do
+                                names[#names + 1] = string.lower(name)
                             end
-                            lines[#lines + 1] = { behavior = instruction.behavior, enabled = instruction.enabled, names = names }
                         end
+                        lines[#lines + 1] = { behavior = instruction.behavior, enabled = instruction.enabled, names = names }
                     end
                 end
             end
@@ -5971,13 +6281,7 @@ local function DevEncounterStart()
         return
     end
     local script = montage.FindMapScript(true)
-    local beat = nil
-    for _, b in ipairs(script.parse.beats or {}) do
-        if b.kind == "encounter" then
-            beat = b
-            break
-        end
-    end
+    local beat = EncounterOfTheWeekGame.FightBeat(script)
     if beat == nil then
         print("EotW encounter: this map's script has no # Encounter beat")
         return
@@ -6483,32 +6787,196 @@ local function SetBeatIndex(index)
     doc:CompleteChange("Encounter of the Week: script beat", { undoable = false })
 end
 
---- after the fight ----------------------------------------------------------
---Narratives, montages and negotiations placed after the "# Encounter" beat
---play once the fight is WON (NQPHXEAE): the victory screen's Proceed tears
---combat down, the host tick moves the script on to them (stage "aftermath",
---MapScriptHostThink), and every client holds its Conclusion screen -- and in
---a test, the end of the test -- until they are done. A defeat skips them.
---They stop at a second "# Encounter": only one fight is played.
+--- branching: which beat plays next ------------------------------------------
+--A beat may leave by a "Go to:" (another beat, Conclusion or Defeat), and a
+--beat whose "Only if:" is false is skipped. These read only the shared
+--script document, so the host and every client agree.
 
---The index of the first stage beat after the script's first encounter, or
---nil when the encounter is the last stage beat (or there is none).
+--Where beat `index` was told to go next ({ key, name }), or nil to carry on
+--to the next beat: a narrative's last route, a negotiation deal's own
+--"Go to:" else the negotiation's, any other beat's own "Go to:".
+function EncounterOfTheWeekGame.BeatExitTaken(script, index)
+    local beat = script.parse.beats[index]
+    if beat == nil then
+        return nil
+    end
+    if beat.kind == "narrative" then
+        local state = EncounterMontage.GetState()
+        if state ~= nil and state.beatIndex == index and type(state.exitTarget) == "table" then
+            return state.exitTarget
+        end
+        return nil
+    elseif beat.kind == "negotiation" then
+        local negotiation = rawget(_G, "EncounterNegotiation")
+        local state = negotiation ~= nil and negotiation.GetState() or nil
+        local result = (state ~= nil and state.beatIndex == index) and state.result or nil
+        if type(result) == "table" and (result.outcome == "deal" or result.outcome == "nodeal") then
+            local offer = (beat.offers or {})[(tonumber(result.interest) or -1) + 1]
+            if offer ~= nil and offer.exit ~= nil then
+                return offer.exit
+            end
+        end
+    end
+    return beat.exit
+end
+
+--What plays after beat `index`: a beat index, "conclusion" / "defeat", or
+--nil when the script has run out.
+function EncounterOfTheWeekGame.NextBeatAfter(script, index)
+    return EncounterScript.NextBeat(script.parse, index, EncounterOfTheWeekGame.BeatExitTaken(script, index), EncounterMontage.Story())
+end
+
+--Host: a "Go to: Conclusion" / "Go to: Defeat" ends the part. It is noted in
+--the montage document and the beat index moves past the last beat, so the
+--script stops. The ending itself plays on the next host tick.
+function EncounterOfTheWeekGame.RequestScriptEnding(script, kind)
+    local pastEnd = #script.parse.beats + 1
+    local doc = EncounterMontage.GetDoc()
+    doc:BeginChange()
+    if doc.data.scriptEnding == nil then
+        doc.data.scriptEnding = { kind = kind, fought = doc.data.fought == true }
+    end
+    doc.data.beat = pastEnd
+    doc:CompleteChange("Encounter of the Week: the part ends", { undoable = false })
+    printf("EotW: the script sends the party to its %s", tostring(kind))
+end
+
+--Host, every tick while a "Go to: Conclusion" / "Go to: Defeat" has ended
+--the part before any fight. The first call decides it as the end of a fight
+--would: the series result (no rounds) and "# Results" for a victory. Then the
+--stage dissolves over the next ticks; once it is gone the ending is marked
+--handled, which is what every client waits for before showing the Conclusion
+--or Defeat story. Returns nil when the script has not ended the part,
+--"waiting" while the stage is still dissolving, and "done" once it is over.
+--It is not called after a fight: there the beats after the fight end the part.
+function EncounterOfTheWeekGame.HostFinishScriptEnding(script)
+    local doc = EncounterMontage.GetDoc()
+    local ending = doc.data.scriptEnding
+    if type(ending) ~= "table" then
+        return nil
+    end
+    if ending.handled then
+        return "done"
+    end
+    local victory = ending.kind == "conclusion"
+    if not ending.decided then
+        if victory then
+            local ok, err = pcall(function()
+                local numHeroes = tonumber(dmhub.GetSettingValue("numheroes")) or 5
+                EncounterMontage.DecideSeriesResult(script, true, numHeroes, nil, false)
+            end)
+            if not ok then
+                printf("EotW: the series result for a part won without a fight failed: %s", tostring(err))
+            end
+        end
+        printf("EotW: the part ends without a fight: %s", cond(victory, "victory", "defeat"))
+        EncounterOfTheWeekGame.AnalyticsPhase(cond(victory, "victory", "defeat"), nil, { fought = false })
+        doc:BeginChange()
+        doc.data.scriptEnding.decided = true
+        doc:CompleteChange("Encounter of the Week: the part is decided", { undoable = false })
+    end
+    --the stage has to dissolve on every screen first; DismissStage takes it
+    --down over several ticks and says when it is gone.
+    local gone = true
+    local dismissed, result = pcall(EncounterMontage.DismissStage)
+    if dismissed then
+        gone = result == true
+    end
+    if not gone then
+        return "waiting"
+    end
+    doc:BeginChange()
+    doc.data.scriptEnding.handled = true
+    doc.data.scriptEnding.outcome = cond(victory, "victory", "defeat")
+    doc:CompleteChange("Encounter of the Week: the part has ended", { undoable = false })
+    return "done"
+end
+
+--Host: move on from beat `index` without playing it (no runtime for it, or
+--an unknown kind): the next beat that would play, as if it ran on.
+function EncounterOfTheWeekGame.SkipBeat(script, index)
+    local nextIndex = EncounterScript.NextBeat(script.parse, index, nil, EncounterMontage.Story())
+    SetBeatIndex(nextIndex or (#script.parse.beats + 1))
+end
+
+--- after the fight ----------------------------------------------------------
+--The beats that follow the fight on the party's path play once the fight is
+--WON: the victory screen's Proceed tears combat down, the host tick moves
+--the script on to them (stage "aftermath"), and every client holds its
+--Conclusion screen (in a test, the end of the test) until they are done. A
+--defeat skips them. Only one fight is played on any path.
+
+--How many "# Encounter" beats the script has (a branching script may have
+--several, one per path).
+function EncounterOfTheWeekGame.FightCount(script)
+    local count = 0
+    for _, beat in ipairs((script ~= nil and script.parse ~= nil and script.parse.beats) or {}) do
+        if beat.kind == "encounter" then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+--The part's fight beat index: the last fight on the path, else the current
+--beat if it is a fight, else the first fight written; nil when there is none.
+function EncounterOfTheWeekGame.FightBeatIndex(script)
+    local beats = (script ~= nil and script.parse ~= nil and script.parse.beats) or {}
+    local found = nil
+    pcall(function()
+        for _, rec in ipairs(EncounterMontage.GetDoc().data.path or {}) do
+            local beat = type(rec) == "table" and beats[rec.index] or nil
+            if beat ~= nil and beat.kind == "encounter" then
+                found = rec.index
+            end
+        end
+    end)
+    if found ~= nil then
+        return found
+    end
+    --play is on a fight beat it has not noted yet (its setup is starting).
+    local current = beats[GetBeatIndex()]
+    if current ~= nil and current.kind == "encounter" then
+        return GetBeatIndex()
+    end
+    for i, beat in ipairs(beats) do
+        if beat.kind == "encounter" then
+            return i
+        end
+    end
+    return nil
+end
+
+--The part's fight beat (see FightBeatIndex) and its index, or nil.
+function EncounterOfTheWeekGame.FightBeat(script)
+    script = script or EncounterMontage.FindMapScript()
+    local index = EncounterOfTheWeekGame.FightBeatIndex(script)
+    if index == nil then
+        return nil, nil
+    end
+    return script.parse.beats[index], index
+end
+
+--The index of the first stage beat played after the part's fight, or nil
+--when nothing follows it (it leaves by Conclusion, or the script ends).
 function EncounterOfTheWeekGame.AfterEncounterBeat(script)
     --a combat-only game ends with its fight.
     if EncounterOfTheWeekGame.IsCombatOnly() then
         return nil
     end
-    local beats = (script ~= nil and script.parse ~= nil and script.parse.beats) or {}
-    for i, b in ipairs(beats) do
-        if b.kind == "encounter" then
-            local nextBeat = beats[i + 1]
-            if nextBeat ~= nil and nextBeat.kind ~= "encounter" then
-                return i + 1
-            end
-            return nil
-        end
+    local fight = EncounterOfTheWeekGame.FightBeatIndex(script)
+    if fight == nil then
+        return nil
     end
-    return nil
+    local target = EncounterOfTheWeekGame.NextBeatAfter(script, fight)
+    if type(target) ~= "number" then
+        return nil
+    end
+    local nextBeat = script.parse.beats[target]
+    if nextBeat == nil or nextBeat.kind == "encounter" then
+        return nil
+    end
+    return target
 end
 
 --This client: after a won fight, are the beats after it still to play (or
@@ -6518,6 +6986,12 @@ end
 --file is near Lua's 200-local ceiling.)
 function EncounterOfTheWeekGame.AfterEncounterPending()
     if m_outcomeKind ~= "victory" then
+        return false
+    end
+    --a part the script ended without a fight has no beats after a fight.
+    local ending = nil
+    pcall(function() ending = EncounterMontage.GetDoc().data.scriptEnding end)
+    if type(ending) == "table" and not ending.fought then
         return false
     end
     local pending = false
@@ -6534,7 +7008,7 @@ function EncounterOfTheWeekGame.AfterEncounterPending()
         end
         local index = GetBeatIndex()
         local beat = script.parse.beats[index]
-        if index < first then
+        if index == EncounterOfTheWeekGame.FightBeatIndex(script) then
             --the host has not moved the script on yet.
             pending = true
             notStarted = true
@@ -6587,8 +7061,16 @@ end
 --sitting in "arriving" until the next tick. Only a beat that hands back to
 --the map -- the encounter, or the end of the script -- hides the stage.
 local function AdvanceFromStageBeat(script, index, montage)
-    local nextBeat = script.parse.beats[index + 1]
-    local narrative = EncounterOfTheWeekGame.NarrativeRuntime(index + 1)
+    --the beat that really plays next: this beat's "Go to:", else the next
+    --written beat, skipping any whose "Only if:" is false.
+    local target = EncounterOfTheWeekGame.NextBeatAfter(script, index)
+    if type(target) == "string" then
+        EncounterOfTheWeekGame.RequestScriptEnding(script, target)
+        return
+    end
+    local nextIndex = target or (#script.parse.beats + 1)
+    local nextBeat = script.parse.beats[nextIndex]
+    local narrative = EncounterOfTheWeekGame.NarrativeRuntime(nextIndex)
 
     --Order matters: SEED the next beat's state first, and only then stamp the
     --beat index. The stage picks its body from the beat index, so stamping it
@@ -6597,22 +7079,22 @@ local function AdvanceFromStageBeat(script, index, montage)
     --the old body draws its own (finished) state for one more refresh, which
     --is what is already on screen.
     if nextBeat ~= nil and nextBeat.kind == "montage" then
-        montage.Begin(script, nextBeat, index + 1)
-        SetBeatIndex(index + 1)
-        pcall(montage.HostTick, script, nextBeat, index + 1)
+        montage.Begin(script, nextBeat, nextIndex)
+        SetBeatIndex(nextIndex)
+        pcall(montage.HostTick, script, nextBeat, nextIndex)
         return
     end
     if nextBeat ~= nil and nextBeat.kind == "narrative" and narrative ~= nil then
-        narrative.Begin(script, nextBeat, index + 1)
-        SetBeatIndex(index + 1)
-        pcall(narrative.HostTick, script, nextBeat, index + 1)
+        narrative.Begin(script, nextBeat, nextIndex)
+        SetBeatIndex(nextIndex)
+        pcall(narrative.HostTick, script, nextBeat, nextIndex)
         return
     end
     local negotiation = rawget(_G, "EncounterNegotiation")
     if nextBeat ~= nil and nextBeat.kind == "negotiation" and negotiation ~= nil then
-        negotiation.Begin(script, nextBeat, index + 1)
-        SetBeatIndex(index + 1)
-        pcall(negotiation.HostTick, script, nextBeat, index + 1)
+        negotiation.Begin(script, nextBeat, nextIndex)
+        SetBeatIndex(nextIndex)
+        pcall(negotiation.HostTick, script, nextBeat, nextIndex)
         return
     end
 
@@ -6621,7 +7103,7 @@ local function AdvanceFromStageBeat(script, index, montage)
     --behind the scene and the dissolve reveals a battlefield that is already
     --set; a script that simply ends dismisses it from the "no such beat"
     --branch of RunScriptBeat. Hiding here would snap it away instead.
-    SetBeatIndex(index + 1)
+    SetBeatIndex(nextIndex)
 end
 
 local m_reportedBeat = nil
@@ -6724,6 +7206,20 @@ local function RunScriptBeat(ctx)
         end
         return
     end
+    --a beat whose "Only if:" is false is skipped before it begins. The beat
+    --before it normally skips past it already; this catches a beat play
+    --starts on (the first beat, a test, /eotwstartat). Once the beat has
+    --begun it is not checked again: the beat may change what it reads.
+    local begun = false
+    pcall(function() begun = montage.PathHasBeat(montage.GetDoc(), index) end)
+    if beat.playIf ~= nil and not begun then
+        local landed = EncounterScript.LandOnBeat(script.parse, index, montage.Story())
+        if landed ~= index then
+            printf("EotW: skipping beat %d (%s): its 'Only if' is false", index, EncounterScript.BeatLabel(beat))
+            SetBeatIndex(landed or (#beats + 1))
+            return
+        end
+    end
 
     if beat.kind == "montage" then
         EncounterOfTheWeekGame.AnalyticsPhase("montage", index, { title = beat.title })
@@ -6743,7 +7239,7 @@ local function RunScriptBeat(ctx)
             --an older module without the narrative runtime: skip the beat
             --rather than stalling the script forever.
             printf("EotW: skipping narrative beat %d (this client has no narrative runtime)", index)
-            SetBeatIndex(index + 1)
+            EncounterOfTheWeekGame.SkipBeat(script, index)
             return
         end
         EncounterOfTheWeekGame.AnalyticsPhase("narrative", index, { title = beat.title })
@@ -6760,7 +7256,7 @@ local function RunScriptBeat(ctx)
         local negotiation = rawget(_G, "EncounterNegotiation")
         if negotiation == nil then
             printf("EotW: skipping negotiation beat %d (this client has no negotiation runtime)", index)
-            SetBeatIndex(index + 1)
+            EncounterOfTheWeekGame.SkipBeat(script, index)
             return
         end
         EncounterOfTheWeekGame.AnalyticsPhase("negotiation", index, { title = beat.title })
@@ -6775,7 +7271,7 @@ local function RunScriptBeat(ctx)
 
     if beat.kind ~= "encounter" then
         printf("EotW: skipping unknown script beat %d (%s)", index, tostring(beat.title))
-        SetBeatIndex(index + 1)
+        EncounterOfTheWeekGame.SkipBeat(script, index)
         return
     end
 
@@ -6792,6 +7288,29 @@ local function RunScriptBeat(ctx)
     --and the spawn. All idempotent, so every tick may call it; the spawn
     --runs one group per frame (async) and reports SPAWNING until it is done.
     local function ReadyBattlefield()
+        --note the fight on the path, once, so "the party went to" and
+        --"there was no fight" see it.
+        local okPath, errPath = pcall(function()
+            local doc = montage.GetDoc()
+            if doc.data.fought ~= true then
+                doc:BeginChange()
+                local noted, noteErr = pcall(montage.NotePathBeat, doc, beat, index)
+                doc:CompleteChange("Encounter of the Week: fight begins", { undoable = false })
+                if not noted then
+                    error(noteErr)
+                end
+                --with several fights the arrival bounded the map to the first
+                --one written; bound it (and share it) for this one instead,
+                --after dropping the play area cached for that first fight.
+                if EncounterOfTheWeekGame.FightCount(script) > 1 then
+                    m_playArea = nil
+                    ApplyPlayRegion()
+                end
+            end
+        end)
+        if not okPath then
+            printf("EotW: noting the fight on the path failed: %s", tostring(errPath))
+        end
         --a series part's "When <condition>:" lines (more Malice for a rite
         --gone further), once, before anything is set up.
         if beat.when ~= nil and #beat.when > 0 then
@@ -6895,14 +7414,31 @@ local function SkipToCombatTarget()
     end
     local target = nil
     pcall(function()
-        local beats = montage.FindMapScript().parse.beats
+        local script = montage.FindMapScript()
+        local beats = script.parse.beats
         local index = GetBeatIndex()
         local beat = beats[index]
         if beat == nil or (beat.kind ~= "montage" and beat.kind ~= "narrative" and beat.kind ~= "negotiation") then
             return
         end
+        --follow the path from here with the story so far, each beat by its
+        --own "Go to:"; if a later choice still decides it, take the first
+        --fight written after this beat.
+        local at = index
+        for _ = 1, #beats do
+            local nextIndex = EncounterOfTheWeekGame.NextBeatAfter(script, at)
+            if type(nextIndex) ~= "number" then
+                break
+            end
+            if beats[nextIndex].kind == "encounter" then
+                target = nextIndex
+                return
+            end
+            at = nextIndex
+        end
         for i = index + 1, #beats do
             if beats[i].kind == "encounter" then
+                printf("EotW: skip to combat: no fight on the path from here yet; taking the first written one, %s", EncounterScript.BeatLabel(beats[i]))
                 target = i
                 return
             end
@@ -7254,6 +7790,21 @@ function EncounterOfTheWeekGame.MapScriptHostThink(ctx)
         return
     end
 
+    --the script ended the part with "Go to: Conclusion" / "Defeat": no more
+    --beats play, and every client goes on to the Conclusion or Defeat story.
+    local ending = nil
+    local okEnding, errEnding = pcall(function()
+        ending = EncounterOfTheWeekGame.HostFinishScriptEnding(EncounterMontage.FindMapScript())
+    end)
+    if not okEnding then
+        printf("EotW: ending the part failed: %s", tostring(errEnding))
+    elseif ending == "done" then
+        ctx:ModifyShared(function(s) s.stage = "complete" end)
+        return
+    elseif ending == "waiting" then
+        return
+    end
+
     --what every hero carries before the script hands anything out, so the
     --end of the game knows what treasure they won.
     pcall(EnsureArrivalItems)
@@ -7263,7 +7814,16 @@ function EncounterOfTheWeekGame.MapScriptHostThink(ctx)
     --Once per part, a few seconds after the last player arrived (so their own
     --placement repairs have settled): any hero still off the start tiles is
     --moved onto them. The host's arrival-time repair ran before members landed.
+    --A branching fight elsewhere on the map, or a "start only in" zone, gives
+    --a new start area; the key changes and the heroes are moved again.
     local strayKey = tostring(dmhub.gameid) .. "|" .. tostring(EncounterOfTheWeekGame.ActivePart())
+    pcall(function()
+        strayKey = strayKey .. "|" .. tostring(EncounterOfTheWeekGame.FightBeatIndex(EncounterMontage.FindMapScript()))
+        local zones = rawget(_G, "EncounterZones")
+        if zones ~= nil and zones.OnlyStartZones ~= nil then
+            strayKey = strayKey .. "|" .. table.concat(zones.OnlyStartZones(), ",")
+        end
+    end)
     if Series.strayRepairKey ~= strayKey then
         Series.strayRepairAt = Series.strayRepairAt or dmhub.Time()
         if dmhub.Time() - Series.strayRepairAt >= 5 then
@@ -8074,6 +8634,11 @@ local function BeginOpeningMontage()
         if beat == nil then
             return
         end
+        --a first beat with an "Only if:" waits for the host tick, which
+        --checks it once the story is ready (RunScriptBeat).
+        if beat.playIf ~= nil then
+            return
+        end
         if beat.kind == "montage" then
             montage.Begin(script, beat, 1)
         elseif beat.kind == "narrative" and EncounterOfTheWeekGame.NarrativeRuntime(1) ~= nil then
@@ -8465,9 +9030,35 @@ end
 function Series.PartyGoingOn(key)
     local going = {}
     local expected = {}
-    pcall(function() expected = mod:GetDocumentSnapshot(STATE_DOC_ID).data.expectedUsers or {} end)
-    local presence = rawget(_G, "EncounterPresence")
+    local placedHeroes = {}
+    pcall(function()
+        local data = mod:GetDocumentSnapshot(STATE_DOC_ID).data
+        expected = data.expectedUsers or {}
+        placedHeroes = data.placedHeroes or {}
+    end)
+    --expectedUsers is the launch roster only; a late joiner is known by the
+    --heroes they placed. Leaving them out deleted their heroes (EYGAUEM8).
+    local candidates = {}
+    local seen = {}
     for _, userid in ipairs(expected) do
+        if not seen[userid] then
+            seen[userid] = true
+            candidates[#candidates + 1] = userid
+        end
+    end
+    local latecomers = {}
+    for userid, _ in pairs(placedHeroes) do
+        if type(userid) == "string" and not seen[userid] then
+            seen[userid] = true
+            latecomers[#latecomers + 1] = userid
+        end
+    end
+    table.sort(latecomers)
+    for _, userid in ipairs(latecomers) do
+        candidates[#candidates + 1] = userid
+    end
+    local presence = rawget(_G, "EncounterPresence")
+    for _, userid in ipairs(candidates) do
         local here = userid == dmhub.loginUserid
         if not here and presence ~= nil then
             pcall(function() here = presence.IsOnline(userid) and not presence.HasAbandoned(userid) end)
@@ -8936,10 +9527,7 @@ function Series.OnNewPart(data)
         if mod.unloaded then
             return
         end
-        local anchor = StartZoneAnchor()
-        if anchor ~= nil then
-            dmhub.CenterOnLoc{ x = anchor.x, y = anchor.y, smooth = true }
-        end
+        EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor())
     end)
 end
 
@@ -9311,16 +9899,23 @@ local function ObjectsWithKeyword(keyword)
     return result
 end
 
---Every token already on the map when a test starts (bystanders, authored
---monsters, heroes left standing there), as full character records, so End
---Test can put each back exactly: position, conditions, stamina -- whatever
---the fight or the map's own scripts did to it (a hostage script that frees
---and walks the Civilians). Kept in its own document: the records are big and
---eotwstate is watched by every client.
+--What was on the map when a test starts, so End Test can put it back as it
+--was. Kept in its own document: the records are big and eotwstate is watched
+--by every client.
+--  * every token (bystanders, authored monsters, heroes left standing there),
+--    as full character records: position, conditions, stamina -- whatever the
+--    fight or the map's own scripts did to it (a hostage script that frees and
+--    walks the Civilians).
+--  * every object and markup zone: an object destroyed at 0 Stamina (Aixco
+--    Hollow's Ritual Basin) comes back under its old id, a damaged one is
+--    mended, and a zone an object's trigger removed (the basin's ward) returns.
 --  data.records = { [charid] = ExportCharacter record (JSON text) }
+--  data.floors = { [floorid] = { objects = { [objid] = obj:ToJson() text },
+--                                zones = { [zoneid] = markup zone record } } }
 local SNAPSHOT_DOC_ID = "eotwtestsnapshot"
 
-local function SnapshotMapTokens()
+--Returns how many tokens were noted.
+local function SnapshotMap()
     local records = {}
     local n = 0
     local function Add(tok)
@@ -9339,31 +9934,83 @@ local function SnapshotMapTokens()
     for _, tok in ipairs(dmhub.despawnedTokens or {}) do
         Add(tok)
     end
+
+    local floors = {}
+    local map = game.currentMap
+    for _, floor in ipairs((map and map.floors) or {}) do
+        local entry = { objects = {}, zones = {} }
+        for objid, obj in pairs(floor.objects or {}) do
+            entry.objects[objid] = obj:ToJson()
+        end
+        for zoneid, record in pairs(floor.markupZones or {}) do
+            entry.zones[zoneid] = dmhub.DeepCopy(record)
+        end
+        floors[floor.floorid] = entry
+    end
+
     local doc = mod:GetDocumentSnapshot(SNAPSHOT_DOC_ID)
     doc:BeginChange()
     doc.data.records = records
-    doc:CompleteChange("Encounter test: map tokens noted", {undoable = false})
+    doc.data.floors = floors
+    doc:CompleteChange("Encounter test: map noted", {undoable = false})
     return n
 end
 
 --Write every noted record back over its character (re-creating any the test
---deleted), then forget them. Returns how many were restored.
-local function RestoreMapTokens()
+--deleted); put back every noted object and zone that is missing or changed,
+--and remove the zones the test added; then forget the notes. Objects the test
+--added are left to the corpse and ability-made object cleanup. Returns how
+--many tokens, objects and zones were restored (or, for zones, removed).
+local function RestoreMap()
     local doc = mod:GetDocumentSnapshot(SNAPSHOT_DOC_ID)
+    local ntokens, nobjects, nzones = 0, 0, 0
+
     local records = doc.data.records
-    if type(records) ~= "table" then
-        return 0
-    end
-    local n = 0
-    for charid, record in pairs(records) do
-        if type(record) == "string" and dmhub.ImportCharacter{ record = record, charid = charid } ~= nil then
-            n = n + 1
+    if type(records) == "table" then
+        for charid, record in pairs(records) do
+            if type(record) == "string" and dmhub.ImportCharacter{ record = record, charid = charid } ~= nil then
+                ntokens = ntokens + 1
+            end
         end
     end
+
+    local floors = doc.data.floors
+    local map = game.currentMap
+    if type(floors) == "table" then
+        for _, floor in ipairs((map and map.floors) or {}) do
+            local entry = floors[floor.floorid]
+            if type(entry) == "table" then
+                for objid, json in pairs(entry.objects or {}) do
+                    local current = floor.objects[objid]
+                    if current == nil or current:ToJson() ~= json then
+                        floor:CreateObject(json, objid)
+                        nobjects = nobjects + 1
+                    end
+                end
+                --a floor with no zones comes back from the document with no zones key.
+                local saved = entry.zones or {}
+                local live = floor.markupZones or {}
+                for zoneid, record in pairs(saved) do
+                    if live[zoneid] == nil or not dmhub.DeepEqual(live[zoneid], record) then
+                        floor:SetMarkupZone(zoneid, dmhub.DeepCopy(record))
+                        nzones = nzones + 1
+                    end
+                end
+                for zoneid, _ in pairs(live) do
+                    if saved[zoneid] == nil then
+                        floor:RemoveMarkupZone(zoneid)
+                        nzones = nzones + 1
+                    end
+                end
+            end
+        end
+    end
+
     doc:BeginChange()
     doc.data.records = nil
-    doc:CompleteChange("Encounter test: map tokens restored", {undoable = false})
-    return n
+    doc.data.floors = nil
+    doc:CompleteChange("Encounter test: map restored", {undoable = false})
+    return ntokens, nobjects, nzones
 end
 
 --The state-doc keys a real arrival and its combat write. A test starts and
@@ -9430,7 +10077,7 @@ local function TestArrival(pending)
     end
     --after the clean-slate reset (so a previous run's leftovers are not
     --noted) and before the hero copies arrive.
-    saved.tokens = SnapshotMapTokens()
+    saved.tokens = SnapshotMap()
 
     WriteTest(function(data)
         ClearTestArrival(data)
@@ -9736,10 +10383,11 @@ local function TestTeardown()
                 printf("EotW test: removed %d map auras", #leftover)
             end
         end
-        --the tokens that were on the map before the test, exactly as they were.
-        local restored = RestoreMapTokens()
-        if restored > 0 then
-            printf("EotW test: restored %d map tokens", restored)
+        --the tokens, objects and zones that were on the map before the test,
+        --exactly as they were.
+        local tokensRestored, objectsRestored, zonesRestored = RestoreMap()
+        if tokensRestored + objectsRestored + zonesRestored > 0 then
+            printf("EotW test: restored %d map tokens, %d map objects and %d zones", tokensRestored, objectsRestored, zonesRestored)
         end
         if type(saved) == "table" then
             for id, value in pairs(saved.settings or {}) do

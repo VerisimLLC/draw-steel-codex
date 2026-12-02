@@ -2033,6 +2033,8 @@ dmhub.CreateGameHud = function(dialog, tokenInfo)
 		    Tabletop.MapHudSlot(gamehud:CreateEncounterPrepBar()),
 
 			gamehud:RequireRollListenerPanel(),
+			--phone players' answers to trigger prompts (Timeline/PhoneRolls.lua).
+			rawget(_G, "PhoneRolls") ~= nil and PhoneRolls.TriggerListenerPanel() or gui.Panel{ width = 0, height = 0 },
 			--gamehud:CreateSidePanel(),
 			--gamehud:CreateSessionsPanel(),
 			--gamehud:CreateChatPanel(),
@@ -2706,7 +2708,13 @@ end
 Tip = rawget(_G, "Tip") or {}
 Tip.registry = Tip.registry or {}
 
----@param spec {id: string, priority: nil|number, target: nil|"all"|"director"|"player", text: string|function, eligible: nil|function, whenShown: nil|function, acted: nil|function}
+--spec.sessions (optional): a tip that is learned in fewer sessions than this
+--is only learned for the rest of the current app session, then shows again
+--next session, until it has been learned in that many sessions. Omitted, a
+--tip is learned for good the first time.
+--spec.noDismiss (optional): the banner shows no Dismiss button, so the tip
+--only goes when the player does what it asks (acted, or a Tip.Clear call).
+---@param spec {id: string, priority: nil|number, target: nil|"all"|"director"|"player", text: string|function, eligible: nil|function, whenShown: nil|function, whenHidden: nil|function, acted: nil|function, sessions: nil|number, noDismiss: nil|boolean}
 function Tip.Register(spec)
 	Tip.registry[spec.id] = spec
 end
@@ -2715,15 +2723,67 @@ function Tip.Unregister(id)
 	Tip.registry[id] = nil
 end
 
+--An id for this app launch. The Lua state lives as long as the app, so a raw
+--global made once survives the codex reloading when the player changes game.
+--- @return string
+function Tip.SessionId()
+	local id = rawget(_G, "g_appSessionId")
+	if type(id) ~= "string" then
+		id = dmhub.GenerateGuid()
+		rawset(_G, "g_appSessionId", id)
+	end
+	return id
+end
+
+--A learned tip is stored as true. A spec.sessions tip still in progress is
+--stored as {count = sessions learned in, session = the last one's id}.
 function Tip.IsLearned(id)
 	local t = dmhub.GetSettingValue("tipsLearned") or {}
-	return t[id] == true
+	local v = t[id]
+	if type(v) == "table" then
+		return v.session == Tip.SessionId()
+	end
+	return v == true
 end
 
 function Tip.MarkLearned(id)
 	local t = dmhub.GetSettingValue("tipsLearned") or {}
-	t[id] = true
+	local spec = Tip.registry[id]
+	local sessions = spec ~= nil and spec.sessions or 1
+	local v = t[id]
+	if v ~= true and sessions > 1 then
+		if type(v) ~= "table" then
+			v = {count = 0}
+		end
+		if v.session ~= Tip.SessionId() then
+			v = {count = (v.count or 0) + 1, session = Tip.SessionId()}
+		end
+		if v.count >= sessions then
+			v = true
+		end
+	else
+		v = true
+	end
+	t[id] = v
 	dmhub.SetSettingValue("tipsLearned", t)
+end
+
+--True while tip id is one this client still has to learn and could be shown
+--now: registered, for this audience, not learned, and eligible. Code that waits
+--on a player learning a tip (the Monster AI, for a spec.holdsMonsterAI tip)
+--asks this.
+--- @param id string
+--- @return boolean
+function Tip.IsPending(id)
+	local spec = Tip.registry[id]
+	if spec == nil or Tip.IsLearned(id) or not TipAudienceOk(spec.target) then
+		return false
+	end
+	if spec.eligible == nil then
+		return true
+	end
+	local ok, v = pcall(spec.eligible)
+	return ok and v == true
 end
 
 --Wipe every tip's learned state and pull any currently-displayed tip off
@@ -3593,7 +3653,8 @@ function GameHud:_TipDriverTick()
 	if best.whenShown ~= nil then pcall(best.whenShown, state) end
 	self._tipState = state
 	self.activeTipId = best.id
-	self:ShowTip(text)
+	--an empty controls table hides Dismiss (see _ApplyTipControls).
+	self:ShowTip(text, best.noDismiss and {} or nil)
 end
 
 function GameHud:InspectDice()

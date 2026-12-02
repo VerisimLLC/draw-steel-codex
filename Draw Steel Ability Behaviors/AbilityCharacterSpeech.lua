@@ -3,6 +3,7 @@ local mod = dmhub.GetModLoading()
 --- @class ActivatedAbilityCharacterSpeechBehavior:ActivatedAbilityBehavior
 --- @field new fun(o?: table): ActivatedAbilityCharacterSpeechBehavior
 --- @field variations string[] Speech lines; one is picked (shuffled, without repeats) per cast.
+--- @field languageOverride? string Language id to speak in instead of the speaker's own; set only on temporary clones.
 ActivatedAbilityCharacterSpeechBehavior = RegisterGameType("ActivatedAbilityCharacterSpeechBehavior", "ActivatedAbilityBehavior")
 
 ActivatedAbilityCharacterSpeechBehavior.summary = 'Character Speech'
@@ -35,7 +36,9 @@ function ActivatedAbilityCharacterSpeechBehavior:Cast(ability, casterToken, targ
             local text = self._tmp_shuffle[#self._tmp_shuffle]
             self._tmp_shuffle[#self._tmp_shuffle] = nil
 
-            local language = tok.properties:CurrentlySpokenLanguage()
+            --languageOverride is set on a temporary clone by code that has chosen
+            --the language itself (Monster AI lines said to the heroes).
+            local language = self:try_get("languageOverride") or tok.properties:CurrentlySpokenLanguage()
             if language == nil then
                 local fallback = self:try_get("fallbackText")
                 if fallback == nil or fallback == "" then

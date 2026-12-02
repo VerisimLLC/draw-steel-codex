@@ -1,5 +1,9 @@
 local mod = dmhub.GetModLoading()
 
+--Wraps a speech line that is said to the heroes, so it is spoken in a language
+--they share (see "Speech audiences" in MonsterAI.lua).
+local H = MonsterAI.ToHeroes
+
 --Monster AI for the Angulotls band: Clawfish, Angulotl Cleaver, Pollywog, Dart,
 --Needler, Slink, Wave and Daybringer, plus the band's start-of-turn Malice
 --features. Minion signature strikes are coordinated by the shared squad logic;
@@ -45,14 +49,14 @@ local illuminatedEffectId = "f905e96c-6b89-4d88-9688-71fabc39c9c2"
 local speech = {
     newDawn = {"Rise, little ones!", "The clutch hatches!", "Swarm them, my tadpoles!"},
     plagueOfFrogs = {"Leap, my kin!", "Fall upon them like rain!", "Hop to it!"},
-    itIsDay = {"It is day!", "Behold the dawn!", "The sun rises on you!"},
+    itIsDay = {"It is day!", H"Behold the dawn!", H"The sun rises on you!"},
     rainfall = {"Let the skies weep!", "Rain, come to us!"},
     resonatingCroak = {"CROOOAK!", "Sing, my kin!"},
     leapfrog = {"Over and onward!", "Leapfrog!"},
     sunLamp = {"Bask in my light!", "Warmth for the clutch!"},
     quickSnack = {"Mm, crunchy.", "Sorry, little one."},
-    noxiousBubble = {"A gift from the marsh!", "Breathe deep!", "Bubble, bubble!"},
-    popBubble = {"Pop!", "Breathe it in!"},
+    noxiousBubble = {H"A gift from the marsh!", H"Breathe deep!", "Bubble, bubble!"},
+    popBubble = {"Pop!", H"Breathe it in!"},
 }
 
 --------------------------------------------------------------------------------
@@ -2090,12 +2094,14 @@ MonsterAI:RegisterMaliceAbility{
             return nil, "too few dry creatures are exposed to the sky"
         end
 
+        --A discounted Rainfall is worth more: up to +0.25, by the share of the
+        --usual 7 Malice saved (+0.07 at 5 Malice, +0.14 at 3).
         local cost = MaliceCost(token, ability)
-        local discount = math.max(0, 7 - cost)
+        local savedFraction = math.max(0, math.min(1, (7 - cost)/7))
         local itIsDay = DaybringerCanStillUseItIsDay(token)
         return {
             score = math.min(0.95, 0.5 + math.min(5, dryEnemies)*0.05 + math.min(6, dryAllies)*0.02
-                + math.min(4, clawfish)*0.04 + cond(itIsDay, 0.12, 0) + discount*0.02),
+                + math.min(4, clawfish)*0.04 + cond(itIsDay, 0.12, 0) + savedFraction*0.25),
             dryEnemies = dryEnemies,
             dryAllies = dryAllies,
             clawfish = clawfish,

@@ -209,6 +209,12 @@ end
 --- @param symbols nil|table
 --- @return nil|string
 function ActivatedAbility:ObjectTargetingReason(casterToken, targetToken, symbols)
+    --A hidden object (a concealed trap) gets no reason: an "invalid" marker on it
+    --would show players where it is. TargetPassesFilter then refuses it silently.
+    if ActivatedAbility.ObjectHiddenFromLocalPlayer(targetToken) then
+        return nil
+    end
+
     local treatAsObject = (not targetToken.isObject) and targetToken.properties ~= nil
         and targetToken.properties:try_get("treatAsObject", false)
     local attackableObject = targetToken.isObject and targetToken.isAttackableObject
@@ -226,33 +232,29 @@ function ActivatedAbility:ObjectTargetingReason(casterToken, targetToken, symbol
         if attackableObject and self:ObjectGrantsTargeting(casterToken, targetToken, symbols or {}) then
             return nil
         end
-        return "Ability cannot target objects. Select an Ability with Object Targeting"
+        --a mundane object (a barrel) gets no marker at all, so a strike doesn't light up every prop.
+        if attackableObject and ActivatedAbility.IsMundaneTarget(targetToken) then
+            return nil
+        end
+        return "This ability cannot target objects"
     end
 
-    --an object-only ability has no slider, so nothing can be switched off.
-    if self.targetAllegiance == "none" then
-        return nil
-    end
-
-    local objectMode = self:GetTargetingMode()
-    if objectMode == false and not ActivatedAbility.ObjectShownWithCreatures(targetToken) then
-        return "Object Targeting is Off. Select correct Targeting in Roll Dialog."
-    end
+    --With the slider off "Objects", the action bar drops mundane objects without a marker.
     return nil
 end
 
---- True for an object flagged "Show With Creatures" on its Targetable
---- component (a scenario objective): an ability that can target objects offers
---- it under every slider position, so players need not switch to "Objects".
+--- True for an object flagged "Mundane Target" on its Targetable component (a
+--- barrel, a door). Abilities offer it only with the targeting slider on "Objects"
+--- or "All"; an object without the flag is offered alongside creatures.
 --- It changes no rules: an ability that cannot target objects still cannot.
 --- @param targetToken CharacterToken
 --- @return boolean
-function ActivatedAbility.ObjectShownWithCreatures(targetToken)
+function ActivatedAbility.IsMundaneTarget(targetToken)
     if not (targetToken.isObject and targetToken.isAttackableObject) then
         return false
     end
     local props = targetToken.properties
-    return props ~= nil and props:try_get("showWithCreatures", false) == true
+    return props ~= nil and props:try_get("mundaneTarget", false) == true
 end
 
 -- Custom rules for the spellInfo / roll-dialog panel. Plain rule tables (NOT
@@ -1723,6 +1725,50 @@ local function CardBookmarkTab(hide, buildArgs)
     return gui.Panel(buildArgs())
 end
 
+--The card's labels that hold rules text (tiers, Effect, distance, target)
+--carry this class, so a host can read what the card says: the Hero Builder
+--explains the glossary terms it mentions (ActivatedAbility.GlossaryTermsOnCard).
+ActivatedAbility.RulesTextClass = "abilityRulesText"
+
+--- The curated glossary terms (GlossaryTerm:IsAbilityTerm) that the rules text
+--- on a rendered ability card mentions, in reading order, each once. A potency
+--- gate ("M < 2", or "M<strong" on a card with no caster) mentions Potency.
+--- @param card Panel a card from ActivatedAbility:Render, or a panel holding one
+--- @return GlossaryTerm[]
+function ActivatedAbility.GlossaryTermsOnCard(card)
+    local markdownDocument = rawget(_G, "MarkdownDocument")
+    if markdownDocument == nil or markdownDocument.FindGlossaryTerms == nil then
+        return {}
+    end
+    --- @param text string
+    --- @return string
+    local function PotencyAsWord(text)
+        text = string.gsub(text, "</?[Uu][Pp][Pp][Ee][Rr][Cc][Aa][Ss][Ee]>", "")
+        text = string.gsub(text, "%f[%a][MARIPmarip]%s*<%s*%-?%d+", "Potency")
+        for _, word in ipairs({"weak", "average", "strong"}) do
+            local anyCase = string.gsub(word, "%a", function(c) return "[" .. string.upper(c) .. c .. "]" end)
+            text = string.gsub(text, "%f[%a][MARIPmarip]%s*<%s*%[?" .. anyCase .. "%]?", "Potency")
+        end
+        return text
+    end
+    local texts = {}
+    --- @param panel Panel
+    local function Walk(panel)
+        if panel:HasClass(ActivatedAbility.RulesTextClass) then
+            local text = panel.text
+            if (not panel:HasClass("collapsed")) and type(text) == "string" and text ~= "" then
+                texts[#texts + 1] = PotencyAsWord(text)
+            end
+            return
+        end
+        for _, child in ipairs(panel.children) do
+            Walk(child)
+        end
+    end
+    Walk(card)
+    return markdownDocument.FindGlossaryTerms(texts, "ability")
+end
+
 --- The power roll whose tier table the ability card shows. A top-level roll wins;
 --- otherwise it is a roll inside an invoked custom ability or a module invoke type's
 --- preview, or inside a trigger of an aura the ability places (e.g. Noxious Bubble's
@@ -1864,7 +1910,8 @@ function ActivatedAbility:Render(options, params)
         local hasDamage = tiersAllText:find("damage") ~= nil
         local hasPotency = false
         for _, t in ipairs(ptBehavior.tiers) do
-            if t:find(" < ") then hasPotency = true break end
+            --"M < strong" or "M<strong": the data spaces it both ways.
+            if t:find(" < ") or t:find("%f[%a][MARIPmarip]<%s*%[?%a") then hasPotency = true break end
         end
         local tiersDamageTypes = {}
         for damageType in tiersAllText:gmatch("(%a+)%s+damage") do
@@ -2173,6 +2220,7 @@ function ActivatedAbility:Render(options, params)
                 },
 
                 gui.Label {
+                    classes = { ActivatedAbility.RulesTextClass },
                     text = ActivatedAbilityDrawSteelCommandBehavior.DisplayRuleTextForCreature(creatureProperties, entry, rulesNotes, self:try_get("implementation", 1) >= gui.ImplementationStatus.Bronze),
                     markdown = true,
                     bold = true,
@@ -2604,6 +2652,7 @@ function ActivatedAbility:Render(options, params)
 
                 gui.Label {
 
+                    classes = { ActivatedAbility.RulesTextClass },
                     width = "80%",
                     height = "auto",
                     text = ActivatedAbilityDrawSteelCommandBehavior.DisplayRuleTextForCreature(creatureProperties, displayTiers[1], {}, self:try_get("implementation", 1) >= gui.ImplementationStatus.Bronze),
@@ -2647,6 +2696,7 @@ function ActivatedAbility:Render(options, params)
 
                 gui.Label {
 
+                    classes = { ActivatedAbility.RulesTextClass },
                     width = "80%",
                     height = "auto",
                     text = ActivatedAbilityDrawSteelCommandBehavior.DisplayRuleTextForCreature(creatureProperties, displayTiers[2], {}, self:try_get("implementation", 1) >= gui.ImplementationStatus.Bronze),
@@ -2687,6 +2737,7 @@ function ActivatedAbility:Render(options, params)
 
                 gui.Label {
 
+                    classes = { ActivatedAbility.RulesTextClass },
                     width = "80%",
                     height = "auto",
                     text = ActivatedAbilityDrawSteelCommandBehavior.DisplayRuleTextForCreature(creatureProperties, displayTiers[3], {}, self:try_get("implementation", 1) >= gui.ImplementationStatus.Bronze),
@@ -3344,6 +3395,7 @@ function ActivatedAbility:Render(options, params)
 
                     gui.Label {
 
+                        classes = { ActivatedAbility.RulesTextClass },
                         text = self:DescribeRange(creatureProperties),
                         fontSize = sc(18),
                         fontFace = "Newzald",
@@ -3379,6 +3431,7 @@ function ActivatedAbility:Render(options, params)
 
                     gui.Label {
 
+                        classes = { ActivatedAbility.RulesTextClass },
                         text = string.format("<b></b> <i>%s</i>", self:DescribeTarget(token)),
                         fontSize = sc(18),
                         fontFace = "Newzald",
@@ -3558,7 +3611,7 @@ function ActivatedAbility:Render(options, params)
 
 
             gui.Label {
-                classes = { cond(preDescriptionString == "", "collapsed", nil) },
+                classes = { ActivatedAbility.RulesTextClass, cond(preDescriptionString == "", "collapsed", nil) },
                 text = string.format("%s", preDescriptionString),
                 fontSize = sc(18),
                 fontFace = "Newzald",
@@ -3684,6 +3737,7 @@ function ActivatedAbility:Render(options, params)
                 } end),
 
                 gui.Label {
+                    classes = { ActivatedAbility.RulesTextClass },
                     text = descriptionString,
                     markdown = true,
                     width = "100%",

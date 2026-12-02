@@ -57,6 +57,8 @@ local FRIEND_ROW_DETAIL = 74
 local ACTIONS_WIDTH = 104
 local OFFLINE_TOGGLE_ROW = 32
 local GAME_ROW = 66
+--the extra line a public party's tag adds to its row.
+local TAG_LINE = 17
 local SECTION_TITLE = 38
 local HEADER = 64
 local FRIENDS_MAX = 340
@@ -74,6 +76,16 @@ local g_gamesOpenSetting = setting{
     storage = "preference",
     default = true,
 }
+
+--Streamer Mode (the "streamermode" setting) keeps the rail collapsed, so a
+--stream does not show friends' names or the town chat, until the streamer
+--opens it. Opening it is remembered for the rest of the app run.
+local g_streamerOpened = false
+
+--- @return boolean
+local function StreamerMode()
+    return dmhub.GetSettingValue("streamermode") == true
+end
 
 --The account lookup, kept for the session: { [steamId] = uid } and
 --{ [discordId] = uid }, which ids were asked about, and when.
@@ -722,7 +734,8 @@ end
 ---   height          the screen's height in the town's units.
 ---   conn()          the City connection, or nil.
 ---   chat            the town chat panel, placed in the rail's chat section.
----   DescribeGame(gameid, record) -> {encounter, detail, buttons, member, joinable}
+---   DescribeGame(gameid, record) -> {encounter, detail, tag, buttons, member, joinable}
+---                   (tag: a public party's coloured tag text, or nil)
 ---   OnWidthChanged(width)  the rail opened or collapsed to width.
 ---   OnChatShown(shown)     the chat became visible (true) or hidden.
 ---   ChatUnread() -> boolean
@@ -734,8 +747,10 @@ end
 function EotwSocialRail.Create(ctx)
     local height = ctx.height
 
+    local streamerCollapsed = StreamerMode() and not g_streamerOpened
     local state = {
         collapsed = false,
+        streamerMode = StreamerMode(),
         friendsOpen = g_friendsOpenSetting:Get() ~= false,
         gamesOpen = g_gamesOpenSetting:Get() ~= false,
         showOffline = false,
@@ -1019,16 +1034,20 @@ function EotwSocialRail.Create(ctx)
         end)
 
         local children = {}
+        local total = 0
         for _,entry in ipairs(entries) do
             local gameid = entry.gameid
             local record = entry.record
             local info = entry.info
             local hasButtons = #info.buttons > 0
             local stateText = cond(record.status == "open", T("eotw.rail.game_forming"), T("eotw.rail.game_underway"))
+            --a tagged party gets a fourth line for its tag.
+            local rowHeight = cond(info.tag ~= nil, GAME_ROW + TAG_LINE, GAME_ROW)
+            total = total + rowHeight + 2
             children[#children+1] = gui.Panel{
                 classes = { "eotwRailRow", cond(entry.sounding, "horn", "quiet") },
                 width = "100%",
-                height = GAME_ROW,
+                height = rowHeight,
                 flow = "horizontal",
                 hpad = 10,
                 vpad = 6,
@@ -1111,13 +1130,21 @@ function EotwSocialRail.Create(ctx)
                         height = 17,
                         textOverflow = "ellipsis",
                     },
+                    info.tag ~= nil and gui.Label{
+                        text = info.tag,
+                        fontSize = 13,
+                        bold = true,
+                        color = DIM,
+                        width = "100%",
+                        height = TAG_LINE,
+                        textOverflow = "ellipsis",
+                    } or nil,
                 },
                 --built only when there are buttons (a panel built and not used
                 --is flagged as a leak).
                 hasButtons and ActionColumn(info.buttons) or nil,
             }
         end
-        local total = #entries * (GAME_ROW + 2)
         if #entries == 0 then
             children[#children+1] = gui.Label{
                 text = T("eotw.rail.no_games"),
@@ -1154,6 +1181,9 @@ function EotwSocialRail.Create(ctx)
             return
         end
         state.collapsed = collapsed
+        if StreamerMode() then
+            g_streamerOpened = not collapsed
+        end
         expanded:SetClass("collapsed", collapsed)
         mini:SetClass("collapsed", not collapsed)
         local width = cond(collapsed, EotwSocialRail.COLLAPSED_WIDTH, EotwSocialRail.WIDTH)
@@ -1355,6 +1385,16 @@ function EotwSocialRail.Create(ctx)
 
         thinkTime = 0.5,
         think = function(element)
+            --Streamer Mode turned on with the rail open: collapse it.
+            local streamerMode = StreamerMode()
+            if streamerMode ~= state.streamerMode then
+                state.streamerMode = streamerMode
+                if streamerMode then
+                    SetCollapsed(true)
+                else
+                    g_streamerOpened = false
+                end
+            end
             local conn = ctx.conn()
             if countLabel ~= nil and countLabel.valid and conn ~= nil then
                 local n = 0
@@ -1386,6 +1426,20 @@ function EotwSocialRail.Create(ctx)
         expanded,
         mini,
     }
+    --Streamer Mode: build it collapsed, so it never shows open, then tell the
+    --town once the screen holding the rail exists.
+    if streamerCollapsed then
+        state.collapsed = true
+        expanded:SetClass("collapsed", true)
+        mini:SetClass("collapsed", false)
+        rail.selfStyle.width = EotwSocialRail.COLLAPSED_WIDTH
+        dmhub.Schedule(0.05, function()
+            if rail.valid and state.collapsed then
+                ctx.OnChatShown(false)
+                ctx.OnWidthChanged(EotwSocialRail.COLLAPSED_WIDTH)
+            end
+        end)
+    end
     if ctx.created ~= nil then
         ctx.created(rail)
     end

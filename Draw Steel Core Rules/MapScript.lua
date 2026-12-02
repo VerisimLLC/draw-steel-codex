@@ -39,7 +39,10 @@ local mod = dmhub.GetModLoading()
 --
 --   * PARAMETERS: type is "string", "number", "boolean", "choice" or
 --     "color" (a "#rrggbb" string). A number with min, max and
---     editor = "slider" is edited with a slider. Changing a value normally
+--     editor = "slider" is edited with a slider. A number with
+--     editor = "volume" (0..max, default max 1) is a sound volume: a percent
+--     slider, with a speaker button when mute = "<boolean param id>" names
+--     the parameter that mutes it (that one gets no checkbox of its own). Changing a value normally
 --     restarts the instance (onDeactivate, then onActivate with the new
 --     ctx.params). A definition with onParamsChanged is NOT restarted:
 --     ctx.params is updated in place and the handler is called, so an effect
@@ -405,6 +408,17 @@ local function NormalizeDefinition(def)
             if ptype == "number" and p.editor == "slider" and tonumber(p.min) ~= nil and tonumber(p.max) ~= nil then
                 param.editor = "slider"
             end
+            --a sound volume (0..1): a speaker button and a percent slider.
+            --mute names a boolean parameter the speaker toggles, so unmuting
+            --brings the old level back.
+            if ptype == "number" and p.editor == "volume" then
+                param.editor = "volume"
+                param.min = 0
+                param.max = tonumber(p.max) or 1
+                if type(p.mute) == "string" then
+                    param.mute = p.mute
+                end
+            end
             if ptype == "choice" then
                 if type(p.options) ~= "table" or #p.options == 0 then
                     return nil, string.format("choice parameter \"%s\" needs an options list", p.id)
@@ -418,6 +432,21 @@ local function NormalizeDefinition(def)
                 end
             end
             norm.params[#norm.params + 1] = param
+        end
+        for _, param in ipairs(norm.params) do
+            if param.mute ~= nil then
+                local muteParam = nil
+                for _, other in ipairs(norm.params) do
+                    if other.id == param.mute then
+                        muteParam = other
+                    end
+                end
+                if muteParam == nil or muteParam.type ~= "boolean" then
+                    return nil, string.format("parameter \"%s\": mute must name a boolean parameter", param.id)
+                end
+                --the volume row shows it; it gets no checkbox of its own.
+                muteParam.mutes = param.id
+            end
         end
     end
 
@@ -1635,6 +1664,11 @@ function MapScript.CreateSettingsPanel(options)
             current = param.default
         end
 
+        --a volume's mute switch is the speaker button on the volume row.
+        if param.mutes ~= nil then
+            return nil
+        end
+
         if param.type == "boolean" then
             return gui.Check{
                 value = (current == true),
@@ -1650,7 +1684,85 @@ function MapScript.CreateSettingsPanel(options)
 
         local editor
 
-        if param.type == "number" and param.editor == "slider" then
+        if param.type == "number" and param.editor == "volume" then
+            local muteid = param.mute
+            local muted = muteid ~= nil and values[muteid] == true
+            local function SpeakerIcon()
+                return cond(muted, "phosphor/speaker-slash-fill.png", "phosphor/speaker-high-fill.png")
+            end
+
+            local children = {}
+            if muteid ~= nil then
+                children[#children + 1] = gui.Button{
+                    icon = SpeakerIcon(),
+                    width = 20,
+                    height = 20,
+                    valign = "center",
+                    linger = function(element)
+                        gui.Tooltip(cond(muted, "Unmute", "Mute"))(element)
+                    end,
+                    press = function(element)
+                        muted = not muted
+                        element:FireEvent("setIcon", SpeakerIcon())
+                        CommitParamValue(rec.guid, muteid, muted)
+                    end,
+                }
+            end
+
+            children[#children + 1] = gui.Slider{
+                minValue = param.min,
+                maxValue = param.max,
+                value = tonumber(current) or tonumber(param.default) or param.max,
+                sliderWidth = 130,
+                labelWidth = 44,
+                labelFormat = "rawpercent",
+                style = {
+                    halign = "left",
+                    valign = "center",
+                    lmargin = 6,
+                    fontSize = "30%",
+                    height = 24,
+                    width = 180,
+                },
+                events = {
+                    --while dragging: hear it here; on release: save it for
+                    --everyone. Moving the slider unmutes.
+                    change = function(element)
+                        if muted and muteid ~= nil then
+                            MapScript.PreviewParam(rec.guid, muteid, false)
+                        end
+                        MapScript.PreviewParam(rec.guid, param.id, element.data.getValue())
+                    end,
+                    confirm = function(element)
+                        local value = element.data.getValue()
+                        if muted and muteid ~= nil then
+                            muted = false
+                            element.parent.children[1]:FireEvent("setIcon", SpeakerIcon())
+                            MutateRecords(function(records)
+                                local found = FindRecord(records, rec.guid)
+                                if found ~= nil then
+                                    found.params = found.params or {}
+                                    found.params[param.id] = value
+                                    found.params[muteid] = false
+                                    MapScript.RefreshRecordName(found)
+                                end
+                            end)
+                        else
+                            CommitParamValue(rec.guid, param.id, value)
+                        end
+                    end,
+                },
+            }
+
+            editor = gui.Panel{
+                flow = "horizontal",
+                width = "auto",
+                height = "auto",
+                halign = "left",
+                lmargin = 6,
+                children = children,
+            }
+        elseif param.type == "number" and param.editor == "slider" then
             local range = param.max - param.min
             local labelFormat = "%d"
             if range <= 2 then

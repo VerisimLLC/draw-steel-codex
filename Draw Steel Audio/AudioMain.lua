@@ -2391,6 +2391,8 @@ end
 audio.SoundEvent{
     name = "Ambience_Weather_Rain_Dirt_Medium",
     mixgroup = "ambience",
+    --long weather beds: the Ambience slider applies while they play.
+    liveMix = true,
     sounds = {"amb/Amb_Weath_Rain_Field_Medium_01.wav","amb/Amb_Weath_Rain_Field_Medium_02.wav","amb/Amb_Weath_Rain_Field_Medium_03.wav"},
     volume = 0.08,
     
@@ -2401,6 +2403,8 @@ audio.SoundEvent{
 audio.SoundEvent{
     name = "Ambience_Weather_Rain_Foliage_Medium",
     mixgroup = "ambience",
+    --long weather beds: the Ambience slider applies while they play.
+    liveMix = true,
     sounds = {"amb/Amb_Weath_Rain_Foliage_Medium_01.wav","amb/Amb_Weath_Rain_Foliage_Medium_02.wav","amb/Amb_Weath_Rain_Foliage_Medium_03.wav"},
     volume = 0.08,
     
@@ -2410,7 +2414,9 @@ audio.SoundEvent{
 audio.SoundEvent{
     name = "Ambience_Weather_Rain_Stone_Medium",
     mixgroup = "ambience",
-    sounds = {"amb/Amb_Weath_Rain_Stone_Medium_01.wav","Amb_Weath_Rain_Stone_Medium_02.wav","Amb_Weath_Rain_Stone_Medium_03.wav","Amb_Weath_Rain_Stone_Medium_04.wav","Amb_Weath_Rain_Stone_Medium_05.wav","Amb_Weath_Rain_Stone_Medium_06.wav"},
+    --long weather beds: the Ambience slider applies while they play.
+    liveMix = true,
+    sounds = {"amb/Amb_Weath_Rain_Stone_Medium_01.wav","amb/Amb_Weath_Rain_Stone_Medium_02.wav","amb/Amb_Weath_Rain_Stone_Medium_03.wav","amb/Amb_Weath_Rain_Stone_Medium_04.wav","amb/Amb_Weath_Rain_Stone_Medium_05.wav","amb/Amb_Weath_Rain_Stone_Medium_06.wav"},
     volume = 0.1,
     
 }

@@ -22,11 +22,213 @@ local mod = dmhub.GetModLoading()
 -- To write a new one, copy a script below into a Map Script in the compendium
 -- (Rules > Map Scripts) and keep tags = { "weather" }. The code runs in its own
 -- chunk, so each script carries its own helpers.
+--
+-- A weather effect can also have sound: an ambience bed (WeatherSound below)
+-- that plays on every client viewing the map and picks its sound event by the
+-- ground the map is made of.
+
+-- ===========================================================================
+-- WeatherSound: a looping ambience bed for a weather effect
+-- ===========================================================================
+-- Client-local, like the particles. A bed plays one sound event clip after
+-- clip, each new clip fading in over the end of the last, so the clips need
+-- not be seamless loops. Every start, stop and change of sound fades.
+--
+-- Usage (from a weather Map Script):
+--   local bed = WeatherSound.CreateBed()
+--   bed:Set{ beds = { field = "...", forest = "...", stone = "..." },
+--            ground = "auto", volume = 1 }
+--   bed:Refresh()        --every second or so: follows the map's ground
+--   bed:Stop(seconds)
+WeatherSound = {}
+
+--No sound starts, stops or changes faster than this (seconds).
+WeatherSound.MIN_FADE = 2
+
+--Ground choices for a weather's Ground parameter. "auto" follows the map's
+--Default Footsteps (Map Markup > Footsteps).
+WeatherSound.groundOptions = {
+    { id = "auto", text = "Auto (map footsteps)" },
+    { id = "field", text = "Field" },
+    { id = "forest", text = "Forest" },
+    { id = "stone", text = "Stone" },
+}
+
+--AudioSurfaceTypes id -> the ground a bed is chosen for. Hard ground
+--(stone, metal, wood) is "stone"; everything else is open ground.
+local g_groundForSurface = {
+    [1] = "field", --Generic
+    [2] = "field", --Dirt
+    [3] = "field", --Grass
+    [4] = "stone", --Hollow Metal
+    [5] = "stone", --Solid Metal
+    [6] = "stone", --Stone
+    [7] = "stone", --Wood
+    [8] = "field", --Puddle
+    [9] = "field", --Snow
+}
+
+--The ground of the floor being viewed, from its footstep defaults: the
+--selected map appearance's own default, else the map-wide default, else
+--"field". Imported maps report every tile as Generic, so tiles are not used.
+function WeatherSound.MapGround()
+    local floorid = game.currentFloorId
+    local surface = nil
+    local markup = rawget(_G, "MapMarkupFootsteps")
+    if markup ~= nil and floorid ~= nil then
+        surface = markup.GetVariationDefaultSurface(floorid)
+    end
+    if surface == nil and dmhub.HasSetting("markup:footstepdefault") then
+        surface = tonumber(dmhub.GetSettingValue("markup:footstepdefault"))
+    end
+    return g_groundForSurface[surface or 0] or "field"
+end
+
+--The sound event a spec plays now, or nil for none.
+local function ResolveEvent(spec)
+    if spec == nil or spec.beds == nil then
+        return nil
+    end
+    local ground = spec.ground or "auto"
+    if ground == "auto" then
+        ground = WeatherSound.MapGround()
+    end
+    return spec.beds[ground] or spec.beds.field
+end
+
+--How long the clips overlap when one hands over to the next.
+local function Overlap(duration)
+    return math.max(0.5, math.min(3, duration * 0.25))
+end
+
+local function StartClip(eventName, volume, fade)
+    local instance = audio.FireSoundEvent(eventName, {}) --[[@as nil|SoundEventInstanceLua]]
+    if instance ~= nil then
+        instance.volume = volume
+        instance:FadeIn(fade)
+    end
+    return instance
+end
+
+local POLL_SECONDS = 0.25
+
+--- @class WeatherSoundBed
+--- @field alive boolean
+--- @field spec nil|table the last Set{} spec
+--- @field eventName nil|string the sound event playing now
+--- @field volume number
+--- @field current nil|SoundEventInstanceLua
+--- @field polling boolean
+local WeatherSoundBed = {}
+WeatherSoundBed.__index = WeatherSoundBed
+
+--- @return WeatherSoundBed
+function WeatherSound.CreateBed()
+    return setmetatable({ alive = true, volume = 0, polling = false }, WeatherSoundBed)
+end
+
+--Fades out what plays now; with eventName, fades that in over it.
+function WeatherSoundBed:_Switch(eventName, fade)
+    if self.current ~= nil then
+        self.current:FadeOut(fade)
+        self.current = nil
+    end
+    self.eventName = eventName
+    if eventName ~= nil then
+        self.current = StartClip(eventName, self.volume, fade)
+        if self.current ~= nil then
+            self:_Poll()
+        else
+            self.eventName = nil
+        end
+    end
+end
+
+--Hands each clip over to the next before it ends.
+function WeatherSoundBed:_Poll()
+    if self.polling then
+        return
+    end
+    self.polling = true
+    local function Step()
+        if mod.unloaded or not self.alive or self.eventName == nil then
+            self.polling = false
+            return
+        end
+        local current = self.current
+        if current == nil or not current.playing then
+            --it ended early: start the next one.
+            self.current = StartClip(self.eventName, self.volume, WeatherSound.MIN_FADE)
+            if self.current == nil then
+                --the sound event is missing; a later Set or Refresh tries again.
+                self.eventName = nil
+                self.polling = false
+                return
+            end
+        else
+            local duration = current.duration
+            if duration > 0 then
+                local overlap = Overlap(duration)
+                if duration - current.time <= overlap then
+                    current:FadeOut(overlap)
+                    self.current = StartClip(self.eventName, self.volume, overlap)
+                end
+            end
+        end
+        dmhub.Schedule(POLL_SECONDS, Step)
+    end
+    dmhub.Schedule(POLL_SECONDS, Step)
+end
+
+--spec: { beds = { field, forest, stone = sound event names }, ground = "auto"
+--or a beds key, volume = 0..1 }, or nil for silence. Fades over fade seconds
+--(at least MIN_FADE) when the sound starts, stops or changes.
+function WeatherSoundBed:Set(spec, fade)
+    if not self.alive then
+        return
+    end
+    fade = math.max(fade or 0, WeatherSound.MIN_FADE)
+    self.spec = spec
+    local volume = 0
+    if spec ~= nil then
+        volume = math.max(0, tonumber(spec.volume) or 0)
+    end
+    local eventName = nil
+    if volume > 0 then
+        eventName = ResolveEvent(spec)
+    end
+    self.volume = volume
+
+    if eventName ~= self.eventName then
+        self:_Switch(eventName, fade)
+    elseif self.current ~= nil then
+        self.current.volume = volume
+    end
+end
+
+--Follows a change of the map's ground (an "auto" spec).
+function WeatherSoundBed:Refresh()
+    if self.alive and self.volume > 0 and self.spec ~= nil then
+        local eventName = ResolveEvent(self.spec)
+        if eventName ~= self.eventName then
+            self:_Switch(eventName, WeatherSound.MIN_FADE)
+        end
+    end
+end
+
+--Fades the bed out over seconds (at least MIN_FADE) and ends it.
+function WeatherSoundBed:Stop(seconds)
+    if not self.alive then
+        return
+    end
+    self:_Switch(nil, math.max(seconds or 0, WeatherSound.MIN_FADE))
+    self.alive = false
+end
 
 --Shared opening lines of every built-in: Start/Stop, written once. A weather
 --script only supplies Look(params), which returns the options for its
---particle system (or a list of them, or nil for none) and for its
---atmosphere (or nil).
+--particle system (or a list of them, or nil for none), for its atmosphere
+--(or nil), and for its sound (a WeatherSoundBed:Set spec, or nil).
 local g_prelude = [==[
 local function Lerp(a, b, t)
     return a + (b - a) * t
@@ -42,8 +244,15 @@ local Look
 
 --creates the effects the first time and adjusts them after that.
 local function Apply(ctx)
-    local particles, atmosphere = Look(ctx.params)
+    local particles, atmosphere, sound = Look(ctx.params)
     local state = ctx.state
+
+    --the ambience bed (WeatherSound in MapWeather.lua) fades itself in, out
+    --and across a change of ground.
+    if sound ~= nil or state.sound ~= nil then
+        state.sound = state.sound or WeatherSound.CreateBed()
+        state.sound:Set(sound)
+    end
 
     --one table of options is one particle system; a list of them is several
     --layers (snow uses three for depth). The layer count must not change with
@@ -81,6 +290,10 @@ end
 --floors do not exist yet), so a weather attached before load would show no
 --particles. Every second, recreate any layer that is missing or has died.
 local function KeepAlive(ctx)
+    --the map's ground can change under the sound (footstep default, appearance).
+    if ctx.state.sound ~= nil then
+        ctx.state.sound:Refresh()
+    end
     local systems = ctx.state.particles or {}
     for i = 1, ctx.state.layerCount or 0 do
         local system = systems[i]
@@ -149,6 +362,13 @@ local function Stop(ctx)
     ctx.state.particles = nil
     local atmosphere = ctx.state.atmosphere
     ctx.state.atmosphere = nil
+    local sound = ctx.state.sound
+    ctx.state.sound = nil
+
+    --sound always fades: with the weather when it runs out, else the minimum.
+    if sound ~= nil then
+        sound:Stop(cond(ctx.expired, FADE_SECONDS, WeatherSound.MIN_FADE))
+    end
 
     if ctx.expired then
         if atmosphere ~= nil then
@@ -210,8 +430,23 @@ RegisterWeather{
         { id = "wind", name = "Wind", type = "number", editor = "slider", default = 0, min = -1, max = 1 },
         { id = "splash", name = "Splashes", type = "number", editor = "slider", default = 0.4, min = 0, max = 1 },
         { id = "overcast", name = "Overcast", type = "number", editor = "slider", default = 0.5, min = 0, max = 1 },
+        { id = "sound", name = "Sound", type = "number", editor = "volume", mute = "soundMuted", default = 1, min = 0, max = 1 },
+        { id = "soundMuted", name = "Mute Sound", type = "boolean", default = false },
+        { id = "ground", name = "Ground", type = "choice", default = "auto", options = WeatherSound.groundOptions },
 ]==],
     look = [==[
+    --The sound bed for the map's ground (the rain sound events in AudioMain.lua).
+    --Heavier rain is louder: default Rainfall plays the events as authored.
+    local sound = {
+        beds = {
+            field = "Ambience_Weather_Rain_Dirt_Medium",
+            forest = "Ambience_Weather_Rain_Foliage_Medium",
+            stone = "Ambience_Weather_Rain_Stone_Medium",
+        },
+        ground = p.ground,
+        volume = cond(p.soundMuted, 0, p.sound * (0.5 + p.intensity)),
+    }
+
     local fall = 20 + 12 * p.intensity
     --Where a drop lands it leaves a ring that spreads and fades. That is the end
     --of the drop's own life, so the life is that much longer.
@@ -260,7 +495,7 @@ RegisterWeather{
         fogPatchiness = 0.3,
         fogVelocity = { x = p.wind * 2, y = -0.5 },
     }
-    return particles, atmosphere
+    return particles, atmosphere, sound
 ]==],
 }
 

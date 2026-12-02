@@ -10,7 +10,7 @@
 --- @field pitch number
 --- @field delay number
 --- @field time number
---- @field duration number
+--- @field duration number (Read-only) The clip's length in seconds, or 0 while the clip is still loading.
 --- @field args any
 SoundEventInstanceLua = {}
 
@@ -20,3 +20,11 @@ function SoundEventInstanceLua:SetStopAfter(duration) end
 
 --- Stop
 function SoundEventInstanceLua:Stop() end
+
+--- Starts the sound silent and fades it up to full over the given seconds (an equal-power fade). The fade starts when the clip actually begins playing, so a clip that is still loading does not use it up.
+--- @param seconds number
+function SoundEventInstanceLua:FadeIn(seconds) end
+
+--- Fades the sound to silence over the given seconds (an equal-power fade), then stops it. Stop() is the same with a 2 second fade.
+--- @param seconds number
+function SoundEventInstanceLua:FadeOut(seconds) end

@@ -4076,6 +4076,21 @@ ActivatedAbility.RegisterCastGate("eotw-arrange", function(ability, casterCreatu
     return UIText.T("encounter.arrange.cast_blocked")
 end)
 
+--Once a victory is announced (LiveEncounter.victoryPendingAt, set only by
+--EncounterOfTheWeekGame.SetVictoryPending), heroes start nothing new while the
+--abilities already running get their last few seconds.
+ActivatedAbility.RegisterCastGate("eotw-victory", function(ability, casterCreature, casterToken)
+    local queue = dmhub.initiativeQueue
+    if queue == nil or queue.hidden then
+        return nil
+    end
+    local live = queue:try_get("liveEncounter")
+    if type(live) ~= "table" or (tonumber(live:try_get("victoryPendingAt", 0)) or 0) <= 0 then
+        return nil
+    end
+    return UIText.T("encounter.victory.cast_blocked")
+end)
+
 local function ArrangeVoters()
     local voters = {}
     pcall(function() voters = EncounterNarrative.Voters(nil) end)
@@ -4524,6 +4539,7 @@ dmhub.Coroutine(function()
         Step("start zone", UpdateStartZoneConfinement)
         Step("arrange panel", UpdateArrangePanel)
         Step("busy mirror", UpdateBusyMirror)
+        Step("victory cancel", function() EncounterOfTheWeekGame.CancelCastsOnVictory() end)
         Step("encounter conclusion", UpdateEncounterConclusion)
         --a won series part going straight on to the next one in this game.
         Step("next-part tick", function() Series.ContinueTick() end)
@@ -6575,6 +6591,8 @@ local function CheckEncounterOutcome(queue)
     if not victory and not defeat then
         m_award.holdTicks = 0
         m_outcomeMetTime = nil
+        --a death trigger or a late arrival undid an announced victory.
+        EncounterOfTheWeekGame.SetVictoryPending(live, false)
         return
     end
 
@@ -6586,9 +6604,25 @@ local function CheckEncounterOutcome(queue)
         m_outcomeMetTime = dmhub.serverTime
     end
 
+    --a victory is announced at once: players can start no new ability and
+    --the Monster AI no new turn (LiveEncounter:OutcomeDecided).
+    EncounterOfTheWeekGame.SetVictoryPending(live, victory)
+
     local busy = false
     local busyReason = nil
     pcall(function() busy, busyReason = AnyClientAbilityBusy() end)
+
+    --abilities already running get VICTORY_MAX_WAIT_SECONDS from the killing
+    --blow; then the screen goes up and every client cancels what is left
+    --(EncounterOfTheWeekGame.CancelCastsOnVictory).
+    if victory and math.abs(dmhub.serverTime - m_outcomeMetTime) >= EncounterOfTheWeekGame.VICTORY_MAX_WAIT_SECONDS then
+        if busy then
+            printf("EotW: victory met %.1fs ago; not waiting for %s any longer", dmhub.serverTime - m_outcomeMetTime, tostring(busyReason))
+        end
+        EncounterOfTheWeekGame.HostAwardOutcome(queue, live, true)
+        return
+    end
+
     if busy then
         m_award.holdTicks = 0
         if m_award.heldLoggedFor ~= m_outcomeMetTime then
@@ -6623,6 +6657,8 @@ function EncounterOfTheWeekGame.HostAwardOutcome(queue, live, victory)
     m_award.holdTicks = 0
     m_award.metTime = m_outcomeMetTime or dmhub.serverTime
     m_outcomeMetTime = nil
+    --the award replaces the announcement (uploaded with it below).
+    live.victoryPendingAt = 0
 
     if victory then
         printf("EotW: victory condition met; showing the victory screen")
@@ -6646,6 +6682,61 @@ function EncounterOfTheWeekGame.HostAwardOutcome(queue, live, victory)
     local living = nil
     pcall(function() living = CountLivingHeroes(queue) end)
     EncounterOfTheWeekGame.AnalyticsPhase(cond(victory, "victory", "defeat"), nil, { livingHeroes = living })
+end
+
+--How long abilities still resolving when the fight is won may run before the
+--victory screen goes up and they are cancelled (David, 2026-12-01).
+EncounterOfTheWeekGame.VICTORY_MAX_WAIT_SECONDS = 6
+
+--Host: announce (pending = true) or withdraw a victory that is about to be
+--awarded. Writes only on a change. The first announcement shows the Victory
+--banner to everyone; the "eotw-victory" cast gate and the Monster AI read it.
+---@param live LiveEncounter
+---@param pending boolean
+function EncounterOfTheWeekGame.SetVictoryPending(live, pending)
+    local was = (tonumber(live:try_get("victoryPendingAt", 0)) or 0) > 0
+    if was == pending then
+        return
+    end
+    live.victoryPendingAt = cond(pending, dmhub.serverTime, 0)
+    dmhub:UploadInitiativeQueue()
+    if pending then
+        printf("EotW: victory condition met; announced, no new abilities or monster turns")
+        pcall(function()
+            DramaticBanner.Show{ text = UIText.T("encounter.victory.banner") }
+        end)
+    else
+        printf("EotW: the victory condition is no longer met; play goes on")
+    end
+end
+
+--Every client, from the 1s driver: when an announced victory is awarded,
+--cancel the abilities this client still has running (the host stopped
+--waiting for them). Once, on that change only, so a cast started later (the
+--end-of-combat teardown) is left alone. A victory the Director or the
+--developer menu awards with no announcement cancels nothing.
+function EncounterOfTheWeekGame.CancelCastsOnVictory()
+    local state = "none"
+    pcall(function()
+        local q = dmhub.initiativeQueue
+        if q == nil or q.hidden then
+            return
+        end
+        local live = q:try_get("liveEncounter")
+        if type(live) ~= "table" then
+            return
+        end
+        if live:GetAwardedOutcome() == "victory" then
+            state = "awarded"
+        elseif (tonumber(live:try_get("victoryPendingAt", 0)) or 0) > 0 then
+            state = "pending"
+        end
+    end)
+    local previous = EncounterOfTheWeekGame._victoryCastState
+    EncounterOfTheWeekGame._victoryCastState = state
+    if state == "awarded" and previous == "pending" then
+        ActivatedAbility.CancelAllCasts("Encounter of the Week victory")
+    end
 end
 
 --Game-scoped settings every EotW game forces to a fixed value.

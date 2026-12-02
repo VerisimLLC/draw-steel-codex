@@ -985,8 +985,9 @@ end
 --- coming home: consumables perish ----------------------------------------
 --When an encounter ends or is abandoned, every consumable its heroes hold is
 --destroyed, used or not (David 2026-11-24). The hero's outcome does it; a game
---with no outcome (abandoned, replaced, deleted, a Proving Pits game) is
---covered by eotw:trips.
+--with no outcome (abandoned, replaced, deleted) is covered by eotw:trips.
+--A Proving Pits game purges nothing (David 2026-12-01): no trip is noted for
+--it, and the heroes come home with what they took in.
 
 --Destroy every consumable a hero holds, once per game (a late result must not
 --take what they have bought since). Call inside a ModifyProperties. A series

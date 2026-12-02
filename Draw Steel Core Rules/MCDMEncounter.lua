@@ -2394,6 +2394,12 @@ LiveEncounter.victoryAwarded = false
 -- titled DEFEAT and opening on its Monsters tab. Cleared when combat ends.
 LiveEncounter.defeatAwarded = false
 
+-- Server time when a game mode found the fight won and told the table so, before
+-- its victory screen goes up (Encounter of the Week lets running abilities finish
+-- for a few seconds first). 0 = no victory announced. Rides in the networked queue;
+-- the awarding code sets it back to 0. See LiveEncounter:OutcomeDecided.
+LiveEncounter.victoryPendingAt = 0
+
 -- Set true when the director presses "Award" on the victory screen to grant each hero
 -- this encounter's Victories. Networked (rides in the queue) so every client plays the
 -- victory-icon drop animation and shows each hero's "Victories: old -> new" change.
@@ -3396,6 +3402,14 @@ function LiveEncounter:GetAwardedOutcome()
         return "defeat"
     end
     return nil
+end
+
+--- True once the fight is over for the table: an outcome has been awarded, or a
+--- victory has been announced and is about to be (victoryPendingAt). Nothing new
+--- should start then; the Monster AI starts no turn, move or villain action.
+--- @return boolean
+function LiveEncounter:OutcomeDecided()
+    return self:GetAwardedOutcome() ~= nil or (tonumber(self:try_get("victoryPendingAt", 0)) or 0) > 0
 end
 
 ----------------------------------------------------------------------

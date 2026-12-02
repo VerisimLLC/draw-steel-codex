@@ -9377,8 +9377,9 @@ function creature:GetMovementRestrictionFilter(token)
     end
 end
 
-function creature:MoveToLocPermitted(loc)
-
+--The filter built from this creature's movement-restricting modifiers, or false
+--when none restricts where it may step. Kept until temporary state is cleared.
+local function MovementRestrictionCalculation(self)
     local calculation = rawget(self, "_tmp_movementRestrictionCalculation")
     if calculation == nil then
         calculation = self:GetMovementRestrictionFilter(dmhub.LookupToken(self))
@@ -9388,12 +9389,25 @@ function creature:MoveToLocPermitted(loc)
 
         self._tmp_movementRestrictionCalculation = calculation
     end
+    return calculation
+end
 
+function creature:MoveToLocPermitted(loc)
+    local calculation = MovementRestrictionCalculation(self)
     if calculation then
         return calculation(loc)
     end
 
     return true
+end
+
+--- False when MoveToLocPermitted would permit every square right now. The
+--- engine asks once per path search and then skips the per-step call. Code that
+--- wraps MoveToLocPermitted must wrap this too, returning true whenever its
+--- wrapper might refuse a square.
+--- @return boolean
+function creature:HasMoveToLocRestrictions()
+    return MovementRestrictionCalculation(self) ~= false
 end
 
 dmhub.RegisterEventHandler("ClearTemporaryState", function()

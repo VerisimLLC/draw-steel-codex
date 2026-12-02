@@ -5322,7 +5322,9 @@ CreateScreen = function(args)
             week = (EncounterOfTheWeek.GetWeek() or {}).week,
         }
         _G.EotwPendingArrival = arrival
-        if #clipboardIds > 0 then
+        --a Proving Pits game changes nothing at home: the heroes keep the
+        --consumables they took in (David 2026-12-01).
+        if #clipboardIds > 0 and not arrival.practice then
             EotwRoster.NoteTrip(gameid, clipboardIds)
         end
 

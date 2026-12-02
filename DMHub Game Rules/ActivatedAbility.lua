@@ -7599,16 +7599,18 @@ dmhub.RegisterEventHandler("refreshTables", function(keys)
 	end
 end)
 
---Reset-turn / backup-restore teardown. Fires on every client whenever a
---minor- backupid lands (CombatCheckpoint.Restore). Sets the abort flag on
---every live cast coroutine so CastCoroutine breaks at the next behavior
---boundary and unwinds through FinishCast (which marks the chat message
---"aborted"). Also clears any unsubmitted dice preview.
---A cast waiting on another client (a roll it asked someone else for) would not reach
---that boundary until they answered, so its roll requests are withdrawn, which ends the
---wait on both sides. A cast still parked somewhere after FORCE_CLOSE_CANCELLED_CAST_SECONDS
---is force-closed. Every client does this for its own casts.
-dmhub.RegisterEventHandler("restoreFromBackup", function()
+--- Cancels every cast THIS client is running. Sets the abort flag on each live
+--- cast coroutine so CastCoroutine breaks at the next behavior boundary and
+--- unwinds through FinishCast (which marks the chat message "aborted"), and
+--- clears any unsubmitted dice preview. A cast waiting on another client (a roll
+--- it asked someone else for) would not reach that boundary until they answered,
+--- so its roll requests are withdrawn, which ends the wait on both sides. A cast
+--- still parked somewhere after FORCE_CLOSE_CANCELLED_CAST_SECONDS is force-closed.
+--- Nothing is undone: Revert Turn restores the board afterwards, a won fight
+--- (Encounter of the Week) just ends. Each client must call it for its own casts.
+--- @param reason string for the log
+--- @return integer cancelled how many casts were told to stop
+function ActivatedAbility.CancelAllCasts(reason)
     local cancelled = 0
     for co, info in pairs(ActivatedAbility.coroutineStorage) do
         if coroutine.status(co) ~= "dead" and info.options ~= nil then
@@ -7621,6 +7623,7 @@ dmhub.RegisterEventHandler("restoreFromBackup", function()
     dmhub.CancelCurrentRoll()
 
     if cancelled > 0 then
+        printf("CASTCANCEL:: %s: cancelled %d cast(s)", tostring(reason), cancelled)
         dmhub.Schedule(FORCE_CLOSE_CANCELLED_CAST_SECONDS, function()
             if mod.unloaded then
                 return
@@ -7628,6 +7631,13 @@ dmhub.RegisterEventHandler("restoreFromBackup", function()
             ActivatedAbility.ForceCloseCancelledCasts()
         end)
     end
+    return cancelled
+end
+
+--Reset-turn / backup-restore teardown. Fires on every client whenever a
+--minor- backupid lands (CombatCheckpoint.Restore).
+dmhub.RegisterEventHandler("restoreFromBackup", function()
+    ActivatedAbility.CancelAllCasts("restore from backup")
 end)
 
 --- The "Applied by ..." line recorded on an ongoing effect an ability applies. An

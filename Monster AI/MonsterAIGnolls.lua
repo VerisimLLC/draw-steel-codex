@@ -116,7 +116,17 @@ local speech = {
     bloodpool = {"Bathe in it, pack!", "Blood for the hunt!"},
     echoesOfLaughter = {H"Hear us laugh!", "Hee hee hee hee hee!"},
     ironJaws = {H"Mind your step.", "Snap!"},
+    deathFrenzy = {"Meat! Meat!", "Hyeh-heh, my turn!", "Blood on the wind!"},
+    deathRampage = {"Feed, pack! FEED!", H"You'll pay in flesh."},
+    vengefulTusker = {"GRAAAH!", "HRRNNK!"},
+    endlessHunger = {H"The hunger never dies!", "I am the Carnage now!"},
+    momentOfBrutality = {H"Hit your friend. Go on.", H"Your hands are mine."},
+    summonerTransform = {"Grow, little one!", "Stand tall and kill!"},
 }
+
+--Death triggers can fire on several gnolls at once; only one of them speaks.
+local speechCooldownSeconds = 3
+local g_lastTriggerSpeech = {}
 
 --------------------------------------------------------------------------------
 -- Shared helpers.
@@ -206,6 +216,21 @@ local function Speak(ai, token, key)
         ai:Speech(token, lines)
         ai.Sleep(speechPause)
     end
+end
+
+--A bubble shown straight away, for trigger handlers that decide out of turn
+--(they must not wait). Held back if the same line set spoke a moment ago.
+local function SpeakAtOnce(ai, token, key)
+    local lines = speech[key]
+    if lines == nil or not LiveCreature(token) then
+        return
+    end
+    local now = dmhub.Time()
+    if g_lastTriggerSpeech[key] ~= nil and now - g_lastTriggerSpeech[key] < speechCooldownSeconds then
+        return
+    end
+    g_lastTriggerSpeech[key] = now
+    ai:SpeakNow(token, lines)
 end
 
 local function MoveCinematically(ai, token, loc)
@@ -901,7 +926,7 @@ for monsterType,abilityName in pairs(cackletongueAbilities) do
             }
         end,
         execute = function(self, ai, token, scoringInfo, ability)
-            Speak(ai, token, "cackletongue")
+            Speak(ai, token, cond(ability.name == "Summoner's Cackletongue", "summonerTransform", "cackletongue"))
             local targets = nil
             if ability.targetType == "target" then
                 targets = scoringInfo.targets
@@ -1042,8 +1067,9 @@ end
 --Free strikes the band grants: Bonesplitter's Cackletongue, Shrapnel Whip and
 --Moment of Brutality on an ally, Death Frenzy, Edacity, Death Snap. A
 --chooser of the striker's own free strikes goes to the shared Free Strike
---handler; a concrete strike (Death Rampage's two-creature free strike, the
---archer's ranged free strike) picks its enemies directly.
+--handler (the archer's Distant Death Frenzy is one: Make Ranged Free Strike);
+--a concrete strike (Death Rampage's two-creature free strike) picks its
+--enemies directly.
 local function GnollFreeStrikePrompt(ai, invokerToken, casterToken, abilityClone, symbols, options)
     if casterToken.playerControlled or not casterToken:IsFriend(invokerToken) then
         return ForcedStrikePrompt(ai, invokerToken, casterToken, abilityClone, symbols)
@@ -1126,6 +1152,93 @@ local function QualifiedPrompts(names)
     return result
 end
 
+--Wildling's Flail, tier 3: a free strike against a creature adjacent to the
+--target. The invoke writes the struck target's id into the prompt's target
+--filter ("not (Target.ID = <id>)"), which is how the handler finds it.
+local function FlailFreeStrikePrompt(ai, invokerToken, casterToken, abilityClone, symbols, options)
+    if casterToken.playerControlled then
+        return nil
+    end
+    local filter = abilityClone:try_get("targetFilter", "")
+    local struckid = type(filter) == "string" and string.match(filter, "Target%.ID%s*=%s*([%w%-]+)") or nil
+    local struck = struckid ~= nil and dmhub.GetTokenById(struckid) or nil
+    if struck == nil then
+        return {decline = true, reason = "the struck target is gone"}
+    end
+    local candidates = {}
+    for _,enemy in ipairs(HostileCreatures(casterToken)) do
+        if enemy.charid ~= struck.charid and MonsterAI.TargetDistance(struck, enemy) <= 1
+            and abilityClone:TargetPassesFilter(casterToken, enemy, symbols or {}) then
+            candidates[#candidates+1] = enemy
+        end
+    end
+    table.sort(candidates, function(a, b)
+        return DefaultTargetScore(a, 0) > DefaultTargetScore(b, 0)
+    end)
+    if #candidates == 0 then
+        return {decline = true, reason = "no enemy adjacent to the struck target"}
+    end
+    return {targets = {{token = candidates[1]}}}
+end
+
+MonsterAI:RegisterPrompt{
+    id = "Gnoll Wildling: Flail Free Strike",
+    prompts = {"Gnoll Wildling:Flail Free Strike"},
+    handler = FlailFreeStrikePrompt,
+}
+
+--Endless Hunger: the fallen carnage picks the gnoll that becomes the new
+--carnage. It keeps that gnoll's Stamina, so the healthiest non-minion wins;
+--a minion only when no other gnoll is left.
+local function TransformToCarnagePrompt(ai, invokerToken, casterToken, abilityClone, symbols, options)
+    if casterToken.playerControlled then
+        return nil
+    end
+    local best = nil
+    local bestScore = nil
+    for _,ally in ipairs(GnollAllies(casterToken)) do
+        if ally.charid ~= casterToken.charid and LiveCreature(ally)
+            and abilityClone:TargetPassesFilter(casterToken, ally, symbols or {}) then
+            local score = ally.properties:CurrentHitpoints() + cond(IsMinion(ally), 0, 1000)
+            if bestScore == nil or score > bestScore then
+                best = ally
+                bestScore = score
+            end
+        end
+    end
+    if best == nil then
+        return {decline = true, reason = "no gnoll is left to transform"}
+    end
+
+    --The chosen gnoll is removed and a new carnage summoned in its place;
+    --that carnage speaks once it is on the map.
+    local loc = best.loc
+    local before = {}
+    for _,tok in ipairs(dmhub.allTokens) do
+        before[tok.charid] = true
+    end
+    dmhub.Coroutine(function()
+        for _ = 1, 20 do
+            coroutine.yield(0.25)
+            for _,tok in ipairs(dmhub.allTokens) do
+                if not before[tok.charid] and LiveCreature(tok) and MonsterType(tok) == "Gnoll Carnage"
+                    and tok.loc:DistanceInTiles(loc) <= 2 then
+                    SpeakAtOnce(ai, tok, "endlessHunger")
+                    return
+                end
+            end
+        end
+    end)
+
+    return {targets = {{token = best}}}
+end
+
+MonsterAI:RegisterPrompt{
+    id = "Gnoll Carnage: Endless Hunger",
+    prompts = {"Gnoll Carnage:Transform to Carnage"},
+    handler = TransformToCarnagePrompt,
+}
+
 MonsterAI:RegisterPrompt{
     id = "Gnoll: Use Cackletongue",
     prompts = QualifiedPrompts({"Use Cackletongue"}),
@@ -1134,7 +1247,7 @@ MonsterAI:RegisterPrompt{
 
 MonsterAI:RegisterPrompt{
     id = "Gnoll: Free Strike",
-    prompts = QualifiedPrompts({"Make Free Strike", "Make Melee Free Strike", "Free Strike M<2 Prone", "Free Strike", "Signature Ability"}),
+    prompts = QualifiedPrompts({"Make Free Strike", "Make Melee Free Strike", "Make Ranged Free Strike", "Free Strike M<2 Prone", "Free Strike", "Signature Ability"}),
     handler = GnollFreeStrikePrompt,
 }
 
@@ -1203,6 +1316,7 @@ MonsterAI:RegisterTrigger{
         if FreeStrikeApproach(ai, token, speed, true, nil) == nil then
             return {dismiss = true}
         end
+        SpeakAtOnce(ai, token, "deathFrenzy")
         return {activate = true}
     end,
 }
@@ -1219,6 +1333,7 @@ MonsterAI:RegisterTrigger{
             return {dismiss = true}
         end
         local loc = approach.loc or token.loc
+        SpeakAtOnce(ai, token, "deathRampage")
         if AdjacentEnemiesAt(HostileCreatures(token), loc) >= 2 then
             return {activate = true, mode = 1}
         end
@@ -1243,6 +1358,7 @@ MonsterAI:RegisterTrigger{
                 break
             end
         end
+        SpeakAtOnce(ai, token, "vengefulTusker")
         return {activate = true}
     end,
 }
@@ -1547,6 +1663,9 @@ MonsterAI:RegisterMove{
         end
         MoveCinematically(ai, token, scoringInfo.loc)
         local targets = SortedStrikeTargets(ai, token, ability, token.loc, DefaultTargetScore)
+        if #targets > 0 then
+            Speak(ai, token, "momentOfBrutality")
+        end
         ai:ExecuteAbility(token, ability, targets, {sleep = abilityPause})
     end,
 }

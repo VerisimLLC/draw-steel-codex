@@ -464,6 +464,12 @@ function CharacterToken:CalculateMovementPerimeter(movementAllowance, args) end
 --- @return Loc[]
 function CharacterToken:CalculateJumpReachable(distance, jumpHeight) end
 
+--- The path MarkMovementArrow(targetLoc, {}) would find and draw, found without drawing anything: the same search, from this token's location, nil where it finds none. With a cache, searches from the same spot share the move costs they have worked out; the cache must not outlive the board state it was filled from. Does not move the token.
+--- @param targetLoc Loc
+--- @param cache nil|LuaChargeRouteCache Move costs remembered between calls (dmhub.CreateChargeRouteCache).
+--- @return nil|LuaPath
+function CharacterToken:FindPreviewPath(targetLoc, cache) end
+
 --- Draw a movement arrow. options.errorFrom (0-1) draws the arrow in the error color from that fraction of its length on (e.g. where a teleport loses line of effect). options.separate draws a new arrow of its own instead of replacing the one shared movement arrow, so several can show at once; Destroy() the result's marker to remove it (ClearMovementArrow does not). options.flightAltitude (a token that is flying, or can fly and is walking -- that one previews the take-off -- on a pathfound move): the absolute altitude to climb or descend to over the move, spread across the squares crossed and clamped to the ground and ceiling at the destination; the path costs one extra square per square of climb beyond one per square moved, and path.destination carries the altitude it ends at. options.movementType with options.straightline (not teleport, jump or rebound): plan the line exactly as Move with the same options does (its movementType, moveThroughFriends, forced, ignorecreatures, forcedMovementDistance and slide, and the target's altitude as the vertical part), so the arrow shows the move that will happen; waypoints are ignored, as Move ignores them on a straight line. options.path (a LuaPath, e.g. from dmhub.CreatePath) draws the arrow along that path exactly as given, with no pathfinding; targetLoc may be nil then. @see ClearMovementArrow to clear the movement arrow.
 --- @param targetLoc Loc
 --- @param options nil|table

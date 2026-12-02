@@ -2938,6 +2938,20 @@ function creature:MoveToLocPermitted(loc)
     return true
 end
 
+--The engine skips the per-step MoveToLocPermitted call when this is false, so
+--it must be true whenever the Avoid block above might refuse a square.
+local g_baseHasMoveToLocRestrictions = creature.HasMoveToLocRestrictions
+function creature:HasMoveToLocRestrictions()
+    if g_baseHasMoveToLocRestrictions(self) then
+        return true
+    end
+    local frame = ZoneDirectivesFrame()
+    if not frame.any.avoid then
+        return false
+    end
+    return AvoidMoverState(frame, self).active
+end
+
 --Avoid Opportunity Attacks ---------------------------------------------------
 --A creature with this behavior (RegisterBehavior in MonsterAITactics.lua) plans
 --its moves so it does not walk out of an adjacent enemy's reach, unless the
@@ -3159,6 +3173,42 @@ local function PathFlagsAreShift(flags)
     return false
 end
 
+--The engine's movement area (CalculatePathfindingArea) for a creature from
+--where it stands, remembered in the planning memo: every move scored in a pass
+--asks for the same area, and one search costs tens of milliseconds. Returns a
+--fresh copy each time, because callers drop and annotate squares.
+--- @param movementToken CharacterToken
+--- @param movementAllowanceDecis number
+--- @param flags? string[]
+--- @return table<{x: number, y: number}, {loc: Loc, cost: number, provokes?: number}> provokes is set by CalculateMovementPaths
+function MonsterAI:PathfindingArea(movementToken, movementAllowanceDecis, flags)
+    local flagNames = {}
+    for _,flag in pairs(flags or {}) do
+        flagNames[#flagNames+1] = tostring(flag)
+    end
+    table.sort(flagNames)
+    --ngameupdate as well, in case the board changed without the memo being cleared.
+    local key = table.concat({movementToken.charid, movementToken.loc.str,
+        tostring(movementAllowanceDecis), dmhub.ngameupdate, table.concat(flagNames, ",")}, "|")
+
+    local memo = self:PlanningMemo()
+    local area = memo.pathfindingAreas[key]
+    if area == nil then
+        local prof = ProfBegin("engine: CalculatePathfindingArea")
+        area = movementToken:CalculatePathfindingArea(movementAllowanceDecis, flags or {})
+        ProfEnd(prof)
+        memo.pathfindingAreas[key] = area
+    else
+        ProfCount("pathfinding area memo hits")
+    end
+
+    local result = {}
+    for square,info in pairs(area) do
+        result[{square[1], square[2]}] = {loc = info.loc, cost = info.cost}
+    end
+    return result
+end
+
 function MonsterAI:CalculateMovementPaths(token, movementAllowanceDecis, flags)
     local movementToken = self:GetMovementToken(token)
 
@@ -3169,9 +3219,7 @@ function MonsterAI:CalculateMovementPaths(token, movementAllowanceDecis, flags)
         return {[{here.x, here.y}] = {loc = here, cost = 0}}
     end
 
-    local prof = ProfBegin("engine: CalculatePathfindingArea")
-    local paths = movementToken:CalculatePathfindingArea(movementAllowanceDecis, flags or {})
-    ProfEnd(prof)
+    local paths = self:PathfindingArea(movementToken, movementAllowanceDecis, flags)
 
     --Staying put is always a plan. The engine drops every square the full
     --creature cannot fit at, its own included, so a creature boxed in or left
@@ -3190,7 +3238,7 @@ function MonsterAI:CalculateMovementPaths(token, movementAllowanceDecis, flags)
     if not haveHere then
         paths[{here.x, here.y}] = {loc = here, cost = 0}
     end
-    prof = ProfBegin("path overlap filter")
+    local prof = ProfBegin("path overlap filter")
     local rejectedKeys = {}
     local numPaths = 0
     for key,pathInfo in pairs(paths) do
@@ -4766,13 +4814,52 @@ local function TurnStillCurrent(initiativeid)
     return q ~= nil and not q.hidden and q:CurrentInitiativeId() == initiativeid
 end
 
+--Once the fight is won or lost the turn stops where it is. Initiative is not
+--advanced, so if the win is withdrawn (a death trigger) the turn plays again.
+local g_abortOutcomeDecided = "the encounter's outcome is decided"
+
+--- True once the live encounter's outcome is decided (LiveEncounter:OutcomeDecided):
+--- awarded, or a victory announced and about to be. The AI then starts no turn,
+--- move or villain action.
+--- @return boolean
+function MonsterAI.EncounterOutcomeDecided()
+    local decided = false
+    pcall(function()
+        local q = dmhub.initiativeQueue
+        if q == nil or q.hidden then
+            return
+        end
+        local live = q:try_get("liveEncounter")
+        if type(live) == "table" then
+            decided = live:OutcomeDecided()
+        end
+    end)
+    return decided
+end
+
+--Stops the turn (sets _tmp_abortTurn) once the encounter's outcome is decided.
+---@return boolean
+function MonsterAI:StopForOutcome()
+    if not MonsterAI.EncounterOutcomeDecided() then
+        return false
+    end
+    if self:try_get("_tmp_abortTurn") == nil then
+        self._tmp_abortTurn = g_abortOutcomeDecided
+    end
+    return true
+end
+
 --Checked just before a chosen move executes. Choosing yields for a while, and
 --a hero who takes the turn meanwhile must stop the move, not watch it happen
 --on their turn (9RF3TMVV). Sets _tmp_abortTurn, so the turn pauses after.
+--A fight won meanwhile stops it too.
 ---@return boolean
 function MonsterAI:TurnTakenBeforeMove()
     local initiativeid = self:try_get("_tmp_turnInitiativeId")
-    if initiativeid == nil or TurnStillCurrent(initiativeid) then
+    if initiativeid == nil then
+        return false
+    end
+    if TurnStillCurrent(initiativeid) and not self:StopForOutcome() then
         return false
     end
     if self:try_get("_tmp_abortTurn") == nil then
@@ -4859,6 +4946,9 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
             end
             if not TurnStillCurrent(initiativeid) then
                 self._tmp_abortTurn = g_abortTurnTaken
+                break
+            end
+            if self:StopForOutcome() then
                 break
             end
             local token = tokens[i]
@@ -5025,6 +5115,7 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
                         if self:try_get("_tmp_abortTurn") == nil and not TurnStillCurrent(initiativeid) then
                             self._tmp_abortTurn = g_abortTurnTaken
                         end
+                        self:StopForOutcome()
                         if self:try_get("_tmp_abortTurn") ~= nil
                             or result == g_moveResultNone or result == g_moveResultUnsafe then
                             break
@@ -6066,7 +6157,7 @@ function MonsterAI:HandleVillainActionWindow(context)
     if not self.active or context == nil or context.initiativeQueue ~= dmhub.initiativeQueue then
         return
     end
-    if CharacterResource.GetVillainActions() <= 0 then
+    if CharacterResource.GetVillainActions() <= 0 or MonsterAI.EncounterOutcomeDecided() then
         return
     end
 
@@ -6085,7 +6176,7 @@ function MonsterAI:HandleVillainActionWindow(context)
     -- End-turn triggers get a short grace period to start and finish before a
     -- villain action is scored in the same between-turn window.
     self:WaitForAbilityIdle()
-    if not self.active or CharacterResource.GetVillainActions() <= 0 then
+    if not self.active or CharacterResource.GetVillainActions() <= 0 or MonsterAI.EncounterOutcomeDecided() then
         return
     end
 
@@ -6327,6 +6418,8 @@ function MonsterAI:PlanningMemo()
             opportunityAttackers = {},
             --charid -> true once a path search kept that holder on its post.
             holdActive = {},
+            --PathfindingArea's engine results, by creature, spot, allowance and flags.
+            pathfindingAreas = {},
         }
     end
     return self._tmp_planningMemo
@@ -6561,16 +6654,19 @@ function MonsterAI:FindValidTargetsOfStrike(token, ability, loc, range)
         filtersBySpot[spotKey] = filteredTokens
     end
 
-    --Line of sight from each square, shared by every ability planned there.
-    local sightByLoc = memo.lineOfSight[token]
+    --Line of sight from each square, shared by every ability and move planned
+    --there. Keyed by the square's string: each move's path search hands out new
+    --Loc objects for the same squares.
+    local sightByLoc = memo.lineOfSight[token.charid]
     if sightByLoc == nil then
         sightByLoc = {}
-        memo.lineOfSight[token] = sightByLoc
+        memo.lineOfSight[token.charid] = sightByLoc
     end
-    local sightFromLoc = sightByLoc[loc]
+    local locKey = loc.str
+    local sightFromLoc = sightByLoc[locKey]
     if sightFromLoc == nil then
         sightFromLoc = {}
-        sightByLoc[loc] = sightFromLoc
+        sightByLoc[locKey] = sightFromLoc
     end
 
     ProfCount("strike target evaluations (tile x enemy)", #filteredTokens)
@@ -6633,12 +6729,14 @@ function MonsterAI:FindValidTargetsOfStrike(token, ability, loc, range)
             end
 
             if inReach then
-                local los = sightFromLoc[enemy]
+                local los = sightFromLoc[enemy.charid]
                 if los == nil then
                     local losProf = ProfBegin("engine: GetLineOfSight")
                     los = token:GetLineOfSight(enemy, token.properties:GetPierceWalls())
                     ProfEnd(losProf)
-                    sightFromLoc[enemy] = los
+                    sightFromLoc[enemy.charid] = los
+                else
+                    ProfCount("line of sight memo hits")
                 end
                 if los > 0 then
 
@@ -8844,6 +8942,10 @@ function MonsterAI:FindAdvancePlan(token, paths)
         end
     end
     if not canMove then return nil end
+    --The searches below all start from where the mover stands, so they share one
+    --memoized move-cost function. It lives only for this call: nothing between
+    --the searches changes the board.
+    local pathCache = dmhub.CreateChargeRouteCache()
     local best = nil
     for _,enemy in ipairs(self.enemyTokens) do
         if self.TokenIsLiveCombatant(enemy) then
@@ -8858,11 +8960,10 @@ function MonsterAI:FindAdvancePlan(token, paths)
                     if x == -size or x == enemySize or y == -size or y == enemySize then
                         local goal = enemy.loc:dir(x, y)
                         if not self:MovementLocOverlapsCreature(token, goal) then
-                            local arrowProf = ProfBegin("engine: MarkMovementArrow")
-                            local preview = mover:MarkMovementArrow(goal, {})
-                            ProfEnd(arrowProf)
-                            ---@type LuaPath?
-                            local path = preview ~= nil and preview.path or nil
+                            --The path MarkMovementArrow(goal, {}) would draw, without drawing it.
+                            local pathProf = ProfBegin("engine: FindPreviewPath")
+                            local path = mover:FindPreviewPath(goal, pathCache)
+                            ProfEnd(pathProf)
                             local reachableGoal = false
                             if path ~= nil and path.destination.xyfloorOnly.str == goal.xyfloorOnly.str then
                                 self:ExecuteWithTheoreticalMovementLoc(token, path.destination, function()
@@ -9199,14 +9300,14 @@ function MonsterAI:FindHiddenReposition(token)
     local origin = mover.loc.xyfloorOnly.str
     local tries = 0
     local chosen = nil
+    --the routes all start where the mover stands, so they share move costs.
+    local pathCache = dmhub.CreateChargeRouteCache()
     for _,info in ipairs(candidates) do
         if Hidden(info.loc) then
             tries = tries + 1
-            local arrowProf = ProfBegin("engine: MarkMovementArrow")
-            local preview = mover:MarkMovementArrow(info.loc, {})
-            ProfEnd(arrowProf)
-            ---@type LuaPath?
-            local path = preview ~= nil and preview.path or nil
+            local pathProf = ProfBegin("engine: FindPreviewPath")
+            local path = mover:FindPreviewPath(info.loc, pathCache)
+            ProfEnd(pathProf)
             if path ~= nil and path.destination.xyfloorOnly.str == info.loc.xyfloorOnly.str then
                 local covered = true
                 for _,step in ipairs(path.steps) do
@@ -9356,12 +9457,12 @@ function MonsterAI:ExecuteReturnToHoldZone(token)
             byDistance[#byDistance+1] = {loc = loc, distance = mover.loc:DistanceInTiles(loc)}
         end
         table.sort(byDistance, function(a, b) return a.distance < b.distance end)
+        --the routes all start where the mover stands, so they share move costs.
+        local pathCache = dmhub.CreateChargeRouteCache()
         for i=1,math.min(6, #byDistance) do
             local goal = byDistance[i].loc
             if not self:MovementLocOverlapsCreature(token, goal) then
-                local preview = mover:MarkMovementArrow(goal, {})
-                ---@type LuaPath?
-                local path = preview ~= nil and preview.path or nil
+                local path = mover:FindPreviewPath(goal, pathCache)
                 if path ~= nil and path.destination.xyfloorOnly.str == goal.xyfloorOnly.str then
                     local dest = nil
                     for _,step in ipairs(path.steps) do
@@ -9452,13 +9553,11 @@ function MonsterAI:OpportunityAttacksAlongRoute(token, steps, enemies)
 end
 
 --The engine's route from where the mover stands (or is imagined to stand) to
---goal, as plain locs (the engine reuses its path object), or nil.
-local function RetreatRoute(mover, goal)
-    local arrowProf = ProfBegin("engine: MarkMovementArrow")
-    local preview = mover:MarkMovementArrow(goal, {})
-    ProfEnd(arrowProf)
-    ---@type LuaPath?
-    local path = preview ~= nil and preview.path or nil
+--goal, as plain locs, or nil. cache: the PlanRetreat call's LuaChargeRouteCache.
+local function RetreatRoute(mover, goal, cache)
+    local pathProf = ProfBegin("engine: FindPreviewPath")
+    local path = mover:FindPreviewPath(goal, cache)
+    ProfEnd(pathProf)
     if path == nil or path.destination.xyfloorOnly.str ~= goal.xyfloorOnly.str then
         return nil
     end
@@ -9546,6 +9645,9 @@ function MonsterAI:PlanRetreat(token)
     local dashArea = canDash and AreaBySquare(self:CalculateMovementPaths(token,
         (math.max(0, speed - moved) + speed)*10)) or nil
 
+    --Route searches share move costs by the spot they start from; nothing in
+    --this call changes the board.
+    local pathCache = dmhub.CreateChargeRouteCache()
     local best = nil
     local function Consider(option)
         if BetterRetreat(option, best) then
@@ -9555,7 +9657,7 @@ function MonsterAI:PlanRetreat(token)
 
     --walking, then dashing, from where it stands.
     for i=1,math.min(#goals, MonsterAI.retreatRouteTries) do
-        local steps = RetreatRoute(mover, goals[i].loc)
+        local steps = RetreatRoute(mover, goals[i].loc, pathCache)
         if steps ~= nil then
             local walkIndex, walkLoc = FurthestStepInArea(steps, walkArea)
             local walkSteps = {}
@@ -9607,7 +9709,7 @@ function MonsterAI:PlanRetreat(token)
                     self:ExecuteWithTheoreticalMovementLoc(token, loc, function()
                         local area = AreaBySquare(self:CalculateMovementPaths(token, speed*10))
                         for i=1,math.min(#goals, math.max(2, MonsterAI.retreatRouteTries//2)) do
-                            local steps = RetreatRoute(mover, goals[i].loc)
+                            local steps = RetreatRoute(mover, goals[i].loc, pathCache)
                             if steps ~= nil then
                                 local index = FurthestStepInArea(steps, area)
                                 local dashSteps = {}

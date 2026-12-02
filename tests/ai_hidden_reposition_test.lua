@@ -23,7 +23,7 @@ function RunYieldingFunction(fn)
     if not ok then return false, err end
     return true
 end
-dmhub = {unitsPerSquare = 1}
+dmhub = {unitsPerSquare = 1, CreateChargeRouteCache = function() return {} end}
 assert(load(section("function MonsterAI.TargetDistance", "-- Use the real token volume")))()
 assert(load(section("--Hidden reposition", "--- True when the creature must stay on its Hold post")))()
 
@@ -58,13 +58,13 @@ local hidden = true
 function mover.properties:HasNamedCondition(name) return name == "Hidden" and hidden end
 --Routes walk along x first, then y (the engine's route, every square).
 local arrowCalls = 0
-function mover:MarkMovementArrow(goal)
+function mover:FindPreviewPath(goal)
     arrowCalls = arrowCalls + 1
     local steps = {self.loc}
     local x, y = self.loc.x, self.loc.y
     while x ~= goal.x do x = x + (goal.x > x and 1 or -1); steps[#steps+1] = loc(x, y) end
     while y ~= goal.y do y = y + (goal.y > y and 1 or -1); steps[#steps+1] = loc(x, y) end
-    return {path = {destination = goal, cost = (#steps - 1)*10, steps = steps}}
+    return {destination = goal, cost = (#steps - 1)*10, steps = steps}
 end
 function mover:ClearMovementArrow() self.cleared = true end
 

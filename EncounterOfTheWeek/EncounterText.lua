@@ -77,6 +77,13 @@ text("encounter.arrange.names_and", [[{names} and {last}]])
 -- THE VICTORY SCREEN: notes on each hero's card
 ----------------------------------------------------------------------------
 
+--The banner shown to everyone the moment the fight is won, a few seconds
+--before the victory screen.
+text("encounter.victory.banner", [[Victory!]])
+--Shown on every ability (greyed in the action bar) between that banner and
+--the victory screen.
+text("encounter.victory.cast_blocked", [[The fight is won.]])
+
 --On the card of a hero who has won this encounter before, and so gets no
 --Victory for it this time.
 text("encounter.victory.already_completed", [[Already Completed]])

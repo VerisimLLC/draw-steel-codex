@@ -5461,6 +5461,27 @@ function CreateGameDialog()
     -- What gets created.
     ---------------------------------------------------------------------------
 
+    -- Whether a card's module brings maps, so it can be the game's starting
+    -- module. The built-in adventures always do. A favorite counts only if its
+    -- module record lists maps: a code mod or token pack has none, and a game
+    -- started from one has no map to load (PVZS7GFU).
+    local function CardHasMaps(card)
+        if not card.favorite then
+            return true
+        end
+        local info = module.GetModule(card.id)
+        if info == nil then
+            return false
+        end
+        for _, entry in ipairs(info.contentSummary or {}) do
+            local kind = string.lower(tostring(entry.type or ""))
+            if (kind == "map" or kind == "maps") and type(entry.items) == "table" and next(entry.items) ~= nil then
+                return true
+            end
+        end
+        return false
+    end
+
     -- The module description handed to CreateGameLoadingScreen for the
     -- current selection.
     local function BuildCreateInfo()
@@ -5480,8 +5501,18 @@ function CreateGameDialog()
             end
         end
 
+        -- The starting module supplies the game's first map, so it is the
+        -- first chosen module that has maps. With none, the game starts in the
+        -- tavern and every chosen module is installed alongside it.
+        local primary = nil
+        for _, card in ipairs(chosen) do
+            if CardHasMaps(card) then
+                primary = card
+                break
+            end
+        end
+
         local result
-        local primary = chosen[1]
         if primary == nil then
             result = {}
             for k, v in pairs(g_customCampaignOption) do
@@ -5494,12 +5525,15 @@ function CreateGameDialog()
                 descriptionDetails = primary.description,
                 coverart = primary.cover or g_customCampaignOption.coverart,
             }
-            local extras = {}
-            for i = 2, #chosen do
-                extras[#extras + 1] = chosen[i].id
-            end
-            result.additionalModules = extras
         end
+
+        local extras = {}
+        for _, card in ipairs(chosen) do
+            if card ~= primary then
+                extras[#extras + 1] = card.id
+            end
+        end
+        result.additionalModules = extras
         return result
     end
 

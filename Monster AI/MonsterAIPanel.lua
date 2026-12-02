@@ -348,6 +348,7 @@ local function MonsterAIThread(process)
     local lastPlayedTurnKey = nil
     local stuckTurnLogged = nil
     local playersGoneLogged = false
+    local outcomeHoldLogged = false
     --the tip id the last "held for a tip" log line was for.
     local tipHoldLogged = nil
     --The monster turn this process last began. The turn is not played until its
@@ -519,6 +520,20 @@ local function MonsterAIThread(process)
                 return
             end
             playersGoneLogged = false
+
+            --The fight is won or lost (or a win is announced): no more turns.
+            if MonsterAI.EncounterOutcomeDecided() then
+                if not outcomeHoldLogged then
+                    outcomeHoldLogged = true
+                    lifecycleAI:SetLogContext(nil, {round = queue.round})
+                    lifecycleAI:LogDecision("TURNS HELD", {
+                        reason = "the encounter's outcome is decided",
+                        result = "not playing monster turns",
+                    })
+                end
+                return
+            end
+            outcomeHoldLogged = false
 
             local heldTip = HeldForTip()
             if heldTip ~= nil then

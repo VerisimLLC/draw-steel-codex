@@ -6399,8 +6399,8 @@ them compete.
   the app). When an encounter ends or is abandoned, EVERY consumable its heroes
   hold is destroyed in town, used or not, wherever it came from (market, Forge).
   `EotwRoster.PurgeConsumables` runs inside `ApplyOutcome`'s write (victory,
-  defeat, Retreat). Games with no outcome (abandoned, replaced, deleted,
-  Proving Pits) are covered by the `eotw:trips` preference: `EnterWorld` notes the heroes going
+  defeat, Retreat). Games with no outcome (abandoned, replaced, deleted)
+  are covered by the `eotw:trips` preference: `EnterWorld` notes the heroes going
   in, `DestroyPreviousGame` ends the trip (`EndTrip`), and `ApplyTrips` purges
   and pushes; a trip also ends when the account's slot holds another game. A
   fallen hero who is raised is purged in `ApplyReturns`.
@@ -6408,8 +6408,10 @@ them compete.
   ("While You Were Away") cannot take newer purchases. Leaving to resume later
   purges nothing unless a series part already won is brought home. Parts played
   on in one game keep their consumables until the heroes are home. Proving Pits
-  games purge too (user decision 2026-11-24), though they do not reopen the
-  Arcane Market.
+  games purge nothing (user decision 2026-12-01, reversing 2026-11-24): heroes
+  take their consumables in, and come home with exactly what they took, since
+  a practice game sends nothing home and `EnterWorld` notes no trip for it
+  (`arrival.practice`). They still do not reopen the Arcane Market.
 - **Treasure found is worn** (user direction 2026-10-19). An equippable
   treasure (trinket, leveled treasure, artifact: `EquipmentCategory.
   IsEquippable`) a hero gains in the game is equipped at once when they have

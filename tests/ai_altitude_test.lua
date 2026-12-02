@@ -49,7 +49,7 @@ function ability:HasKeyword(k) return k == "Strike" or k == "Melee" end
 assert(MonsterAI.TargetDistance(goblin, pixie) == 5, "live goblin/pixie altitude regression")
 assert(#ai:FindValidTargetsOfStrike(goblin, ability, goblin.loc) == 0, "reject elevated melee target")
 assert(ai:ExecuteAbility(goblin, ability, {{token = pixie}}) == false, "reject stale or custom out-of-range plan")
-local landing = {x = 0, altitude = 6}
+local landing = {x = 0, altitude = 6, str = "0:6"}
 assert(#ai:FindValidTargetsOfStrike(goblin, ability, landing) == 1, "allow reachable elevated attack position")
 assert(goblin.altitude == 2, "theoretical planning restores actual altitude")
 assert(ai:ExecuteAbility(goblin, ability, {{token = pixie}}) == false, "planned location cannot authorize actual cast")

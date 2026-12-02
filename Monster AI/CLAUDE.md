@@ -78,8 +78,8 @@ never advances, because walking toward the enemy takes it out of cover and
 gives it away. Instead it runs "Reposition while hidden"
 (`ExecuteHiddenReposition`), once per turn: it moves with its remaining
 movement to a random reachable square where it stays hidden, and the engine's
-route there (checked with `MarkMovementArrow`, which shows the path `Move`
-will take) must keep it hidden on every square. `ai:StaysHiddenAt(token, loc)`
+route there (checked with `FindPreviewPath`, the path `MarkMovementArrow`
+shows and `Move` will take, found without drawing) must keep it hidden on every square. `ai:StaysHiddenAt(token, loc)`
 is the per-square test: concealment there or cover from every relevant enemy
 (the `canhidehere` test), and no enemy adjacent. Squares that provoke an
 opportunity attack are skipped. At most `MonsterAI.hiddenRepositionRouteTries`
@@ -130,7 +130,9 @@ token, loc, subject)`, where `subject` is the creature whose filters are
 checked), cached per frame.
 
 - **Avoid**: AI-driven creatures never step into the zone (a wrap of
-  `creature:MoveToLocPermitted`, which every non-forced path search consults),
+  `creature:MoveToLocPermitted`, which every non-forced path search consults;
+  `creature:HasMoveToLocRestrictions` is wrapped with it, because the engine
+  skips the per-step call for a creature whose answer is false),
   never plan to end in it, and leave one they stand in ("Leave avoided zone").
   The filter is checked on the mover and, for a mount, its riders.
 - **Force Into**: the Push!/Pull!/Slide! prompt prefers landings in the zone,
@@ -169,7 +171,7 @@ the normal move cycles:
   here!": `MonsterAI.retreatSpeech`).
 - `PlanRetreat` compares walking, dashing (main action as a move) and
   Disengage plus a dash, routes each to the reachable Retreat square (checked
-  with `MarkMovementArrow`, `MonsterAI.retreatRouteTries` routes), and ranks
+  with `FindPreviewPath`, `MonsterAI.retreatRouteTries` routes), and ranks
   them by: reaches the zone, then fewer opportunity attacks along the route
   (`OpportunityAttacksAlongRoute`), then keeps the main action, then shorter.
 - With the main action kept, it first takes a parting strike from where it
@@ -858,8 +860,11 @@ actual action names and decision sequence remain readable.
 
 `ai:PlanningMemo()` holds answers that cannot change until the AI yields or
 acts: which enemies an ability may target from where the token stands, line of
-sight from a square to an enemy, charge probes, and the engine's charge route
-cache. The engine resumes the AI at most once a frame and nothing else runs
+sight from a square to an enemy (keyed by charid and `loc.str`, so every move
+scored shares it), the engine's movement area per creature, spot, allowance
+and flags (`ai:PathfindingArea`, which `CalculateMovementPaths` uses; it hands
+out a copy), charge probes, and the engine's charge route cache (which also
+keeps one walking move-cost function per mover and spot, with its step costs). The engine resumes the AI at most once a frame and nothing else runs
 while it plans, so the memo starts empty each frame; `MoveToken` and
 `ExecuteAbility` also clear it, because the AI's own actions change the board
 without yielding. Reuse it for any new per-square planning query whose answer

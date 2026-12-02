@@ -17,7 +17,7 @@ function LuaLobbyConnection:GetDoc() end
 --- @return any
 function LuaLobbyConnection:GetPath(path) end
 
---- Send a typed request the lobby server arbitrates. Options: 'action' (string, required -- e.g. 'chat', 'create-game', 'confirm-game', 'join-game', 'leave-game', 'heartbeat'), 'args' (table -- per-action arguments), 'success' (function(result)), 'error' (function(message)). The server validates the request against your identity; state changes arrive via the monitored document.
+--- Send a typed request the lobby server arbitrates. Options: 'action' (string, required -- e.g. 'chat', 'create-game', 'confirm-game', 'join-game', 'leave-game', 'heartbeat'), 'args' (table -- per-action arguments), 'success' (function(result)), 'error' (function(message)). The server validates the request against your identity; state changes arrive via the monitored document. A request the server refuses as rate-limited is sent again automatically once the server says it may be (for up to two minutes) before 'error' is called.
 --- @param options table Options with 'action' and optional 'args', 'success', 'error'.
 function LuaLobbyConnection:Request(options) end
 

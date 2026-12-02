@@ -6840,13 +6840,14 @@ local function DSCharSheet()
 
                             press = function(element)
                                 local token = CharacterSheet.instance.data.info.token
+                                local baseRecoveryValue = token.properties:BaseRecoveryValue()
                                 gui.PopupOverrideAttribute {
                                     parentElement = element,
                                     token = token,
                                     attributeName = "Recovery Value",
                                     characterSheet = true,
-                                    baseValue = math.floor(token.properties:MaxHitpoints() / 3),
-                                    modifications = token.properties:DescribeModifications("recoveryvalue", math.floor(token.properties:MaxHitpoints() / 3)),
+                                    baseValue = baseRecoveryValue,
+                                    modifications = token.properties:DescribeModifications("recoveryvalue", baseRecoveryValue),
                                 }
                             end,
 

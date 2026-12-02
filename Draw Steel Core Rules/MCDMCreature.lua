@@ -3478,8 +3478,15 @@ creature.RegisterSymbol {
     }
 }
 
+--- The Recovery Value before "recoveryvalue" modifiers: a third of maximum Stamina.
+--- Use this wherever the base value is needed instead of repeating the calculation.
+--- @return number
+function creature:BaseRecoveryValue()
+    return math.floor(self:MaxHitpoints() / 3)
+end
+
 function creature:RecoveryAmount()
-    local baseValue = math.floor(self:MaxHitpoints() / 3)
+    local baseValue = self:BaseRecoveryValue()
     return self:CalculateAttribute("recoveryvalue", baseValue)
 end
 
@@ -7727,7 +7734,7 @@ function creature:LogRecoveryBonuses()
     if token == nil then
         return
     end
-    local mods = self:DescribeModifications("recoveryvalue", math.floor(self:MaxHitpoints() / 3))
+    local mods = self:DescribeModifications("recoveryvalue", self:BaseRecoveryValue())
     for _, entry in ipairs(mods) do
         local bonus = (entry.current or 0) - (entry.previous or 0)
         if bonus > 0 and entry.modifier.source == "Aura" then

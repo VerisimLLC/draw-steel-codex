@@ -4703,7 +4703,7 @@ function TacPanel.RecoveriesBox()
 
             local lines = {usageNote}
 
-            local baseRecoveryValue = math.floor(token.properties:MaxHitpoints() / 3)
+            local baseRecoveryValue = token.properties:BaseRecoveryValue()
             local recoveryValueMods = token.properties:DescribeModifications("recoveryvalue", baseRecoveryValue)
             if #recoveryValueMods > 0 then
                 lines[#lines+1] = ""

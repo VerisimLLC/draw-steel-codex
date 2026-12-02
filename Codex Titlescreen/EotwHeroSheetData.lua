@@ -473,7 +473,7 @@ function Sections.stats(d, tok, p)
     stats.recoveries = Sources(nil, p:DescribeResourceModifications(CharacterResource.recoveryResourceId))
     stats.recoveries.value = p:GetResources()[CharacterResource.recoveryResourceId] or 0
 
-    local recoveryBase = math.floor(p:MaxHitpoints() / 3)
+    local recoveryBase = p:BaseRecoveryValue()
     stats.recoveryValue = Sources(recoveryBase, p:DescribeModifications("recoveryvalue", recoveryBase))
     stats.recoveryValue.value = p:RecoveryAmount()
 

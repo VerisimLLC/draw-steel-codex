@@ -8,7 +8,10 @@ local mod = dmhub.GetModLoading()
 --orange. While the collar is about to go off (the creature is at 0 Stamina, or a minion whose
 --death has been confirmed) the light blinks red, fast. The trait's triggered ability carries a Loyalty
 --Collar Explosion behavior that blows the collar up on every client: an explosion on the
---token, the token hidden inside it, and char marks left on the floor.
+--token, the token hidden inside it, and char marks left on the floor. When several
+--collars are waiting on their prompts, a "Detonate All" banner sets them all off and
+--rolls their damage in one throw, with no roll cards to answer.
+--A collar explodes only once, even when two windows both confirmed its creature's death.
 --
 --The collar is drawn with token.frameOverride, which is display only: each client works it
 --out from the creature's modifiers, and the token's saved appearance is never touched.
@@ -108,22 +111,58 @@ function creature:HasLoyaltyCollar()
     return false
 end
 
---True if abilityGuid is one of this creature's triggered abilities that explodes its collar.
+--True if this ability is a loyalty collar going off: a forced (hostile) prompt that
+--blows up its caster's collar. The War Dog Hypokrite's Feign Death plays the same
+--explosion, but it is a choice that costs Malice, so it does not count.
+--- @param ability ActivatedAbility
+--- @return boolean
+local function IsLoyaltyCollar(ability)
+    if not ability:try_get("hostile", false) then
+        return false
+    end
+    for _, behavior in ipairs(ability.behaviors or {}) do
+        if behavior.typeName == "ActivatedAbilityLoyaltyCollarExplosionBehavior" then
+            return true
+        end
+    end
+    return false
+end
+
+--This creature's triggered ability with this guid, if it is the creature's loyalty collar.
+--- @param c creature
+--- @param abilityGuid false|string
+--- @return nil|ActivatedAbility
+local function CollarAbility(c, abilityGuid)
+    if not abilityGuid then
+        return nil
+    end
+    for _, entry in ipairs(c:GetActiveModifiers()) do
+        local ability = entry.mod:try_get("triggeredAbility")
+        if ability ~= nil and ability.guid == abilityGuid and IsLoyaltyCollar(ability) then
+            return ability
+        end
+    end
+    return nil
+end
+
+--True if abilityGuid is this creature's loyalty collar (see IsLoyaltyCollar).
 --- @param c creature
 --- @param abilityGuid false|string
 --- @return boolean
 local function IsCollarTrigger(c, abilityGuid)
-    if not abilityGuid then
-        return false
-    end
-    for _, entry in ipairs(c:GetActiveModifiers()) do
-        local ability = entry.mod:try_get("triggeredAbility")
-        if ability ~= nil and ability.guid == abilityGuid then
-            for _, behavior in ipairs(ability.behaviors or {}) do
-                if behavior.typeName == "ActivatedAbilityLoyaltyCollarExplosionBehavior" then
-                    return true
-                end
-            end
+    return CollarAbility(c, abilityGuid) ~= nil
+end
+
+--True while a collar cast of this creature is running on this client, usually waiting
+--on its damage roll.
+--- @param token CharacterToken
+--- @return boolean
+local function CollarCastRunning(token)
+    for co, info in pairs(ActivatedAbility.coroutineStorage) do
+        if coroutine.status(co) ~= "dead" and info.casterToken ~= nil and info.casterToken.valid
+            and info.casterToken.charid == token.charid and info.ability ~= nil
+            and IsLoyaltyCollar(info.ability) then
+            return true
         end
     end
     return false
@@ -548,3 +587,254 @@ end
 function ActivatedAbilityLoyaltyCollarExplosionBehavior:EditorItems(parentPanel)
     return {}
 end
+
+--------------------------------------------------------------------------------
+-- Collar casts
+--------------------------------------------------------------------------------
+
+--How long damage that Detonate All rolled waits for its collar's cast. A cast that has
+--not started by then rolls for itself as usual.
+local DETONATE_DAMAGE_SECONDS = 120
+
+--The longest a Detonate All throw can keep the banner hidden, if its dice never land.
+local DETONATE_ROLL_SECONDS = 15
+
+--charid -> the damage Detonate All already rolled for that creature's collar on this
+--client: {damage = number, rolledAt = dmhub.Time()}.
+local g_detonations = {}
+
+--Every triggered ability's cast now passes through here; anything that is not a
+--loyalty collar goes straight on to ActivatedAbility.Cast. A collar cast is dropped
+--when its creature has already left the map or another collar cast for it is running
+--(two windows confirming one death gave it two prompts, and it used to explode twice).
+--A collar set off by Detonate All deals the damage already rolled for it.
+--- @param casterToken CharacterToken
+--- @param targets table
+--- @param options nil|table
+function TriggeredAbility:Cast(casterToken, targets, options)
+    --Once this file is unloaded, every cast goes straight through.
+    if mod.unloaded or not IsLoyaltyCollar(self) then
+        return ActivatedAbility.Cast(self, casterToken, targets, options)
+    end
+
+    if casterToken == nil or not casterToken.valid or casterToken.despawned or CollarCastRunning(casterToken) then
+        ActivatedAbility.FinishRefusedCast(self, casterToken, options)
+        return
+    end
+
+    --The rolled total goes in place of the collar's dice. A damage roll with no dice
+    --left resolves at once without showing a roll card.
+    local detonation = g_detonations[casterToken.charid]
+    g_detonations[casterToken.charid] = nil
+    if detonation ~= nil and dmhub.Time() - detonation.rolledAt < DETONATE_DAMAGE_SECONDS then
+        options = options or {}
+        options.adjustDamageRollDialog = function(dialogArgs)
+            dialogArgs.roll = string.gsub(dialogArgs.roll, "%d*[dD]%d+", tostring(detonation.damage), 1)
+        end
+    end
+    return ActivatedAbility.Cast(self, casterToken, targets, options)
+end
+
+--------------------------------------------------------------------------------
+-- Detonate All
+--------------------------------------------------------------------------------
+
+--Each dying war dog asks before its collar goes off. When several die at once, a
+--banner sets them all off in one press and resolves everything itself: it throws every
+--collar's dice in one roll, then each collar deals its own dice, explodes and leaves.
+
+--True if this client answers the token's prompts and the Monster AI does not. The
+--AI accepts collars itself and rolls them automatically.
+--- @param token CharacterToken
+--- @return boolean
+local function AnswersCollarPrompts(token)
+    if not token.canControl or TokenPromptControllerId(token) ~= nil then
+        return false
+    end
+    --rawget: the Monster AI module may not be loaded.
+    local monsterAI = rawget(_G, "MonsterAI")
+    local rollsForCreature = monsterAI ~= nil and rawget(monsterAI, "RollsForCreature") or nil
+    return rollsForCreature == nil or not rollsForCreature(token.properties)
+end
+
+--True once this creature's collar is on its way: it has already left the map, something
+--it casts is queued (almost always the collar), or its collar cast is running here. If
+--the queued cast is something else, the creature only drops off the banner until that
+--cast has run.
+--- @param token CharacterToken
+--- @return boolean
+local function CollarGoingOff(token)
+    return token.despawned or ActivatedAbility.HasDeferredCastFor(token) or CollarCastRunning(token)
+end
+
+--The collar prompt to accept for each creature whose collar waits on this client, old
+--ones on bodies left on the map included (a collar prompt never expires). A creature
+--whose death was confirmed on two windows carries two prompts, but only one is listed:
+--a collar explodes once. One {token, triggerid} per creature.
+--- @return {token: CharacterToken, triggerid: string}[]
+local function OpenCollarPrompts()
+    local result = {}
+    for _, token in ipairs(dmhub.GetTokens{haveProperties = true}) do
+        local props = token.valid and token.properties or nil
+        local triggers = props ~= nil and props:GetAvailableTriggers(true) or nil
+        if triggers ~= nil and AnswersCollarPrompts(token) and not CollarGoingOff(token) then
+            ---@cast props creature
+            local openid = nil
+            local accepted = false
+            for id, trigger in pairs(triggers) do
+                if IsCollarTrigger(props, trigger.abilityGuid) then
+                    if trigger.triggered then
+                        accepted = true
+                    elseif openid == nil then
+                        openid = id
+                    end
+                end
+            end
+            if openid ~= nil and not accepted then
+                result[#result+1] = { token = token, triggerid = openid }
+            end
+        end
+    end
+    return result
+end
+
+--The dice a collar deals its damage with, as count and faces, when they are plain dice
+--such as "2d6" (every war dog's are); nil otherwise.
+--- @param ability ActivatedAbility
+--- @return nil|integer count
+--- @return nil|integer faces
+local function CollarDice(ability)
+    for _, behavior in ipairs(ability.behaviors or {}) do
+        if behavior.typeName == "ActivatedAbilityDamageBehavior" then
+            local count, faces = string.match(tostring(behavior:try_get("roll")), "^%s*(%d*)[dD](%d+)%s*$")
+            if faces == nil then
+                return nil
+            end
+            return math.tointeger(tonumber(count) or 1), math.tointeger(tonumber(faces))
+        end
+    end
+    return nil
+end
+
+--Accepts one collar prompt, as its Activate button does. Accept each only once: a
+--collar accepted twice leaves two casts stuck waiting on each other.
+--- @param entry {token: CharacterToken, triggerid: string}
+--- @return boolean accepted false when the prompt was already answered or is gone
+local function AcceptCollarPrompt(entry)
+    local token = entry.token
+    if not token.valid then
+        return false
+    end
+    local accepted = false
+    token:ModifyProperties{
+        description = "Detonate Loyalty Collars",
+        undoable = false,
+        execute = function()
+            local trigger = (token.properties:GetAvailableTriggers(true) or {})[entry.triggerid]
+            if trigger ~= nil and not trigger.triggered then
+                trigger.triggered = true
+                token.properties:DispatchAvailableTrigger(trigger)
+                accepted = true
+            end
+        end,
+    }
+    return accepted
+end
+
+--Until this dmhub.Time() a Detonate All roll is in the air on this client, and the
+--banner hides so it cannot be pressed twice. A time, so a roll that never lands cannot
+--hide it for good.
+local g_detonateRollingUntil = 0
+
+--Throws every waiting collar's dice in one roll and, once they land, sets each collar off
+--with its own dice as its damage. A collar whose damage is not plain dice rolls for itself.
+local function DetonateAll()
+    --Look the prompts up again: some may have been answered since the banner last checked.
+    local rolled = {}
+    local terms = {}
+    for _, entry in ipairs(OpenCollarPrompts()) do
+        local props = entry.token.properties
+        local trigger = (props:GetAvailableTriggers(true) or {})[entry.triggerid]
+        local ability = trigger ~= nil and CollarAbility(props, trigger.abilityGuid) or nil
+        local count, faces = nil, nil
+        if ability ~= nil then
+            count, faces = CollarDice(ability)
+        end
+        if count ~= nil and faces ~= nil then
+            rolled[#rolled+1] = { entry = entry, count = count }
+            terms[#terms+1] = string.format("%dd%d", count, faces)
+        else
+            AcceptCollarPrompt(entry)
+        end
+    end
+    if #rolled == 0 then
+        return
+    end
+
+    g_detonateRollingUntil = dmhub.Time() + DETONATE_ROLL_SECONDS
+    dmhub.Roll{
+        roll = table.concat(terms, " + "),
+        description = "Loyalty Collars",
+        tokenid = rolled[1].entry.token.charid,
+        dmonly = GetRollVisibility() == "dm",
+        complete = function(rollInfo)
+            g_detonateRollingUntil = 0
+            if mod.unloaded then
+                return
+            end
+            --The dice come back in the order of the roll, so each collar takes the next ones.
+            local dice = {}
+            for _, die in ipairs(rollInfo.rolls or {}) do
+                if not die.dropped then
+                    dice[#dice+1] = die.result
+                end
+            end
+            local index = 1
+            for _, collar in ipairs(rolled) do
+                local damage = 0
+                for _ = 1, collar.count do
+                    damage = damage + (dice[index] or 0)
+                    index = index + 1
+                end
+                g_detonations[collar.entry.token.charid] = { damage = damage, rolledAt = dmhub.Time() }
+                if not AcceptCollarPrompt(collar.entry) then
+                    g_detonations[collar.entry.token.charid] = nil
+                end
+            end
+        end,
+    }
+end
+
+--Shown on the banner at the top of the screen, just below the "choose which minions
+--die" notice (priority 1100): a minion's collar only asks once its death is chosen.
+Tip = rawget(_G, "Tip") or {}
+Tip.notices = Tip.notices or {}
+Tip.notices["detonate-loyalty-collars"] = {
+    id = "detonate-loyalty-collars",
+    priority = 1090,
+    text = function()
+        --Hidden with no Director to press it (Encounter of the Week, where the host is a
+        --player who must not answer for the Monster AI's monsters), and while a Detonate
+        --All throw is in the air.
+        if dmhub.directorlessPlay == true or dmhub.Time() < g_detonateRollingUntil then
+            return nil
+        end
+
+        local count = #OpenCollarPrompts()
+        if count == 0 then
+            return nil
+        end
+
+        local text = "A loyalty collar is ready to detonate"
+        if count > 1 then
+            text = string.format("%d loyalty collars are ready to detonate", count)
+        end
+
+        return text, {
+            action = {
+                text = "Detonate All",
+                press = DetonateAll,
+            },
+        }
+    end,
+}

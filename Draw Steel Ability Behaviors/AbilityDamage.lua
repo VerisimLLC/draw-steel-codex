@@ -189,7 +189,7 @@ function ActivatedAbilityDamageBehavior:Cast(ability, casterToken, targets, opti
 			return false
 		end
 
-		rollid = dialog.data.ShowDialog{
+		local dialogArgs = {
 			title = title,
 			description = description,
 			roll = rollStr,
@@ -391,6 +391,14 @@ function ActivatedAbilityDamageBehavior:Cast(ability, casterToken, targets, opti
 				end
 			end
 		}
+
+		--Whoever started the cast can change the roll card's options just before it shows,
+		--e.g. to put an already-rolled number in place of the dice. This runs after the dice
+		--were noted above, so damage triggers still see what dice the damage came from.
+		if options.adjustDamageRollDialog ~= nil then
+			options.adjustDamageRollDialog(dialogArgs)
+		end
+		rollid = dialog.data.ShowDialog(dialogArgs)
 
 		while not rollComplete do
 			if rollCanceled then

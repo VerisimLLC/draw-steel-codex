@@ -3494,6 +3494,23 @@ function ActivatedAbility.RegisterCastStartHandler(fn, priority)
 	end)
 end
 
+--- Finishes a cast that is refused before it starts, as an aborted cast. Its caller may
+--- be waiting on it: a triggered ability's finish handlers complete the Monster AI's
+--- reaction wait and release event waits. Does nothing if the cast already finished.
+--- @param ability ActivatedAbility
+--- @param casterToken nil|CharacterToken
+--- @param options nil|table
+function ActivatedAbility.FinishRefusedCast(ability, casterToken, options)
+	if options == nil or options.executedFinish then
+		return
+	end
+	options.executedFinish = true
+	options.abort = true
+	for _,handler in ipairs(options.OnFinishCastHandlers or {}) do
+		handler(ability, casterToken, options)
+	end
+end
+
 --casterToken: a token representing the caster.
 --targets: a list of { loc = (loc object), token = (optional)token }
 --- @param casterToken CharacterToken
@@ -3509,13 +3526,7 @@ function ActivatedAbility:Cast(casterToken, targets, options)
 		--The cast never starts, but its caller may be waiting on it: a triggered
 		--ability's finish handlers complete the Monster AI's reaction wait and
 		--release event waits (237AHPF5 hung on Judgment). Run them as an abort.
-		if options ~= nil and not options.executedFinish then
-			options.executedFinish = true
-			options.abort = true
-			for _,handler in ipairs(options.OnFinishCastHandlers or {}) do
-				handler(self, casterToken, options)
-			end
-		end
+		ActivatedAbility.FinishRefusedCast(self, casterToken, options)
 		return
 	end
 

@@ -618,16 +618,7 @@ function TriggeredAbility:Cast(casterToken, targets, options)
     end
 
     if casterToken == nil or not casterToken.valid or casterToken.despawned or CollarCastRunning(casterToken) then
-        print(string.format("LOYALTYCOLLAR:: dropped a second collar cast for %s", casterToken ~= nil and tostring(casterToken.charid) or "?"))
-        --Finish it as an aborted cast so whatever waits on this trigger (the Monster AI,
-        --an event wait) is released.
-        if options ~= nil and not options.executedFinish then
-            options.executedFinish = true
-            options.abort = true
-            for _, handler in ipairs(options.OnFinishCastHandlers or {}) do
-                handler(self, casterToken, options)
-            end
-        end
+        ActivatedAbility.FinishRefusedCast(self, casterToken, options)
         return
     end
 

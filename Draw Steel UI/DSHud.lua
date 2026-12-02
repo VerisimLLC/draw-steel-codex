@@ -269,6 +269,12 @@ function GameHud.TokenMoving(self, token, path)
                 statusText = statusText .. "\n" .. tr("<color=#ff0000><b>You cannot shift.</b></color>")
             end
         end
+
+        --Strict movement rules only: shifting out of difficult terrain you stand in.
+        local terrainReminder = creature:ShiftBlockedByTerrainReminder()
+        if terrainReminder ~= nil then
+            statusText = statusText .. "\n" .. tr(terrainReminder)
+        end
 	end
 
     local hazards = path:CalculateHazards(token)

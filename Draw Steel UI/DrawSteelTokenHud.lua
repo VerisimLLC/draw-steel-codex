@@ -421,6 +421,32 @@ TokenUI.RegisterIcon{
     showToEnemies = true,
 }
 
+--Red boot: the creature can't shift right now. Worked out when the HUD draws,
+--so it follows the creature in and out of difficult terrain at once.
+TokenUI.RegisterIcon{
+    id = "cannotshift",
+    Calculate = function(creature)
+        local reason = creature:ShiftBlockedReason()
+        if reason == nil then
+            return nil
+        end
+        return {
+            id = "cannotshift",
+            icon = "panels/character-sheet/walking-boot.png",
+            style = {
+                bgcolor = "#ff3030",
+            },
+            hoverText = string.format("This creature can not shift currently.\n<i>Reason: %s.</i>", reason),
+        }
+    end,
+
+    showToAll = true,
+    showToGM = true,
+    showToController = true,
+    showToFriends = true,
+    showToEnemies = true,
+}
+
 --the dying icon configuration.
 TokenUI.RegisterIcon{
     id = "dying",

@@ -11049,21 +11049,11 @@ local function RemoveTokenTargeting()
 end
 
 
---- True when strict forced-movement enforcement should currently apply. The
---- "Strictly Enforce Ability Movement Rules" game setting must be on, and the actor must be
---- a PLAYER -- OR a GM who is currently viewing the world as a player (Show Token
---- Vision, or logged in as a token). Plain GM view is exempt, matching
---- strict:resources / strict:targeting. The token-vision/logged-in-as cases let the
---- rules be exercised and tested from the player's perspective.
+--- True when strict forced-movement enforcement should currently apply: see
+--- StrictMovementEnforced in DMHub Utils/Utils.lua for who is bound.
 --- @return boolean
 local function ForcedMoveEnforcementActive()
-    if not dmhub.GetSettingValue("strict:movement") then
-        return false
-    end
-    if not dmhub.isDM then
-        return true
-    end
-    return dmhub.tokenVision ~= nil or dmhub.tokensLoggedInAs ~= nil
+    return StrictMovementEnforced()
 end
 
 --- Strict movement: true when a player picks a square outside the drawn radius for a
@@ -11399,6 +11389,11 @@ local function CreateShiftController()
             end
 
             m_label.text = "You are shifting. You can choose to move normally instead."
+            --Strict movement rules only. Display only: the shift stays the player's choice.
+            local terrainReminder = g_token ~= nil and g_token.properties:ShiftBlockedByTerrainReminder() or nil
+            if terrainReminder ~= nil then
+                m_label.text = m_label.text .. "\n" .. terrainReminder
+            end
             element.value = true
         end,
         change = function(element)

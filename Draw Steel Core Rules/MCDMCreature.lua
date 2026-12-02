@@ -4617,33 +4617,9 @@ creature.RegisterSymbol {
 
 creature.RegisterSymbol {
     symbol = "indifficultterrain",
+    --- @param c creature
     lookup = function(c)
-        -- Flying or burrowing creatures are not affected by difficult terrain.
-        local moveType = c:CurrentMoveType()
-        if moveType == "fly" or moveType == "burrow" then
-            return false
-        end
-
-        -- Creatures that ignore difficult terrain are not affected.
-        if c:IgnoreDifficultTerrain() then
-            return false
-        end
-
-        local token = dmhub.LookupToken(c)
-        if token == nil or not token.valid then
-            return false
-        end
-
-        -- Check all occupied tiles for difficult terrain (tile rules + auras). Passing
-        -- the token skips terrain it ignores by keyword (e.g. Can't Take Hold vs Magic).
-        local locs = token.locsOccupying
-        for _, loc in ipairs(locs) do
-            if dmhub.IsLocDifficultTerrain(loc, token) then
-                return true
-            end
-        end
-
-        return false
+        return c:InDifficultTerrain()
     end,
     help = {
         name = "In Difficult Terrain",
@@ -7940,6 +7916,84 @@ function creature:CanShareSpaceWith(otherToken)
     end
     return SharesSpaceByTrait(self, ourToken, otherToken) or SharesSpaceByTrait(otherToken.properties, otherToken, ourToken)
 end
+
+--Cannot shift: shared by the token's red boot, the trigger prompt warning and
+--the strict-mode shift reminder, so all three always agree. Display only.
+
+--- True if the creature stands in difficult terrain that affects it. Flying or
+--- burrowing creatures, and creatures that ignore difficult terrain, are not affected.
+--- @return boolean
+function creature:InDifficultTerrain()
+    local moveType = self:CurrentMoveType()
+    if moveType == "fly" or moveType == "burrow" then
+        return false
+    end
+
+    if self:IgnoreDifficultTerrain() then
+        return false
+    end
+
+    local token = dmhub.LookupToken(self)
+    if token == nil or not token.valid then
+        return false
+    end
+
+    --Any occupied tile counts (tile rules and auras). Passing the token skips
+    --terrain it ignores by keyword (e.g. Can't Take Hold vs Magic).
+    for _, loc in ipairs(token.locsOccupying) do
+        if dmhub.IsLocDifficultTerrain(loc, token) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- True if difficult terrain is what stops this creature from shifting right now.
+--- False when "Shift Disabled" (e.g. Slowed) already stops it, so callers that
+--- report that separately do not report it twice.
+--- @return boolean
+function creature:CannotShiftBecauseOfDifficultTerrain()
+    if (self:CalculateNamedCustomAttribute("Shift Disabled") or 0) > 0 then
+        return false
+    end
+    if self:CanNavigateDifficultTerrain{shifting = true} then
+        return false
+    end
+    return self:InDifficultTerrain()
+end
+
+--- Why this creature can't shift right now, as a short phrase for the player,
+--- or nil if it can. "Shift Disabled" names its source (e.g. "Slowed"), the way
+--- the movement tooltip does; otherwise standing in difficult terrain.
+--- @return string|nil
+function creature:ShiftBlockedReason()
+    if (self:CalculateNamedCustomAttribute("Shift Disabled") or 0) > 0 then
+        local reason = nil
+        for _,modification in ipairs(self:DescribeModificationsToNamedCustomAttribute("Shift Disabled")) do
+            reason = modification.key
+        end
+        return reason or "an effect"
+    end
+    if self:CannotShiftBecauseOfDifficultTerrain() then
+        return "standing in difficult terrain"
+    end
+    return nil
+end
+
+--- Red reminder shown when the player tries to shift while standing in difficult
+--- terrain, or nil. Strict movement rules only (see StrictMovementEnforced).
+--- @return string|nil
+function creature:ShiftBlockedByTerrainReminder()
+    if not StrictMovementEnforced() then
+        return nil
+    end
+    if not self:CannotShiftBecauseOfDifficultTerrain() then
+        return nil
+    end
+    return "<color=#ff0000>This creature is in difficult terrain so cannot shift.</color>"
+end
+--End cannot shift.
 
 --- @param flags {shifting: boolean} if true, the creature is shifting.
 --- @return boolean true if the creature can navigate difficult terrain, false if it cannot.

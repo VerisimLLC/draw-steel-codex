@@ -725,6 +725,13 @@ mod.shared.CreateTriggerPanel = function()
 							panel = nil
 						end
 
+						--Red note when the trigger would shift its owner but the owner can't
+						--shift. That can change while the prompt is up (stepping out of terrain).
+						local shiftWarning = trigger:ShiftBlockedWarning(g_token.properties)
+						if panel ~= nil and panel.data.shiftWarning ~= shiftWarning then
+							panel = nil
+						end
+
 						if panel == nil then
 							--A trigger with several modes draws one card per mode. The
 							--trigger's own name and prompt then move to heading boxes
@@ -1666,6 +1673,11 @@ mod.shared.CreateTriggerPanel = function()
 									interactable = false,
 									text = "No creature can take the strike.",
 								},
+								gui.Label{
+									classes = {"triggerUnavailableNote", cond(shiftWarning == nil, "collapsed")},
+									interactable = false,
+									text = shiftWarning or "",
+								},
 								gui.Panel{
 									width = "100%",
 									height = "auto",
@@ -1814,6 +1826,11 @@ mod.shared.CreateTriggerPanel = function()
                                             interactable = false,
                                             markdown = true,
                                             text = tostring(option.conditionReason or ""),
+                                        },
+                                        gui.Label{
+                                            classes = {"triggerUnavailableNote", cond(shiftWarning == nil, "collapsed")},
+                                            interactable = false,
+                                            text = shiftWarning or "",
                                         },
                                         gui.Panel{
                                             classes = {cond(#modeTargetPanels == 0, "collapsed")},
@@ -1999,6 +2016,7 @@ mod.shared.CreateTriggerPanel = function()
                                 data = {
                                     targetsKey = targetsKey,
                                     noRetargetChoice = noRetargetChoice,
+                                    shiftWarning = shiftWarning,
                                 },
                                 children = children,
                             }

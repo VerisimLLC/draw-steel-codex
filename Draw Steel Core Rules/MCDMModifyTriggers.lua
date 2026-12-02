@@ -334,6 +334,133 @@ local function TriggerStrikeGrant(triggerInfo, creature)
     return freestrike, signature
 end
 
+--Trigger shift warning: does accepting this prompt make its owner shift?
+--Structural only (no rules-text matching), so a trigger that shifts only in
+--prose is missed. That is accepted: the warning is display only.
+
+--Same purpose as STRIKE_SCAN_DEPTH: real chains are two or three deep.
+local SHIFT_SCAN_DEPTH = 5
+
+--- True if casting this ability would make its CASTER shift: a Relocate
+--- behavior with movement type "shift" (it always moves the caster), found
+--- directly or through Invoke Ability behaviors that the caster itself casts.
+--- An invoke cast by the ability's targets (Ally Shift) moves someone else and
+--- is not followed, unless the ability targets only its caster.
+--- @param ability ActivatedAbility|nil
+--- @param creature creature|nil the creature who would be casting
+--- @param depth number|nil recursion budget; omit at the top level
+--- @return boolean
+local function AbilityShiftsCaster(ability, creature, depth)
+    if ability == nil then
+        return false
+    end
+
+    depth = depth or SHIFT_SCAN_DEPTH
+    if depth <= 0 then
+        return false
+    end
+
+    local behaviors = nil
+    local targetsSelf = false
+    pcall(function()
+        behaviors = ability.behaviors
+        targetsSelf = ability.targetType == "self"
+    end)
+
+    for _,behavior in ipairs(behaviors or {}) do
+        local typeName = behavior.typeName
+        if typeName == "ActivatedAbilityApplyAbilityDurationEffect" then
+            --An effect applied before the shift may be what lets it through
+            --difficult terrain ("Shift ignore Difficult Terrain"). Too costly to
+            --read reliably, so stop: a missed warning beats a wrong one.
+            return false
+        elseif typeName == "ActivatedAbilityRelocateCreatureBehavior" then
+            if behavior:try_get("movementType") == "shift" then
+                return true
+            end
+        elseif typeName == "ActivatedAbilityInvokeAbilityBehavior" then
+            local applyto = behavior:try_get("applyto", "targets")
+            if targetsSelf or applyto == "caster" or applyto == "caster_including_squad" then
+                local inner = nil
+                pcall(function()
+                    local abilityType = behavior:try_get("abilityType", "standard")
+                    if abilityType == "standard" then
+                        inner = MCDMUtils.GetStandardAbility(behavior:try_get("standardAbility", ""))
+                    elseif behavior:CastsAsCustom() then
+                        inner = behavior:HeldAbility(creature)
+                    elseif abilityType == "named" then
+                        inner = FindNamedAbility(creature, behavior:try_get("namedAbility", ""))
+                    end
+                end)
+                if AbilityShiftsCaster(inner, creature, depth - 1) then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
+end
+
+--- True if accepting this prompt would make the creature it belongs to shift.
+--- Covers the three places a prompt's action lives: a power-roll trigger's
+--- trigger-before ability (Parry), an invocation card's standard ability, and
+--- the TriggeredAbility that raised the prompt.
+--- @param triggerInfo ActiveTrigger
+--- @param creature creature
+--- @return boolean
+local function TriggerShiftsOwner(triggerInfo, creature)
+    local powerTableTrigger = triggerInfo.powerRollModifier
+    if powerTableTrigger ~= false and powerTableTrigger ~= nil then
+        local rollModifier = powerTableTrigger:try_get("powerRollModifier")
+        local triggerBefore = rollModifier ~= nil and rollModifier:try_get("hasTriggerBefore", false) and rollModifier:try_get("triggerBefore") or nil
+        if AbilityShiftsCaster(triggerBefore, creature) then
+            return true
+        end
+    end
+
+    --An invocation card is cast by the creature it sits on.
+    local invocation = triggerInfo:try_get("invocation", false)
+    if invocation ~= false and invocation ~= nil then
+        local inner = nil
+        pcall(function()
+            local abilityType = invocation:try_get("abilityType", "standard")
+            if abilityType == "standard" then
+                inner = MCDMUtils.GetStandardAbility(invocation:try_get("standardAbility", ""))
+            elseif abilityType == "named" then
+                inner = FindNamedAbility(creature, invocation:try_get("namedAbility", ""))
+            end
+        end)
+        if AbilityShiftsCaster(inner, creature) then
+            return true
+        end
+    end
+
+    local ability = FindTriggeredAbilityForPrompt(creature, triggerInfo.abilityGuid, triggerInfo.abilityName)
+    return AbilityShiftsCaster(ability, creature)
+end
+
+--- Red warning for a trigger prompt card whose action would shift its owner
+--- while the owner can't shift (Slowed, difficult terrain, ...); nil otherwise.
+--- Display only, and never raises: a failed lookup gives nil.
+--- @param creature creature the creature the prompt belongs to
+--- @return string|nil
+function ActiveTrigger:ShiftBlockedWarning(creature)
+    local warning = nil
+    local ok, err = pcall(function()
+        local reason = creature ~= nil and creature:ShiftBlockedReason() or nil
+        if reason ~= nil and TriggerShiftsOwner(self, creature) then
+            warning = string.format("This creature cannot shift (%s).", reason)
+        end
+    end)
+    if not ok then
+        print("TRIGGER:: shift warning check failed:", err)
+        return nil
+    end
+    return warning
+end
+--End trigger shift warning.
+
 --- Creates a symbol-lookup object for an ActiveTrigger so it can be used in GoblinScript.
 --- @param triggerInfo ActiveTrigger
 --- @param creature creature|nil the creature the trigger belongs to; needed to

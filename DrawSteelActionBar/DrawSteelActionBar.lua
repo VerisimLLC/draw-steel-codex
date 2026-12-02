@@ -14227,7 +14227,10 @@ CreateAbilityController = function()
                             m_markLineOfSight = dmhub.MarkLineOfSight(ray.a, ray.b, ray.a.properties:GetPierceWalls(), GetArrowColor(g_currentAbility, ray.a, ray.b), EffectiveArrowRange(ray.a, ray.b, range, g_currentAbility))
                             AddModifierLabelsToMarker(m_markLineOfSight, ray.a, ray.b, g_currentAbility, range)
                             m_markLineOfSightToken = targetToken
-                            m_markLineOfSightSourceToken = g_token
+                            --The arrow can start at a squad minion or at another creature the ability
+                            --is used from. The attack diagram, and the arrow kept after a click, must
+                            --start there too, or the diagram is drawn from the wrong creature.
+                            m_markLineOfSightSourceToken = ray.a
                         end
                         break
                     end

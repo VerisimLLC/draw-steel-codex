@@ -2383,6 +2383,51 @@ dmhub.TokenMovingOnPath = function(args)
 end
 
 
+
+--Ambience
+
+
+--Use this one as the Generic fallback for any unsupported surface
+audio.SoundEvent{
+    name = "Ambience_Weather_Rain_Dirt_Medium",
+    mixgroup = "ambience",
+    sounds = {"amb/Amb_Weath_Rain_Field_Medium_01.wav","amb/Amb_Weath_Rain_Field_Medium_02.wav","amb/Amb_Weath_Rain_Field_Medium_03.wav"},
+    volume = 0.08,
+    
+}
+
+
+--For forests.
+audio.SoundEvent{
+    name = "Ambience_Weather_Rain_Foliage_Medium",
+    mixgroup = "ambience",
+    sounds = {"amb/Amb_Weath_Rain_Foliage_Medium_01.wav","amb/Amb_Weath_Rain_Foliage_Medium_02.wav","amb/Amb_Weath_Rain_Foliage_Medium_03.wav"},
+    volume = 0.08,
+    
+}
+
+--for stone, or streets/towns
+audio.SoundEvent{
+    name = "Ambience_Weather_Rain_Stone_Medium",
+    mixgroup = "ambience",
+    sounds = {"amb/Amb_Weath_Rain_Stone_Medium_01.wav","Amb_Weath_Rain_Stone_Medium_02.wav","Amb_Weath_Rain_Stone_Medium_03.wav","Amb_Weath_Rain_Stone_Medium_04.wav","Amb_Weath_Rain_Stone_Medium_05.wav","Amb_Weath_Rain_Stone_Medium_06.wav"},
+    volume = 0.1,
+    
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 Commands.RegisterMacro{
     name = "downloadaudio",
     summary = "download audio assets",
@@ -2391,3 +2436,7 @@ Commands.RegisterMacro{
         audio.DevDownloadAudio()
     end,
 }
+
+
+
+

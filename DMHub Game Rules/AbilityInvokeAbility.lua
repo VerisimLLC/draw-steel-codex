@@ -1286,11 +1286,15 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
                     --player has even seen this prompt. Give the prompt a marker of its
                     --own, made now so the AI never sees a gap; AbilityInvocation:Invoke
                     --completes it on the player's machine.
-                    if symbols.aiActivityId ~= nil and target.token.playerControlled then
+                    --The AI's own casts carry no aiActivityId (only hero reactions to
+                    --them do), so fall back to the action it is running now. Without it
+                    --a goblin escaping a hero's grab moved on before the strike was answered.
+                    local aiActivityId = symbols.aiActivityId or creature.GetAIActivityInProgress()
+                    if aiActivityId ~= nil and target.token.playerControlled then
                         local aiReactionId = dmhub.GenerateGuid()
-                        invocation.aiActivityId = symbols.aiActivityId
+                        invocation.aiActivityId = aiActivityId
                         invocation.aiReactionId = aiReactionId
-                        target.token.properties:BeginPendingAIActivityReaction(symbols.aiActivityId, aiReactionId,
+                        target.token.properties:BeginPendingAIActivityReaction(aiActivityId, aiReactionId,
                             ability.name, "resolving")
                     end
 

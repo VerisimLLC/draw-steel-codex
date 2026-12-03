@@ -12889,6 +12889,14 @@ function creature:RelayEventToController(eventName, info, activecontroller, abil
         local serializedInfo = {}
         local visited = {}
         for k,v in pairs(info) do
+            if type(v) == "function" then
+                --GenerateSymbols wrappers (a forced move's attacker, a collision's pusher):
+                --unwrap to the creature so it travels as a charid ref instead of being
+                --dropped, as SerializeTriggerContext does for trigger prompts.
+                local unwrapped = nil
+                pcall(function() unwrapped = v("self") end)
+                v = unwrapped
+            end
             if type(v) == "table" then
                 local id = dmhub.LookupTokenId(v)
                 if id ~= nil then

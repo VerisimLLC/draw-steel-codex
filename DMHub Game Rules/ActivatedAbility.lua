@@ -4536,10 +4536,10 @@ function ActivatedAbility:GetOuterAbility(casterToken, options)
     if cast == nil or cast:try_get("ability") == nil or rawequal(cast.ability, self) then
         return nil
     end
-    if outerCastBySameCreature() == nil then
-        return nil
-    end
-    return cast.ability
+    --The joined cast can belong to another creature: a trigger set off by an enemy's
+    --strike carries that strike's cast. So report this creature's own enclosing cast.
+    local outer = outerCastBySameCreature()
+    return outer ~= nil and outer.ability or nil
 end
 
 --- True when this ability is being used as part of another ability of the same
@@ -4555,9 +4555,9 @@ end
 
 --- What the use/finish events pass as "Outer Ability" when there is no outer ability:
 --- a blank ability with no keywords or characteristics that is neither a main nor a
---- triggered action. A formula cannot test for a missing ability first, because
---- GoblinScript evaluates both sides of "or" and reading a field of nil raises.
---- It is a game type, not a symbol function, so it survives a relay to another client.
+--- triggered action. Formulas read its fields without checking for a missing ability
+--- (GoblinScript evaluates both sides of "or", and reading a field of nil fails). It is
+--- a real ability object, so it still arrives when the event is sent to another player.
 --- @return ActivatedAbility
 function ActivatedAbility.NoOuterAbility()
     return ActivatedAbility.new{ name = "", behaviors = {} }
@@ -4565,8 +4565,9 @@ end
 
 --- The "Part Of Another Ability" and "Outer Ability" values for this ability's use/finish
 --- events. The flag comes from IsPartOfAnotherAbility, so code that overrides that function
---- still decides it. If an override sets the flag but no outer cast is found, the ability
---- is its own Outer Ability, so a once-per-action rule (Bleeding) still treats it as counted.
+--- still decides it. If an override reports a nested cast but no outer cast is running, the
+--- ability stands in as its own Outer Ability, so Bleeding skips it as it skipped every
+--- nested ability before.
 --- @param casterToken CharacterToken
 --- @param options nil|table The cast options.
 --- @return boolean partOfAnother

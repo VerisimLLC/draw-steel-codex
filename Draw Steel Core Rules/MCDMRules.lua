@@ -1354,7 +1354,7 @@ local g_abilitySymbols = {
     {
         name = "Outer Ability",
         type = "ability",
-        desc = "When Part Of Another Ability is true, the ability this one was used as part of: the Charge behind a Charge's free strike, or the Opportunity Attack behind its free strike (the ability itself if no outer one is found). Otherwise it is a blank ability: no keywords or characteristics, and neither a main action nor a triggered action. Bleeding uses it to skip an inner ability only when the outer one already counted.",
+        desc = "When Part Of Another Ability is true, the ability this one was used as part of: the Charge behind a Charge's free strike, or the Opportunity Attack behind its free strike. Otherwise a blank ability with no keywords or characteristics that is neither a main action nor a triggered action. Bleeding uses it so that an inner ability bleeds only when the outer one didn't.",
     },
 }
 

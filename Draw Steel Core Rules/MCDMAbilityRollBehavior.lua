@@ -73,6 +73,19 @@ ActivatedAbilityPowerRollBehavior = RegisterGameType("ActivatedAbilityPowerRollB
 --including its trailing whitespace.
 local g_tierDamageTypes = "([a-zA-Z]+(?:(?:,\\s*[a-zA-Z]+)*,?\\s+or\\s+[a-zA-Z]+)?\\s+)?"
 
+--The rest of a tier's damage after its first term: any further dice terms
+--("+ 9d6"), the optional damage type, then "damage".
+local g_tierDamageTail = "\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage"
+
+--A tier's flat damage number, in the named group "damage": 20 in "20 + 9d6 fire
+--damage". The lookbehind stops a die size (the 6 of 9d6) being read as the number.
+--Other files use it through RollPropertiesPowerTable.MatchFlatDamage.
+local g_tierFlatDamage = "(?<![\\dd])(?<damage>\\d+)" .. g_tierDamageTail
+
+--The first dice term of a tier, in the named group "dice": 9d6 in "9d6 damage".
+--Other files use it through RollPropertiesPowerTable.MatchDiceOnlyDamage.
+local g_tierDiceDamage = "(?<![\\dd])(?<dice>\\d+d\\d+)" .. g_tierDamageTail
+
 ActivatedAbilityPowerRollBehavior.summary = 'Roll on Power Table'
 ActivatedAbilityPowerRollBehavior.rule = ''
 
@@ -3528,15 +3541,33 @@ end
 --- @return table<string, number>
 function RollPropertiesPowerTable.DamageByType(tier)
     local result = {}
-    --the optional dice part keeps "3 + 1d6 damage" reading as 3, as ModifyDamage does.
-    for _, match in ipairs(regex.MatchAll(tier or "", "(?<![\\dd])(\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage")) do
-        local typeName = string.lower(trim(match[3] or ""))
+    --MatchAll numbers named groups after unnamed ones: [2] is the damage type
+    --(from g_tierDamageTypes) and [3] the "damage" number.
+    for _, match in ipairs(regex.MatchAll(tier or "", g_tierFlatDamage)) do
+        local typeName = string.lower(trim(match[2] or ""))
         if typeName == "" then
             typeName = "untyped"
         end
-        result[typeName] = (result[typeName] or 0) + (tonumber(match[2]) or 0)
+        result[typeName] = (result[typeName] or 0) + (tonumber(match[3]) or 0)
     end
     return result
+end
+
+--- Finds a tier's flat damage number: 20 in "20 + 9d6 fire damage". Dice terms and a
+--- damage type may sit between the number and "damage"; a die size is never taken as
+--- the number, so a bonus added to it can't turn 9d6 into 9d9.
+--- @param tier string
+--- @return nil|table<string, string|{value: string, index: integer, length: integer}> match match.damage is the number's value, index and length; nil when the tier has no flat damage
+function RollPropertiesPowerTable.MatchFlatDamage(tier)
+    return regex.MatchGroups(tier, g_tierFlatDamage, {indexes = true})
+end
+
+--- Finds the first dice term of a tier's damage: 9d6 in "9d6 fire damage". It also
+--- matches "20 + 9d6 damage", so call it only when MatchFlatDamage finds nothing.
+--- @param tier string
+--- @return nil|table<string, string|{value: string, index: integer, length: integer}> match match.dice is the dice term's value, index and length; nil when the tier has no dice damage
+function RollPropertiesPowerTable.MatchDiceOnlyDamage(tier)
+    return regex.MatchGroups(tier, g_tierDiceDamage, {indexes = true})
 end
 
 function RollPropertiesPowerTable:HasForcedMovement()
@@ -3603,7 +3634,7 @@ function RollPropertiesPowerTable:ModifyDamage(damage)
 
     for i,tier in ipairs(self.tiers) do
         --account for damage dice possibility as well as damage type.
-        local match = regex.MatchGroups(tier, "(?<![\\dd])(?<damage>\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage", {indexes = true})
+        local match = RollPropertiesPowerTable.MatchFlatDamage(tier)
         if match ~= nil then
             local index = match.damage.index
             local length = match.damage.length
@@ -3668,7 +3699,7 @@ end
 --regex rewrite in ModifyDamage but for one tier (so per-tier deltas can differ).
 --Returns the tier unchanged if it contains no damage number.
 local function AddDamageToTierText(tier, amount)
-    local match = regex.MatchGroups(tier, "(?<![\\dd])(?<damage>\\d+)\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage", {indexes = true})
+    local match = RollPropertiesPowerTable.MatchFlatDamage(tier)
     if match == nil then
         return tier
     end

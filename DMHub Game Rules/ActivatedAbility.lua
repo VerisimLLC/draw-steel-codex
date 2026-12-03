@@ -2470,7 +2470,8 @@ function ActivatedAbility:FireUseAbility(casterToken, options)
 			}
 		end
 
-        casterToken.properties:DispatchEvent("useability", {usedability = self, cast = options.symbols and options.symbols.cast, partofanotherability = self:IsPartOfAnotherAbility(casterToken, options)})
+        local partOfAnother, outerAbility = self:GetAbilityEventNesting(casterToken, options)
+        casterToken.properties:DispatchEvent("useability", {usedability = self, cast = options.symbols and options.symbols.cast, partofanotherability = partOfAnother, outerability = outerAbility})
 
         for _,target in ipairs(options.targets or {}) do
             if target.token ~= nil then
@@ -3220,7 +3221,8 @@ function ActivatedAbility:FinishCast(casterToken, options)
 	--use an ability" triggers such as Bleeding. A cast that paid and then stopped still counts.
 	local cancelledUnpaid = options ~= nil and options.abort and not options.pay
 	if self:CountsAsRegularAbilityCast() and not cancelledUnpaid and casterToken ~= nil and casterToken.valid and casterToken.properties ~= nil then
-        casterToken.properties:DispatchEvent("finishability", {usedability = self, cast = options.symbols and options.symbols.cast, partofanotherability = self:IsPartOfAnotherAbility(casterToken, options)})
+        local partOfAnother, outerAbility = self:GetAbilityEventNesting(casterToken, options)
+        casterToken.properties:DispatchEvent("finishability", {usedability = self, cast = options.symbols and options.symbols.cast, partofanotherability = partOfAnother, outerability = outerAbility})
     end
 end
 
@@ -4482,31 +4484,36 @@ function ActivatedAbility:CountsAsRegularAbilityCast()
     return self.countsAsCast and self.categorization ~= "Hidden"
 end
 
---- True when this ability is being used as part of another ability of the same
---- creature: the free strike a Riposte or a Charge makes. The use/finish events
---- expose it as "Part Of Another Ability", so a rule that happens once per action
---- (Bleeding) can count the outer ability alone, while per-strike rules still fire.
---- An ability invoked for a different creature (an ally's signature ability from
---- the Tactician's Strike Now) is that creature's own use, so it returns false.
+--- The ability this one is being used as part of, or nil when it stands alone: the
+--- Charge or Riposte behind the free strike it makes, or the Opportunity Attack
+--- trigger behind its free strike. Only the same creature's abilities count: an
+--- ability invoked for a different creature (an ally's signature ability from the
+--- Tactician's Strike Now) is that creature's own use, so it returns nil.
+--- The use/finish events pass it as "Outer Ability", so a once-per-action rule
+--- (Bleeding) can skip an inner ability only when the outer one already counted.
 --- @param casterToken CharacterToken|nil
 --- @param options nil|table The cast options (options.symbols.cast is the cast this ability joined).
---- @return boolean
-function ActivatedAbility:IsPartOfAnotherAbility(casterToken, options)
+--- @return ActivatedAbility|nil
+function ActivatedAbility:GetOuterAbility(casterToken, options)
     if casterToken == nil then
-        return false
+        return nil
     end
 
     --Each cast runs on its own coroutine, so an outer ability by this same creature
-    --that is still resolving shows up here as another live cast.
-    local hasOuterCastBySameCreature = function()
+    --that is still resolving shows up here as another live cast. If several are,
+    --the one that started last is the closest enclosing ability.
+    local outerCastBySameCreature = function()
+        local closest = nil
         for co,info in pairs(ActivatedAbility.coroutineStorage) do
             if co ~= coroutine.running() and coroutine.status(co) ~= "dead"
                 and not rawequal(info.ability, self)
                 and info.casterToken ~= nil and info.casterToken.valid and info.casterToken.charid == casterToken.charid then
-                return true
+                if closest == nil or (info.startTime or 0) > (closest.startTime or 0) then
+                    closest = info
+                end
             end
         end
-        return false
+        return closest
     end
 
     --Invoked straight from an invoke behavior: the clone names who invoked it.
@@ -4517,7 +4524,8 @@ function ActivatedAbility:IsPartOfAnotherAbility(casterToken, options)
         invoker = invoker("self")
     end
     if invoker ~= nil and dmhub.LookupTokenId(invoker) == casterToken.charid then
-        return hasOuterCastBySameCreature()
+        local outer = outerCastBySameCreature()
+        return outer ~= nil and outer.ability or nil
     end
 
     --A prompt (Charge's "Choose Charging Attack", Riposte's free strike) casts a
@@ -4526,9 +4534,49 @@ function ActivatedAbility:IsPartOfAnotherAbility(casterToken, options)
     --still running while it resolves.
     local cast = options ~= nil and options.symbols ~= nil and options.symbols.cast or nil
     if cast == nil or cast:try_get("ability") == nil or rawequal(cast.ability, self) then
-        return false
+        return nil
     end
-    return hasOuterCastBySameCreature()
+    if outerCastBySameCreature() == nil then
+        return nil
+    end
+    return cast.ability
+end
+
+--- True when this ability is being used as part of another ability of the same
+--- creature (see GetOuterAbility). The use/finish events expose it as "Part Of
+--- Another Ability", so a rule that happens once per action can count the outer
+--- ability alone, while per-strike rules still fire.
+--- @param casterToken CharacterToken|nil
+--- @param options nil|table The cast options (options.symbols.cast is the cast this ability joined).
+--- @return boolean
+function ActivatedAbility:IsPartOfAnotherAbility(casterToken, options)
+    return self:GetOuterAbility(casterToken, options) ~= nil
+end
+
+--- What the use/finish events pass as "Outer Ability" when there is no outer ability:
+--- a blank ability with no keywords or characteristics that is neither a main nor a
+--- triggered action. A formula cannot test for a missing ability first, because
+--- GoblinScript evaluates both sides of "or" and reading a field of nil raises.
+--- It is a game type, not a symbol function, so it survives a relay to another client.
+--- @return ActivatedAbility
+function ActivatedAbility.NoOuterAbility()
+    return ActivatedAbility.new{ name = "", behaviors = {} }
+end
+
+--- The "Part Of Another Ability" and "Outer Ability" values for this ability's use/finish
+--- events. The flag comes from IsPartOfAnotherAbility, so code that overrides that function
+--- still decides it. If an override sets the flag but no outer cast is found, the ability
+--- is its own Outer Ability, so a once-per-action rule (Bleeding) still treats it as counted.
+--- @param casterToken CharacterToken
+--- @param options nil|table The cast options.
+--- @return boolean partOfAnother
+--- @return ActivatedAbility outerAbility NoOuterAbility() when the flag is not set.
+function ActivatedAbility:GetAbilityEventNesting(casterToken, options)
+    local outerAbility = self:GetOuterAbility(casterToken, options)
+    if self:IsPartOfAnotherAbility(casterToken, options) then
+        return true, outerAbility or self
+    end
+    return false, ActivatedAbility.NoOuterAbility()
 end
 
 --- @return boolean

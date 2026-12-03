@@ -1351,6 +1351,11 @@ local g_abilitySymbols = {
         type = "boolean",
         desc = "True when the ability was used as part of another ability of the same creature, such as the free strike a Riposte or a Charge makes. Use 'not Part Of Another Ability' for effects that happen once per action, like Bleeding.",
     },
+    {
+        name = "Outer Ability",
+        type = "ability",
+        desc = "When Part Of Another Ability is true, the ability this one was used as part of: the Charge behind a Charge's free strike, or the Opportunity Attack behind its free strike (the ability itself if no outer one is found). Otherwise it is a blank ability: no keywords or characteristics, and neither a main action nor a triggered action. Bleeding uses it to skip an inner ability only when the outer one already counted.",
+    },
 }
 
 TriggeredAbility.RegisterTrigger{

@@ -25,6 +25,7 @@ MonsterAI = {tactics = {}, behaviors = {}, behaviorSources = {}, try_get = try_g
     LogDecision = noop, SetLogContext = noop, TargetsLogName = tostring, LocLogName = tostring}
 assert(load(section('--"Similar to" ---', "function MonsterAI.MoveMatchesMonster")))()
 assert(load(section("--Behavior modules ---", "--- /testai support")))()
+assert(load(section("--- How many opportunity attacks a move ending at loc provokes: the engine's", "--- The enemies who could make an opportunity attack")))()
 assert(load(section("--- Choose a move for a creature avoiding opportunity attacks.", "function MonsterAI:CalculateMovementPaths")))()
 MonsterAI.opportunityAttackPenalty = 0.8
 
@@ -124,8 +125,8 @@ check(MonsterAI.SimilarMonsterGroup(GroupedProps("Dread Knight", nil, "Human Bla
 check(MonsterAI.SimilarMonsterGroup(GroupedProps("Dread Knight", nil, nil)) == nil, "no similar type, no group")
 
 --- Avoid Opportunity Attacks: the two-pass choice ---------------------------
-local here = {str = "here"}
-local away = {str = "away"}
+local here = {str = "here", x = 0, y = 0, floor = 0}
+local away = {str = "away", x = 2, y = 0, floor = 0}
 local function NewAI()
     local ai = setmetatable({_tmp_aiLogContext = {}}, {__index = MonsterAI})
     ai.paths = {a = {loc = here, cost = 0, provokes = 0}, b = {loc = away, cost = 20, provokes = 1}}

@@ -956,7 +956,7 @@ graveyard.
     still, Czepeku credit; the message "Join in the construction of the
     great Hall of Heroes where the works and deeds of heroes shall be
     recorded!"). Its card is the community project **Build the Hall of
-    Heroes** (`build-hall-of-heroes`, scope `community`, 1000 points, one
+    Heroes** (`build-hall-of-heroes`, scope `community`, 20,000 points, one
     completion, `autoStart`: under way without anyone starting it). Any
     hero spends Downtime Activities on it with the usual project roll
     (Might or Reason; Architecture, Blacksmithing, Carpentry, Mechanics),
@@ -991,7 +991,7 @@ graveyard.
   - **Construction.** Its own map node from day one (independent of the Hall
     of Heroes): the **Town Hall Site** (hammer icon) until the community
     project **Build the Town Hall** (`build-town-hall`, scope `community`,
-    4000 points, one completion, `autoStart`; Might, Reason or Presence;
+    50,000 points, one completion, `autoStart`; Might, Reason or Presence;
     Architecture, Lead, Persuade, Society) completes, then the **Town Hall**
     (scroll icon). Completing it sets `unlocks.townHall` for every account.
     The swap-and-beckon on completion is the Hall's, now shared
@@ -1296,11 +1296,24 @@ graveyard.
       (`EncounterOfTheWeekGame.StartAtCombat`) and skips the after-encounter
       beat and outcome story. The siege is never a Proving Pits encounter
       (`IsDangerRoomEncounter` says no), and the Gate never offers it.
+      (Deadly Mode itself is on every encounter since 2026-12-02: see the
+      difficulty slider under "Challenge Mode".)
       **Full stakes** (David): wounds, death, XP, Victories, treasure and the
       Hall of Heroes as at the Gate (`hall-record` accepts the siege
       encounter though it is not scheduled).
-    - **Deadly Mode** = Challenge Mode applied twice: two difficulty notches
-      (`Notches()`), twice Challenge's Victories. Its party record carries
+    - **Deadly Mode** = Challenge Mode (its one difficulty notch) with every
+      hostile monster one Level higher (`DeadlyLevels()`, added in
+      `LevelBoost` for the spawn, late joiners and reinforcements, and in
+      `LevelSummon` for mid-fight summons; David 2026-12-02 -- it used to be
+      two notches). Victories (David 2026-12-02): Deadly is one more than
+      Challenge, and a win pays every mode up to it the hero has not won, so
+      every path ends at 3 (with a 1-Victory encounter): Deadly first 3,
+      Normal then Deadly 1 + 2, all three in order 1 + 1 + 1. The City marks
+      `completedChallenge` on a Deadly party's heroes (`checkHeroClaim`), the
+      game stamps `data.completedChallenge` and `VictoryAward` reads it. A
+      City without it pays a hero who won the challenge one too many. **Lethal** (David 2026-12-02): a hero who
+      falls is buried (Death), or Lost if the script's `Consequence in Deadly
+      Mode:` line says so; a Retreat line is read as Death. Its party record carries
       `challenge` and `deadly` (`deadlyOf` in lobby-core.ts; the horn says
       "(Deadly Mode)"), and a win is its own completion `key!deadly` (plus
       `key!challenge` and the plain key). The create dialog takes the
@@ -3711,6 +3724,23 @@ Mode -- no authoring. Decisions taken with the user:
   tooltip "Play an especially lethal version of this encounter. Gain an extra
   victory point the first time you win!" (the user's words). Anyone may join
   a challenge party: only the host must be eligible.
+- **Difficulty slider (David 2026-12-02)** replaced the checkbox: Normal ->
+  Challenging -> Deadly, three stops on a track that fills to the chosen one
+  (gold, angry orange `#ff6a1a`, deep red `#b3121b`; `DifficultySlider` in
+  `ShowCreateDialog`). Shown when Challenge is unlocked, as the checkbox was;
+  the Deadly stop is locked until **that encounter's (or part's) Challenge
+  Mode is won on the board it is played from**
+  (`EncounterOfTheWeek.DeadlyUnlocked` = `PartWon(key!challenge)`). So
+  Deadly Mode (see the Great Forge's siege below for its rules) is on every
+  encounter, not only the siege. In the Proving Pits it is practice like the
+  rest (no death, no Victories; the party note there drops "A hero who falls
+  dies", `eotw.party.deadly_note_practice`). For the Pits to know a challenge
+  was won, a won practice challenge is also recorded under `key!challenge`
+  by `record-practice-win`: the game's `eotw:pendingDebrief` entry carries
+  `challenge`, and the town's `MaybeShowDebrief` and the game's
+  `Series.OnNewPart` send the extra key (no server change). Pits challenge
+  wins from before this are not recorded, so Deadly there opens only after a
+  new Pits challenge win.
 - **Victories** (`EncounterOfTheWeekGame.VictoryAward`): a normal win is 1 the
   first time, as before. A challenge win is 1 for a hero who has won the
   normal mode but not the challenge, **2 for a hero who has won neither**
@@ -9502,7 +9532,7 @@ Design: `TEMPLE_BRIEF.md` (locked 2026-11-12, decisions by Jason). Built
 - **An awakened hero returns with Stamina equal to their Recovery value**; a
   hero raised by rite at full Stamina. The client applies it (`ApplyReturns`,
   EotwRoster.lua) and pushes with `ackReturn`; a banner plays in town.
-- **Restore the Temple** (`restore-temple`): community project, 6000 points,
+- **Restore the Temple** (`restore-temple`): community project, 100,000 points,
   two stages (Rebuilding: Might/Agility with Architecture, Mechanics,
   Religion; then Reconsecration: Presence/Intuition with Religion, Lead, History),
   `defaultHidden`. Map node `temple` near the Graveyard (PLACEHOLDER x 0.80,

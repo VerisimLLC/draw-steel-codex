@@ -138,6 +138,7 @@ MonsterAI.MoveMatchesMonster = function() return true end
 MonsterAI.Holds = function() return false end
 --the actor does not avoid opportunity attacks (one scoring pass).
 MonsterAI.OpportunityAttackers = function() return nil end
+MonsterAI.OpportunityAttackThreat = function() return nil end
 local actor = {valid = true, properties = {minion = false, monster_type = "Test",
     has_key = function() return true end}}
 local selector = setmetatable({token = actor, abilities = {}, moves = {}, try_get = try_get}, {__index = MonsterAI})

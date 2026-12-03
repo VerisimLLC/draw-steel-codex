@@ -395,8 +395,13 @@ local function Report(parse)
             --each mode line overrides it in that mode only, so name the mode.
             for _, ins in ipairs(beat.setup or {}) do
                 if ins.kind == "consequence" and ins.mode ~= nil then
+                    --Deadly Mode never retreats (EncounterOfTheWeekGame.Consequence): report what plays.
+                    local consequence = ins.consequence
+                    if ins.mode == "deadly" and consequence == "retreat" then
+                        consequence = "death"
+                    end
                     Row(1, "rule", "%s", T("author.validator.report.setup_consequence_in_mode", {
-                        mode = ins.mode, text = T("author.validator.report.setup_consequence_" .. ins.consequence) }))
+                        mode = ins.mode, text = T("author.validator.report.setup_consequence_" .. consequence) }))
                 end
             end
         end

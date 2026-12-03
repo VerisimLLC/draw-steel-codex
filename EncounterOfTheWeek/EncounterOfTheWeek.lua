@@ -53,6 +53,8 @@ end
 --  data.completedNormal = { [charid] = true }  (Challenge Mode: heroes whose
 --                       owners' town says they have won the normal mode, so
 --                       the challenge is worth one Victory to them, not two.)
+--  data.completedChallenge = { [charid] = true }  (Deadly Mode: heroes who
+--                       have won the challenge, so Deadly pays them one less.)
 --  data.completionChecked = { [userid] = runId }  (a continued series part:
 --                       that player's client has the City's answer on which
 --                       of its heroes already won the part. The host holds
@@ -407,9 +409,9 @@ function EncounterOfTheWeekGame.IsChallenge()
     return challenge
 end
 
---Is this game the encounter's Deadly Mode: Challenge Mode applied twice (a
---project siege offers it once the host has won the Challenge Mode)? A Deadly
---game is a Challenge game too (IsChallenge), and plays one notch harder again.
+--Is this game the encounter's Deadly Mode (offered once the host has won its
+--Challenge Mode, and on the Forge's siege board)? A Deadly game is a Challenge game too
+--(IsChallenge), and every monster is one Level higher on top (DeadlyLevels).
 function EncounterOfTheWeekGame.IsDeadly()
     local deadly = false
     pcall(function()
@@ -430,13 +432,20 @@ end
 
 --How many difficulty notches this game plays at: the admin's setting for the
 --encounter (data.notch, stamped by the host at setup from the pool entry)
---plus one for Challenge Mode (two for Deadly Mode). Positive is harder, 0
---plays as authored.
+--plus one for Challenge Mode (Deadly Mode too: its extra is DeadlyLevels).
+--Positive is harder, 0 plays as authored.
 ---@return integer
 function EncounterOfTheWeekGame.Notches()
     local notch = 0
     pcall(function() notch = math.floor(tonumber(mod:GetDocumentSnapshot(STATE_DOC_ID).data.notch) or 0) end)
-    return notch + cond(EncounterOfTheWeekGame.IsChallenge(), 1, 0) + cond(EncounterOfTheWeekGame.IsDeadly(), 1, 0)
+    return notch + cond(EncounterOfTheWeekGame.IsChallenge(), 1, 0)
+end
+
+--The Levels Deadly Mode adds to every hostile monster, over Challenge Mode's
+--notch: 1 in a Deadly game, else 0.
+---@return integer
+function EncounterOfTheWeekGame.DeadlyLevels()
+    return cond(EncounterOfTheWeekGame.IsDeadly(), 1, 0)
 end
 
 --How the monsters are balanced for this many heroes: returns the hero count
@@ -488,7 +497,7 @@ end
 --Victory or treasure), "death" (buried) or "lost" (in the Graveyard for
 --good). The current part's line for the mode being played ("Consequence in
 --Deadly Mode: Lost"), else its "Consequence:" line, else Retreat. Deadly Mode
---with no line of its own is always Death.
+--is lethal: its own line may make it Lost, but a hero who falls never retreats.
 ---@return string
 function EncounterOfTheWeekGame.Consequence()
     local mode = "normal"
@@ -504,7 +513,7 @@ function EncounterOfTheWeekGame.Consequence()
             consequence, fromModeLine = EncounterScript.FindConsequence(montage.FindMapScript().parse, mode)
         end
     end)
-    if mode == "deadly" and not fromModeLine then
+    if mode == "deadly" and (not fromModeLine or consequence == "retreat") then
         return "death"
     end
     return consequence
@@ -545,11 +554,12 @@ function EncounterOfTheWeekGame.LevelDelta()
 end
 
 --The level boost for a set of monsters spawned together: LevelDelta, plus
---the extra Levels difficulty notches give past a full party (DifficultyBalance).
+--the extra Levels difficulty notches give past a full party (DifficultyBalance),
+--plus Deadly Mode's Level for every monster.
 ---@param extraLevels number|nil
 ---@return number
 function EncounterOfTheWeekGame.LevelBoost(extraLevels)
-    return EncounterOfTheWeekGame.LevelDelta() + (tonumber(extraLevels) or 0)
+    return EncounterOfTheWeekGame.LevelDelta() + (tonumber(extraLevels) or 0) + EncounterOfTheWeekGame.DeadlyLevels()
 end
 
 --Host: level a set of monsters spawned together (the opening fight, or one
@@ -580,6 +590,14 @@ function EncounterOfTheWeekGame.ApplyLevelBoost(charids, boost, reason)
     local total = 0
     for _, charid in ipairs(charids or {}) do
         local token = dmhub.GetTokenById(charid)
+        --a directorless host's GetTokenById misses tokens hidden from players
+        --(hidden ambushers), so look those up on this map directly.
+        if token == nil then
+            local character = dmhub.GetCharacterById(charid)
+            if character ~= nil and not character.despawned and character.mapid == game.currentMapId then
+                token = character
+            end
+        end
         local props = token ~= nil and token.properties or nil
         local entry = nil
         local ok = props ~= nil and pcall(function()
@@ -668,9 +686,43 @@ function EncounterOfTheWeekGame.ApplyLevelBoost(charids, boost, reason)
     return changed
 end
 
+--An encounter group can mark monsters "invisible to players", a switch only a
+--Director turns off. EotW has no Director, and its host cannot see those tokens
+--either, so the Monster AI never plays them and they never appear. Here they
+--start Hidden instead: they come out on their first turn, or when a hero is
+--next to them. Returns the group itself when none are marked, else a copy to
+--spawn from (the encounter's own record is never changed).
+---@param group table an encounter group
+---@return table
+function EncounterOfTheWeekGame.HiddenNotInvisible(group)
+    local invisible = group.invisibleToPlayers
+    if type(invisible) ~= "table" then
+        return group
+    end
+    local marked = false
+    for _, value in pairs(invisible) do
+        if value == true then
+            marked = true
+            break
+        end
+    end
+    if not marked then
+        return group
+    end
+    local copy = DeepCopy(group)
+    copy.startsHidden = copy.startsHidden or {}
+    for slot, value in pairs(invisible) do
+        if value == true then
+            copy.startsHidden[slot] = true
+        end
+    end
+    copy.invisibleToPlayers = nil
+    return copy
+end
+
 --A monster an enemy summons mid-fight moves by LevelDelta rounded to a whole
 --Level, halves rounding up: a Level 1.5 party in a Level 1 encounter meets
---Level 2 summons. Called through the summon behavior's hook
+--Level 2 summons. Deadly Mode adds its Level on top. Called through the summon behavior's hook
 --(ActivatedAbilitySummonBehavior.RegisterSummonHook) on the summoner's
 --client, before the new token's first upload, so it sets properties directly.
 ---@param casterToken CharacterToken
@@ -695,7 +747,7 @@ function EncounterOfTheWeekGame.LevelSummon(casterToken, token)
     if not isMonster then
         return
     end
-    local shift = math.floor(EncounterOfTheWeekGame.LevelDelta() + 0.5)
+    local shift = math.floor(EncounterOfTheWeekGame.LevelDelta() + 0.5) + EncounterOfTheWeekGame.DeadlyLevels()
     if shift == 0 then
         return
     end
@@ -1988,11 +2040,11 @@ function EncounterOfTheWeekGame.RelativeSummoned(charid)
 end
 
 --The Victories this hero's win is worth: the encounter's Victories the first
---time; in Challenge Mode one more for the challenge's first win -- both at
---once for a hero who never won the normal mode, and nothing for one who has
---won the challenge.
+--time; in Challenge Mode one more for the challenge's first win, and in
+--Deadly Mode one more again for Deadly's. A win pays every mode up to it that
+--the hero has not won yet, all at once: Deadly first is worth the same as
+--Normal, then Challenge, then Deadly. Nothing for a hero who has won this mode.
 function EncounterOfTheWeekGame.VictoryAward(charid)
-    local CHALLENGE_VICTORIES = EncounterOfTheWeekGame.CHALLENGE_VICTORIES
     if AlreadyCompletedHeroes()[charid] or EncounterOfTheWeekGame.RelativeSummoned(charid) ~= nil then
         return 0
     end
@@ -2000,18 +2052,22 @@ function EncounterOfTheWeekGame.VictoryAward(charid)
     if not EncounterOfTheWeekGame.IsChallenge() then
         return encounterVictories
     end
-    --Deadly Mode is Challenge Mode twice over: twice the extra Victories.
-    local bonus = cond(EncounterOfTheWeekGame.IsDeadly(), 2 * CHALLENGE_VICTORIES, CHALLENGE_VICTORIES)
-    --heroes whose owners' town says they won the normal mode (data.completedNormal).
-    local wonNormal = false
+    local bonus = EncounterOfTheWeekGame.CHALLENGE_VICTORIES
+    --what the hero's owner's town says they have won (RecordCompletedHeroes).
+    local wonNormal, wonChallenge = false, false
     pcall(function()
-        local stamped = mod:GetDocumentSnapshot(STATE_DOC_ID).data.completedNormal
-        wonNormal = type(stamped) == "table" and stamped[charid] == true
+        local data = mod:GetDocumentSnapshot(STATE_DOC_ID).data
+        wonNormal = type(data.completedNormal) == "table" and data.completedNormal[charid] == true
+        wonChallenge = type(data.completedChallenge) == "table" and data.completedChallenge[charid] == true
     end)
-    if wonNormal then
-        return bonus
+    local award = bonus
+    if not wonNormal then
+        award = award + encounterVictories
     end
-    return encounterVictories + bonus
+    if EncounterOfTheWeekGame.IsDeadly() and not wonChallenge then
+        award = award + bonus
+    end
+    return award
 end
 
 --This player's wins of encounter `key` that have not gone home yet
@@ -2057,6 +2113,8 @@ local function RecordCompletedHeroes(heroes, key, checkedRunId)
     local placed = GetPlacedHeroes(dmhub.loginUserid)
     local completed = {}
     local completedNormal = {}
+    --Deadly Mode: heroes who have won the challenge.
+    local completedChallenge = {}
     local any = false
     for _, h in ipairs(heroes or {}) do
         local charid = placed["lobby:" .. tostring(h.id)]
@@ -2066,6 +2124,10 @@ local function RecordCompletedHeroes(heroes, key, checkedRunId)
         end
         if h.completedNormal == true and charid ~= nil then
             completedNormal[charid] = true
+            any = true
+        end
+        if h.completedChallenge == true and charid ~= nil then
+            completedChallenge[charid] = true
             any = true
         end
     end
@@ -2088,6 +2150,10 @@ local function RecordCompletedHeroes(heroes, key, checkedRunId)
             if challenge then
                 completedNormal[charid] = true
             end
+            --a Deadly win completes the challenge too.
+            if deadly and (won.challenge or won.deadly) then
+                completedChallenge[charid] = true
+            end
         end
     end
     if not any and checkedRunId == nil then
@@ -2107,6 +2173,12 @@ local function RecordCompletedHeroes(heroes, key, checkedRunId)
         doc.data.completedNormal = doc.data.completedNormal or {}
         for charid in pairs(completedNormal) do
             doc.data.completedNormal[charid] = true
+        end
+    end
+    if next(completedChallenge) ~= nil then
+        doc.data.completedChallenge = doc.data.completedChallenge or {}
+        for charid in pairs(completedChallenge) do
+            doc.data.completedChallenge[charid] = true
         end
     end
     doc:CompleteChange("Encounter of the Week: heroes who already won", {undoable = false})
@@ -2917,6 +2989,9 @@ local function RecordPendingDebrief(outcome)
         gameid = Series.RunId(),
         encounter = encounter,
         result = outcome or "",
+        --a won challenge is recorded under its own key too, which opens
+        --this encounter's Deadly Mode in the Proving Pits.
+        challenge = EncounterOfTheWeekGame.IsChallenge(),
     }
     dmhub.SetSettingValue("eotw:pendingDebrief", dmhub.ToJson(all))
     printf("EotW: Proving Pits debrief of %s waiting for the town", encounter)
@@ -4960,7 +5035,7 @@ function EncounterOfTheWeekGame.SpawnEncounterGroups(entry, numHeroes, extraLeve
         end
         if group.wave == nil and Encounter.AdjustedGroupCount(group, numHeroes) > 0 then
             local anchor = (group.spawnlocs or {})[1] or dmhub.cameraPosition
-            local groupid, charids, entries = Encounter.SpawnGroupForReal(group, numHeroes, anchor)
+            local groupid, charids, entries = Encounter.SpawnGroupForReal(EncounterOfTheWeekGame.HiddenNotInvisible(group), numHeroes, anchor)
             local counts = {}
             for monsterid, quantity in pairs(group.monsters or {}) do
                 counts[monsterid] = Encounter.AdjustedMonsterQuantity(group, monsterid, quantity, numHeroes)
@@ -8833,10 +8908,12 @@ function EncounterOfTheWeekGame.SetupOnArrival(args)
                 end
             end)
 
-            --an EotW game hosted by an admin has Discord voice on for everyone
-            --in it (Draw Steel V/DiscordVoice.lua). Once per game, so it stays
-            --off across resumes if someone switches it off later.
-            if dmhub.isAdminAccount then
+            --a party whose host chose Voice (Communication, in Form a Party)
+            --has Discord voice on for everyone in it (Draw Steel V/DiscordVoice.lua);
+            --its members are in the call already, from town. Once per game, so
+            --it stays off across resumes if someone switches it off later.
+            --(The flag's name dates from when every admin-hosted game had voice.)
+            if args.voice == true then
                 local stateDoc = mod:GetDocumentSnapshot(STATE_DOC_ID)
                 if stateDoc.data.adminVoiceEnabled ~= true then
                     stateDoc:BeginChange()
@@ -9392,6 +9469,7 @@ function Series.StartNextPartNow(nextPart, continuing)
     data.autoEquip = nil
     data.alreadyCompleted = nil
     data.completedNormal = nil
+    data.completedChallenge = nil
     data.abilityBusy = nil
     data.heroTokensSeeded = nil
     data.analyticsPhase = nil
@@ -9497,6 +9575,7 @@ function Series.StampCompletedForPart(key, attempt)
     Retry(Series.STAMP_NO_ANSWER_SECONDS, "no answer")
 
     local challenge = EncounterOfTheWeekGame.IsChallenge()
+    local deadly = EncounterOfTheWeekGame.IsDeadly()
     SendLobbyRequest("list-heroes", {}, function(ok, result)
         if stamp.done or Series.stamp ~= stamp or Series.RunId() ~= runId then
             return
@@ -9517,7 +9596,11 @@ function Series.StampCompletedForPart(key, attempt)
                     won[tostring(k)] = true
                 end
                 local entry = { id = h.heroid }
-                if challenge then
+                if deadly then
+                    entry.completed = won[key .. "!deadly"] == true
+                    entry.completedNormal = won[key] == true
+                    entry.completedChallenge = won[key .. "!challenge"] == true
+                elseif challenge then
                     entry.completed = won[key .. "!challenge"] == true
                     entry.completedNormal = won[key] == true
                 else
@@ -9604,11 +9687,18 @@ function Series.OnNewPart(data)
         --the town's debrief would have counted the won part for this
         --account; with no trip home, say so here.
         if type(from.from) == "string" then
-            SendLobbyRequest("record-practice-win", { encounter = from.from, gameid = from.fromRunId or dmhub.gameid }, function(ok, result)
-                if not ok then
-                    printf("EotW: could not record the Proving Pits win of %s: %s", tostring(from.from), tostring(result))
-                end
-            end)
+            local keys = { from.from }
+            --a won challenge counts under its own key too (opens Deadly Mode).
+            if data.challenge == true then
+                keys[#keys+1] = from.from .. "!challenge"
+            end
+            for _, key in ipairs(keys) do
+                SendLobbyRequest("record-practice-win", { encounter = key, gameid = from.fromRunId or dmhub.gameid }, function(ok, result)
+                    if not ok then
+                        printf("EotW: could not record the Proving Pits win of %s: %s", tostring(key), tostring(result))
+                    end
+                end)
+            end
         end
     elseif type(data.encounterMap) == "string" then
         Series.StampCompletedForPart(data.encounterMap)
@@ -10118,6 +10208,7 @@ local function ClearTestArrival(data)
     data.autoEquip = nil
     data.alreadyCompleted = nil
     data.completedNormal = nil
+    data.completedChallenge = nil
     data.abilityBusy = nil
     data.practice = nil
     data.challenge = nil

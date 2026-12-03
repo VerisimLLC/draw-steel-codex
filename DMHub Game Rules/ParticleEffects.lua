@@ -30,13 +30,19 @@ end
 --Option keys that describe placement; recipe layers never carry them.
 local g_placementKeys = { locs = true, loc = true, position = true, pos = true, floorIndex = true, followToken = true }
 
+--Recipe-only layer keys, read here and never passed to the engine. tokenRadius sizes
+--a token layer's circle. spread = N grows a tile placement by N squares on every side
+--for that layer, so one effect can burst from a few squares and splash on the ring
+--around them.
+local g_recipeOnlyKeys = { tokenRadius = true, spread = true }
+
 --Builds one layer's options for a placement. Sizes (and a token's producer radius)
 --scale linearly; a token layer's rate scales with area since a circle producer's rate
 --is per second, while tile layers' rates are already per unit of area.
 local function LayerOptions(layer, placement, scale)
     local options = {}
     for k,v in pairs(layer) do
-        if k ~= "tokenRadius" then
+        if not g_recipeOnlyKeys[k] then
             options[k] = v
         end
     end
@@ -87,6 +93,40 @@ function ParticleEffectGroup:Stop()
     end
 end
 
+--- Stops emitting new particles; the ones already out live out their lifetimes.
+function ParticleEffectGroup:Fade()
+    for _,handle in ipairs(self.handles) do
+        if handle.alive then
+            handle:Set{ rate = 0 }
+        end
+    end
+end
+
+--Every tile within n squares of any of the locs (the locs included), each once.
+--- @param locs Loc[]
+--- @param n number
+--- @return Loc[]
+local function SpreadLocs(locs, n)
+    if n <= 0 then
+        return locs
+    end
+    local result = {}
+    local seen = {}
+    for _,loc in ipairs(locs) do
+        for dy = -n,n do
+            for dx = -n,n do
+                local spread = loc:dir(dx, dy)
+                local key = string.format("%d,%d,%d", spread.x, spread.y, spread.floor or 0)
+                if seen[key] == nil then
+                    seen[key] = true
+                    result[#result+1] = spread
+                end
+            end
+        end
+    end
+    return result
+end
+
 --Splits tiles by the altitude of the ground under each one, so an effect over a
 --raised patch parallaxes with that ground (the parallax option is a height in
 --tiles). Returns a list of {altitude, locs}, lowest first.
@@ -111,9 +151,9 @@ local function GroupLocsByGroundAltitude(locs)
     return result
 end
 
---Creates every layer for one placement, appending the handles to the group.
-local function CreateLayers(group, recipe, placement, scale, parallax)
-    for _,layer in ipairs(recipe.layers) do
+--Creates the given layers for one placement, appending the handles to the group.
+local function CreateLayers(group, layers, placement, scale, parallax)
+    for _,layer in ipairs(layers) do
         local options = LayerOptions(layer, placement, scale)
         if parallax ~= nil then
             options.parallax = parallax
@@ -126,20 +166,35 @@ local function CreateLayers(group, recipe, placement, scale, parallax)
 end
 
 --Builds the handles for a group's placement. A tile placement gets one set of
---layers per distinct ground altitude among its tiles.
+--layers per distinct ground altitude among its tiles; layers with a spread use
+--the placement's tiles grown by that many squares.
 local function BuildGroup(group)
     local placement = group.placement
     if placement.locs ~= nil then
-        for _,byAltitude in ipairs(GroupLocsByGroundAltitude(placement.locs)) do
-            local sub = {}
-            for k,v in pairs(placement) do
-                sub[k] = v
+        local spreads = {}
+        local layersBySpread = {}
+        for _,layer in ipairs(group.recipe.layers) do
+            local spread = layer.spread or 0
+            if layersBySpread[spread] == nil then
+                layersBySpread[spread] = {}
+                spreads[#spreads+1] = spread
             end
-            sub.locs = byAltitude.locs
-            CreateLayers(group, group.recipe, sub, group.scale, byAltitude.altitude)
+            local list = layersBySpread[spread]
+            list[#list+1] = layer
+        end
+
+        for _,spread in ipairs(spreads) do
+            for _,byAltitude in ipairs(GroupLocsByGroundAltitude(SpreadLocs(placement.locs, spread))) do
+                local sub = {}
+                for k,v in pairs(placement) do
+                    sub[k] = v
+                end
+                sub.locs = byAltitude.locs
+                CreateLayers(group, layersBySpread[spread], sub, group.scale, byAltitude.altitude)
+            end
         end
     else
-        CreateLayers(group, group.recipe, placement, group.scale, nil)
+        CreateLayers(group, group.recipe.layers, placement, group.scale, nil)
     end
 end
 
@@ -172,6 +227,44 @@ function ParticleEffects.Create(id, placement, scale)
 
     local group = setmetatable({ handles = {}, recipe = recipe, placement = ownPlacement, scale = scale or 1 }, ParticleEffectGroup)
     BuildGroup(group)
+    return group
+end
+
+--The longest a particle of this recipe can live, in seconds.
+local function LongestLifetime(recipe)
+    local longest = 0
+    for _,layer in ipairs(recipe.layers) do
+        local lifetime = layer.lifetime or 0
+        if type(lifetime) == "table" then
+            lifetime = lifetime.maxVal or lifetime.val or 0
+        end
+        longest = math.max(longest, lifetime)
+    end
+    return longest
+end
+
+--- Plays a recipe for a while, then lets it die down and removes it: a one-off
+--- effect such as a geyser. After `duration` seconds no new particles appear, and
+--- the effect is removed once the last ones have faded. Client-local, like Create.
+--- @param id string Recipe id.
+--- @param placement {locs: nil|Loc[], loc: nil|Loc, followToken: nil|string|CharacterToken}
+--- @param duration number Seconds of emission.
+--- @param scale nil|number Size multiplier (default 1).
+--- @return ParticleEffectGroup|nil
+function ParticleEffects.Burst(id, placement, duration, scale)
+    local group = ParticleEffects.Create(id, placement, scale)
+    if group == nil then
+        return nil
+    end
+
+    --no unload check: these handles must be stopped even after a reload.
+    local fadeTime = LongestLifetime(group.recipe) + 0.5
+    dmhub.Schedule(duration, function()
+        group:Fade()
+        dmhub.Schedule(fadeTime, function()
+            group:Stop()
+        end)
+    end)
     return group
 end
 
@@ -298,6 +391,64 @@ ParticleEffects.Register{
             rotation = { val = 0, maxVal = 6.28 }, rotationOverLifetime = { val = -0.1, maxVal = 0.1 },
             noiseStrength = { val = 0.03, maxVal = 0.08 }, noiseFrequency = 0.4, noiseScroll = { val = 0.05, maxVal = 0.1 },
             worldSpace = true, maxParticles = 300,
+        },
+    },
+}
+
+--A geyser bursting out of the placement's squares, seen from above: water thrown
+--up and outward, a faint blue core, glints, and (spread = 1) droplets raining back
+--down on the squares around it with splash rings, under a light mist. Meant for
+--ParticleEffects.Burst, a few seconds at a time. Tuned on the Aixco Hollow basin.
+ParticleEffects.Register{
+    id = "geyser",
+    name = "Geyser",
+    layers = {
+        --spray thrown up and out of the squares
+        {
+            image = IMAGE_PUFF, type = "Default", sortLayer = "EffectsAboveTokens", sortingOrder = 0,
+            rate = 30, lifetime = { val = 0.7, maxVal = 1.2 }, speed = { val = 0.8, maxVal = 2.2 }, verticalSpeed = 3, dampenSpeed = 0.3,
+            opacity = 0.85, fadein = 0.03, fadeout = 0.6,
+            birthColor = { r = 0.85, g = 0.93, b = 1, a = 1 }, deathColor = { r = 0.45, g = 0.68, b = 0.88, a = 1 },
+            birthSize = 0.45, deathSize = 1.2,
+            rotation = { val = 0, maxVal = 6.28 }, rotationOverLifetime = { val = -1, maxVal = 1 },
+            worldSpace = true, maxParticles = 3000,
+        },
+        --faint blue core
+        {
+            image = IMAGE_SOFT, type = "Additive", sortLayer = "EffectsAboveTokens", sortingOrder = 1,
+            rate = 4, lifetime = { val = 0.5, maxVal = 0.8 }, speed = 0, verticalSpeed = 4,
+            opacity = 0.22, fadein = 0.05, fadeout = 0.4,
+            birthColor = { r = 0.55, g = 0.8, b = 1, a = 1 }, deathColor = { r = 0.3, g = 0.55, b = 0.9, a = 1 },
+            birthSize = 1.0, deathSize = 1.6,
+            worldSpace = true, maxParticles = 500,
+        },
+        --droplets falling back down, each leaving a splash ring
+        {
+            spread = 1, sortLayer = "EffectsAboveTokens", sortingOrder = 2,
+            rate = 9, lifetime = { val = 0.7, maxVal = 1.0 }, speed = 0,
+            fallHeight = 6, streak = 0.06, aspect = 5,
+            splash = 0.35, splashSize = 0.5, splashOpacity = 1,
+            birthSize = 0.09, deathSize = 0.09, opacity = 0.85, fadein = 0.05, fadeout = 0,
+            birthColor = "#d5e4ff", deathColor = "#d5e4ff",
+            maxParticles = 4000, ignoreParallax = true,
+        },
+        --mist settling over the area
+        {
+            spread = 1, image = IMAGE_SOFT, type = "Default", sortLayer = "EffectsAboveTokens", sortingOrder = 3,
+            rate = 1, lifetime = { val = 2, maxVal = 3 }, speed = { val = 0.05, maxVal = 0.3 }, verticalSpeed = 0.3,
+            opacity = 0.2, fadein = 0.4, fadeout = 1.5,
+            birthColor = { r = 0.9, g = 0.95, b = 1, a = 1 }, deathColor = { r = 0.85, g = 0.9, b = 0.95, a = 1 },
+            birthSize = 1.0, deathSize = 2.4,
+            worldSpace = true, maxParticles = 800,
+        },
+        --glints in the spray
+        {
+            image = IMAGE_SPARK, type = "Additive", sortLayer = "EffectsAboveTokens", sortingOrder = 4,
+            rate = 14, lifetime = { val = 0.5, maxVal = 0.9 }, speed = { val = 1, maxVal = 2.5 }, verticalSpeed = 5,
+            opacity = 1, fadein = 0.02, fadeout = 0.4,
+            birthColor = { r = 0.95, g = 0.98, b = 1, a = 1 }, deathColor = { r = 0.6, g = 0.8, b = 1, a = 1 },
+            birthSize = 0.09, deathSize = 0.04,
+            worldSpace = true, maxParticles = 1000,
         },
     },
 }

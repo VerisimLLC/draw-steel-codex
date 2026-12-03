@@ -3387,6 +3387,7 @@ function ActivatedAbilityMoveAuraBehavior:Cast(ability, casterToken, targets, op
 
     ability:ConsumeResources(casterToken, {
         costOverride = options.costOverride,
+        mode = options.symbols and options.symbols.mode,
     })
 end
 

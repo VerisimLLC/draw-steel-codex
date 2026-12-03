@@ -619,11 +619,34 @@ def check_feature_choice_options(data, result: ValidationResult):
             )
 
 
+ABILITY_TYPE_NAMES = {"ActivatedAbility", "TriggeredAbility"}
+
+
+def check_ability_level_modifiers(data, result: ValidationResult):
+    """An ability's own 'modifiers' list is never read when it is cast.
+
+    Modifiers that should apply during the cast belong in a behavior (a
+    Modifiers behavior, or the power roll's own modifiers). Written on the
+    ability itself they silently do nothing (Crack the Sun report 4.8).
+    """
+    for path, node in walk_nodes(data):
+        if node.get("__typeName") not in ABILITY_TYPE_NAMES:
+            continue
+        modifiers = node.get("modifiers")
+        if isinstance(modifiers, list) and len(modifiers) > 0:
+            result.warn(
+                f"{node.get('__typeName')} '{node.get('name', '?')}' at {path} has "
+                f"{len(modifiers)} ability-level 'modifiers'; these are ignored when "
+                f"the ability is used -- move them into a behavior"
+            )
+
+
 def run_yaml_checks(data, result: ValidationResult):
     """Run all YAML-level structural checks (Python-only additions)."""
     if data is None:
         return
 
+    check_ability_level_modifiers(data, result)
     check_modifier_sourceguid(data, result)
     check_domains_parent_key(data, result)
     check_uuid_format(data, result)

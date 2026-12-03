@@ -21,6 +21,7 @@ function ActivatedAbilityPayAbilityCostBehavior:Cast(ability, casterToken, targe
 		ability:ConsumeResources(casterToken, {
 			costOverride = options.costOverride,
 			meleeAttack = options.meleeAttack,
+			mode = options.symbols and options.symbols.mode,
 		})
 		options.alreadyPaid = true
 	end

@@ -4367,7 +4367,9 @@ function HeroSheetCard.BuilderCard(block, heroToken)
     local charValues = {}
     local charRows = {}
     for i = 1, 5 do
-        charLetters[i] = Text{classes = {"heroSheetCardSub"}, text = "", fontSize = 12.5, width = 14}
+        --the strip is always black over the art, so a fixed light grey reads
+        --on every theme (the card's muted colour is tuned for its own plate).
+        charLetters[i] = Text{text = "", color = "#c8c8c8", fontSize = 12.5, width = 14}
         charValues[i] = Text{classes = {"heroSheetCardStrong"}, text = "", fontSize = 12.5, bold = true, halign = "right"}
         charRows[i] = gui.Panel{
             width = "100%",

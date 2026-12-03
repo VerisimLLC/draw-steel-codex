@@ -1239,12 +1239,31 @@ function EncounterOfTheWeek.ChallengeUnlocked(key)
     return EncounterOfTheWeek.PartWon(key)
 end
 
---Deadly Mode: Challenge Mode applied twice (two difficulty notches, and
---twice Challenge Mode's Victories). Only the Great Forge's siege offers it.
+--Deadly Mode: Challenge Mode with every monster one Level higher, one more
+--Victory than Challenge, and lethal (a hero who falls dies; in the Proving
+--Pits it is practice like the rest). Offered for an encounter once its
+--Challenge Mode is won, and on the Great Forge's siege board.
 --Winning it is a completion of its own under this key, as the City builds it
 --(deadlyKey in city-core.ts); a Deadly party record carries challenge too.
 function EncounterOfTheWeek.DeadlyKey(key)
     return tostring(key or "") .. "!deadly"
+end
+
+--May this account set out for this encounter's Deadly Mode? Once it has won
+--its Challenge Mode: at the Town Gate any of its heroes' challenge wins, in
+--the Proving Pits its practice challenge wins (the town records those under
+--the challenge key, MaybeShowDebrief).
+function EncounterOfTheWeek.DeadlyUnlocked(key)
+    if type(key) ~= "string" or key == "" then
+        return false
+    end
+    --Pick the board from the plain key: the "!challenge" key is never on the
+    --schedule, so PartWon would always read it as a Proving Pits encounter.
+    local challenge = EncounterOfTheWeek.ChallengeKey(key)
+    if EncounterOfTheWeek.IsDangerRoomEncounter(key) then
+        return EotwRoster.PracticeWon(challenge)
+    end
+    return EotwRoster.AccountCompleted(challenge)
 end
 
 --The Great Forge's siege fight (city-core.ts GREAT_FORGE_SIEGE_ENCOUNTER):
@@ -4344,21 +4363,48 @@ function PartyChoice.Watchable(record)
     return record ~= nil and record.observers ~= false
 end
 
+--The host chose voice chat (Discord): its members talk while the party forms
+--in town, and on into the game (Draw Steel V/DiscordVoice.lua).
+function PartyChoice.Voice(record)
+    return record ~= nil and record.communication == "voice"
+end
+
+--The "Voice" tag shown after a voice party's name.
+function PartyChoice.VoiceTag()
+    return "<color=#9aa8ff>" .. T("eotw.party.tag_voice") .. "</color>"
+end
+
+--May this user offer voice chat when forming a party? Only those with access
+--to Discord voice: admins for now, in a build with Discord.
+function PartyChoice.CanOfferVoice()
+    local voice = rawget(_G, "DiscordVoice")
+    if voice == nil or not dmhub.isAdminAccount then
+        return false
+    end
+    local account = voice.Status().account
+    return account ~= "unsupported" and account ~= "off"
+end
+
 --What follows a party's name in lists: "(solo)" / "(private)", or a public
---party's tag; "" when there is nothing to add. Starts with spaces.
+--party's tag, then a voice party's Voice tag; "" when there is nothing to
+--add. Starts with spaces.
 function PartyChoice.NameSuffix(record, privateKey)
+    local suffix = ""
     if record.public ~= true then
         if PartyChoice.Playing(record) == "solo" then
-            return "  " .. T("eotw.party.row_tag_solo")
+            suffix = "  " .. T("eotw.party.row_tag_solo")
+        else
+            suffix = "  " .. T(privateKey)
         end
-        return "  " .. T(privateKey)
-    end
-    if record.partyTag == "beginners" then
-        return "  <color=#a9d48a>" .. T("eotw.party.tag_beginners") .. "</color>"
+    elseif record.partyTag == "beginners" then
+        suffix = "  <color=#a9d48a>" .. T("eotw.party.tag_beginners") .. "</color>"
     elseif record.partyTag == "experienced" then
-        return "  <color=#ffb27a>" .. T("eotw.party.tag_experienced") .. "</color>"
+        suffix = "  <color=#ffb27a>" .. T("eotw.party.tag_experienced") .. "</color>"
     end
-    return ""
+    if PartyChoice.Voice(record) then
+        suffix = suffix .. "  " .. PartyChoice.VoiceTag()
+    end
+    return suffix
 end
 
 --The town screen's social rail (EotwSocialRail.lua) and the layout around
@@ -4780,6 +4826,9 @@ CreateScreen = function(args)
                     --Challenge Mode: the hero has won the normal mode (one
                     --Victory for the challenge, not two).
                     completedNormal = h.completedNormal,
+                    --Deadly Mode: the hero has won the challenge (one
+                    --Victory less for Deadly).
+                    completedChallenge = h.completedChallenge,
                 }
             end
         end
@@ -5307,7 +5356,7 @@ CreateScreen = function(args)
             --Challenge Mode: the host stamps it into the game, which plays the
             --encounter's lethal version and awards the challenge's Victories.
             challenge = encounterMap ~= nil and record ~= nil and record.challenge == true,
-            --Deadly Mode (the Forge's siege): Challenge Mode applied twice.
+            --Deadly Mode: Challenge Mode, every monster a Level higher.
             deadly = encounterMap ~= nil and record ~= nil and record.challenge == true and record.deadly == true,
             --the Forge's siege is its fight alone: the game starts at the
             --encounter's combat, with none of its story.
@@ -5320,6 +5369,9 @@ CreateScreen = function(args)
             fastLaunch = EncounterOfTheWeek.FastLaunch(),
             --for the game's analytics, which cannot read the schedule.
             week = (EncounterOfTheWeek.GetWeek() or {}).week,
+            --the host chose voice chat: the host switches on the game's
+            --Discord Voice setting, and the party's call carries on in it.
+            voice = PartyChoice.Voice(record),
         }
         _G.EotwPendingArrival = arrival
         --a Proving Pits game changes nothing at home: the heroes keep the
@@ -6380,7 +6432,7 @@ CreateScreen = function(args)
         end
         if record.challenge == true then
             children[#children+1] = gui.Label{
-                text = cond(record.deadly == true, T("eotw.party.deadly_note"), T("eotw.party.challenge_note")),
+                text = cond(record.deadly == true, cond(EncounterOfTheWeek.IsDangerRoomEncounter(record.encounter), T("eotw.party.deadly_note_practice"), T("eotw.party.deadly_note")), T("eotw.party.challenge_note")),
                 fontSize = 17,
                 color = "#ff9a7a",
                 width = "86%",
@@ -8346,7 +8398,7 @@ CreateScreen = function(args)
     --explicitPart: encounterKey names the part to play. Otherwise a series'
     --key opens on the next part this account has to play (NextPartKey).
     --difficulty (the Forge's board): "normal", "challenge" or "deadly",
-    --chosen on the board, so the dialog offers no Challenge Mode box.
+    --chosen on the board, so the dialog offers no difficulty slider.
     --board: "practice" from the Proving Pits, so a scheduled series opens on
     --one of its Pits parts; default the board encounterKey is played from.
     ShowCreateDialog = function(encounterKey, explicitPart, difficulty, board)
@@ -8375,14 +8427,21 @@ CreateScreen = function(args)
         --party's tag ("beginners" / "experienced") are separate choices.
         local m_playing = "solo"
         local m_observers = false
+        --"text" or "voice" (Discord), offered to players with voice access
+        --for a party others join (not solo).
+        local voiceOffered = PartyChoice.CanOfferVoice()
+        local m_communication = "text"
         ---@type string|nil
         local m_partyTag = nil
-        --Challenge Mode, offered once this account has won the normal mode
-        --(unless the board already chose the difficulty).
+        --The difficulty slider (Normal, Challenging, Deadly): shown once this
+        --account has won the normal mode, with Deadly open once it has won
+        --the challenge (unless the board already chose the difficulty).
         local challengeOffered = difficulty == nil and EncounterOfTheWeek.ChallengeUnlocked(encounterKey)
+        local deadlyOffered = challengeOffered and EncounterOfTheWeek.DeadlyUnlocked(encounterKey)
         local m_challenge = difficulty == "challenge" or difficulty == "deadly"
         local challengeAllowed = challengeOffered or difficulty ~= nil
         local m_deadly = difficulty == "deadly"
+        local deadlyAllowed = deadlyOffered or difficulty == "deadly"
         local m_busy = false
         ---@type Input
         local nameInput = nil
@@ -8437,6 +8496,7 @@ CreateScreen = function(args)
             --public stays for servers that predate `playing`.
             local isPublic = m_playing == "public"
             local partyTag = cond(isPublic, m_partyTag, nil)
+            local communication = cond(voiceOffered and m_playing ~= "solo", m_communication, "text")
             m_conn:Request{
                 action = "create-game",
                 args = {
@@ -8445,9 +8505,10 @@ CreateScreen = function(args)
                     playing = m_playing,
                     observers = m_observers,
                     partyTag = partyTag,
+                    communication = communication,
                     encounter = m_encounter,
                     challenge = m_challenge and challengeAllowed,
-                    deadly = m_deadly,
+                    deadly = m_deadly and deadlyAllowed,
                 },
                 success = function()
                     --sent once the game exists, so it carries the party's
@@ -8459,8 +8520,9 @@ CreateScreen = function(args)
                         playing = m_playing,
                         observers = m_observers,
                         partyTag = partyTag,
+                        communication = communication,
                         challenge = m_challenge and challengeAllowed,
-                        deadly = m_deadly,
+                        deadly = m_deadly and deadlyAllowed,
                     }
                     SetDialogStatus(T("eotw.create.creating"))
                     --one EotW game per account: capture the current slot
@@ -8633,12 +8695,10 @@ CreateScreen = function(args)
             {
                 selectors = { "switchKnob" },
                 bgcolor = "#8f8a7f",
-                halign = "left",
             },
             {
                 selectors = { "switchKnob", "parent:on" },
                 bgcolor = "#14110d",
-                halign = "right",
             },
         }
 
@@ -8673,8 +8733,11 @@ CreateScreen = function(args)
         local playCards = {}
         local tagChips = {}
         local tagRow = nil
+        local commChips = {}
+        local commRow = nil
         local observersSwitch = nil
-        local challengeSwitch = nil
+        --the difficulty slider's parts (DifficultySlider), restyled by RefreshChoices.
+        local difficultyParts = nil
         local createButton = nil
 
         local RefreshChoices = function()
@@ -8687,11 +8750,17 @@ CreateScreen = function(args)
             if tagRow ~= nil then
                 tagRow:SetClass("collapsed", m_playing ~= "public")
             end
-            if observersSwitch ~= nil then
-                observersSwitch:SetClass("on", m_observers)
+            for _,chip in ipairs(commChips) do
+                chip:SetClass("selected", chip.data.communication == m_communication)
             end
-            if challengeSwitch ~= nil then
-                challengeSwitch:SetClass("on", m_challenge)
+            if commRow ~= nil then
+                commRow:SetClass("collapsed", m_playing == "solo")
+            end
+            if observersSwitch ~= nil then
+                observersSwitch:FireEvent("setOn", m_observers)
+            end
+            if difficultyParts ~= nil then
+                difficultyParts.Refresh()
             end
             if createButton ~= nil then
                 createButton.text = cond(m_playing == "solo", T("eotw.create.begin_button"), T("eotw.create.create_button"))
@@ -8781,9 +8850,84 @@ CreateScreen = function(args)
             }
         end
 
+        --A Communication choice: one of two, so a click always selects.
+        local CommChip = function(communication, icon, text)
+            return gui.Panel{
+                classes = { "tagChip" },
+                bgimage = "panels/square.png",
+                width = "auto",
+                height = 38,
+                hpad = 14,
+                borderBox = true,
+                flow = "horizontal",
+                rmargin = 10,
+                data = { communication = communication },
+                create = function(element)
+                    commChips[#commChips+1] = element
+                end,
+                click = function(element)
+                    m_communication = communication
+                    RefreshChoices()
+                end,
+                gui.Panel{
+                    classes = { "tagChipIcon" },
+                    bgimage = icon,
+                    width = 16,
+                    height = 16,
+                    valign = "center",
+                    rmargin = 8,
+                    interactable = false,
+                },
+                gui.Label{
+                    text = text,
+                    fontSize = 17,
+                    color = TEXT,
+                    width = "auto",
+                    height = "auto",
+                    valign = "center",
+                    interactable = false,
+                },
+            }
+        end
+
         --A whole-row switch: icon, label, and an on/off track on the right.
-        --onCreate receives the track, which carries the "on" class.
+        --Click the row to flip it, or drag the knob across (it lands on
+        --whichever side is nearer; args.set receives true/false). onCreate
+        --receives the track: fire "setOn" on it with the current value.
+        local SWITCH_OFF_X = 4
+        local SWITCH_ON_X = 24
+        local SWITCH_KNOB_Y = 4
         local SwitchRow = function(args)
+            --set when a knob drag starts, so a click the drag ends in is not
+            --also read as a flip; cleared by the next press.
+            local dragged = false
+            local knob = gui.Panel{
+                classes = { "switchKnob" },
+                bgimage = "panels/square.png",
+                floating = true,
+                x = SWITCH_OFF_X,
+                y = SWITCH_KNOB_Y,
+                width = 16,
+                height = 16,
+                cornerRadius = 8,
+                draggable = true,
+                dragInPlace = true,
+                dragThreshold = 2,
+                swallowPress = true,
+                --dragBounds counts y upward (the reverse of y), as gui.Slider's does.
+                dragBounds = { x1 = SWITCH_OFF_X, y1 = -SWITCH_KNOB_Y, x2 = SWITCH_ON_X, y2 = -SWITCH_KNOB_Y },
+                press = function(element)
+                    dragged = false
+                end,
+                beginDrag = function(element)
+                    dragged = true
+                end,
+                drag = function(element)
+                    local on = element.xdrag >= (SWITCH_OFF_X + SWITCH_ON_X) / 2
+                    element.x = cond(on, SWITCH_ON_X, SWITCH_OFF_X)
+                    args.set(on)
+                end,
+            }
             return gui.Panel{
                 classes = { "optionRow", cond(args.hidden, "collapsed", nil) },
                 bgimage = "panels/square.png",
@@ -8792,7 +8936,16 @@ CreateScreen = function(args)
                 flow = "horizontal",
                 borderWidth = 0,
                 linger = args.tooltip ~= nil and gui.Tooltip(args.tooltip) or nil,
-                click = args.click,
+                press = function(element)
+                    dragged = false
+                end,
+                click = function(element)
+                    if dragged then
+                        dragged = false
+                        return
+                    end
+                    args.click(element)
+                end,
                 gui.Panel{
                     bgimage = args.icon,
                     bgcolor = args.iconColor,
@@ -8820,19 +8973,222 @@ CreateScreen = function(args)
                     valign = "center",
                     halign = "right",
                     rmargin = 6,
-                    hpad = 3,
-                    borderBox = true,
+                    --clicks pass through to the row; only the knob takes them.
                     interactable = false,
                     create = args.onCreate,
-                    gui.Panel{
-                        classes = { "switchKnob" },
-                        bgimage = "panels/square.png",
-                        width = 16,
-                        height = 16,
-                        cornerRadius = 8,
+                    setOn = function(element, on)
+                        element:SetClass("on", on == true)
+                        if not knob.dragging then
+                            knob.x = cond(on == true, SWITCH_ON_X, SWITCH_OFF_X)
+                        end
+                    end,
+                    knob,
+                },
+            }
+        end
+
+        --The difficulty slider: the Allow Observers switch made three notches
+        --wide (Normal, Challenging, Deadly). The track takes the chosen level's
+        --colour, the chosen level is named under it, and Deadly adds a line of
+        --warning there. Deadly shows a lock until this encounter's challenge is
+        --won. Click a notch to pick it, or drag the knob.
+        local DIFFICULTY_COLORS = { GOLD, "#ff6a1a", "#b3121b" }
+        --the name under the track: deep red is too dark to read as text.
+        local DIFFICULTY_TEXT_COLORS = { GOLD, "#ff6a1a", "#e8424a" }
+        local DIFFICULTY_TRACK_WIDTH = 120
+        local DIFFICULTY_KNOB = 16
+        --the knob's left edge at each notch: 4px in from either end.
+        local DifficultyKnobX = function(i)
+            return 4 + (i - 1) * (DIFFICULTY_TRACK_WIDTH - 8 - DIFFICULTY_KNOB) / 2
+        end
+        local DifficultyLevel = function()
+            if m_deadly then
+                return 3
+            elseif m_challenge then
+                return 2
+            end
+            return 1
+        end
+        local DifficultySlider = function()
+            local names = { T("eotw.create.difficulty_normal"), T("eotw.create.difficulty_challenging"), T("eotw.create.difficulty_deadly") }
+            local deadlyLocked = not deadlyOffered
+            --the knob cannot be dragged onto a locked Deadly.
+            local maxLevel = cond(deadlyLocked, 2, 3)
+            local notches = {}
+            local zones = {}
+            --set below, once the panels it restyles exist.
+            ---@type fun(level: integer)
+            local paint
+            --the level whose notch is nearest a knob x.
+            local NearestLevel = function(x)
+                local step = DifficultyKnobX(2) - DifficultyKnobX(1)
+                local level = math.floor((x - DifficultyKnobX(1)) / step + 0.5) + 1
+                return math.max(1, math.min(maxLevel, level))
+            end
+            local SetLevel = function(level)
+                m_challenge = level >= 2
+                m_deadly = level == 3
+                RefreshChoices()
+            end
+            for i = 1, 3 do
+                local locked = i == 3 and deadlyLocked
+                local size = cond(locked, 14, 8)
+                notches[i] = gui.Panel{
+                    floating = true,
+                    bgimage = cond(locked, "phosphor/lock-simple-fill.png", "panels/square.png"),
+                    bgcolor = cond(locked, "#14110d", "#14110dcc"),
+                    width = size,
+                    height = size,
+                    cornerRadius = cond(locked, 0, size / 2),
+                    x = DifficultyKnobX(i) + (DIFFICULTY_KNOB - size) / 2,
+                    y = 12 - size / 2,
+                    interactable = false,
+                }
+                --click anywhere in a notch's third of the track to pick it.
+                zones[i] = gui.Panel{
+                    floating = true,
+                    bgimage = "panels/square.png",
+                    bgcolor = "#00000000",
+                    x = (i - 1) * DIFFICULTY_TRACK_WIDTH / 3,
+                    y = 0,
+                    width = DIFFICULTY_TRACK_WIDTH / 3,
+                    height = 24,
+                    linger = locked and gui.Tooltip(T("eotw.create.deadly_locked")) or nil,
+                    click = function(element)
+                        if locked then
+                            return
+                        end
+                        SetLevel(i)
+                    end,
+                }
+            end
+            --drawn over the click zones, so pressing the knob drags it; it
+            --follows the mouse and lands on the nearest notch when let go.
+            local knob = gui.Panel{
+                floating = true,
+                bgimage = "panels/square.png",
+                bgcolor = "#14110d",
+                width = DIFFICULTY_KNOB,
+                height = DIFFICULTY_KNOB,
+                cornerRadius = DIFFICULTY_KNOB / 2,
+                x = DifficultyKnobX(1),
+                y = 12 - DIFFICULTY_KNOB / 2,
+                draggable = true,
+                dragInPlace = true,
+                dragThreshold = 2,
+                swallowPress = true,
+                --dragBounds counts y upward (the reverse of y), as gui.Slider's does.
+                dragBounds = { x1 = DifficultyKnobX(1), y1 = DIFFICULTY_KNOB / 2 - 12, x2 = DifficultyKnobX(maxLevel), y2 = DIFFICULTY_KNOB / 2 - 12 },
+                dragging = function(element)
+                    --colour the track for the notch the knob is over.
+                    paint(NearestLevel(element.xdrag))
+                end,
+                drag = function(element)
+                    local level = NearestLevel(element.xdrag)
+                    element.x = DifficultyKnobX(level)
+                    SetLevel(level)
+                end,
+            }
+            local track = gui.Panel{
+                bgimage = "panels/square.png",
+                bgcolor = GOLD,
+                borderWidth = 1,
+                borderColor = GOLD,
+                cornerRadius = 12,
+                width = DIFFICULTY_TRACK_WIDTH,
+                height = 24,
+                valign = "center",
+                halign = "right",
+                rmargin = 6,
+                interactable = false,
+                notches[1],
+                notches[2],
+                notches[3],
+                zones[1],
+                zones[2],
+                zones[3],
+                knob,
+            }
+            local skull = gui.Panel{
+                bgimage = "phosphor/skull-fill.png",
+                bgcolor = GOLD,
+                width = 22,
+                height = 22,
+                valign = "center",
+                lmargin = 6,
+                rmargin = 12,
+                interactable = false,
+            }
+            local nameLabel = gui.Label{
+                text = names[1],
+                fontSize = 17,
+                bold = true,
+                color = GOLD,
+                width = "100%",
+                height = "auto",
+                interactable = false,
+            }
+            --always laid out, shown only for Deadly, so the dialog keeps its
+            --height when the level changes.
+            local deadlyLabel = gui.Label{
+                text = T("eotw.create.deadly_description"),
+                fontSize = 15,
+                color = TEXT,
+                width = "100%",
+                height = "auto",
+                tmargin = 2,
+                opacity = 0,
+                interactable = false,
+            }
+            --show a level: the track, skull and name in its colour, Deadly's
+            --line only for Deadly. The knob is placed unless it is being dragged.
+            paint = function(level)
+                local color = DIFFICULTY_COLORS[level]
+                track.selfStyle.bgcolor = color
+                track.selfStyle.borderColor = color
+                skull.selfStyle.bgcolor = color
+                if not knob.dragging then
+                    knob.x = DifficultyKnobX(level)
+                end
+                nameLabel.text = names[level]
+                nameLabel.selfStyle.color = DIFFICULTY_TEXT_COLORS[level]
+                deadlyLabel.selfStyle.opacity = cond(level == 3, 1, 0)
+            end
+            local parts = {}
+            parts.Refresh = function()
+                paint(DifficultyLevel())
+            end
+            difficultyParts = parts
+            return gui.Panel{
+                classes = { cond(not challengeOffered, "collapsed", nil) },
+                width = BODY_WIDTH,
+                height = "auto",
+                flow = "vertical",
+                gui.Panel{
+                    width = BODY_WIDTH,
+                    height = 50,
+                    flow = "horizontal",
+                    skull,
+                    gui.Label{
+                        text = T("eotw.create.difficulty_label"),
+                        fontSize = 19,
+                        color = TEXT,
+                        width = BODY_WIDTH - 46 - DIFFICULTY_TRACK_WIDTH,
+                        height = "auto",
                         valign = "center",
                         interactable = false,
                     },
+                    track,
+                },
+                --under the label: the level's name, then Deadly's warning.
+                gui.Panel{
+                    width = BODY_WIDTH - 40,
+                    height = "auto",
+                    halign = "right",
+                    flow = "vertical",
+                    bmargin = 10,
+                    nameLabel,
+                    deadlyLabel,
                 },
             }
         end
@@ -9032,6 +9388,34 @@ CreateScreen = function(args)
                 },
             },
 
+            --how the party talks: only for players with voice access, and
+            --only for a party others join. Like the tag, its slot keeps its
+            --height when the row inside is collapsed.
+            gui.Panel{
+                classes = { cond(not voiceOffered, "collapsed", nil) },
+                width = BODY_WIDTH,
+                height = TAG_SLOT_HEIGHT,
+                flow = "vertical",
+                gui.Panel{
+                    classes = { "collapsed" },
+                    width = BODY_WIDTH,
+                    height = "auto",
+                    flow = "vertical",
+                    create = function(element)
+                        commRow = element
+                    end,
+                    SectionTitle(T("eotw.create.communication_label")),
+                    gui.Panel{
+                        width = BODY_WIDTH,
+                        height = "auto",
+                        tmargin = 6,
+                        flow = "horizontal",
+                        CommChip("text", "phosphor/chat-circle-dots-fill.png", T("eotw.create.communication_text")),
+                        CommChip("voice", "phosphor/microphone-fill.png", T("eotw.create.communication_voice")),
+                    },
+                },
+            },
+
             --the switches.
             Rule(),
             SwitchRow{
@@ -9045,24 +9429,14 @@ CreateScreen = function(args)
                     m_observers = not m_observers
                     RefreshChoices()
                 end,
-            },
-            Rule(),
-            --only once the normal mode has been won (ChallengeUnlocked).
-            SwitchRow{
-                hidden = not challengeOffered,
-                icon = "phosphor/skull-fill.png",
-                iconColor = "#e8743e",
-                danger = true,
-                text = T("eotw.create.challenge_check"),
-                tooltip = T("eotw.create.challenge_tooltip"),
-                onCreate = function(element)
-                    challengeSwitch = element
-                end,
-                click = function(element)
-                    m_challenge = not m_challenge
+                set = function(on)
+                    m_observers = on
                     RefreshChoices()
                 end,
             },
+            Rule(),
+            --only once the normal mode has been won (ChallengeUnlocked).
+            DifficultySlider(),
             gui.Panel{
                 classes = { cond(not challengeOffered, "collapsed", nil) },
                 bgimage = "panels/square.png",
@@ -9833,21 +10207,29 @@ CreateScreen = function(args)
         --with the debrief: it unlocks a series' next part there. Idempotent.
         if entry.result == "victory" and not m_practiceWinSent[entry.gameid] then
             m_practiceWinSent[entry.gameid] = true
-            m_conn:Request{
-                action = "record-practice-win",
-                args = { encounter = entry.encounter, gameid = entry.gameid },
-                success = function(result)
-                    EotwRoster.SetPracticeWins(result.practiceWins)
-                    EotwRoster.SetOpenParts(result.openParts)
-                    if RefreshGames ~= nil then
-                        RefreshGames()
-                    end
-                end,
-                error = function(message)
-                    m_practiceWinSent[entry.gameid] = nil
-                    printf("EotW: could not record the Proving Pits win: %s", tostring(message))
-                end,
-            }
+            --a won challenge is recorded under its challenge key too, which
+            --opens the encounter's Deadly Mode here (DeadlyUnlocked).
+            local keys = { entry.encounter }
+            if entry.challenge == true then
+                keys[#keys+1] = EncounterOfTheWeek.ChallengeKey(entry.encounter)
+            end
+            for _, key in ipairs(keys) do
+                m_conn:Request{
+                    action = "record-practice-win",
+                    args = { encounter = key, gameid = entry.gameid },
+                    success = function(result)
+                        EotwRoster.SetPracticeWins(result.practiceWins)
+                        EotwRoster.SetOpenParts(result.openParts)
+                        if RefreshGames ~= nil then
+                            RefreshGames()
+                        end
+                    end,
+                    error = function(message)
+                        m_practiceWinSent[entry.gameid] = nil
+                        printf("EotW: could not record the Proving Pits win: %s", tostring(message))
+                    end,
+                }
+            end
         end
         EncounterOfTheWeek.RefreshPool(function()
             if mod.unloaded or resultPanel == nil or not resultPanel.valid then
@@ -13087,12 +13469,17 @@ CreateScreen = function(args)
         local public = record.public == true
         local slots = { host = record.hostName or "?", filled = filled, total = total }
         local detail = cond(public, T("eotw.rail.party_detail_public", slots), T("eotw.rail.party_detail_private", slots))
-        --a public party's tag ("Beginners Welcome"), when it has one. The rail
-        --gives it a line of its own: it gets cut off at the end of detail.
+        --a public party's tag ("Beginners Welcome") and a voice party's Voice
+        --tag, when it has them. The rail gives them a line of their own: they
+        --get cut off at the end of detail. (detail already says private.)
         ---@type string|nil
         local tag = nil
-        if public and record.partyTag ~= nil then
-            tag = trim(PartyChoice.NameSuffix(record, "eotw.party.row_tag_private"))
+        if (public and record.partyTag ~= nil) or PartyChoice.Voice(record) then
+            if public then
+                tag = trim(PartyChoice.NameSuffix(record, "eotw.party.row_tag_private"))
+            else
+                tag = PartyChoice.VoiceTag()
+            end
             if tag == "" then
                 tag = nil
             end
@@ -13592,6 +13979,37 @@ CreateScreen = function(args)
                 if not m_innRevealActive then
                     MaybeShowSurvey()
                 end
+            end,
+        },
+
+        --Voice chat for a voice party we belong to while it forms (and in
+        --the moments between its launch and our entering the game, whose
+        --call it is: the call carries on into the game). DiscordVoice keeps
+        --the call only while this keeps asking, so leaving the party or the
+        --town ends it. (Inline: CreateScreen is at Lua's 200-local limit.)
+        gui.Panel{
+            floating = true,
+            width = 1,
+            height = 1,
+            interactable = false,
+            thinkTime = 0.5,
+            think = function(element)
+                local voice = rawget(_G, "DiscordVoice")
+                if voice == nil then
+                    return
+                end
+                local partyid = nil
+                if m_conn ~= nil and m_conn.connected then
+                    local carried = voice.CarriedGameId()
+                    for gameid,record in pairs(m_conn:GetPath("/state/games") or {}) do
+                        if PartyChoice.Voice(record) and IsMemberOf(record) and (record.status == "open" or gameid == carried) then
+                            if partyid == nil or gameid == m_viewGameid then
+                                partyid = gameid
+                            end
+                        end
+                    end
+                end
+                voice.SetPartyVoice(partyid)
             end,
         },
 

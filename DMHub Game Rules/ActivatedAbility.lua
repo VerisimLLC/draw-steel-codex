@@ -2829,6 +2829,22 @@ function ActivatedAbility:CanAfford(casterToken, options)
 	return self:GetCost(casterToken, options).canAfford
 end
 
+--The cost options for paying a cast: its chosen mode and charges. Payment sites that
+--build fresh options pass `mode` themselves; the rest carry the cast's symbols. Without
+--the mode, a cost written per mode ("2 when Mode >= 2 else 0") was priced as mode 1, so
+--casts with no costOverride (Monster AI, invoked abilities) never paid it.
+--- @param options nil|table
+--- @return table
+function ActivatedAbility.PaymentCostOptions(options)
+    options = options or {}
+    local symbols = options.symbols
+    local mode = options.mode
+    if mode == nil and type(symbols) == "table" then
+        mode = rawget(symbols, "mode")
+    end
+    return { mode = tonumber(mode) or 1, charges = options.charges }
+end
+
 function ActivatedAbility.ExpectedResourceConsumptionFromCurrentCast()
     local info = ActivatedAbility.CurrentCastInfo()
     if info == nil or info.options == nil then
@@ -2840,7 +2856,7 @@ function ActivatedAbility.ExpectedResourceConsumptionFromCurrentCast()
     end
 
     local result = {}
-    local cost = info.options.costOverride or info.ability:GetCost(info.casterToken)
+    local cost = info.options.costOverride or info.ability:GetCost(info.casterToken, ActivatedAbility.PaymentCostOptions(info.options))
 	for i,entry in ipairs(cost.details) do
 		for _,payment in ipairs(entry.paymentOptions) do
             result[payment.resourceid] = (result[payment.resourceid] or 0) + (payment.quantity or 1)
@@ -2852,7 +2868,7 @@ end
 
 function ActivatedAbility:WillBecomeStrained(casterToken, options)
     local totalCost = 0
-	local cost = options.costOverride or self:GetCost(casterToken)
+	local cost = options.costOverride or self:GetCost(casterToken, ActivatedAbility.PaymentCostOptions(options))
 	for i,entry in ipairs(cost.details) do
 		for _,payment in ipairs(entry.paymentOptions) do
             if payment.resourceid == CharacterResource.heroicResourceId then
@@ -2897,7 +2913,7 @@ function ActivatedAbility:ConsumeResources(casterToken, options)
             description = "Consume Action Resources",
 
             execute = function()
-                local cost = options.costOverride or self:GetCost(tok)
+                local cost = options.costOverride or self:GetCost(tok, ActivatedAbility.PaymentCostOptions(options))
 
                 local resourceTable = dmhub.GetTable("characterResources")
 
@@ -3476,12 +3492,13 @@ end
 
 local g_castStartHandlers = {}
 
---- Registers fn(ability, casterToken, options) to run synchronously at the start of every
---- ActivatedAbility:Cast, before any cost is paid or the cast's coroutine starts. It must
---- not yield. Turn Rewind uses it to checkpoint the board before an ability.
+--- Registers fn(ability, casterToken, options, targets) to run synchronously at the start of
+--- every ActivatedAbility:Cast, before any cost is paid or the cast's coroutine starts. It
+--- must not yield or change targets. Turn Rewind uses it to checkpoint the board before an
+--- ability and to record the cast so it can be cast again.
 --- Handlers run in ascending priority (default 0), then registration order; a handler
 --- that changes the board should use a positive priority so checkpoints run first.
---- @param fn fun(ability: ActivatedAbility, casterToken: CharacterToken, options: table|nil)
+--- @param fn fun(ability: ActivatedAbility, casterToken: CharacterToken, options: table|nil, targets: AbilityTarget[])
 --- @param priority? number
 function ActivatedAbility.RegisterCastStartHandler(fn, priority)
 	local entry = {fn = fn, priority = priority or 0, order = #g_castStartHandlers + 1}
@@ -3532,7 +3549,7 @@ function ActivatedAbility:Cast(casterToken, targets, options)
 
 	--a broken handler must never stop the cast itself.
 	for _,handler in ipairs(g_castStartHandlers) do
-		local ok, err = pcall(handler.fn, self, casterToken, options)
+		local ok, err = pcall(handler.fn, self, casterToken, options, targets)
 		if not ok then
 			print("Cast:: cast start handler failed:", err)
 		end
@@ -3665,6 +3682,7 @@ function ActivatedAbility:Cast(casterToken, targets, options)
 				--consume resources because no behaviors generally means they have their own behavior and just want to record resource usage.
 				self:ConsumeResources(casterToken, {
 					costOverride = options.costOverride,
+					mode = options.symbols and options.symbols.mode,
 				})
 				continueCasting = function()
 					self:FinishCast(casterToken, options)
@@ -3678,6 +3696,7 @@ function ActivatedAbility:Cast(casterToken, targets, options)
 				if options.pay and not options.alreadyPaid then
 					self:ConsumeResources(casterToken, {
 						costOverride = options.costOverride,
+						mode = options.symbols and options.symbols.mode,
 					})
 					options.alreadyPaid = true
 				end

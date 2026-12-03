@@ -1937,11 +1937,66 @@ MonsterAI:RegisterTrigger{
 -- Start-of-turn Angulotl Malice features.
 --------------------------------------------------------------------------------
 
+--Fewest predicted jumps that make Leapfrog worth its 3 Malice.
+local leapfrogMinimumJumps = 2
+
+--Where an acting angulotl will probably move this turn: the reachable square
+--that fights best (EngageScore, the band's own landing measure). nil when it
+--will probably stay put.
+local function PredictedLeapfrogDestination(ai, actor, enemies)
+    local reach = SignatureStrikeRange(actor)
+    local best, bestScore = nil, nil
+    for _,info in pairs(ai:CalculateRemainingMovementPaths(actor)) do
+        local score = EngageScore(actor, info.loc, enemies, reach) - info.cost*0.001
+        if bestScore == nil or score > bestScore then
+            best, bestScore = info.loc, score
+        end
+    end
+    if best == nil or LocKey(best) == LocKey(actor.loc) then
+        return nil
+    end
+    return best
+end
+
+--Would this angulotl's Leapfrog jump help it? Same test as the trigger handler
+--("Angulotl: Leapfrog" above), so the jumps counted here are ones it takes.
+local function LeapfrogJumpHelps(ally, enemies)
+    local range = math.min(3, ally.properties:CurrentMovementSpeed())
+    local loc, score = FindBestLanding(ally, range, "engage", enemies)
+    return loc ~= nil and score ~= nil
+        and score >= CurrentLandingScore(ally, "engage", enemies) + 0.5
+end
+
+--The inactive angulotls whose space this actor's predicted route crosses and
+--who would use the jump. counted (by charid) stops one ally counting twice.
+local function LeapfrogJumpsAlongRoute(ai, actor, destination, jumpers, enemies, counted)
+    local mover = ai:GetMovementToken(actor)
+    local path = mover:FindPreviewPath(destination)
+    if path == nil then
+        return {}
+    end
+    local result = {}
+    for _,step in ipairs(path.steps) do
+        for _,occupied in ipairs(mover:LocsOccupyingWhenAt(step)) do
+            for _,other in ipairs(dmhub.GetTokensAtLoc(occupied) or {}) do
+                local ally = jumpers[other.charid]
+                if ally ~= nil and not counted[other.charid] then
+                    counted[other.charid] = true
+                    if LeapfrogJumpHelps(ally, enemies) then
+                        result[#result+1] = ally
+                    end
+                end
+            end
+        end
+    end
+    return result
+end
+
 MonsterAI:RegisterMaliceAbility{
     id = "Angulotl Malice: Leapfrog",
     monsterGroups = angulotlGroup,
     abilities = {"Leapfrog"},
-    description = "Spend 3 Malice while a large clutch is still closing in, so inactive angulotls can leap forward as others pass through them.",
+    description = "Spend 3 Malice when the acting angulotls' predicted routes pass through at least two inactive angulotls whose 3-square jump would help them.",
     score = function(self, ai, token, ability, context)
         local enemies = context.enemyTokens or {}
         if #enemies == 0 then
@@ -1952,36 +2007,39 @@ MonsterAI:RegisterMaliceAbility{
             acting[actor.charid] = true
         end
 
-        --Spend nothing when the feature's own filter would reach no angulotl.
-        local affected = 0
+        --Inactive angulotls the feature's own filter reaches: only they can jump.
+        local jumpers = {}
         for _,ally in ipairs(FriendlyAngulotls(token)) do
-            if ability:TargetPassesFilter(token, ally, {}) then
-                affected = affected + 1
+            if not acting[ally.charid] and ability:TargetPassesFilter(token, ally, {}) then
+                jumpers[ally.charid] = ally
             end
         end
-        if affected < 2 then
-            return nil, "the Leapfrog effect's target filter matches fewer than two angulotls"
+        if next(jumpers) == nil then
+            return nil, "no inactive angulotl the Leapfrog effect reaches"
         end
 
-        local movers = 0
-        local inactive = 0
-        for _,ally in ipairs(FriendlyAngulotls(token)) do
-            local nearest = EnemyContact(enemies, ally.loc)
-            if acting[ally.charid] then
-                if nearest > 1 then
-                    movers = movers + 1
+        --Leapfrog only pays when an acting angulotl's route crosses an inactive
+        --one. The AI never plans routes through allies on purpose, so predict
+        --each route and count the crossings.
+        local counted = {}
+        local jumps = {}
+        for _,actor in ipairs(context.actingTokens or {}) do
+            if IsAngulotl(actor) then
+                local destination = PredictedLeapfrogDestination(ai, actor, enemies)
+                if destination ~= nil then
+                    for _,ally in ipairs(LeapfrogJumpsAlongRoute(ai, actor, destination, jumpers, enemies, counted)) do
+                        jumps[#jumps+1] = string.format("%s passes %s", actor.name or "?", ally.name or "?")
+                    end
                 end
-            elseif nearest > 2 then
-                inactive = inactive + 1
             end
         end
-        if movers < 2 or inactive < 3 then
-            return nil, "too few angulotls still closing on the enemy"
+        if #jumps < leapfrogMinimumJumps then
+            return nil, string.format("predicted routes give %d useful jump(s), need %d",
+                #jumps, leapfrogMinimumJumps)
         end
         return {
-            score = math.min(0.75, 0.5 + math.min(6, inactive)*0.025 + math.min(4, movers)*0.025),
-            movers = movers,
-            inactive = inactive,
+            score = math.min(0.8, 0.6 + #jumps*0.05),
+            reason = table.concat(jumps, "; "),
         }
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)

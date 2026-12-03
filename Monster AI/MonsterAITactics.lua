@@ -182,9 +182,9 @@ MonsterAI:RegisterBehavior{
     end,
 }
 
---Avoid Opportunity Attacks: the work is in MonsterAI.lua (OpportunityAttackers,
---ChooseAvoidingOpportunityAttacks); the size of the penalty is
---MonsterAI.opportunityAttackPenalty. On for every monster; turn it off per type
+--Avoid Opportunity Attacks: the work is in MonsterAI.lua (OpportunityAttackThreat,
+--ChooseAvoidingOpportunityAttacks, OpportunityAttackMoveOptions) and the engine's
+--route search; the size of the penalty is MonsterAI.opportunityAttackPenalty. On for every monster; turn it off per type
 --in the Monster AI panel, with SetMoveEnabledForMonster, or in an EotW script.
 MonsterAI:RegisterBehavior{
     id = MonsterAI.avoidOpportunityAttacksBehavior,

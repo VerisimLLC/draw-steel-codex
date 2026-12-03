@@ -2162,6 +2162,23 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
     ---@type ChatMessageDiceRollInfoLua
     local m_rollInfo = nil
 
+    --Turn Rewind: counts this roll on the cast it follows. When the cast is being replayed
+    --to a roll point, the target rows get back their pre-roll edges, banes and modifiers,
+    --and the dice land where they did. Not for a Double Strike's reused dice.
+    ---@type TurnRewindRollStart|nil
+    local rewindStart = nil
+    local rewind = rawget(_G, "TurnRewind")
+    if followUpDice == nil and rewind ~= nil and rewind.PowerRollStarting ~= nil then
+        local ok, result = pcall(rewind.PowerRollStarting, options, multitargets)
+        if ok then
+            rewindStart = result
+        else
+            print("TurnRewind:: power roll start failed:", result)
+        end
+    end
+    local replayDice = rewindStart ~= nil and rewindStart.dice or nil
+    local rewindThrown = false
+
     --Acquire the embedded roll dialog, queuing behind any other ability roll
     --in progress. The helper installs the cast-aware HideAbility OnFinishCast
     --handler itself. See CharacterPanel.AcquireAbilityRollDialog.
@@ -2181,11 +2198,12 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
         type = "ability_power_roll",
         ability = ability,
         roll = roll,
-        forcedDice = followUpDice,
+        forcedDice = followUpDice or replayDice,
         --Only set autoroll when forcing -- the dialog's autoroll branch treats
         --any non-nil value (including false) as a table-with-.id and crashes.
-        --A Double Strike's second strike reuses dice already rolled, so it rolls itself.
-        autoroll = (forcedroll ~= nil or followUpDice ~= nil) and true or nil,
+        --A Double Strike's second strike reuses dice already rolled, so it rolls itself,
+        --as does a Turn Rewind replay.
+        autoroll = (forcedroll ~= nil or followUpDice ~= nil or replayDice ~= nil) and true or nil,
         showDialogDuringRoll = true,
         amendable = true,
         modifiers = modifiersApplied,
@@ -2245,6 +2263,15 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
                 end
                 fn(ability, casterToken, targets, rollInfo, rollid)
             end
+
+            --Turn Rewind: the dice are thrown, so this is a roll point. Re-rolls are not.
+            if rewindStart ~= nil and not rewindThrown and rewind ~= nil then
+                rewindThrown = true
+                local ok, err = pcall(rewind.PowerRollThrown, rewindStart, ability, rollInfo, multitargets, ability.name .. ": Power Roll")
+                if not ok then
+                    print("TurnRewind:: power roll record failed:", err)
+                end
+            end
         end,
 
         completeRoll = function(rollInfo)
@@ -2252,6 +2279,15 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
                 return
             end
             m_rollInfo = rollInfo
+
+            --Turn Rewind: the history lists the accept after the roll point.
+            if rewindStart ~= nil and rewind ~= nil and rewind.PowerRollAccepted ~= nil then
+                local ok, err = pcall(rewind.PowerRollAccepted, rewindStart)
+                if not ok then
+                    print("TurnRewind:: power roll accept failed:", err)
+                end
+            end
+
             m_result = {
                 total = rollInfo.total,
                 naturalRoll = rollInfo.naturalRoll,

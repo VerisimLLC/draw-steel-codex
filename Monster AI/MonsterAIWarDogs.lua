@@ -402,17 +402,6 @@ local function MaliceInCost(cost)
     return result
 end
 
---An AI cast charges the ability's cost without its mode, so a Malice cost
---written per mode ("3 when mode = 2 else 0") is never paid. Charge the
---difference once the cast has gone off.
-local function PayModeMalice(token, ability, mode)
-    local extra = MaliceInCost(ability:GetCost(token, {mode = mode})) - MaliceInCost(ability:GetCost(token))
-    if extra > 0 then
-        CharacterResource.SetMalice(math.max(0, CharacterResource.GetMalice() - extra),
-            string.format("%s (mode %d)", ability.name, mode))
-    end
-end
-
 --------------------------------------------------------------------------------
 -- Target preferences.
 --------------------------------------------------------------------------------
@@ -1257,17 +1246,13 @@ MonsterAI:RegisterMove{
         }
         local targets = TokensInArea(token, activation, area, symbols)
         symbols.targetArea = area
-        local cast = false
         ExecuteAreaCast(ai, token, targets, function()
-            cast = ai:ExecuteAbility(token, activation, targets, {
+            ai:ExecuteAbility(token, activation, targets, {
                 sleep = abilityPause,
                 symbols = symbols,
                 targetArea = area,
-            }) ~= false
+            })
         end)
-        if cast then
-            PayModeMalice(token, ability, scoringInfo.mode)
-        end
         DestroyArea(area)
     end,
 }

@@ -430,6 +430,7 @@ function ActivatedAbilityAttackBehavior:Cast(ability, casterToken, targets, opti
 				ability:ConsumeResources(casterToken, {
 					costOverride = options.costOverride,
 					meleeAttack = options.meleeAttack,
+					mode = options.symbols and options.symbols.mode,
 				})
 			end
 

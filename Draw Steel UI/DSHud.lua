@@ -372,7 +372,8 @@ function GameHud.TokenMoving(self, token, path)
         local blockedBy = nil
         for _,loc in ipairs(token:LocsOccupyingWhenAt(path.destination)) do
             for _,other in ipairs(game.GetTokensAtLoc(loc) or {}) do
-                if other.charid ~= token.charid and other.properties ~= nil then
+                --a creature this client can't see gives no warning (the move stops in front of it).
+                if other.charid ~= token.charid and other.properties ~= nil and not other.hiddenFromLocalViewer then
                     local otherBottom = other.loc.altitude
                     local otherTop = otherBottom + math.max(1, other.tileSize) - 1
                     if otherBottom <= destTop and otherTop >= destBottom and not creature:CanShareSpaceWith(other) then

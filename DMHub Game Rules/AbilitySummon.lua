@@ -84,6 +84,10 @@ ActivatedAbilitySummonBehavior.joinExistingSquad = false
 --players), then the user rearranges them within tweakRadius of the anchor and
 --presses Continue to reveal them. See AbilityTweakCreaturePlacement.lua.
 --choosePlacement takes precedence over tweakPlacement if both are set.
+--Skipped (summons are auto-placed and seen at once) when the Monster AI casts,
+--or when this client cannot see creatures hidden from players: a player host
+--in a game with no Director never gets tokens for them, so they were never
+--revealed. See TweakPlacementUsable.
 --
 --tweakAnchor:
 --  "target" (default) -- placement anchors on each of the ability's targets.
@@ -2511,6 +2515,23 @@ function ActivatedAbilitySummonBehavior:Cast(ability, casterToken, targets, args
     end
 end
 
+--- True when tweak placement can work for this cast. It spawns the summons
+--- hidden from players and waits for a person to rearrange them, so it needs a
+--- Director who sees hidden creatures (the engine makes no token for them on
+--- any other client) and a person casting. The Monster AI has already picked
+--- where its summons go, and nobody is there to press Continue.
+--- @param casterToken CharacterToken
+--- @return boolean
+function ActivatedAbilitySummonBehavior.TweakPlacementUsable(casterToken)
+    if creature.IsTokenAIControlled(casterToken.charid) then
+        return false
+    end
+    if creature.GetAIActivityInProgress() ~= nil and not casterToken.playerControlled then
+        return false
+    end
+    return dmhub.isDM and dmhub.GetSettingValue("dm:showinvisibletokens") == true
+end
+
 --- Summons the creatures for Cast, once it knows who the caster is.
 --- @param detached boolean True when the summons have no summoner.
 function ActivatedAbilitySummonBehavior:CastSummons(ability, casterToken, targets, args, detached)
@@ -2728,6 +2749,7 @@ function ActivatedAbilitySummonBehavior:CastSummons(ability, casterToken, target
         end
 
         local tweakPlacement = self.tweakPlacement and (not manualPlacement) and (not self.replaceCaster)
+            and ActivatedAbilitySummonBehavior.TweakPlacementUsable(casterToken)
         local tweakRadius = 1
         local tweakStartLocs = nil
         if tweakPlacement then
@@ -3430,11 +3452,21 @@ function ActivatedAbilitySummonBehavior:CastSummons(ability, casterToken, target
         local groups = {}
         local nameCounts = {}
         local nameOrder = {}
+        local revealedUnseen = false
         for _,g in ipairs(tweakGroups) do
             local groupTokens = {}
             for _,tok in ipairs(g.tokens) do
                 local resolved = dmhub.GetTokenById(tok.charid)
-                if resolved ~= nil and resolved.valid then
+                --This client has no token for a hidden creature (Director
+                --vision off), so it cannot be rearranged: reveal it now rather
+                --than leave it hidden for good. Only one still in the game, so
+                --a summon removed mid-cast (Revert Turn) is not brought back.
+                local stored = resolved == nil and dmhub.GetCharacterById(tok.charid) or nil
+                if stored ~= nil and stored.invisibleToPlayers and not stored.despawned then
+                    stored.invisibleToPlayers = false
+                    stored:UploadToken("Reveal summon")
+                    revealedUnseen = true
+                elseif resolved ~= nil and resolved.valid then
                     groupTokens[#groupTokens+1] = resolved
                     local name = resolved.description
                     if name == nil or name == "" then
@@ -3479,6 +3511,10 @@ function ActivatedAbilitySummonBehavior:CastSummons(ability, casterToken, target
                     validLocs = g.anchorToken:GetLocsWithinRadius(g.radius),
                 }
             end
+        end
+
+        if revealedUnseen then
+            game.UpdateCharacterTokens()
         end
 
         local tweaker = rawget(_G, "CreaturePlacementTweaker")

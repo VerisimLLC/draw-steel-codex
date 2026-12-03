@@ -628,6 +628,19 @@ function ActivatedAbilityPurgeEffectsBehavior:CastOnTarget(casterToken, targetTo
 
     local result = {}
 
+    --damageToSelf is paid once per target, whichever block below purges first.
+    local selfDamageTaken = false
+    local function TakeSelfDamage()
+        if selfDamageTaken then
+            return
+        end
+        selfDamageTaken = true
+        local damage = tonumber(self:EvalDamageToSelf(targetCreature))
+        if damage ~= nil and damage > 0 then
+            targetCreature:TakeDamage(damage, "Purged condition")
+        end
+    end
+
     -- Combined mode: merge conditions from inflictedConditions into filteredEffects so a
     -- single ShowSelectionDialog handles both.  Conditions already represented by an ongoing
     -- effect instance in filteredEffects are skipped to avoid duplicates.
@@ -750,10 +763,7 @@ function ActivatedAbilityPurgeEffectsBehavior:CastOnTarget(casterToken, targetTo
                             result[#result+1] = condid
                         end
 
-                        local damage = tonumber(self:EvalDamageToSelf(targetCreature))
-                        if damage ~= nil and damage > 0 then
-                            targetCreature:TakeDamage(damage, "Purged condition")
-                        end
+                        TakeSelfDamage()
                     end,
                 }
             end
@@ -785,6 +795,11 @@ function ActivatedAbilityPurgeEffectsBehavior:CastOnTarget(casterToken, targetTo
                         result[#result+1] = effect.ongoingEffectid
                     end
                 end
+
+                --Something was purged (filteredEffects is not empty), so the cost is
+                --due here too; this branch used to skip it (effect and
+                --conditions_and_effects modes).
+                TakeSelfDamage()
             end,
         }
 

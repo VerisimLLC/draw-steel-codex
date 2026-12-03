@@ -151,7 +151,7 @@ EotwDowntime.PROJECTS = {
             },
         },
     },
-    --A COMMUNITY project: every hero in town adds to one total (1000 points,
+    --A COMMUNITY project: every hero in town adds to one total (20,000 points,
     --in city-core.ts). Under way from the start; worked on at the
     --Construction, which becomes the Hall of Heroes when it completes.
     ["build-hall-of-heroes"] = {
@@ -230,7 +230,7 @@ EotwDowntime.PROJECTS = {
             },
         },
     },
-    --The second COMMUNITY project, built at its own site (4000 points, in
+    --The second COMMUNITY project, built at its own site (50,000 points, in
     --city-core.ts); completing it opens the Town Hall's votes and petitions.
     ["build-town-hall"] = {
         id = "build-town-hall",
@@ -308,7 +308,7 @@ EotwDowntime.PROJECTS = {
             },
         },
     },
-    --The third COMMUNITY project, built at its own site (6000 points, in
+    --The third COMMUNITY project, built at its own site (100,000 points, in
     --city-core.ts); completing it opens the Training Grounds, where heroes
     --Level up. It is built in two STAGES: planning (Reason or Presence),
     --then building (Might or Agility). The City knows only the total; the
@@ -436,7 +436,7 @@ EotwDowntime.PROJECTS = {
             },
         },
     },
-    --The fourth COMMUNITY project, raised with the Tinkerer's Guild (10000
+    --The fourth COMMUNITY project, raised with the Tinkerer's Guild (200,000
     --points, in city-core.ts); completing it opens the Great Forge. Two
     --STAGES like the Training Grounds: planning (Presence or Reason), then
     --building (Might or Agility). Roll lines (EotwTextGreatForge.lua) cover

@@ -140,6 +140,7 @@ MonsterAI.AbilitiesLogName = tostring
 MonsterAI.MoveMatchesMonster = function() return true end
 MonsterAI.Holds = function() return false end
 MonsterAI.OpportunityAttackers = function() return nil end
+MonsterAI.OpportunityAttackThreat = function() return nil end
 MonsterAI.InDirectiveZone = function() return false end
 MonsterAI.TurnTakenBeforeMove = function() return false end
 --not Dazed: plans with its full movement.

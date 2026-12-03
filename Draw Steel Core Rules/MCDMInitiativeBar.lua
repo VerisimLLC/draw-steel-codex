@@ -465,6 +465,39 @@ local g_rewindSetting = setting{
 --- @field seq number dmhub.checkpointContentSeq while the board matched this entry.
 --- @field t number dmhub.serverTimeMilliseconds when the checkpoint was taken.
 --- @field actions TurnRewindAction[] What happened between the previous entry and this one.
+--- @field replay TurnRewindReplay|nil Set on a roll point: going here restores the board from before the ability and replays it up to this roll.
+
+--A roll point: an ability's power roll whose dice had landed. A cast's coroutine cannot be
+--restored, so going back to one restores the board from before the ability and casts it
+--again with the same targets and choices; its power rolls up to this one land on the same
+--dice, with the same edges, banes and modifiers picked before rolling.
+--- @class TurnRewindReplay
+--- @field record TurnRewindCastRecord
+--- @field index integer Which of the cast's power rolls this is (1 = its first).
+
+--Everything needed to cast an ability again as it was cast.
+--- @class TurnRewindCastRecord
+--- @field turnKey string The turn the cast happened in.
+--- @field ability ActivatedAbility
+--- @field casterId string
+--- @field targets table[] The targets as Cast received them, each with tokenid added.
+--- @field options table A copy of Cast's options, taken before Cast changed them.
+--- @field clearCaster boolean True if options.symbols.caster was the caster's own creature, to be looked up again.
+--- @field entry TurnRewindEntry The entry for the board just before the cast.
+--- @field rolls TurnRewindRoll[] The cast's power rolls, in the order they were thrown.
+
+--- @class TurnRewindRoll
+--- @field dice {numFaces: integer, result: integer}[] Every die, in order, dropped ones included.
+--- @field rows table<string, {boonsOverride: number|nil, mods: {name: string|nil, override: boolean|nil}[]}> Each target row's pre-roll choices, by target charid.
+
+--One cast being followed: the record it fills (or replays from) and how many of its power
+--rolls have been thrown so far. Lives on the cast's options and on its symbols.cast, both
+--as _tmp_rewindRun (DeepCopy shares _tmp_ tables rather than copying them), so abilities
+--it invokes, which share the cast, find it too.
+--- @class TurnRewindRun
+--- @field record TurnRewindCastRecord
+--- @field replayUpTo integer Power rolls up to this one land on the recorded dice; 0 when not a replay.
+--- @field count integer
 
 TurnRewind = {
 	--initiative guid:round:turn of the turn the history belongs to.
@@ -515,6 +548,16 @@ TurnRewind = {
 	undoListener = nil,
 	--True while HandleUndoKey is sending a key on to the ordinary undo.
 	passingKeyOn = false,
+	--A roll point gone to, waiting for its restore to land before its ability is cast again.
+	--- @type TurnRewindReplay|nil
+	pendingReplay = nil,
+	--The run of the replay started last, while it may still be at its roll point.
+	--- @type TurnRewindRun|nil
+	replayRun = nil,
+	--dmhub.Time() when a power roll this file already noted was thrown; the DiceRoll event
+	--that follows it straight away is not noted again.
+	--- @type number|nil
+	skipRollNoteAt = nil,
 	--True if the last poll found this client playing the current turn, so the next
 	--poll can tell when that turn ends.
 	wasTracking = false,
@@ -659,6 +702,8 @@ function TurnRewind.Reset(turnKey)
 	TurnRewind.cancelPass = nil
 	TurnRewind.selectedHere = false
 	TurnRewind.movingTokenId = nil
+	TurnRewind.pendingReplay = nil
+	TurnRewind.replayRun = nil
 	g_rewindRollsSeen = {}
 end
 
@@ -758,7 +803,7 @@ end
 
 --Checkpoint before an ability this client's turn token uses. Nested casts (invoked
 --abilities, triggers firing mid-cast) are skipped: something is already resolving.
-ActivatedAbility.RegisterCastStartHandler(function(ability, casterToken, options)
+ActivatedAbility.RegisterCastStartHandler(function(ability, casterToken, options, targets)
 	local q = dmhub.initiativeQueue
 	if q == nil or not RewindTracking(q) or not NothingResolving() then
 		return
@@ -775,9 +820,289 @@ ActivatedAbility.RegisterCastStartHandler(function(ability, casterToken, options
 		TurnRewind.seenTime = dmhub.Time()
 		return
 	end
-	RewindBeginAction("Before " .. ability.name, "After " .. ability.name,
-		string.format("%s used %s", creature.GetTokenDescription(casterToken), ability.name))
+	if options ~= nil and options._tmp_rewindRun ~= nil then
+		--A roll point being replayed: the board is the roll point's own "before" board and
+		--the ability is already listed above it, so only wait for its "after" checkpoint.
+		RewindTruncateForward()
+		TurnRewind.pendingAfter = "After " .. ability.name
+		TurnRewind.seenTime = dmhub.Time()
+	else
+		RewindBeginAction("Before " .. ability.name, "After " .. ability.name,
+			string.format("%s used %s", creature.GetTokenDescription(casterToken), ability.name))
+	end
+
+	--Record the cast so its power rolls can be gone back to (roll points). A replay
+	--already carries the record it replays.
+	if options ~= nil and options._tmp_rewindRun == nil then
+		local entry = TurnRewind.entries[TurnRewind.position]
+		if entry ~= nil then
+			---@type TurnRewindRun
+			options._tmp_rewindRun = {
+				record = TurnRewind.RecordCast(ability, casterToken, targets, options, entry),
+				replayUpTo = 0,
+				count = 0,
+			}
+		end
+	end
 end)
+
+--A copy of Cast's options to cast again from. Cast and its behaviors write into options,
+--its symbols and symbols.cast as the ability resolves, so those are copied; everything
+--else is shared.
+--- @param options table
+--- @return table
+local function RewindCopyCastOptions(options)
+	local copy = table.shallow_copy(options)
+	copy._tmp_rewindRun = nil
+	if type(options.symbols) == "table" then
+		local symbols = table.shallow_copy_with_meta(options.symbols)
+		local cast = rawget(options.symbols, "cast")
+		if type(cast) == "table" then
+			symbols.cast = table.shallow_copy_with_meta(cast)
+			symbols.cast._tmp_rewindRun = nil
+		end
+		copy.symbols = symbols
+	end
+	if type(options.OnFinishCastHandlers) == "table" then
+		copy.OnFinishCastHandlers = table.shallow_copy(options.OnFinishCastHandlers)
+	end
+	if type(options.costOverride) == "table" then
+		copy.costOverride = DeepCopy(options.costOverride)
+	end
+	return copy
+end
+
+--- Records an ability as it starts, so it can be cast again from a roll point.
+--- @param ability ActivatedAbility
+--- @param casterToken CharacterToken
+--- @param castTargets AbilityTarget[]|nil
+--- @param options table Cast's options, before Cast has changed them.
+--- @param entry TurnRewindEntry The entry for the board as it is now, before the cast.
+--- @return TurnRewindCastRecord
+function TurnRewind.RecordCast(ability, casterToken, castTargets, options, entry)
+	--Cast may add to its list, and behaviors may change the entries: keep copies, with the
+	--token's id so the token can be looked up again after the board is restored.
+	local targets = {}
+	for _,target in ipairs(castTargets or {}) do
+		local copy = table.shallow_copy(target)
+		if target.token ~= nil and target.token.valid then
+			copy.tokenid = target.token.charid
+		end
+		targets[#targets+1] = copy
+	end
+	local symbols = options.symbols
+	---@type TurnRewindCastRecord
+	local record = {
+		turnKey = TurnRewind.turnKey or "",
+		ability = ability,
+		casterId = casterToken.charid,
+		targets = targets,
+		options = RewindCopyCastOptions(options),
+		clearCaster = type(symbols) == "table" and rawequal(rawget(symbols, "caster"), casterToken.properties),
+		entry = entry,
+		rolls = {},
+	}
+	return record
+end
+
+--The run following the cast these options belong to, or nil. An invoked ability has
+--options of its own but shares its invoker's symbols.cast, which carries the run.
+--- @param options table|nil
+--- @return TurnRewindRun|nil
+local function RewindRunFor(options)
+	if type(options) ~= "table" then
+		return nil
+	end
+	local run = rawget(options, "_tmp_rewindRun")
+	if run == nil and type(options.symbols) == "table" then
+		local cast = rawget(options.symbols, "cast")
+		if type(cast) == "table" then
+			run = rawget(cast, "_tmp_rewindRun")
+		end
+	end
+	if run == nil or run.record.turnKey ~= TurnRewind.turnKey then
+		return nil
+	end
+	return run
+end
+
+--Cast creates symbols.cast after the start handlers run; put the run on it as soon as it
+--exists, so abilities the cast invokes find it.
+GameSystem.RegisterPlayObserver("turnrewind", {
+	began = function(ability, casterToken, targets, options)
+		local run = type(options) == "table" and rawget(options, "_tmp_rewindRun") or nil
+		local cast = run ~= nil and type(options.symbols) == "table" and rawget(options.symbols, "cast") or nil
+		if type(cast) == "table" and rawget(cast, "_tmp_rewindRun") == nil then
+			cast._tmp_rewindRun = run
+		end
+	end,
+})
+
+--- @class TurnRewindRollStart
+--- @field run TurnRewindRun
+--- @field index integer
+--- @field dice {numFaces: integer, result: integer}[]|nil The dice to land on when replaying.
+
+--- Called by a power roll as its roll dialog is about to open. Counts the roll, and when
+--- the cast is replaying to a roll point, puts back the edges, banes and modifiers picked
+--- on each target row before the roll and returns the dice it must land on.
+--- @param options table The cast's options.
+--- @param rows table[] The roll's target rows (multitargets).
+--- @return TurnRewindRollStart|nil
+function TurnRewind.PowerRollStarting(options, rows)
+	local run = RewindRunFor(options)
+	if run == nil then
+		return nil
+	end
+	run.count = run.count + 1
+	local index = run.count
+	local record = run.record
+	local roll = index <= run.replayUpTo and record.rolls[index] or nil
+	if roll == nil then
+		--A new roll: the rolls the record had after it belonged to what was rewound away.
+		for i = #record.rolls, index, -1 do
+			record.rolls[i] = nil
+		end
+		return {run = run, index = index}
+	end
+
+	for _,row in ipairs(rows or {}) do
+		local saved = row.token ~= nil and roll.rows[row.token.charid] or nil
+		if saved ~= nil then
+			row.boonsOverride = saved.boonsOverride
+			for j,mod in ipairs(saved.mods) do
+				local entry = row.modifiers ~= nil and row.modifiers[j] or nil
+				if entry ~= nil and entry.modifier ~= nil and entry.modifier.name == mod.name then
+					entry.override = mod.override
+				end
+			end
+		end
+	end
+	return {run = run, index = index, dice = DeepCopy(roll.dice)}
+end
+
+--- Called by a power roll when its dice are thrown (the first time; not for re-rolls).
+--- A new roll is saved on the cast's record with the choices made before it, and becomes
+--- a roll point in the history.
+--- @param start TurnRewindRollStart What PowerRollStarting returned.
+--- @param ability ActivatedAbility
+--- @param rollInfo table The thrown roll (ChatMessageDiceRollInfoLua).
+--- @param rows table[] The roll's target rows (multitargets).
+--- @param description string The roll's description, as the dialog lists dice rolls.
+function TurnRewind.PowerRollThrown(start, ability, rollInfo, rows, description)
+	--The DiceRoll event for this roll follows at once: it is noted here, or (a replay's
+	--recorded dice) not at all, since it rolls nothing new.
+	TurnRewind.skipRollNoteAt = dmhub.Time()
+
+	if start.dice ~= nil then
+		return
+	end
+	local record = start.run.record
+	if record.turnKey ~= TurnRewind.turnKey then
+		return
+	end
+
+	---@type TurnRewindRoll
+	local roll = {dice = {}, rows = {}}
+	for _,die in ipairs(rollInfo.rolls or {}) do
+		if die.numFaces ~= nil and die.result ~= nil then
+			roll.dice[#roll.dice+1] = {numFaces = die.numFaces, result = die.result}
+		end
+	end
+	for _,row in ipairs(rows or {}) do
+		if row.token ~= nil and row.token.valid then
+			local mods = {}
+			for j,entry in ipairs(row.modifiers or {}) do
+				mods[j] = {name = entry.modifier ~= nil and entry.modifier.name or nil, override = entry.override}
+			end
+			roll.rows[row.token.charid] = {boonsOverride = row.boonsOverride, mods = mods}
+		end
+	end
+	record.rolls[start.index] = roll
+
+	RewindNoteAction("Dice roll: " .. description, true)
+	RewindTruncateForward()
+	local total = nil
+	pcall(function() total = rollInfo.total end)
+	---@type TurnRewindEntry
+	local point = {
+		label = cond(type(total) == "number", string.format("%s rolled %s", ability.name, tostring(total)), string.format("%s rolled", ability.name)),
+		--The board from before the ability: the cast is replayed from there.
+		checkpoint = record.entry.checkpoint,
+		seq = dmhub.checkpointContentSeq,
+		t = record.entry.t,
+		actions = TurnRewind.pendingActions,
+		replay = {record = record, index = start.index},
+	}
+	TurnRewind.entries[#TurnRewind.entries+1] = point
+	TurnRewind.pendingActions = {}
+	TurnRewind.position = #TurnRewind.entries
+end
+
+--- Called by a power roll when its result is accepted. The history lists it after the
+--- roll point, so it is clear what came after the roll.
+--- @param start TurnRewindRollStart What PowerRollStarting returned.
+function TurnRewind.PowerRollAccepted(start)
+	if start.run.record.turnKey ~= TurnRewind.turnKey then
+		return
+	end
+	RewindNoteAction("Accepted roll")
+end
+
+--The entry whose board a restore to entry puts back: a roll point's board is the one from
+--before its ability. History marks what came after that entry Reverted.
+--- @param entry TurnRewindEntry
+--- @return TurnRewindEntry
+local function RewindBoardEntry(entry)
+	if entry.replay ~= nil then
+		return entry.replay.record.entry
+	end
+	return entry
+end
+
+--Casts a roll point's ability again, once its board is back: same caster, targets and
+--options, its power rolls up to the roll point landing on the recorded dice.
+--- @param replay TurnRewindReplay
+function TurnRewind.StartReplay(replay)
+	local record = replay.record
+	local caster = dmhub.GetTokenById(record.casterId)
+	if caster == nil or not caster.valid then
+		print("TurnRewind:: cannot replay " .. record.ability.name .. ": the caster is gone")
+		return
+	end
+
+	local targets = {}
+	for _,saved in ipairs(record.targets) do
+		local target = table.shallow_copy(saved)
+		target.tokenid = nil
+		if saved.tokenid ~= nil then
+			target.token = dmhub.GetTokenById(saved.tokenid)
+		end
+		if saved.tokenid == nil or (target.token ~= nil and target.token.valid) then
+			targets[#targets+1] = target
+		end
+	end
+
+	local options = RewindCopyCastOptions(record.options)
+	if record.clearCaster and type(options.symbols) == "table" then
+		--Cast fills it in with the caster's creature as it is now.
+		options.symbols.caster = nil
+	end
+	---@type TurnRewindRun
+	local run = {record = record, replayUpTo = replay.index, count = 0}
+	options._tmp_rewindRun = run
+	TurnRewind.replayRun = run
+
+	--Not from inside the poll's coroutine: Cast would run the ability inline in it and
+	--hold the poll up until the ability finished.
+	dmhub.Schedule(0.01, function()
+		if mod.unloaded then
+			return
+		end
+		print(string.format("TurnRewind:: replaying %s to its roll %d", record.ability.name, replay.index))
+		record.ability:Cast(caster, targets, options)
+	end)
+end
 
 --Checkpoint before a move of a token this client controls. creature:OnMove runs on the
 --moving client before the new location is committed.
@@ -820,6 +1145,12 @@ dmhub.RegisterEventHandler("DiceRoll", function(info)
 		return
 	end
 	g_rewindRollsSeen[first.guid] = true
+	--A power roll that PowerRollThrown just noted (or that replays recorded dice).
+	local skipAt = TurnRewind.skipRollNoteAt
+	TurnRewind.skipRollNoteAt = nil
+	if skipAt ~= nil and dmhub.Time() - skipAt < 1 then
+		return
+	end
 	local description = info.description
 	if type(description) == "string" and description ~= "" then
 		RewindNoteAction("Dice roll: " .. description, true)
@@ -886,7 +1217,7 @@ function TurnRewind.Poll()
 						print("TurnRewind:: cancel pass restore failed:", err)
 					else
 						--the cancelled casts' own lines came after the first report: mark them too.
-						GameSystem.NotifyPlayObservers("turnreverted", {since = entry.t, turnkey = TurnRewind.turnKey, point = entry})
+						GameSystem.NotifyPlayObservers("turnreverted", {since = entry.t, turnkey = TurnRewind.turnKey, point = RewindBoardEntry(entry)})
 					end
 				end
 				--Rolls and actions noted while the casts unwound were cancelled with them.
@@ -902,6 +1233,12 @@ function TurnRewind.Poll()
 				cur.seq = seq
 			end
 			TurnRewind.restoring = false
+			--A roll point: its board is back, so cast its ability again up to the roll.
+			local replay = TurnRewind.pendingReplay
+			TurnRewind.pendingReplay = nil
+			if replay ~= nil and cur ~= nil and cur.replay == replay then
+				TurnRewind.StartReplay(replay)
+			end
 		end
 		return
 	end
@@ -1023,7 +1360,8 @@ function TurnRewind.GoTo(index)
 	--player can come back to it. Forward entries are no longer valid in that case.
 	local diverged = TurnRewind.BoardMovedOn()
 	local resolving = not NothingResolving()
-	if index == TurnRewind.position and not diverged and not resolving then
+	--A roll point is never "already there": going to it casts its ability again.
+	if index == TurnRewind.position and not diverged and not resolving and entry.replay == nil then
 		return nil
 	end
 
@@ -1056,13 +1394,16 @@ function TurnRewind.GoTo(index)
 	TurnRewind.restoreFromSeq = restoreFromSeq
 	TurnRewind.restoreTime = dmhub.Time()
 	TurnRewind.cancelPass = cond(resolving, {index = index}, nil)
+	--A roll point casts its ability again once the restore has landed (see Poll).
+	TurnRewind.pendingReplay = entry.replay
+	TurnRewind.replayRun = nil
 	if resolving then
 		print(string.format("TurnRewind:: rewinding to %d cancels %d resolving cast(s)", index, ActivatedAbility.CountActiveCasts()))
 	end
 	audio.DispatchSoundEvent("Notify.Director_Undo")
 	--a record of play (History) marks what came after this point Reverted, and clears the
 	--mark from what rolling forward brings back. One line for the whole turn's rewinds.
-	GameSystem.NotifyPlayObservers("turnreverted", {since = entry.t, turnkey = TurnRewind.turnKey, point = entry})
+	GameSystem.NotifyPlayObservers("turnreverted", {since = entry.t, turnkey = TurnRewind.turnKey, point = RewindBoardEntry(entry)})
 	return nil
 end
 
@@ -1273,12 +1614,13 @@ function TurnRewind.ShowDialog()
 
 			if i ~= position then
 				CheckpointButton(i)
-			elseif movedOn or canCancel then
+			elseif movedOn or canCancel or entry.replay ~= nil then
 				--The board has changed since this checkpoint, or abilities are underway
 				--that rewinding would cancel, so it can be rewound to, and "Now" comes
 				--after what happened. A change no action accounts for (the Director
 				--editing a token, say) still gets a line, so the button is not right next
-				--to "Now" with nothing to say what it undoes.
+				--to "Now" with nothing to say what it undoes. A roll point always has one:
+				--going to it casts its ability again.
 				CheckpointButton(i)
 				for _,action in ipairs(pending) do
 					ActionRow(action, false)
@@ -1450,6 +1792,13 @@ function TurnRewind.StepOrOpen(direction)
 	local target = TurnRewind.position + direction
 	if direction < 0 and (TurnRewind.BoardMovedOn() or not NothingResolving()) then
 		target = TurnRewind.position
+		--Except while the roll point just gone to is being replayed: going to it again
+		--would only replay it again, so step on past it.
+		local cur = TurnRewind.entries[TurnRewind.position]
+		local run = TurnRewind.replayRun
+		if cur ~= nil and cur.replay ~= nil and run ~= nil and run.record == cur.replay.record and run.replayUpTo == cur.replay.index then
+			target = TurnRewind.position - 1
+		end
 	end
 	if TurnRewind.entries[target] ~= nil then
 		local err = TurnRewind.GoTo(target)

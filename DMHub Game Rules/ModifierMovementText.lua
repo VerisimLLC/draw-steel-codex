@@ -274,6 +274,20 @@ local function GetLeashAnchorLoc(modContext, targetToken, targetCharid)
     return targetToken.loc
 end
 
+--Every square the anchor creature covers at its anchor point, so a leash to a Size 2+
+--creature is measured from its nearest square, not from its corner square.
+local function LeashDistance(loc, targetToken, anchorLoc)
+    local dist = loc:DistanceInTiles(anchorLoc)
+    if (tonumber(targetToken.tileSize) or 1) <= 1 then
+        return dist
+    end
+    for _, square in ipairs(targetToken:LocsOccupyingWhenAt(anchorLoc) or {}) do
+        local d = loc:DistanceInTiles(square)
+        if d < dist then dist = d end
+    end
+    return dist
+end
+
 CharacterModifier.TypeInfo.movementrestriction = {
     init = function(modifier)
         modifier.targetFormula = ""
@@ -295,7 +309,7 @@ CharacterModifier.TypeInfo.movementrestriction = {
             local anchorLoc = GetLeashAnchorLoc(modContext, targetToken, targetCharid)
             if anchorLoc == nil then return true end
 
-            local locDist = loc:DistanceInTiles(anchorLoc)
+            local locDist = LeashDistance(loc, targetToken, anchorLoc)
             if locDist <= modifier:try_get("distance", 3) then
                 return true
             end
@@ -303,7 +317,7 @@ CharacterModifier.TypeInfo.movementrestriction = {
             -- Already outside the leash -- forced movement can push a creature out, and
             -- the rules give no answer for that. Rather than freezing them in place,
             -- allow any step that does not take them further away still.
-            return locDist <= startLoc:DistanceInTiles(anchorLoc)
+            return locDist <= LeashDistance(startLoc, targetToken, anchorLoc)
         end
 
         local targetLocs = targetToken.locsOccupying

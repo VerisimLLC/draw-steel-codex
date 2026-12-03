@@ -2619,6 +2619,7 @@ function TriggeredAbility:ExecuteTriggerCast(args)
 		if not options.alreadyPaid and not isDismissExec then
 			self:ConsumeResources(casterToken, {
 				costOverride = options.costOverride,
+				mode = options.symbols and options.symbols.mode,
 			})
 		end
 

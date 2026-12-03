@@ -2954,17 +2954,26 @@ end
 
 --Avoid Opportunity Attacks ---------------------------------------------------
 --A creature with this behavior (RegisterBehavior in MonsterAITactics.lua) plans
---its moves so it does not walk out of an adjacent enemy's reach, unless the
---plan that does is worth far more than the best one that does not.
+--its moves so it does not walk out of an enemy's reach, unless the plan that
+--does is worth far more than the best one that does not.
 --
---It is an estimate made from where the creature starts and where it ends: an
---enemy it starts next to and does not end next to gets an opportunity attack.
---It does not see a route that leaves and comes back, or one that walks past
---an enemy it did not start next to.
+--The engine counts the attacks along each route (OpportunityAttackThreat):
+--every square of a movement area comes with the route there that provokes the
+--fewest opportunity attacks the movement allows, and how many that is
+--(pathInfo.provokes). The move then follows such a route (MoveToken passes
+--Move's avoidOpportunityAttacks), so walking past a hero is avoided whenever a
+--way around fits the creature's movement. Only heroes who could actually strike
+--count: not one with a bane on the strike, one who cannot use triggered
+--abilities, or one the creature is grabbing (OpportunityAttackCapableEnemies).
 MonsterAI.avoidOpportunityAttacksBehavior = "Avoid Opportunity Attacks"
 --What each provoked opportunity attack costs a plan, in move score (a standard
 --signature move scores 1.0, a free strike 0.2).
 MonsterAI.opportunityAttackPenalty = 0.8
+--What each provoked attack weighs against movement when the engine ranks routes
+--to one square, in tenths of a square. Far more than any move costs, so a route
+--that provokes fewer attacks always wins when the movement allows it. It is
+--never spent as movement.
+MonsterAI.opportunityAttackRoutePenalty = 1000
 --Minion squads don't use this penalty: a free strike kills a minion, so squad
 --members never strike from a square that provokes one.
 
@@ -2993,10 +3002,63 @@ function MonsterAI:OpportunityAttackCapableEnemies(mover)
     return result
 end
 
+--- What the engine's path searches need to route this creature around
+--- opportunity attacks (CalculatePathfindingArea's and Move's
+--- avoidOpportunityAttacks): every enemy who could make one, wherever they
+--- stand. Nil when there are none or the creature does not have the Avoid
+--- Opportunity Attacks behavior.
+--- @param token CharacterToken
+--- @return {attackers: CharacterToken[], penalty: number}|nil
+function MonsterAI:OpportunityAttackThreat(token)
+    if not MonsterAI.HasBehavior(token, MonsterAI.avoidOpportunityAttacksBehavior) then
+        return nil
+    end
+    local mover = self:GetMovementToken(token)
+    if TokenLeftMap(mover) then
+        return nil
+    end
+    local memo = self:PlanningMemo()
+    local key = token.charid .. "@" .. mover.loc.str
+    local cached = memo.opportunityAttackThreat[key]
+    if cached ~= nil then
+        return cached or nil
+    end
+
+    local attackers = self:OpportunityAttackCapableEnemies(mover)
+    if #attackers == 0 then
+        memo.opportunityAttackThreat[key] = false
+        return nil
+    end
+    local threat = {attackers = attackers, penalty = MonsterAI.opportunityAttackRoutePenalty}
+    memo.opportunityAttackThreat[key] = threat
+    return threat
+end
+
+--- How many opportunity attacks a move ending at loc provokes: the engine's
+--- count along the route when loc is one of `paths` (a movement area), else
+--- the estimate from where the creature starts and ends.
+--- @param token CharacterToken
+--- @param paths table|boolean|nil self.paths, which is false when unset
+--- @param loc Loc|nil
+--- @return integer
+function MonsterAI:OpportunityAttacksForPlan(token, paths, loc)
+    if loc == nil then
+        return 0
+    end
+    for _,info in pairs(type(paths) == "table" and paths or {}) do
+        local pathLoc = info.loc
+        if pathLoc.x == loc.x and pathLoc.y == loc.y and pathLoc.floor == loc.floor then
+            return info.provokes or 0
+        end
+    end
+    return self:OpportunityAttacksProvokedAt(token, loc, self:OpportunityAttackers(token))
+end
+
 --- The enemies who could make an opportunity attack if this creature walked
 --- out of their reach now, or nil when there are none or it does not have the
 --- Avoid Opportunity Attacks behavior. Mirrors the observer checks in
---- creature:OnMove (Creature.lua) and the token HUD's preview.
+--- creature:OnMove (Creature.lua) and the token HUD's preview. Only used to
+--- estimate plans that end outside the movement area the engine counted.
 --- @param token CharacterToken
 --- @return CharacterToken[]|nil
 function MonsterAI:OpportunityAttackers(token)
@@ -3065,7 +3127,7 @@ function MonsterAI:ChooseAvoidingOpportunityAttacks(token, attackers, scoreMoves
     local allPaths = self.paths
     local safePaths = {}
     for key,info in pairs(allPaths or {}) do
-        if (info.provokes or self:OpportunityAttacksProvokedAt(token, info.loc, attackers)) == 0 then
+        if (info.provokes or 0) == 0 then
             safePaths[key] = info
         end
     end
@@ -3117,7 +3179,7 @@ function MonsterAI:ChooseAvoidingOpportunityAttacks(token, attackers, scoreMoves
     end
     local safeValue = Choice(safeScore, safeMove, safeSynthesized)
     local riskyValue, riskyLoc = Choice(riskyScore, riskyMove, riskySynthesized)
-    local provokes = self:OpportunityAttacksProvokedAt(token, riskyLoc, attackers)
+    local provokes = self:OpportunityAttacksForPlan(token, allPaths, riskyLoc)
     local penalized = riskyValue - MonsterAI.opportunityAttackPenalty*provokes
 
     if provokes > 0 and penalized > safeValue then
@@ -3180,8 +3242,9 @@ end
 --- @param movementToken CharacterToken
 --- @param movementAllowanceDecis number
 --- @param flags? string[]
---- @return table<{x: number, y: number}, {loc: Loc, cost: number, provokes?: number}> provokes is set by CalculateMovementPaths
-function MonsterAI:PathfindingArea(movementToken, movementAllowanceDecis, flags)
+--- @param threat? {attackers: CharacterToken[], penalty: number} from OpportunityAttackThreat: each square's route avoids opportunity attacks and carries provokes
+--- @return table<{x: number, y: number}, {loc: Loc, cost: number, provokes?: number}>
+function MonsterAI:PathfindingArea(movementToken, movementAllowanceDecis, flags, threat)
     local flagNames = {}
     for _,flag in pairs(flags or {}) do
         flagNames[#flagNames+1] = tostring(flag)
@@ -3189,13 +3252,15 @@ function MonsterAI:PathfindingArea(movementToken, movementAllowanceDecis, flags)
     table.sort(flagNames)
     --ngameupdate as well, in case the board changed without the memo being cleared.
     local key = table.concat({movementToken.charid, movementToken.loc.str,
-        tostring(movementAllowanceDecis), dmhub.ngameupdate, table.concat(flagNames, ",")}, "|")
+        tostring(movementAllowanceDecis), dmhub.ngameupdate, table.concat(flagNames, ","),
+        threat ~= nil and "oa" or ""}, "|")
 
     local memo = self:PlanningMemo()
     local area = memo.pathfindingAreas[key]
     if area == nil then
         local prof = ProfBegin("engine: CalculatePathfindingArea")
-        area = movementToken:CalculatePathfindingArea(movementAllowanceDecis, flags or {})
+        local options = threat ~= nil and {avoidOpportunityAttacks = threat} or nil
+        area = movementToken:CalculatePathfindingArea(movementAllowanceDecis, flags or {}, options)
         ProfEnd(prof)
         memo.pathfindingAreas[key] = area
     else
@@ -3204,7 +3269,7 @@ function MonsterAI:PathfindingArea(movementToken, movementAllowanceDecis, flags)
 
     local result = {}
     for square,info in pairs(area) do
-        result[{square[1], square[2]}] = {loc = info.loc, cost = info.cost}
+        result[{square[1], square[2]}] = {loc = info.loc, cost = info.cost, provokes = info.provokes}
     end
     return result
 end
@@ -3219,7 +3284,13 @@ function MonsterAI:CalculateMovementPaths(token, movementAllowanceDecis, flags)
         return {[{here.x, here.y}] = {loc = here, cost = 0}}
     end
 
-    local paths = self:PathfindingArea(movementToken, movementAllowanceDecis, flags)
+    --A shift never provokes, so only a walk's area is searched for routes
+    --around opportunity attacks.
+    local threat = nil
+    if not PathFlagsAreShift(flags) then
+        threat = self:OpportunityAttackThreat(token)
+    end
+    local paths = self:PathfindingArea(movementToken, movementAllowanceDecis, flags, threat)
 
     --Staying put is always a plan. The engine drops every square the full
     --creature cannot fit at, its own included, so a creature boxed in or left
@@ -3292,15 +3363,15 @@ function MonsterAI:CalculateMovementPaths(token, movementAllowanceDecis, flags)
         end
     end
 
-    --Avoid Opportunity Attacks: mark what ending on each square provokes. While
-    --this creature's moves are limited to safe squares
+    --Avoid Opportunity Attacks: each square carries how many opportunity attacks
+    --the engine's best route there provokes (none for staying put). While this
+    --creature's moves are limited to safe squares
     --(ChooseAvoidingOpportunityAttacks), the squares that provoke are dropped.
-    local attackers = self:OpportunityAttackers(token)
-    if attackers ~= nil then
+    if threat ~= nil then
         local safeOnly = self:try_get("_tmp_oaSafeOnly") == token.charid
         local provokingKeys = {}
         for key,pathInfo in pairs(paths) do
-            pathInfo.provokes = self:OpportunityAttacksProvokedAt(token, pathInfo.loc, attackers)
+            pathInfo.provokes = pathInfo.provokes or 0
             if pathInfo.provokes > 0 then
                 provokingKeys[#provokingKeys+1] = key
             end
@@ -3729,7 +3800,46 @@ function MonsterAI:WaitForTurnStart(turnStart)
     return self:WaitForActivityReactions(turnStart.activityId)
 end
 
+--- Move options for a walk by a creature avoiding opportunity attacks: adds
+--- Move's avoidOpportunityAttacks, budgeted at what the planned route to loc
+--- costs (self.paths), so the creature walks a route as safe as the one it was
+--- planned with and never further than planned. A destination outside
+--- self.paths gets no budget: the engine then keeps to the shortest route's
+--- length. Straight-line and forced moves are left alone; the engine ignores it
+--- for a shift.
+--- @param token CharacterToken
+--- @param loc Loc
+--- @param options table|nil
+--- @return table|nil
+function MonsterAI:OpportunityAttackMoveOptions(token, loc, options)
+    if options ~= nil and (options.straightline or options.forced) then
+        return options
+    end
+    local threat = self:OpportunityAttackThreat(token)
+    if threat == nil then
+        return options
+    end
+
+    local budget = nil
+    for _,info in pairs(self:try_get("paths") or {}) do
+        local pathLoc = info.loc
+        if pathLoc.x == loc.x and pathLoc.y == loc.y and pathLoc.floor == loc.floor then
+            budget = info.cost
+            break
+        end
+    end
+
+    local result = {}
+    for key,value in pairs(options or {}) do
+        result[key] = value
+    end
+    result.avoidOpportunityAttacks = {attackers = threat.attackers, penalty = threat.penalty, budget = budget}
+    return result
+end
+
 function MonsterAI:MoveToken(token, loc, options, continueIfActorDies)
+    --before the memo is cleared: the threat is read from the planning answers.
+    options = self:OpportunityAttackMoveOptions(token, loc, options)
     --the board is about to change; forget planning answers (see PlanningMemo).
     self._tmp_planningMemo = nil
     local movementToken = self:GetMovementToken(token)
@@ -6416,6 +6526,8 @@ function MonsterAI:PlanningMemo()
             chargeRoutes = false,
             --"charid@loc" -> OpportunityAttackers' answer (false for none).
             opportunityAttackers = {},
+            --"charid@loc" -> OpportunityAttackThreat's answer (false for none).
+            opportunityAttackThreat = {},
             --charid -> true once a path search kept that holder on its post.
             holdActive = {},
             --PathfindingArea's engine results, by creature, spot, allowance and flags.
@@ -11092,12 +11204,23 @@ function MonsterAI:FindAndExecuteMove()
         return bestScore, bestMove, synthesizedMove
     end
 
+    --Score twice (safe squares, then all) only when some square of the movement
+    --area cannot be reached without provoking; otherwise every plan is safe.
     local bestScore, bestMove, synthesizedMove
-    local attackers = self:OpportunityAttackers(token)
-    if attackers == nil then
-        bestScore, bestMove, synthesizedMove = ScoreMoves()
+    local threat = self:OpportunityAttackThreat(token)
+    local anyProvokes = false
+    if threat ~= nil then
+        for _,info in pairs(self.paths or {}) do
+            if (info.provokes or 0) > 0 then
+                anyProvokes = true
+                break
+            end
+        end
+    end
+    if threat ~= nil and anyProvokes then
+        bestScore, bestMove, synthesizedMove = self:ChooseAvoidingOpportunityAttacks(token, threat.attackers, ScoreMoves)
     else
-        bestScore, bestMove, synthesizedMove = self:ChooseAvoidingOpportunityAttacks(token, attackers, ScoreMoves)
+        bestScore, bestMove, synthesizedMove = ScoreMoves()
     end
     if synthesizedMove ~= nil and synthesizedMove.score > bestScore.score then
         local moveid = SynthesizedMoveId(synthesizedMove.ability)

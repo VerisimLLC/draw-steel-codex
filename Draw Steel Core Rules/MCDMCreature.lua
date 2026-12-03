@@ -838,6 +838,51 @@ function creature:IsHidden()
     return self:HasCondition(g_conditionHiddenId) ~= false
 end
 
+--The Panic status emoji (the one Instantaneous Excavation shows): the startled look a
+--creature gives when it walks into something it couldn't see.
+local g_emojiAlert = "f87c3226-ad2f-425d-98d8-44e84a734cda"
+local g_alertSeconds = 2.5
+
+--- Called by the engine on the mover's client when this creature's own move is cut short
+--- in front of a creature that client can't see (Hidden Creatures are Invisible): the drag
+--- planned straight through it, so the move stops on the square before. Plays the alert
+--- emote once the token has stopped. Stopping adjacent to a hero reveals the hidden
+--- creature anyway (CannotStayHidden).
+--- @param hiddenToken CharacterToken
+function creature:OnStoppedByHiddenCreature(hiddenToken)
+    local token = dmhub.LookupToken(self)
+    if token == nil then
+        return
+    end
+    local charid = token.charid
+
+    dmhub.Coroutine(function()
+        --give the move a frame to start, then wait for the token to arrive.
+        coroutine.yield(0.05)
+        local tok = dmhub.GetTokenById(charid)
+        while tok ~= nil and tok.valid and tok.isMoving do
+            coroutine.yield(0.05)
+            tok = dmhub.GetTokenById(charid)
+        end
+        if mod.unloaded or tok == nil or not tok.valid then
+            return
+        end
+
+        tok.properties:Emote(g_emojiAlert, {start = true, ttl = g_alertSeconds})
+
+        --a looping emote only drops its expired ttl on a later refresh, so end it on time.
+        dmhub.Schedule(g_alertSeconds, function()
+            if mod.unloaded then
+                return
+            end
+            local t = dmhub.GetTokenById(charid)
+            if t ~= nil and t.valid and t.properties ~= nil then
+                t.properties:Emote(g_emojiAlert, {start = false})
+            end
+        end)
+    end)
+end
+
 --- Gives this creature the Hidden condition, as the Hide maneuver does. Encounter
 --- spawns use it for monsters banked as starting the encounter hidden. Call it on a
 --- fresh token before its upload, or inside token:ModifyProperties.

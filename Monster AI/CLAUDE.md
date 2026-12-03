@@ -720,20 +720,32 @@ has `allMonsters = true`, so every monster uses it unless it is turned off):
   `TargetStaminaBias`. A behavior with `targetEdges` is also stored in
   `tactics`, so every strike planner, squad and free strike uses it.
   Area planners that score targets without edges do not see it.
-- **Avoid Opportunity Attacks**: when the creature starts next to enemies who
-  could make an opportunity attack (`ai:OpportunityAttackers`, mirroring the
-  checks in `creature:OnMove`), `FindAndExecuteMove` scores every move twice
+- **Avoid Opportunity Attacks**: the engine counts opportunity attacks along
+  each route. `ai:OpportunityAttackThreat` lists every enemy who could make
+  one, wherever they stand (`OpportunityAttackCapableEnemies`, mirroring the
+  checks in `creature:OnMove`: no bane on the free strike, can use triggered
+  abilities, not grabbed by the mover, the opportunity-attack filter).
+  `CalculateMovementPaths` passes it to `CalculatePathfindingArea`'s
+  `avoidOpportunityAttacks` for a walk (never a shift), so each square comes
+  with the route there that provokes the fewest attacks the movement allows,
+  and its `provokes`. An enemy left twice on one route counts once.
+  When some square still provokes, `FindAndExecuteMove` scores every move twice
   (`ChooseAvoidingOpportunityAttacks`): from only the squares that provoke
   nothing, then from every square. The second plan wins only when its
   destination provokes and it still scores higher after paying
   `MonsterAI.opportunityAttackPenalty` (0.8) per attack. A safe choice keeps
   the safe squares for the move's execution (`_tmp_oaSafeOnly`, honored by
-  `CalculateMovementPaths`). `CalculateMovementPaths` marks each square's
-  `provokes`; the advance fallback skips squares that provoke, and a minion
-  squad member never takes a strike position that provokes (a free strike
-  kills a minion): with no unclaimed target reachable safely it holds and
-  sits the strike out. It is an estimate from start and end squares: a route that
-  walks past an enemy it did not start next to is not seen.
+  `CalculateMovementPaths`). `MoveToken` passes Move's
+  `avoidOpportunityAttacks` with the planned square's cost as `budget`
+  (`OpportunityAttackMoveOptions`), so the walk follows a route as safe as the
+  planned one and no longer; a destination not in `self.paths` keeps to the
+  shortest route's length. The advance fallback skips squares that provoke,
+  and a minion squad member never takes a strike position that provokes (a
+  free strike kills a minion): with no unclaimed target reachable safely it
+  holds and sits the strike out. Not covered: planner-only areas larger than
+  `self.paths` (a dash) get route-safe paths but no second scoring pass; family
+  modules that call `CalculatePathfindingArea` or `Move` themselves don't pass
+  the threat; hex maps (the engine ignores it there).
 
 `MonsterAI.HasBehavior(token, id)` answers whether it is on: behavior sources
 first (the last one with an answer wins), then the `monsters` list; the panel's

@@ -156,7 +156,7 @@ local function Arrive(script, section, ordinal, queue, live)
         if count > 0 then
             --a copy, so the island's own record (and its "Save and Remove"
             --tags) is never touched; the zone replaces any saved positions.
-            local copy = DeepCopy(group)
+            local copy = EncounterOfTheWeekGame.HiddenNotInvisible(DeepCopy(group))
             copy.placementid = nil
             local anchor = (group.spawnlocs or {})[1] or dmhub.cameraPosition
             if #zoneLocs > 0 then
@@ -329,7 +329,7 @@ local function ArriveWave(live, wave, queue)
         if group.wave == wave.id and Encounter.AdjustedGroupCount(group, numHeroes) > 0 then
             --a copy, so the live encounter's group is never touched, and
             --without the placement id: these are not the builder's staging.
-            local copy = DeepCopy(group)
+            local copy = EncounterOfTheWeekGame.HiddenNotInvisible(DeepCopy(group))
             copy.placementid = nil
             local groupid, charids, mounts = Encounter.SpawnGroupForReal(copy, numHeroes, WaveAnchor(live, group))
             for _, charid in ipairs(charids) do

@@ -340,6 +340,8 @@ text("eotw.party.row_tag_solo", [[(solo)]])
 --A public party's tag, after its name in party lists.
 text("eotw.party.tag_beginners", [[Beginners Welcome]])
 text("eotw.party.tag_experienced", [[Experienced Players Only]])
+--After the name of a party whose host chose voice chat.
+text("eotw.party.tag_voice", [[Voice]])
 text("eotw.party.row_tag_launched", [[(launched)]])
 --Under the party's name. {host} is the host's name, {filled}/{total} the
 --hero slots; {encounter} is " -- " and the encounter's name, or nothing.
@@ -428,9 +430,11 @@ text("eotw.party.card_already_completed", [[Already Completed]])
 text("eotw.party.challenge_suffix", [[{encounter} (Challenge Mode)]])
 --Under the encounter's story in a Challenge Mode party.
 text("eotw.party.challenge_note", [[Challenge Mode: an especially lethal version of this encounter. A hero's first win in Challenge Mode is worth an extra Victory, and a hero who has never won this encounter earns both at once.]])
---The same for a Deadly Mode party (only the Great Forge's siege has one).
+--The same for a Deadly Mode party.
 text("eotw.party.deadly_suffix", [[{encounter} (Deadly Mode)]])
-text("eotw.party.deadly_note", [[Deadly Mode: Challenge Mode applied twice. A hero's first win in Deadly Mode is worth two extra Victories.]])
+text("eotw.party.deadly_note", [[Deadly Mode: Challenge Mode with every monster a Level higher. A hero's first win in Deadly Mode is worth an extra Victory, and it also pays any Normal or Challenge Mode Victory not yet earned. A hero who falls dies.]])
+--The same note in the Proving Pits, where no one dies.
+text("eotw.party.deadly_note_practice", [[Deadly Mode: Challenge Mode with every monster a Level higher.]])
 --Tooltips on the card's hover buttons.
 text("eotw.party.card_remove_tooltip", [[Remove from the lineup]])
 text("eotw.party.card_kick_tooltip", [[Kick {player} from the game (removes all their heroes)]])
@@ -524,12 +528,22 @@ text("eotw.create.tag_label", [[Tag]])
 text("eotw.create.tag_optional", [[Optional]])
 text("eotw.create.tag_beginners", [[Beginners Welcome]])
 text("eotw.create.tag_experienced", [[Experienced Players Only]])
+--How the party talks (offered only to players with Discord voice), and its two choices.
+text("eotw.create.communication_label", [[Communication]])
+text("eotw.create.communication_text", [[Text Only]])
+text("eotw.create.communication_voice", [[Voice]])
 --Lets other players watch the game.
 text("eotw.create.observers_check", [[Allow Observers]])
---The Challenge Mode switch, offered once the player has won the
---encounter, and its tooltip.
-text("eotw.create.challenge_check", [[Challenge Mode]])
-text("eotw.create.challenge_tooltip", [[Play an especially lethal version of this encounter. Gain an extra victory point the first time you win!]])
+--The difficulty slider, offered once the player has won the encounter:
+--its label, its three levels (the chosen one is named under it), and the
+--line shown under the name while Deadly is chosen.
+text("eotw.create.difficulty_label", [[Difficulty]])
+text("eotw.create.difficulty_normal", [[Normal]])
+text("eotw.create.difficulty_challenging", [[Challenging]])
+text("eotw.create.difficulty_deadly", [[Deadly]])
+text("eotw.create.deadly_description", [[An especially difficult version of this encounter. Heroes who fall will die.]])
+--The Deadly stop's tooltip while it is locked.
+text("eotw.create.deadly_locked", [[Win in Challenge Mode to unlock.]])
 --A warning, when the player already has a game.
 text("eotw.create.replace_warning", [[Creating a new game will permanently delete your current Encounter of the Week game.]])
 --The create button: "Begin" when playing alone, "Form Party" otherwise.

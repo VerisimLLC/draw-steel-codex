@@ -261,27 +261,6 @@ local function QualifiedPrompts(names)
     return result
 end
 
-local function MaliceInCost(cost)
-    local result = 0
-    for _,detail in ipairs(cost.details or {}) do
-        if detail.cost == CharacterResource.maliceResourceId then
-            result = result + (tonumber(detail.quantity) or 0)
-        end
-    end
-    return result
-end
-
---An AI cast charges the ability's cost without its mode, so a Malice cost
---written per mode ("3 when mode = 2 else 0", Tracer Longbow) is never paid.
---Charge the difference once the cast has gone off.
-local function PayModeMalice(token, ability, mode)
-    local extra = MaliceInCost(ability:GetCost(token, {mode = mode})) - MaliceInCost(ability:GetCost(token))
-    if extra > 0 then
-        CharacterResource.SetMalice(math.max(0, Malice() - extra),
-            string.format("%s (mode %d)", ability.name, mode))
-    end
-end
-
 --True when one of the ability's behaviors spends a resource only in `mode`
 --(Growing Longsword, Splinter Dagger, Entangling Vines, Witness my Blade).
 --Older copies of a stat block lack the spend; the AI then sticks to mode 1
@@ -1497,9 +1476,6 @@ MonsterAI:RegisterMove{
             sleep = abilityPause,
             symbols = {mode = mode},
         })
-        if mode == 2 then
-            PayModeMalice(token, ability, mode)
-        end
     end,
 }
 

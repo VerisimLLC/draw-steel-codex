@@ -12420,6 +12420,20 @@ local function DescribeRelayEvent(event)
         age ~= nil and string.format("%.1fs", age) or "n/a", table.concat(keys, ","))
 end
 
+--- Events can name a creature with a function instead of the creature itself (a forced
+--- move's pusher), and a function cannot be sent to another machine. Returns the creature
+--- the function names; any other value comes back unchanged.
+--- @param value any
+--- @return any
+local function UnwrapSymbolFunction(value)
+    if type(value) ~= "function" then
+        return value
+    end
+    local unwrapped = nil
+    pcall(function() unwrapped = value("self") end)
+    return unwrapped
+end
+
 function SerializeEventValue(value, visited)
     local valtype = type(value)
     if valtype == "userdata" then
@@ -12660,10 +12674,15 @@ end
 
 function creature:QueueAIReactionEvent(eventName, info, controller, abilityNames)
     local id = dmhub.GenerateGuid()
+    --SerializeEventValue drops functions, so a pusher named by one would never arrive.
+    local sendable = {}
+    for key,value in pairs(info) do
+        sendable[key] = UnwrapSymbolFunction(value)
+    end
     local message = {
         id = id, activityId = info.aiActivityId, eventName = eventName,
         userid = controller, timestamp = AIReactionTimestamp(), attempt = 1,
-        info = SerializeEventValue(info), ability = table.concat(abilityNames, ", "),
+        info = SerializeEventValue(sendable), ability = table.concat(abilityNames, ", "),
     }
     --Keep a private intact copy even if the shared request is lost or damaged.
     local outbox = self:get_or_add("_tmp_aiReactionOutbox", {})
@@ -12876,7 +12895,8 @@ end
 --Sends an event to the machine of the user who answers this creature's prompts;
 --that machine evaluates the creature's triggers for it.
 --- @param eventName string
---- @param info nil|table The event's details; tokens and creatures in it are sent as charid references.
+--- @param info nil|table The event's details; tokens and creatures in it, including a creature
+--- named by a function (a forced move's pusher), are sent as charid references.
 --- @param activecontroller string The userid of the machine that should evaluate the triggers.
 --- @param abilityNames string[] Names of the triggers being relayed, for the log.
 function creature:RelayEventToController(eventName, info, activecontroller, abilityNames)
@@ -12889,14 +12909,7 @@ function creature:RelayEventToController(eventName, info, activecontroller, abil
         local serializedInfo = {}
         local visited = {}
         for k,v in pairs(info) do
-            if type(v) == "function" then
-                --GenerateSymbols wrappers (a forced move's attacker, a collision's pusher):
-                --unwrap to the creature so it travels as a charid ref instead of being
-                --dropped, as SerializeTriggerContext does for trigger prompts.
-                local unwrapped = nil
-                pcall(function() unwrapped = v("self") end)
-                v = unwrapped
-            end
+            v = UnwrapSymbolFunction(v)
             if type(v) == "table" then
                 local id = dmhub.LookupTokenId(v)
                 if id ~= nil then

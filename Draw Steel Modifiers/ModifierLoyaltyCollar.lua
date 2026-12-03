@@ -12,6 +12,8 @@ local mod = dmhub.GetModLoading()
 --collars are waiting on their prompts, a "Detonate All" banner sets them all off and
 --rolls their damage in one throw, with no roll cards to answer.
 --A collar explodes only once, even when two windows both confirmed its creature's death.
+--The Director can hide the collar's look with the Show Loyalty Collars game setting;
+--the rules still apply.
 --
 --The collar is drawn with token.frameOverride, which is display only: each client works it
 --out from the creature's modifiers, and the token's saved appearance is never touched.
@@ -271,6 +273,20 @@ end
 --charids whose collar exploded on this client; their light stays off.
 local g_exploded = {}
 
+--Director's switch for drawing the collar. Turned off, war dogs show their own token
+--frame and no light, but their collars still explode. Collared tokens recheck it on their
+--think, so a change reaches every war dog within half a second.
+local g_showCollars = setting{
+    id = "loyaltycollar:show",
+    description = "Show Loyalty Collars",
+    help = "Draw the iron loyalty collar, with its blinking light, as the token frame of every creature that wears one (such as war dogs). Turn off to show these tokens' own frames instead. The collars still explode as normal.",
+    editor = "check",
+    default = true,
+    storage = "game",
+    section = "game",
+    classes = {"dmonly"},
+}
+
 --- @return Panel
 local function CreateLed()
     local ledCore = gui.Panel{
@@ -353,23 +369,32 @@ TokenHud.RegisterPanel{
         local led = CreateLed()
 
         --Puts the collar on or takes it off this client's view of the token. Runs on every
-        --hud refresh (the creature or its modifiers changed) and, while collared, on a
-        --think: a minion's confirmed death is client-local and refreshes nothing.
+        --hud refresh (the creature or its modifiers changed) and, while collared, on a think:
+        --a minion's confirmed death is client-local and refreshes nothing, and turning the
+        --Show Loyalty Collars setting back on does not refresh the token either.
         local function Update(element)
             local c = token.properties
             local collared = c ~= nil and c:HasLoyaltyCollar()
-            token.frameOverride = cond(collared, FRAME_ID, nil)
+            local live = collared and not g_exploded[token.charid]
+            local shown = collared and g_showCollars:Get() == true
+            token.frameOverride = cond(shown, FRAME_ID, nil)
 
-            local showLed = collared and not g_exploded[token.charid]
-            element:SetClass("collapsed", not showLed)
-            local thinkTime = cond(showLed, 0.5, nil)
+            local showLed = shown and live
+            --a hidden collar collapses only its light: a collapsed panel gets no think, and
+            --the think is what notices the setting being turned back on.
+            element:SetClass("collapsed", not live)
+            led:SetClass("collapsed", not showLed)
+            local thinkTime = cond(live, 0.5, nil)
             if element.thinkTime ~= thinkTime then
                 element.thinkTime = thinkTime
+            end
+            --a hidden collar still explodes, so its effect must be loaded too.
+            if collared then
+                WarmExplosion(token.loc.floor)
             end
             if showLed then
                 ---@cast c creature
                 led:FireEvent("setState", CollarState(c))
-                WarmExplosion(token.loc.floor)
             end
         end
 

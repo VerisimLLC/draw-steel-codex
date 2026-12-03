@@ -66,6 +66,7 @@ local mod = dmhub.GetModLoading()
 --- @field sentence BlockSentencePart[]
 --- @field slots? table<string, BlockSlot> by the slot ids the sentence names
 --- @field fits? string[] the kinds of list it may go in ("step", "tier"); any list when absent
+--- @field variantOf? string the block this is the same thing as, for other lists (a power roll tier's "Deal damage"): the shelf shows only that block, and adding it puts in whichever fits the list
 --- @field order? number position within its group, low first
 --- @field bodies? BlockBody[] lists of blocks it holds (a power roll's tiers, a wrapper's steps)
 --- @field tag? string a small label drawn before the sentence ("Text" for card text the game does not apply)
@@ -732,6 +733,66 @@ end
 --- @return BlockDecl|nil
 function Block.GetBlock(id)
     return Block.Get("block", id) --[[@as BlockDecl|nil]]
+end
+
+--- Whether a block's own fits take a kind of list (none listed takes any).
+--- @param decl BlockDecl
+--- @param kind string
+--- @return boolean
+local function _ownFit(decl, kind)
+    local fits = decl.fits or {}
+    if #fits == 0 then
+        return true
+    end
+    for _, fit in ipairs(fits) do
+        if fit == kind then
+            return true
+        end
+    end
+    return false
+end
+
+--- Every kind of list a block goes in, its variants' (BlockDecl.variantOf) included.
+--- @param decl BlockDecl
+--- @return string[]
+function Block.AllFits(decl)
+    local result = {}
+    local seen = {}
+    local function Add(fits)
+        for _, fit in ipairs(fits or {}) do
+            if not seen[fit] then
+                seen[fit] = true
+                result[#result + 1] = fit
+            end
+        end
+    end
+    Add(decl.fits)
+    for _, other in ipairs(Block.All("block")) do
+        --- @cast other BlockDecl
+        if other.variantOf == decl.id then
+            Add(other.fits)
+        end
+    end
+    return result
+end
+
+--- The block to put in a list of a kind when the author adds blockId: the block
+--- itself when it fits, else its variant for that kind, else blockId unchanged.
+--- @param blockId string
+--- @param kind string|nil
+--- @return string
+function Block.ForKind(blockId, kind)
+    local decl = Block.GetBlock(blockId)
+    if decl == nil or kind == nil or _ownFit(decl, kind) then
+        return blockId
+    end
+    for _, other in ipairs(Block.All("block")) do
+        --- @cast other BlockDecl
+        if other.variantOf == blockId and _ownFit(other, kind) then
+            return other.id
+        end
+    end
+    return blockId
 end
 
 --- The host that edits a record, or nil when no registered host claims it.

@@ -28,7 +28,8 @@ local function _blocksFor(fits, host)
     local result = {}
     for _, decl in ipairs(Block.All("block")) do
         --- @cast decl BlockDecl
-        if decl.shelf ~= false and (showStubs or not decl.stub) then
+        --a variant (BlockDecl.variantOf) is shown as the block it belongs to.
+        if decl.shelf ~= false and (showStubs or not decl.stub) and decl.variantOf == nil then
             for _, kind in ipairs(decl.fits or {}) do
                 if fits == nil or kind == fits then
                     result[#result + 1] = decl
@@ -106,12 +107,12 @@ end
 -- category changes.
 ----------------------------------------------------------------------------
 
---- Whether a block can go in a kind of list.
+--- Whether a block can go in a kind of list (as itself or one of its variants).
 --- @param decl BlockDecl
 --- @param kind string
 --- @return boolean
 local function _fitsKind(decl, kind)
-    for _, fit in ipairs(decl.fits or {}) do
+    for _, fit in ipairs(Block.AllFits(decl)) do
         if fit == kind then
             return true
         end
@@ -131,7 +132,7 @@ local function _categories(host)
         local entry = { title = category.title, group = category.group, decls = {} }
         for _, blockId in ipairs(category.blocks or {}) do
             local decl = Block.GetBlock(blockId)
-            if decl ~= nil and decl.shelf ~= false and not decl.stub and not listed[blockId] then
+            if decl ~= nil and decl.shelf ~= false and not decl.stub and decl.variantOf == nil and not listed[blockId] then
                 entry.decls[#entry.decls + 1] = decl
                 listed[blockId] = true
             end
@@ -232,7 +233,7 @@ local function _categoryShelf(host)
             local here, elsewhere = {}, {}
             for _, blockId in ipairs(host.shelfCommon or {}) do
                 local decl = Block.GetBlock(blockId)
-                if decl ~= nil and decl.shelf ~= false and not decl.stub then
+                if decl ~= nil and decl.shelf ~= false and not decl.stub and decl.variantOf == nil then
                     if _fitsKind(decl, "step") then
                         here[#here + 1] = decl
                     else

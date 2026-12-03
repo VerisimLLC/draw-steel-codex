@@ -163,7 +163,7 @@ function BEStack.AppendAtCursor(element, blockId, cursor)
             end
             index = foundIndex + 1
         end
-        local instance = Block.Instantiate(blockId)
+        local instance = Block.Instantiate(Block.ForKind(blockId, cursor.kind))
         if instance ~= nil and BEState.Insert(model, cursor.ref, index, instance) then
             placedUid = instance.uid
         end
@@ -578,7 +578,7 @@ local function _drop(ghost)
             end
             instance = BEState.Remove(model, source.moveUid)
         else
-            instance = Block.Instantiate(source.blockId)
+            instance = Block.Instantiate(Block.ForKind(source.blockId, target.data.kind))
         end
         if instance ~= nil then
             BEState.Insert(model, ref, index, instance)
@@ -650,7 +650,9 @@ function BEStack.BeginDrag(row, source)
         end,
     }
 
-    local fits = decl.fits or {}
+    --a new block also drops where one of its variants fits (it becomes that one);
+    --a block being moved stays itself.
+    local fits = source.moveUid == nil and Block.AllFits(decl) or (decl.fits or {})
     local slivers = {}
     controller:FireEventTree("collectSlivers", slivers, fits)
     --a block never drops into its own bodies.
@@ -706,7 +708,7 @@ function BEStack.Append(element, blockId)
     if decl == nil then
         return
     end
-    local fits = decl.fits or {}
+    local fits = Block.AllFits(decl)
     --the insertion cursor wins when the block fits there.
     local controller = BlockEditor._getController(element)
     local cursor = controller ~= nil and controller.data.cursor or nil
@@ -720,15 +722,19 @@ function BEStack.Append(element, blockId)
         if model == nil then
             return
         end
-        local instance = Block.Instantiate(blockId)
-        if instance == nil then
-            return
+        --the block, or its variant for the kind of list it goes in.
+        local function Make(kind)
+            return Block.Instantiate(Block.ForKind(blockId, kind))
         end
         --a block for one of the page's own lists: the first section it fits.
         local host = BlockEditor._getHost(element)
         local sections = host ~= nil and host.decl ~= nil and host.decl.sections or {}
         for _, section in ipairs(sections) do
             if section.stack ~= nil and _fitsKind(fits, section.fits or "") then
+                local instance = Make(section.fits)
+                if instance == nil then
+                    return
+                end
                 local ref = { field = section.stack }
                 BEState.Insert(model, ref, #(BEState.GetList(model, ref) or {}) + 1, instance)
                 placedUid = instance.uid
@@ -743,8 +749,10 @@ function BEStack.Append(element, blockId)
                     if _fitsKind(fits, body.fits) then
                         local ref = { field = field, owner = placed.uid, body = body.id }
                         local target = BEState.GetList(model, ref) or {}
-                        if body.max == nil or #target < body.max then
+                        local instance = (body.max == nil or #target < body.max) and Make(body.fits) or nil
+                        if instance ~= nil then
                             BEState.Insert(model, ref, #target + 1, instance)
+                            placedUid = instance.uid
                             return true
                         end
                     end
@@ -759,7 +767,6 @@ function BEStack.Append(element, blockId)
         end
         for _, section in ipairs(sections) do
             if section.stack ~= nil and Search(model[section.stack] or {}, section.stack) then
-                placedUid = instance.uid
                 return
             end
         end

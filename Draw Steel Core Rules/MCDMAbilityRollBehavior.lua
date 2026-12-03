@@ -4907,6 +4907,8 @@ Block.RegisterBlock{
     family = "step",
     group = "harm",
     label = "Deal damage",
+    --the same block as the ordinary "Deal damage": the shelf shows one, and it becomes this inside a power roll.
+    variantOf = "ability.damage",
     desc = "Deal damage to each target, or to you.",
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage" },
     slots = {

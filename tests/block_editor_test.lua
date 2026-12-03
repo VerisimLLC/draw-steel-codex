@@ -109,6 +109,14 @@ Check(Block.SentenceText(article, { kind = "ability" }) == "It is an ability in 
 Check(Block.SentenceText(article, { kind = "maneuver" }) == "It is a maneuver in a sofa maneuver", "\"a\" stays before a consonant")
 Check(Block.SentenceText(article, { kind = "none" }) == "It is no action in a sofa no action", "\"a\" goes before \"no ...\", only as its own word")
 
+--variants: one block for the shelf, its variant put in the lists only the variant fits.
+Block.RegisterBlock{ id = "test.hit", family = "step", group = "harm", label = "Hit", sentence = { "Hit" }, fits = { "step" } }
+Block.RegisterBlock{ id = "test.tierhit", family = "step", group = "harm", label = "Hit", sentence = { "Hit (tier)" }, fits = { "tier" }, variantOf = "test.hit" }
+local hitFits = Block.AllFits(assert(Block.GetBlock("test.hit")))
+Check(#hitFits == 2 and hitFits[1] == "step" and hitFits[2] == "tier", "a block fits where it and its variants fit")
+Check(Block.ForKind("test.hit", "step") == "test.hit" and Block.ForKind("test.hit", "tier") == "test.tierhit", "adding it puts in the version that fits the list")
+Check(Block.ForKind("test.hit", "other") == "test.hit", "a list neither fits keeps the block itself")
+
 --hosts: the first that claims a record edits it.
 Block.RegisterHost{ id = "test.host", tableName = "tests", claims = function(record) return record.kind == "test" end }
 Check(Block.FindHost({ kind = "test" }).id == "test.host", "a host claims its record")

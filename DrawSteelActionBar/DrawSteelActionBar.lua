@@ -11354,6 +11354,37 @@ local function CreateShiftController()
         vmargin = 2,
     }
 
+    --Red banner (same look as the Hide maneuver's "you cannot hide") shown when
+    --the caster can't shift right now. Carries its own theme styles: nothing above
+    --it in the action bar supplies the bgDanger class.
+    local m_warning = gui.Label {
+        styles = ThemeEngine.GetStyles(),
+        classes = { "bgDanger", "collapsed" },
+        fontSize = 14,
+        width = "auto",
+        height = "auto",
+        halign = "center",
+        hpad = 8,
+        vpad = 2,
+        borderBox = true,
+        vmargin = 2,
+        text = "",
+        data = {},
+        create = function(element)
+            element.data.themeListener = ThemeEngine.OnThemeChanged(mod, function()
+                if element.valid then
+                    element.styles = ThemeEngine.GetStyles()
+                end
+            end)
+        end,
+        destroy = function(element)
+            if element.data.themeListener ~= nil then
+                element.data.themeListener:Deregister()
+                element.data.themeListener = nil
+            end
+        end,
+    }
+
     local resultPanel
     local slider = gui.EnumeratedSliderControl {
         styles = ThemeEngine.GetStyles(),
@@ -11381,20 +11412,15 @@ local function CreateShiftController()
         end,
         beginCasting = function(element)
 
-            if g_token ~= nil and (g_token.properties:CalculateNamedCustomAttribute("Shift Disabled") or 0) > 0 then
+            --Slowed, difficult terrain etc.: start on "Not Shifting" (the rules let you
+            --move instead) and say why in a red banner. The player can still switch back.
+            local cannotShift = g_token ~= nil and g_token.properties:CannotShiftMessage() or nil
+            m_warning.text = cannotShift or ""
+            m_warning:SetClass("collapsed", cannotShift == nil)
+            if cannotShift ~= nil then
                 g_currentSymbols.shiftingOverride = false
                 element.value = false
-
-                --name what is stopping the shift (e.g. Slowed), same as the movement HUD.
-                local reason = nil
-                for _,modification in ipairs(g_token.properties:DescribeModificationsToNamedCustomAttribute("Shift Disabled")) do
-                    reason = modification.key
-                end
-                if reason ~= nil then
-                    m_label.text = string.format("<color=#ff0000><b>You cannot shift.</b> (%s)</color> You may move normally instead.", reason)
-                else
-                    m_label.text = "<color=#ff0000><b>You cannot shift.</b></color> You may move normally instead."
-                end
+                m_label.text = "You may move normally instead."
                 return
             end
 
@@ -11421,6 +11447,7 @@ local function CreateShiftController()
         blurBackground = true,
         pad = 4,
 
+        m_warning,
         m_label,
 
         slider,

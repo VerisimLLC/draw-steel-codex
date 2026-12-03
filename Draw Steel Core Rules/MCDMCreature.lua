@@ -1,5 +1,37 @@
 local mod = dmhub.GetModLoading()
 
+--Creature hooks let another mod add to how creatures work (their Stamina, upkeep on each
+--token refresh) without replacing the functions in this file. The table survives reloads,
+--so neither mod loses the other's changes whichever reloads first.
+--- @class CreatureHookSet
+--- @field maxHitpoints? fun(creature: creature, maxStamina: number): number Adjusts maximum Stamina; return the new value.
+--- @field baseRecoveryValue? fun(creature: creature): number|nil Supplies the base Recovery Value, or nil to leave it alone.
+--- @field staminaChanged? fun(creature: creature, note: string|nil, staminaBefore: number, staminaAfter: number) Called after damage, healing or a direct Stamina change, with the Stamina before and after it.
+--- @field refreshToken? fun(creature: creature, token: CharacterToken) Called on every token refresh.
+--- @field invalidate? fun(creature: creature) Called when the creature's remembered values are cleared.
+--- @field sharesStaminaBar? fun(creature: creature): boolean True when the creature's Stamina is shown somewhere else, to hide the token's own Stamina bar.
+
+--- Hook sets by the registering mod's own id. Register with CreatureHooks["myid"] = {...};
+--- registering the same id again replaces the old set.
+--- @type table<string, CreatureHookSet>
+CreatureHooks = rawget(_G, "CreatureHooks") or {}
+
+--- Calls one kind of creature hook on every registered set, passing on any extra arguments.
+--- @param hookName string
+--- @param creatureProps creature
+--- @param ... any
+local function RunCreatureHooks(hookName, creatureProps, ...)
+    if mod.unloaded then
+        return
+    end
+    for _, hookSet in pairs(CreatureHooks) do
+        local hook = hookSet[hookName]
+        if hook ~= nil then
+            hook(creatureProps, ...)
+        end
+    end
+end
+
 local function track(eventType, fields)
     if dmhub.GetSettingValue("telemetry_enabled") == false then
         return
@@ -176,10 +208,17 @@ function creature:Invalidate()
     self._tmp_highestCharacteristic = nil
     self._tmp_maxSurgeCount = nil
     self._tmp_creaturesize = nil
+
+    RunCreatureHooks("invalidate", self)
 end
 
 local g_creatureSingleMaxHitpoints = creature.MaxHitpoints
-function creature.MaxHitpoints(self, modifiers)
+
+--- Maximum Stamina before any creature hook adjusts it: a minion squad's pool, or the
+--- creature's own maximum.
+--- @param modifiers nil|CharacterModifier[]
+--- @return number
+function creature:MaxHitpointsWithoutHooks(modifiers)
     if (not mod.unloaded) and self.minion and self:has_key("_tmp_minionSquad") then
         local squad = self:MinionSquad()
         if squad ~= nil then
@@ -189,6 +228,19 @@ function creature.MaxHitpoints(self, modifiers)
     end
 
     return g_creatureSingleMaxHitpoints(self, modifiers)
+end
+
+function creature.MaxHitpoints(self, modifiers)
+    local maxStamina = self:MaxHitpointsWithoutHooks(modifiers)
+    if mod.unloaded then
+        return maxStamina
+    end
+    for _, hookSet in pairs(CreatureHooks) do
+        if hookSet.maxHitpoints ~= nil then
+            maxStamina = hookSet.maxHitpoints(self, maxStamina)
+        end
+    end
+    return maxStamina
 end
 
 function creature:SingleMinionMaxStamina()
@@ -1113,6 +1165,8 @@ function creature:RefreshToken(token)
             self._tmp_givesCover = givesCover > 0
         end
     end
+
+    RunCreatureHooks("refreshToken", self, token)
 end
 
 function creature:MarkTurnSkipped(initiativeid)
@@ -3527,6 +3581,14 @@ creature.RegisterSymbol {
 --- Use this wherever the base value is needed instead of repeating the calculation.
 --- @return number
 function creature:BaseRecoveryValue()
+    if not mod.unloaded then
+        for _, hookSet in pairs(CreatureHooks) do
+            local hookValue = hookSet.baseRecoveryValue ~= nil and hookSet.baseRecoveryValue(self) or nil
+            if hookValue ~= nil then
+                return hookValue
+            end
+        end
+    end
     return math.floor(self:MaxHitpoints() / 3)
 end
 
@@ -6062,6 +6124,14 @@ function creature.SetCurrentHitpoints(self, amount, note)
     g_creatureSetCurrentHitpoints(self, amount, note)
 end
 
+--Creature hooks hear about every direct Stamina change, whichever way the function above returns.
+local g_creatureSetCurrentHitpointsBeforeHooks = creature.SetCurrentHitpoints
+function creature.SetCurrentHitpoints(self, amount, note)
+    local staminaBefore = self:CurrentHitpoints()
+    g_creatureSetCurrentHitpointsBeforeHooks(self, amount, note)
+    RunCreatureHooks("staminaChanged", self, note, staminaBefore, self:CurrentHitpoints())
+end
+
 --creature.temporary_hitpoints_source (declared in Creature.lua) is the tokenid of whoever
 --granted the current temporary stamina, so damage it absorbs can be credited to them as
 --damagePrevention. A creature has at most one temp-stamina source at a time.
@@ -7748,6 +7818,14 @@ function creature.TakeDamage(self, amount, note, info)
     }
 end
 
+--Creature hooks hear about every hit, whichever way the function above returns.
+local g_creatureTakeDamageBeforeHooks = creature.TakeDamage
+function creature.TakeDamage(self, amount, note, info)
+    local staminaBefore = self:CurrentHitpoints()
+    g_creatureTakeDamageBeforeHooks(self, amount, note, info)
+    RunCreatureHooks("staminaChanged", self, note, staminaBefore, self:CurrentHitpoints())
+end
+
 --Aura bonuses to Recovery Value (e.g. Blessing of Life) are folded into the heal silently,
 --so post a record-only log card for each one, showing the aura's caster.
 function creature:LogRecoveryBonuses()
@@ -7851,6 +7929,7 @@ function creature.Heal(self, amount, note)
         end
         GameSystem.NotifyPlayObservers("heal", self, regained, note, recovered)
     end
+    RunCreatureHooks("staminaChanged", self, note, before, self:CurrentHitpoints())
 end
 
 function creature.SetStaminaDirect(self, amount, note)

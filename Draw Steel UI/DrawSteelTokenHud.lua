@@ -2287,6 +2287,23 @@ TokenHud.RegisterPanel{
     end,
 }
 
+--The shared table of creature hooks other mods register. This file can load before the
+--file that documents it, so it creates the table if it does not exist yet.
+CreatureHooks = rawget(_G, "CreatureHooks") or {}
+
+--- True when this creature's Stamina is shown somewhere else, so its token gets no Stamina
+--- bar of its own. Minions are handled separately; any other case is reported by a mod
+--- through a sharesStaminaBar creature hook.
+--- @return boolean
+function creature:SharesStaminaBar()
+    for _, hookSet in pairs(CreatureHooks) do
+        if hookSet.sharesStaminaBar ~= nil and hookSet.sharesStaminaBar(self) then
+            return true
+        end
+    end
+    return false
+end
+
 --Draw Steel version of lifebars.
 TokenUI.RegisterStatusBar{
     id = "lifebar",
@@ -2342,7 +2359,7 @@ TokenUI.RegisterStatusBar{
             end
         end
 
-        if creature.minion then
+        if creature.minion or creature:SharesStaminaBar() then
             return nil
         end
 

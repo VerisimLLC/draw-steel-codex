@@ -274,12 +274,12 @@ end
 local g_exploded = {}
 
 --Director's switch for drawing the collar. Turned off, war dogs show their own token
---frame and no light, but their collars still explode. Tokens read it when they refresh,
---so turning it back on may need a reload to reach every war dog.
+--frame and no light, but their collars still explode. Collared tokens recheck it on their
+--think, so a change reaches every war dog within half a second.
 local g_showCollars = setting{
     id = "loyaltycollar:show",
     description = "Show Loyalty Collars",
-    help = "Draw the iron loyalty collar, with its blinking light, as the token frame of every creature that wears one (such as war dogs). Turn off to show these tokens' own frames instead. The collars still explode as normal. Turning collars back on may need a reload to show on every token.",
+    help = "Draw the iron loyalty collar, with its blinking light, as the token frame of every creature that wears one (such as war dogs). Turn off to show these tokens' own frames instead. The collars still explode as normal.",
     editor = "check",
     default = true,
     storage = "game",
@@ -369,17 +369,22 @@ TokenHud.RegisterPanel{
         local led = CreateLed()
 
         --Puts the collar on or takes it off this client's view of the token. Runs on every
-        --hud refresh (the creature or its modifiers changed) and, while the collar shows, on a
-        --think: a minion's confirmed death is client-local and refreshes nothing.
+        --hud refresh (the creature or its modifiers changed) and, while collared, on a think:
+        --a minion's confirmed death is client-local and refreshes nothing, and turning the
+        --Show Loyalty Collars setting back on does not refresh the token either.
         local function Update(element)
             local c = token.properties
             local collared = c ~= nil and c:HasLoyaltyCollar()
+            local live = collared and not g_exploded[token.charid]
             local shown = collared and g_showCollars:Get() == true
             token.frameOverride = cond(shown, FRAME_ID, nil)
 
-            local showLed = shown and not g_exploded[token.charid]
-            element:SetClass("collapsed", not showLed)
-            local thinkTime = cond(showLed, 0.5, nil)
+            local showLed = shown and live
+            --a hidden collar collapses only its light: a collapsed panel gets no think, and
+            --the think is what notices the setting being turned back on.
+            element:SetClass("collapsed", not live)
+            led:SetClass("collapsed", not showLed)
+            local thinkTime = cond(live, 0.5, nil)
             if element.thinkTime ~= thinkTime then
                 element.thinkTime = thinkTime
             end

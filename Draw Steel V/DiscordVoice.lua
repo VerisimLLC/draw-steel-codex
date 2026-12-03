@@ -3,8 +3,10 @@ local mod = dmhub.GetModLoading()
 --Discord voice chat in a game. PROTOTYPE: only admins can switch it on.
 --
 --A Director who is an admin switches on the game setting "Discord Voice" (only
---admins see it); an Encounter of the Week game an admin hosts has it switched
---on at setup (EncounterOfTheWeek.lua). In a game with it on, everyone who has
+--admins see it); an Encounter of the Week party whose host chose Voice under
+--Communication has it switched on at setup (EncounterOfTheWeek.lua), and its
+--members are already in the game's call while the party forms in town
+--(DiscordVoice.SetPartyVoice); the call carries on into the game. In a game with it on, everyone who has
 --linked their Discord account joins the game's Discord call in the background (the engine's DiscordControllerVoice.cs; one
 --Discord lobby per game). The title bar shows a microphone next to the
 --network indicator (CodexTitleBar.lua), and its think drives DiscordVoice.Tick.
@@ -91,6 +93,18 @@ local g_disconnectedSince = nil
 --the gameid the user chose to leave voice in; no auto-join there until they rejoin.
 local g_leftGameId = nil
 
+--A voice outage: a join failed (the lobby, or a call that never reached
+--Discord's voice server) and no call has connected since. The engine clears
+--voiceError while each retry runs, so the outage is tracked here instead.
+--g_troubleGameId is the game it is in, nil when there is none.
+---@type string|nil
+local g_troubleGameId = nil
+--a join was started and its outcome has not been seen yet.
+local g_joinPending = false
+--show the outage notice at the next failure (set by its Retry button).
+local g_troubleNoticeWanted = false
+local TROUBLE_NOTICE_ID = "discordvoice-trouble"
+
 --false = nothing announced yet (nil is a real value: "no token").
 ---@type string|nil|false
 local g_lastAnnouncedToken = false
@@ -105,13 +119,94 @@ function DiscordVoice.Status()
     return g_status
 end
 
---the Discord Voice setting is on in the real game we are in (any user, any build).
-local function VoiceOnInThisGame()
-    return dmhub.inGame and (not dmhub.isLobbyGame) and g_setting:Get() == true
+--Voice for a game the user is about to enter: an Encounter of the Week party
+--forming in town has its game's call (Codex Titlescreen/EncounterOfTheWeek.lua
+--calls DiscordVoice.SetPartyVoice while the user is in a voice party). Each
+--call lasts PARTY_WANT_SECONDS, so voice stops soon after the town stops asking.
+local PARTY_WANT_SECONDS = 3
+---@type string|nil
+local g_partyGameId = nil
+local g_partyWantUntil = 0
+
+--the party's game, kept in a plain global so it outlives the code mod reloads
+--of entering that game: there the call carries on until the game's own setting
+--is on (the host turns it on as they arrive), and from then on the setting rules.
+local CARRY_GLOBAL = "DiscordVoiceCarriedGameId"
+
+local function InRealGame()
+    return dmhub.inGame and not dmhub.isLobbyGame
 end
 
---- True when voice is on for this user in this game: anyone in a real game
---- with the Discord Voice setting on, in a build with Discord available.
+--- The game whose call this user should be in now, or nil: the real game we
+--- are in when its Discord Voice setting is on (or we brought its call in from
+--- town), else at the titlescreen the voice party the town asked for.
+--- @return string|nil
+local function VoiceGameId()
+    local carried = rawget(_G, CARRY_GLOBAL)
+    if InRealGame() then
+        if g_setting:Get() == true then
+            if carried ~= nil then
+                rawset(_G, CARRY_GLOBAL, nil)
+            end
+            return dmhub.gameid
+        end
+        if carried ~= nil and carried == dmhub.gameid then
+            return carried
+        end
+        return nil
+    end
+    --loading into the party's game: keep the call.
+    if carried ~= nil and dmhub.gameid == carried and not dmhub.isLobbyGame then
+        return carried
+    end
+    if g_partyGameId ~= nil and dmhub.Time() < g_partyWantUntil then
+        return g_partyGameId
+    end
+    return nil
+end
+
+--voice is on for us here (any user, any build).
+local function VoiceOnInThisGame()
+    return VoiceGameId() ~= nil
+end
+
+--- Asks for the voice of a game the user has not entered yet (a voice party
+--- they belong to in the town), or stops asking (nil). Call it at least every
+--- couple of seconds while it is wanted: an ask lapses after PARTY_WANT_SECONDS.
+--- @param gameid string|nil
+function DiscordVoice.SetPartyVoice(gameid)
+    if gameid ~= nil and gameid ~= "" then
+        g_partyGameId = gameid
+        g_partyWantUntil = dmhub.Time() + PARTY_WANT_SECONDS
+        rawset(_G, CARRY_GLOBAL, gameid)
+        return
+    end
+    g_partyGameId = nil
+    g_partyWantUntil = 0
+    --only from the titlescreen proper: while loading into the party's game
+    --(isLobbyGame reads false then) the call is on its way in.
+    if dmhub.isLobbyGame then
+        if rawget(_G, CARRY_GLOBAL) ~= nil then
+            rawset(_G, CARRY_GLOBAL, nil)
+        end
+        --out of the party: leave its call now (the title bar microphone,
+        --whose think would leave it, is hidden at the titlescreen from here).
+        local status = dmhub.discordStatus
+        if status ~= nil and status.voice ~= nil and status.voice ~= "off" then
+            dmhub.DiscordLeaveVoice()
+        end
+    end
+end
+
+--- The voice party's game whose call we are bringing into that game, or nil.
+--- @return string|nil
+function DiscordVoice.CarriedGameId()
+    return rawget(_G, CARRY_GLOBAL)
+end
+
+--- True when voice is on for this user here: anyone in a real game with the
+--- Discord Voice setting on, or in a voice party in town, in a build with
+--- Discord available.
 --- @return boolean
 function DiscordVoice.Available()
     if not VoiceOnInThisGame() then
@@ -287,7 +382,7 @@ end
 function DiscordVoice.Unlink()
     --unlinking signs out of voice: like Leave, only Join voice goes back in.
     if VoiceOnInThisGame() then
-        g_leftGameId = dmhub.gameid
+        g_leftGameId = VoiceGameId()
         g_inVoiceGameId = nil
     end
     dmhub.DiscordUnlink()
@@ -305,28 +400,113 @@ function DiscordVoice.Join()
     g_leftGameId = nil
     g_joinAttempts = 0
     CountJoinAttempt()
-    return dmhub.DiscordJoinVoice()
+    local err = dmhub.DiscordJoinVoice(VoiceGameId())
+    if err == nil then
+        g_joinPending = true
+    end
+    return err
+end
+
+--the notices hanging below the title bar's players plate, which holds the mic.
+local function TitleBar()
+    local titleBar = rawget(_G, "CodexTitleBar")
+    if titleBar == nil or titleBar.ShowPlayersToast == nil then
+        return nil
+    end
+    return titleBar
+end
+
+local function ShowTroubleNotice()
+    local titleBar = TitleBar()
+    if titleBar == nil then
+        return
+    end
+    titleBar.ShowPlayersToast{
+        id = TROUBLE_NOTICE_ID,
+        text = "Can't reach Discord voice. Retrying automatically.",
+        duration = 0,
+        actions = {
+            {
+                text = "Retry now",
+                click = function()
+                    --if this try fails too, say so again.
+                    g_troubleNoticeWanted = true
+                    DiscordVoice.Join()
+                end,
+            },
+        },
+    }
+end
+
+--ends an outage; recovered = a call connected, which is announced.
+local function EndTrouble(recovered)
+    if g_troubleGameId == nil then
+        return
+    end
+    g_troubleGameId = nil
+    g_troubleNoticeWanted = false
+    local titleBar = TitleBar()
+    if titleBar == nil then
+        return
+    end
+    if recovered then
+        titleBar.ShowPlayersToast{ id = TROUBLE_NOTICE_ID, text = "Back in Discord voice.", duration = 4 }
+    else
+        titleBar.DismissPlayersToast(TROUBLE_NOTICE_ID)
+    end
+end
+
+--- True while voice cannot be reached in this game (see g_troubleGameId):
+--- the title bar mic turns orange and the status text says so.
+--- @return boolean
+function DiscordVoice.InTrouble()
+    return g_troubleGameId ~= nil and g_troubleGameId == VoiceGameId()
+end
+
+--notices a join that failed (starting or continuing an outage) and a call
+--that connects (ending one).
+local function TrackTrouble(status, voiceGameId)
+    if status.voice == "connected" then
+        g_joinPending = false
+        EndTrouble(true)
+        return
+    end
+    if g_troubleGameId ~= nil and (g_troubleGameId ~= voiceGameId or g_leftGameId == voiceGameId or status.account ~= "ready") then
+        EndTrouble(false)
+    end
+    if g_joinPending and status.voice == "off" and status.voiceError ~= nil and status.account == "ready" then
+        g_joinPending = false
+        local first = g_troubleGameId == nil
+        g_troubleGameId = voiceGameId
+        printf("DiscordVoice: voice join failed: %s", tostring(status.voiceError))
+        if first or g_troubleNoticeWanted then
+            g_troubleNoticeWanted = false
+            ShowTroubleNotice()
+        end
+    end
 end
 
 --- Leaves the call; it is not rejoined automatically in this game.
 function DiscordVoice.Leave()
-    g_leftGameId = dmhub.gameid
+    g_leftGameId = VoiceGameId()
     g_inVoiceGameId = nil
+    g_joinPending = false
+    EndTrouble(false)
     dmhub.DiscordLeaveVoice()
 end
 
 --- True while a call we were in has dropped and is being rejoined.
 --- @return boolean
 function DiscordVoice.Rejoining()
-    return g_inVoiceGameId ~= nil and g_inVoiceGameId == dmhub.gameid and DiscordVoice.Status().voice ~= "connected"
+    return g_inVoiceGameId ~= nil and g_inVoiceGameId == VoiceGameId() and DiscordVoice.Status().voice ~= "connected"
 end
 
 --notices the call connecting and dropping. A call Discord dropped is left, so
 --the state becomes "off" and the automatic join in Tick runs again.
-local function TrackCall(status)
+local function TrackCall(status, voiceGameId)
     local now = dmhub.Time()
-    if g_joinGameId ~= dmhub.gameid then
-        g_joinGameId = dmhub.gameid
+    if g_joinGameId ~= voiceGameId then
+        g_joinGameId = voiceGameId
         g_inVoiceGameId = nil
         g_connectedSince = nil
         g_disconnectedSince = nil
@@ -335,7 +515,7 @@ local function TrackCall(status)
     end
 
     if status.voice == "connected" then
-        g_inVoiceGameId = dmhub.gameid
+        g_inVoiceGameId = voiceGameId
         g_connectedSince = g_connectedSince or now
         g_disconnectedSince = nil
         if now - g_connectedSince >= JOIN_SETTLED_SECONDS then
@@ -404,7 +584,7 @@ end
 
 --tell everyone which token our voice shows on.
 local function AnnounceMyToken(status)
-    if status.voice ~= "connected" then
+    if status.voice ~= "connected" or not InRealGame() then
         g_lastAnnouncedToken = false
         return
     end
@@ -441,7 +621,7 @@ end)
 
 local function UpdateSpeakingTokens(status)
     local speaking = {}
-    if status.voice == "connected" then
+    if status.voice == "connected" and InRealGame() then
         for _, p in ipairs(status.participants) do
             local talking = p.speaking
             if p.isSelf then
@@ -484,17 +664,29 @@ function DiscordVoice.Tick()
     g_status = dmhub.discordStatus
     local status = g_status
 
+    local voiceGameId = VoiceGameId()
     if DiscordVoice.Available() then
+        ---@cast voiceGameId -nil
         local now = dmhub.Time()
-        TrackCall(status)
-        if status.account == "ready" and status.voice == "off" and g_leftGameId ~= dmhub.gameid and now >= g_nextJoinAttempt then
+        TrackCall(status, voiceGameId)
+        TrackTrouble(status, voiceGameId)
+        if status.voice ~= "off" and not InRealGame() and status.voiceGameId == voiceGameId then
+            --outside the game the engine keeps the call only while asked.
+            dmhub.DiscordJoinVoice(voiceGameId)
+        end
+        if status.account == "ready" and status.voice ~= "off" and status.voiceGameId ~= nil and status.voiceGameId ~= voiceGameId then
+            --another game's call (a different party): leave it, then join ours.
+            dmhub.DiscordLeaveVoice()
+        elseif status.account == "ready" and status.voice == "off" and g_leftGameId ~= voiceGameId and now >= g_nextJoinAttempt then
             CountJoinAttempt()
-            if dmhub.DiscordJoinVoice() ~= nil then
+            if dmhub.DiscordJoinVoice(voiceGameId) ~= nil then
                 --refused before anything was asked of Discord: not an attempt.
                 g_joinAttempts = g_joinAttempts - 1
                 g_nextJoinAttempt = now + JOIN_SOON_SECONDS
+            else
+                g_joinPending = true
             end
-        elseif status.account == "notlinked" and status.provisionalUnavailable ~= true and g_leftGameId ~= dmhub.gameid and now >= g_nextJoinAttempt then
+        elseif status.account == "notlinked" and status.provisionalUnavailable ~= true and g_leftGameId ~= voiceGameId and now >= g_nextJoinAttempt then
             --joining voice is a use of Discord: a player who has not linked
             --gets a provisional account, and the branch above joins once it is ready.
             g_nextJoinAttempt = now + JOIN_RETRY_SECONDS[1]
@@ -504,6 +696,8 @@ function DiscordVoice.Tick()
         g_inVoiceGameId = nil
         g_connectedSince = nil
         g_disconnectedSince = nil
+        g_joinPending = false
+        EndTrouble(false)
         if status.voice ~= "off" then
             dmhub.DiscordLeaveVoice()
         end
@@ -535,12 +729,14 @@ end
 local COLOR_GOOD = "#58b060"
 local COLOR_BAD = "#e04545"
 local COLOR_WARN = "#d8b23a"
+--voice cannot be reached (DiscordVoice.InTrouble): the default scheme's @warning orange.
+local COLOR_TROUBLE = "#E8A030"
 --plain colors for selfStyle writes (theme tokens are for styles and constructors).
 local COLOR_ICON = "#e8e8e8"
 local COLOR_IDLE = "#7a7a7a"
 
 --shared with the title bar microphone (CodexTitleBar.lua).
-DiscordVoice.colors = { good = COLOR_GOOD, bad = COLOR_BAD, warn = COLOR_WARN, icon = COLOR_ICON, idle = COLOR_IDLE }
+DiscordVoice.colors = { good = COLOR_GOOD, bad = COLOR_BAD, warn = COLOR_WARN, trouble = COLOR_TROUBLE, icon = COLOR_ICON, idle = COLOR_IDLE }
 
 --the menu's look: the same quiet rows as the Heroes popout.
 local g_menuStyles = {
@@ -605,6 +801,12 @@ function DiscordVoice.StatusText()
         return "Connecting to Discord..."
     elseif s.account == "error" then
         return s.accountError or "Discord sign-in failed."
+    elseif s.voice ~= "connected" and DiscordVoice.InTrouble() then
+        local wait = math.ceil(g_nextJoinAttempt - dmhub.Time())
+        if s.voice ~= "off" or wait <= 0 then
+            return "Can't reach Discord voice. Retrying..."
+        end
+        return string.format("Can't reach Discord voice. Retrying in %ds.", wait)
     elseif s.voice ~= "connected" and s.voiceError == nil and DiscordVoice.Rejoining() then
         return "Reconnecting to voice..."
     elseif s.voice == "joining" or s.voice == "connecting" then

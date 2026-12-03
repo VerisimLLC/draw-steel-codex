@@ -1663,6 +1663,10 @@ local function CreateConnectivityPanel()
                 color = (s.account == "notlinked" or s.account == "error") and colors.warn or colors.idle
                 m_micIcon.data.tooltip = string.format("Discord voice: %s\nClick to set up.", status)
             elseif s.voice ~= "connected" then
+                if voice.InTrouble ~= nil and voice.InTrouble() then
+                    --voice cannot be reached; DiscordVoice also shows a notice below.
+                    color = colors.trouble or colors.warn
+                end
                 m_micIcon.data.tooltip = string.format("Discord voice: %s\nClick for voice controls.", status)
             else
                 local open = (not s.muted) or s.pushToTalk
@@ -1840,6 +1844,10 @@ local function CreateConnectivityPanel()
                 element.popup = nil
                 return
             end
+            --at the titlescreen only the voice microphone shows: no Heroes panel.
+            if (not dmhub.inGame) or dmhub.isLobbyGame then
+                return
+            end
             --a custom interface (Encounter of the Week) may put its own
             --content here instead of the Heroes panel.
             local factory = nil
@@ -1891,10 +1899,18 @@ local function CreateConnectivityPanel()
         thinkTime = 0.5,
         think = function(element)
             if (not dmhub.inGame) or dmhub.isLobbyGame then
-                contentPanel:SetClass("collapsed", true)
+                --at the titlescreen only the voice microphone shows, while
+                --the user is in an Encounter of the Week voice party.
+                local voice = rawget(_G, "DiscordVoice")
+                local voiceHere = voice ~= nil and voice.Available()
+                contentPanel:SetClass("collapsed", not voiceHere)
+                m_wifiIcon:SetClass("collapsed", true)
+                playersRow:SetClass("collapsed", true)
                 return
             end
             contentPanel:SetClass("collapsed", false)
+            m_wifiIcon:SetClass("collapsed", false)
+            playersRow:SetClass("collapsed", false)
 
             --nil = engine build without the bridge; treat as connected.
             local connected = dmhub.gameServerConnected ~= false

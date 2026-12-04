@@ -3920,11 +3920,16 @@ local function PlayerIsResolvingCast()
     if gamehud == nil then
         return false
     end
-    if gamehud.rollDialog ~= nil and gamehud.rollDialog.valid and gamehud.rollDialog.data.IsShown() then
+    --rawget: the lobby hud never sets rollDialog or actionBarPanel, and a plain read
+    --of an unset field on a game-typed instance raises (8V3PQM46: a cast's atexit
+    --flush ran after Leave Game and errored here).
+    local rollDialog = rawget(gamehud, "rollDialog")
+    if rollDialog ~= nil and rollDialog.valid and rollDialog.data.IsShown() then
         return true
     end
-    if gamehud.actionBarPanel ~= nil and gamehud.actionBarPanel.valid then
-        local data = gamehud.actionBarPanel.data
+    local actionBarPanel = rawget(gamehud, "actionBarPanel")
+    if actionBarPanel ~= nil and actionBarPanel.valid then
+        local data = actionBarPanel.data
         if data.IsCastingSpell() then
             return true
         end

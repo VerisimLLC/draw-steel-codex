@@ -3094,6 +3094,19 @@ function CharacterPanel.DisplayAbility(token, ability, symbols, options)
         return true, lockId
     end
 
+    --Another cast has put its card up and is yielding a frame before it embeds its
+    --roll dialog (AcquireAbilityRollDialog's claim). The card has no dialog yet, so
+    --the lock check below cannot see it. Replacing the card here makes that cast
+    --embed its dialog into OUR card, and our HideAbility then destroys its live roll
+    --and hangs the cast. Seen live (8V3PQM46): a Glowing Eyes trigger claimed the
+    --card, an opportunity attack's free-strike targeting rebuilt it in that frame,
+    --the targeting was cancelled, and the destroyed Glowing Eyes roll stalled the
+    --encounter on "Waiting for ... Glowing Eyes". Refuse; callers treat it as cosmetic.
+    if g_acquiringRollDialogCoid ~= nil and g_acquiringRollDialogCoid ~= coroutine.GetCurrentId()
+        and coroutine.IsCoroutineWithIdStillRunning(g_acquiringRollDialogCoid) then
+        return false
+    end
+
     local slot = CardSlot(panel)
     local embeddedRoll = FindRollDialogIn(slot)
     if embeddedRoll ~= nil then

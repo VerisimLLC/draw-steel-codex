@@ -744,7 +744,18 @@ text("author.script_builder.narrative.scene_text_placeholder", [[The road forks 
 text("author.script_builder.narrative.choice_label", [[The choice]])
 text("author.script_builder.narrative.mode_together", [[The party chooses together]])
 text("author.script_builder.narrative.mode_individual", [[Each hero chooses for themselves]])
-text("author.script_builder.narrative.mode_tooltip", [[Together: one vote per player, and a split vote is settled at random. Each hero: every hero picks, and each choice applies to those who took it.]])
+text("author.script_builder.narrative.mode_test", [[A hero takes on a test]])
+text("author.script_builder.narrative.mode_everyone", [[Everyone rolls]])
+text("author.script_builder.narrative.mode_tooltip", [[Together: one vote per player, and a split vote is settled at random. Each hero: every hero picks, and each choice applies to those who took it. A hero takes on a test: one hero claims a choice and rolls its test. Everyone rolls: every hero makes the first choice's test.]])
+--Tick boxes under the choice, for a test scene and an "Everyone rolls"
+--scene, with their tooltips.
+text("author.script_builder.narrative.spotlight_check", [[Spotlight: only the hero who took the last test]])
+text("author.script_builder.narrative.spotlight_tooltip", [[Only the hero who took the previous scene's test may take this one.]])
+text("author.script_builder.narrative.party_result_check", [[One shared result: the middle roll]])
+text("author.script_builder.narrative.party_result_tooltip", [[The party shares the middle tier of everyone's rolls, instead of a result each.]])
+--Warnings on a choice.
+text("author.script_builder.narrative.everyone_extra_choice", [[Ignored: everyone makes the first choice's test.]])
+text("author.script_builder.narrative.vote_test_ignored", [[Its test is ignored: a vote has no tests.]])
 text("author.script_builder.narrative.prompt_placeholder", [[The question (optional): Which way do you go?]])
 text("author.script_builder.narrative.mode_implicit", [[Not written yet: pick who chooses to make it explicit.]])
 text("author.script_builder.narrative.no_choices", [[No choices: the party reads it and presses on.]])
@@ -1270,6 +1281,8 @@ text("author.validator.report.setup_unrecognized", [[setup {label}: UNRECOGNIZED
 text("author.validator.report.setup_mark", [[marked on the map for the heroes: {who}]])
 text("author.validator.report.setup_parallax", [[parallax set to {level} while this is played]])
 text("author.validator.report.setup_hero_level", [[balanced for Level {level} heroes: monsters are leveled up or down by the party's average Level minus {level}]])
+--{count} is the number on the script's "Minimum Victories:" line.
+text("author.validator.report.setup_min_victories", [[heroes start this fight as if they had at least {count} Victories; they take none of them home]])
 text("author.validator.report.setup_consequence_retreat", [[a hero who dies retreats to town, healed, with no Victory]])
 text("author.validator.report.setup_consequence_death", [[a hero who dies is buried in the Graveyard]])
 text("author.validator.report.setup_consequence_lost", [[a hero who dies is Lost: in the Graveyard, and nothing can bring them back]])
@@ -1513,6 +1526,7 @@ text("author.script.encounter.unknown_section", [['## {title}' in an encounter b
 text("author.script.encounter.victory_not_understood", [['Victory: {victory}' is not understood (write 'Victory: every enemy on the map is defeated' or 'Victory: every Dwarf on the map is defeated'); ignored]])
 text("author.script.encounter.parallax_not_understood", [['Parallax: {parallax}' is not understood (write 'Parallax: None', 'Parallax: Slight', 'Parallax: Normal' or 'Parallax: Pronounced'); ignored]])
 text("author.script.encounter.level_not_understood", [['Level: {level}' is not understood (write the hero Level this encounter is balanced for, 1 to {max}, e.g. 'Level: 2'); ignored]])
+text("author.script.encounter.min_victories_not_understood", [['Minimum Victories: {victories}' is not understood (write a number from 0 to {max}, e.g. 'Minimum Victories: 2'); ignored]])
 text("author.script.encounter.consequence_not_understood", [['Consequence: {consequence}' is not understood (write Retreat, Death or Lost); a hero who dies retreats]])
 text("author.script.encounter.mark_not_understood", [['Mark:' names nobody (write e.g. 'Mark: The Choir' or 'Mark: Chorister and Bone Singer'); ignored]])
 text("author.script.encounter.unknown_setup", [[unrecognized encounter setup instruction '{label}: {instruction}'; ignored]])

@@ -493,6 +493,47 @@ function EncounterOfTheWeekGame.TargetHeroLevel()
     return level
 end
 
+--The Victories every hero counts as having at least in the part being played:
+--its script's "Minimum Victories:" line, else 0. Only in an EotW game or an
+--authoring test. Read through the rules' "Victories" (creature:
+--GetVictoriesWithBonus), never stored on the hero, so the town only ever sees
+--the Victories the outcome awards. Cached for the frame: the rules may ask
+--for every hero many times while a turn resolves.
+--(In a do block: this file is at Lua's 200-local limit.)
+do
+local m_minVictoriesFrame = -1
+local m_minVictories = 0
+---@return integer
+function EncounterOfTheWeekGame.MinimumVictories()
+    local frame = dmhub.FrameCount()
+    if frame == m_minVictoriesFrame then
+        return m_minVictories
+    end
+    m_minVictoriesFrame = frame
+    m_minVictories = 0
+    if not (EncounterOfTheWeekGame.IsEotwGame() or EncounterOfTheWeekGame.IsTestRunning()) then
+        return 0
+    end
+    pcall(function()
+        local montage = rawget(_G, "EncounterMontage")
+        if montage ~= nil then
+            m_minVictories = EncounterScript.FindMinimumVictories(montage.FindMapScript().parse)
+        end
+    end)
+    return m_minVictories
+end
+end
+
+creature.RegisterMinimumVictories("eotw-minimum-victories", function(c)
+    local minimum = EncounterOfTheWeekGame.MinimumVictories()
+    if minimum <= 0 then
+        return nil
+    end
+    local hero = false
+    pcall(function() hero = c:IsHero() end)
+    return cond(hero, minimum, nil)
+end)
+
 --What happens to a hero who dies in this game: "retreat" (home, healed, no
 --Victory or treasure), "death" (buried) or "lost" (in the Graveyard for
 --good). The current part's line for the mode being played ("Consequence in

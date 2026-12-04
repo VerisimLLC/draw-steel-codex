@@ -66,13 +66,18 @@ local function DocsTable()
 end
 
 --A narrative scene's written choices. A scene with none gets an implicit
---"Proceed" from the parser, which has no line of its own to edit.
+--"Proceed" from the parser, which has no line of its own to edit. An
+--"Everyone rolls" scene's choices after the first are ignored by the game
+--(`ignoredOptions`) but are still written, so they are listed too.
 local function RealOptions(section)
     local result = {}
     for _, o in ipairs(section.options or {}) do
         if not o.implicit then
             result[#result + 1] = o
         end
+    end
+    for _, o in ipairs(section.ignoredOptions or {}) do
+        result[#result + 1] = o
     end
     return result
 end
@@ -836,6 +841,207 @@ local function NarrativeRules(ctx, o, children, opts)
     end
 end
 
+--How a scene is decided, as the scene's dropdown names it: "together" and
+--"individual" are votes (no tests), "test" is a challenge (a hero claims a
+--choice and makes its test), "everyone" a group test.
+local function SectionMode(s)
+    if s.kind == "challenge" then
+        return "test"
+    elseif s.mode == "everyone" then
+        return "everyone"
+    elseif s.mode == "individual" then
+        return "individual"
+    end
+    return "together"
+end
+
+--A raw script line as written, found by its expanded line number.
+local function RawLine(ctx, lineNo)
+    local docid, at = E.Source(ctx.session.parse, lineNo)
+    return E.Split(ctx.session.texts[docid] or "").lines[at] or ""
+end
+
+--A new test for a narrative choice. What the choice already did becomes
+--the test's middle result, and its knacks stay.
+local function NewTestLines(ctx, o)
+    local lines = ctx.DefaultRoll("opportunity")
+    local first = o.ruleLines ~= nil and o.ruleLines[1] or nil
+    if first ~= nil then
+        local kept = trim((string.gsub(string.gsub(RawLine(ctx, first), "^%s*|", ""), "|%s*$", "")))
+        if kept ~= "" then
+            lines[3] = E.TierLine(nil, kept)
+        end
+    end
+    for _, r in ipairs(o.riders or {}) do
+        lines[#lines + 1] = E.RiderLine(r.effect, r.round, r.text)
+    end
+    return lines
+end
+
+--A test's rules as a no-roll choice: its middle result, and its Allow knacks.
+local function NoRollLines(roll, riders)
+    local block = { "|" .. E.LineText(roll.tiers[2]) }
+    for _, r in ipairs(roll.riders or {}) do
+        if r.effect == "allow" then
+            block[#block + 1] = E.RiderLine(r.effect, r.round, r.text)
+        end
+    end
+    for _, r in ipairs(riders or {}) do
+        if r.effect == "allow" then
+            block[#block + 1] = E.RiderLine(r.effect, r.round, r.text)
+        end
+    end
+    return block
+end
+
+--Replace a narrative choice's rules with `block`. A choice with no rules
+--written gets them after its text, not straight under its heading (where
+--the text would be read as what happens after the test).
+local function SetOptionRules(ctx, o, block)
+    local session = ctx.session
+    local roll = o.roll or o.ignoredRoll
+    if roll ~= nil then
+        return E.SetRules(session.parse, session.texts, { roll = roll, riders = o.riders, line = o.line }, block)
+    end
+    if (o.ruleLines ~= nil and #o.ruleLines > 0) or #(o.riders or {}) > 0 then
+        return E.SetRules(session.parse, session.texts, o, block)
+    end
+    local after = o.line
+    for _, span in ipairs(o.textLines or {}) do
+        after = math.max(after, span[2])
+    end
+    return One(E.InsertBlockAfter(session.parse, session.texts, after, block))
+end
+
+--The patch that removes a scene's "Party result:" line, with the blank line
+--after it so no double gap is left. nil when there is none.
+local function RemovePartyResult(ctx, s)
+    local spans = s.partyResultLines
+    if spans == nil or #spans == 0 then
+        return nil
+    end
+    local parse = ctx.session.parse
+    local first, last = spans[1][1], spans[#spans][2]
+    local docid = E.Source(parse, last)
+    if E.Source(parse, last + 1) == docid and trim(RawLine(ctx, last + 1)) == "" then
+        last = last + 1
+    end
+    return One(E.PatchExpanded(parse, first, last, {}))
+end
+
+--Change how a scene is decided, in one undo step: its marker line, and the
+--choices' tests to match. A vote has no tests, so they become no-roll
+--rules; a test scene needs one, so the first choice gets one if none has.
+local function WriteSectionMode(ctx, s, mode, prompt)
+    local session = ctx.session
+    local parse = session.parse
+    local patches = {}
+    local failed = nil
+    local function Add(list, why)
+        if list == nil then
+            failed = failed or why or ""
+            return
+        end
+        for _, p in ipairs(list) do
+            patches[#patches + 1] = p
+        end
+    end
+
+    local line = E.NarrativeModeLine(mode, prompt)
+    local spans = s.promptLines
+    if spans ~= nil and #spans > 0 then
+        local lines = {}
+        if line ~= "" then
+            lines = { line }
+        end
+        Add(One(E.PatchExpanded(parse, spans[1][1], spans[#spans][2], lines)))
+    elseif line ~= "" then
+        local after = s.line
+        for _, span in ipairs(s.textLines or {}) do
+            after = math.max(after, span[2])
+        end
+        Add(One(E.InsertBlockAfter(parse, session.texts, after, { line })))
+    end
+
+    --"Party result:" only means something when everyone rolls.
+    if mode ~= "everyone" and s.partyResultLines ~= nil and #s.partyResultLines > 0 then
+        Add(RemovePartyResult(ctx, s))
+    end
+
+    local options = RealOptions(s)
+    if mode == "together" or mode == "individual" then
+        for _, o in ipairs(options) do
+            local roll = o.roll or o.ignoredRoll
+            if roll ~= nil then
+                Add(SetOptionRules(ctx, o, NoRollLines(roll, o.riders)))
+            end
+        end
+    else
+        local anyTest = false
+        for _, o in ipairs(options) do
+            if o.roll ~= nil or o.ignoredRoll ~= nil then
+                anyTest = true
+            end
+        end
+        if not anyTest and options[1] ~= nil then
+            Add(SetOptionRules(ctx, options[1], NewTestLines(ctx, options[1])))
+        end
+    end
+
+    if failed ~= nil then
+        ctx.Commit(T("author.script_builder.status.edited_scene_choice"), nil, failed)
+        return
+    end
+    ctx.Commit(T("author.script_builder.status.edited_scene_choice"), patches)
+end
+
+--A scene heading's tags, "(Spotlight)" and the like, as written after its
+--name, so renaming the scene keeps them.
+local function HeadingTail(ctx, s)
+    local raw = RawLine(ctx, s.line)
+    local at = string.find(raw, s.name, 1, true)
+    if at == nil then
+        return ""
+    end
+    return string.sub(raw, at + #s.name)
+end
+
+--Add or remove the "(Spotlight)" tag on a scene's heading.
+local function SetSpotlight(ctx, s, on)
+    local raw = RawLine(ctx, s.line)
+    local line
+    if on then
+        line = (string.gsub(raw, "%s+$", "")) .. " (Spotlight)"
+    else
+        line = string.gsub(raw, "%s*%(%s*[Ss]potlight%s*%)", "")
+        --one tag of several: "(Spotlight, Detour)" or "(Detour, Spotlight)".
+        line = string.gsub(line, "([(,]%s*)[Ss]potlight%s*,%s*", "%1")
+        line = string.gsub(line, "%s*,%s*[Ss]potlight%s*%)", ")")
+    end
+    ctx.Commit(T("author.script_builder.status.edited_scene_choice"), E.SetLine(ctx.session.parse, s.line, line))
+end
+
+--Turn "Party result: median" on or off for an "Everyone rolls" scene.
+local function SetPartyResult(ctx, s, on)
+    local session = ctx.session
+    local parse = session.parse
+    if not on then
+        local patches = RemovePartyResult(ctx, s)
+        if patches ~= nil then
+            ctx.Commit(T("author.script_builder.status.edited_scene_choice"), patches)
+        end
+        return
+    end
+    local after = s.line
+    for _, span in ipairs(s.textLines or {}) do
+        after = math.max(after, span[2])
+    end
+    for _, span in ipairs(s.promptLines or {}) do
+        after = math.max(after, span[2])
+    end
+    ctx.Commit(T("author.script_builder.status.edited_scene_choice"), One(E.InsertBlockAfter(parse, session.texts, after, { "Party result: median" })))
+end
+
 function S.NarrativeEditor(ctx, beat, index)
     local session = ctx.session
     local parse = session.parse
@@ -862,7 +1068,7 @@ function S.NarrativeEditor(ctx, beat, index)
             ctx.TextBox(s.name, function(text)
                 text = (string.gsub(E.LineText(text), "^#+%s*", ""))
                 if text ~= "" then
-                    ctx.Commit(T("author.script_builder.status.renamed_scene"), E.SetLine(parse, s.line, "## " .. text))
+                    ctx.Commit(T("author.script_builder.status.renamed_scene"), E.SetLine(parse, s.line, "## " .. text .. HeadingTail(ctx, s)))
                 end
             end, { width = 320, height = 28 }),
         }, { fit = true })
@@ -874,32 +1080,48 @@ function S.NarrativeEditor(ctx, beat, index)
             sc[#sc + 1] = ctx.Label(T("author.script_builder.narrative.turns_on_scene", { feature = u.name }), { "mbRule" }, { color = ON_COLOR })
         end
 
-        --who chooses, and the question.
-        local function WriteMode(mode, prompt)
-            local line = E.NarrativeModeLine(mode, prompt)
-            local spans = s.promptLines
-            if spans ~= nil and #spans > 0 then
-                ctx.Commit(T("author.script_builder.status.edited_scene_choice"), One(E.PatchExpanded(parse, spans[1][1], spans[#spans][2], { line })))
-            else
-                local after = s.line
-                for _, span in ipairs(s.textLines or {}) do
-                    after = math.max(after, span[2])
-                end
-                ctx.Commit(T("author.script_builder.status.edited_scene_choice"), One(E.InsertBlockAfter(parse, session.texts, after, { line })))
-            end
-        end
+        --who chooses (or who rolls), and the question.
+        local mode = SectionMode(s)
+        local testMode = mode == "test" or mode == "everyone"
         if #options > 0 then
             sc[#sc + 1] = ctx.Label(T("author.script_builder.narrative.choice_label"), { "mbFieldLabel" })
             sc[#sc + 1] = ctx.Row({
                 ctx.PickDropdown({
                     { id = "together", text = T("author.script_builder.narrative.mode_together") },
                     { id = "individual", text = T("author.script_builder.narrative.mode_individual") },
-                }, s.mode, function(id) WriteMode(id, s.prompt) end, { width = 260, lmargin = 0,
+                    { id = "test", text = T("author.script_builder.narrative.mode_test") },
+                    { id = "everyone", text = T("author.script_builder.narrative.mode_everyone") },
+                }, mode, function(id) WriteSectionMode(ctx, s, id, s.prompt) end, { width = 260, lmargin = 0,
                     tooltip = T("author.script_builder.narrative.mode_tooltip") }),
-                ctx.TextBox(s.prompt, function(text) WriteMode(s.mode, text) end, { width = 420, height = 24, placeholder = T("author.script_builder.narrative.prompt_placeholder") }),
+                ctx.TextBox(s.prompt, function(text) WriteSectionMode(ctx, s, mode, text) end, { width = 420, height = 24, placeholder = T("author.script_builder.narrative.prompt_placeholder") }),
             }, { fit = true })
-            if not s.modeExplicit and #options >= 2 then
+            if not s.modeExplicit and mode ~= "test" and #options >= 2 then
                 sc[#sc + 1] = ctx.Label(T("author.script_builder.narrative.mode_implicit"), { "mbSub" })
+            end
+            if mode == "test" then
+                sc[#sc + 1] = gui.Check{
+                    classes = { "sizeXs" },
+                    width = 420,
+                    height = 24,
+                    text = T("author.script_builder.narrative.spotlight_check"),
+                    value = s.spotlight == true,
+                    hover = gui.Tooltip(T("author.script_builder.narrative.spotlight_tooltip")),
+                    change = function(element)
+                        SetSpotlight(ctx, s, element.value == true)
+                    end,
+                }
+            elseif mode == "everyone" then
+                sc[#sc + 1] = gui.Check{
+                    classes = { "sizeXs" },
+                    width = 420,
+                    height = 24,
+                    text = T("author.script_builder.narrative.party_result_check"),
+                    value = s.partyResult ~= nil,
+                    hover = gui.Tooltip(T("author.script_builder.narrative.party_result_tooltip")),
+                    change = function(element)
+                        SetPartyResult(ctx, s, element.value == true)
+                    end,
+                }
             end
         else
             sc[#sc + 1] = ctx.Label(T("author.script_builder.narrative.no_choices"), { "mbSub" })
@@ -920,27 +1142,81 @@ function S.NarrativeEditor(ctx, beat, index)
                     ctx.Commit(T("author.script_builder.status.deleted_choice", { choice = o.name }), E.DeleteElement(parse, session.texts, o.line, 3), nil, { keepTags = true })
                 end),
             }, { fit = true })
+            if mode == "everyone" and oi > 1 then
+                oc[#oc + 1] = ctx.Label(T("author.script_builder.narrative.everyone_extra_choice"), { "mbProblem" })
+            end
             oc[#oc + 1] = ctx.TextBox(o.text, function(text)
                 ctx.Commit(T("author.script_builder.status.edited_choice_text"), E.SetProse(parse, session.texts, o.textLines, o.line, text))
             end, { multiline = true, minHeight = 26, placeholder = T("author.script_builder.narrative.choice_text_placeholder") })
-            NarrativeRules(ctx, o, oc)
+            --a choice the game ignores (the warning above) gets no rules form.
+            local ignoredChoice = mode == "everyone" and oi > 1
+            if testMode and not ignoredChoice then
+                --a test (the Montage Builder's own test form), or no roll
+                --with a button to make it one; then its knack versions.
+                local tools = {}
+                if o.roll ~= nil then
+                    --everyone needs this test, so no "Make it no-roll" here.
+                    local switch = ctx.RulesEditor(s, o, oc, { noRounds = true, noSwitch = mode == "everyone" })
+                    for _, b in ipairs(switch) do
+                        tools[#tools + 1] = b
+                    end
+                else
+                    NarrativeRules(ctx, o, oc)
+                    tools[#tools + 1] = ctx.SmallButton(T("author.montage_builder.rules.make_test"), function()
+                        ctx.Commit(T("author.montage_builder.status.changed_to_test"), SetOptionRules(ctx, o, NewTestLines(ctx, o)))
+                    end)
+                end
+                for _, k in ipairs(o.knacks or {}) do
+                    oc[#oc + 1] = ctx.KnackEditor(s, o, k, { noRounds = true })
+                end
+                tools[#tools + 1] = ctx.SmallButton(T("author.montage_builder.option.add_knack_no_roll"), function()
+                    ctx.Commit(T("author.montage_builder.status.added_knack_version"), E.InsertAfterElement(parse, session.texts, o.line, 3,
+                        { E.KnackHeadingLine("you can teleport"), "", "|+1 hero token" }))
+                end)
+                tools[#tools + 1] = ctx.SmallButton(T("author.montage_builder.option.add_knack_test"), function()
+                    local block = { E.KnackHeadingLine("you can fly"), "" }
+                    for _, l in ipairs(ctx.DefaultRoll("opportunity")) do
+                        block[#block + 1] = l
+                    end
+                    ctx.Commit(T("author.montage_builder.status.added_knack_version"), E.InsertAfterElement(parse, session.texts, o.line, 3, block))
+                end)
+                oc[#oc + 1] = ctx.Row(tools, { fit = true, tmargin = 6 })
+            elseif not testMode then
+                NarrativeRules(ctx, o, oc)
+                local ignored = o.ignoredRoll
+                if ignored ~= nil then
+                    oc[#oc + 1] = ctx.Label(T("author.script_builder.narrative.vote_test_ignored"), { "mbProblem" })
+                    oc[#oc + 1] = ctx.Row({
+                        ctx.SmallButton(T("author.montage_builder.rules.make_no_roll"), function()
+                            ctx.Commit(T("author.montage_builder.status.changed_to_no_roll"), SetOptionRules(ctx, o, NoRollLines(ignored, o.riders)))
+                        end),
+                    }, { fit = true })
+                end
+            end
             sc[#sc + 1] = gui.Panel{ classes = { "mbSection" }, children = oc }
         end
 
-        sc[#sc + 1] = ctx.Row({
-            ctx.SmallButton(T("author.script_builder.narrative.add_choice"), function()
+        --an "Everyone rolls" scene makes only its first choice's test.
+        local sceneTools = {}
+        if not (mode == "everyone" and #options > 0) then
+            sceneTools[#sceneTools + 1] = ctx.SmallButton(T("author.script_builder.narrative.add_choice"), function()
                 local last = options[#options]
+                local rules = {}
+                if mode == "test" then
+                    rules = ctx.DefaultRoll("opportunity")
+                end
                 if last ~= nil then
-                    ctx.Commit(T("author.script_builder.status.added_choice"), E.InsertAfterElement(parse, session.texts, last.line, 3, E.OptionBlock("New choice", "", {})))
+                    ctx.Commit(T("author.script_builder.status.added_choice"), E.InsertAfterElement(parse, session.texts, last.line, 3, E.OptionBlock("New choice", "", rules)))
                 else
                     ctx.Commit(T("author.script_builder.status.added_choice"), E.InsertAfterElement(parse, session.texts, s.line, 2,
                         { E.NarrativeModeLine("together", "What do you do?"), "", E.OptionHeadingLine("New choice") }))
                 end
-            end),
-            ctx.ConfirmButton(T("author.script_builder.narrative.delete_scene"), function()
-                ctx.Commit(T("author.script_builder.status.deleted_scene", { scene = s.name }), E.DeleteElement(parse, session.texts, s.line, 2), nil, { keepTags = true })
-            end),
-        }, { fit = true, tmargin = 4 })
+            end)
+        end
+        sceneTools[#sceneTools + 1] = ctx.ConfirmButton(T("author.script_builder.narrative.delete_scene"), function()
+            ctx.Commit(T("author.script_builder.status.deleted_scene", { scene = s.name }), E.DeleteElement(parse, session.texts, s.line, 2), nil, { keepTags = true })
+        end)
+        sc[#sc + 1] = ctx.Row(sceneTools, { fit = true, tmargin = 4 })
         children[#children + 1] = gui.Panel{ classes = { "mbSection" }, children = sc }
     end
 

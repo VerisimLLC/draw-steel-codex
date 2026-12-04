@@ -336,6 +336,10 @@ function EncounterZones.RunEncounterSetup(beat)
                     --nothing to set up: the monster spawn reads it
                     --(EncounterOfTheWeekGame.LevelDelta).
                     setup.entries[#setup.entries + 1] = { label = instruction.label, kind = "herolevel", text = instruction.text }
+                elseif instruction.kind == "minvictories" then
+                    --nothing to set up: the rules read it whenever they count
+                    --a hero's Victories (EncounterOfTheWeekGame.MinimumVictories).
+                    setup.entries[#setup.entries + 1] = { label = instruction.label, kind = "minvictories", text = instruction.text }
                 elseif instruction.kind == "consequence" then
                     --nothing to set up: the outcome reads it when the game is
                     --decided (EncounterOfTheWeekGame.Consequence).

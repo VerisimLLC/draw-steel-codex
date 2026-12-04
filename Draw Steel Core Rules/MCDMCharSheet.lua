@@ -4,8 +4,28 @@ function creature:GetVictories()
     return self:try_get("victories", 0)
 end
 
+--Floors on the Victories the rules count (the "Victories" GoblinScript
+--symbol), by id: fn(creature) -> integer|nil. The stored count is untouched,
+--so nothing earned or spent changes. Encounter of the Week registers one for
+--its script's "Minimum Victories:" line.
+---@type table<string, fun(c: creature): integer|nil>
+local g_minimumVictoriesFns = {}
+
+---@param id string
+---@param fn fun(c: creature): integer|nil
+function creature.RegisterMinimumVictories(id, fn)
+	g_minimumVictoriesFns[id] = fn
+end
+
 function creature:GetVictoriesWithBonus()
-	return self:try_get("victories", 0) + self:CalculateNamedCustomAttribute("Victory Bonus")
+	local victories = self:try_get("victories", 0)
+	for _, fn in pairs(g_minimumVictoriesFns) do
+		local ok, floor = pcall(fn, self)
+		if ok and type(floor) == "number" and floor > victories then
+			victories = floor
+		end
+	end
+	return victories + self:CalculateNamedCustomAttribute("Victory Bonus")
 end
 
 function creature:SetVictories(n)

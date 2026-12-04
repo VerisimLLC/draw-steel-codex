@@ -1710,6 +1710,41 @@ function EncounterScript.FindHeroLevel(parse)
     return EncounterScript.DEFAULT_HERO_LEVEL
 end
 
+--"Minimum Victories: <n>" under "# Encounter": every hero plays this fight
+--(or series part) as if they had at least n Victories -- the heroic resource
+--they start combat with, and any "Victories" formula. The hero's real count,
+--which the town turns into XP, is untouched (EncounterOfTheWeekGame.
+--MinimumVictories). For a later series part balanced for the Victories the
+--earlier parts would have given. No line means no minimum.
+EncounterScript.MIN_VICTORIES_LABELS = { ["minimum victories"] = true, ["min victories"] = true }
+EncounterScript.MAX_MIN_VICTORIES = 15
+
+--Returns { kind = "minvictories", count = n } or nil. Takes the first whole
+--number in the text, so "2" and "2 Victories" both work.
+function EncounterScript.ParseMinimumVictoriesInstruction(text)
+    local n = tonumber(string.match(text or "", "%d+"))
+    if n == nil or n < 0 or n > EncounterScript.MAX_MIN_VICTORIES then
+        return nil
+    end
+    return { kind = "minvictories", count = math.floor(n) }
+end
+
+--The minimum Victories a parsed script's "# Encounter" beat gives its heroes:
+--its "Minimum Victories:" line, else 0.
+---@return integer
+function EncounterScript.FindMinimumVictories(parse)
+    for _, beat in ipairs((parse and parse.beats) or {}) do
+        if beat.kind == "encounter" then
+            for _, ins in ipairs(beat.setup or {}) do
+                if ins.kind == "minvictories" then
+                    return ins.count
+                end
+            end
+        end
+    end
+    return 0
+end
+
 --"Consequence: Retreat | Death | Lost" under "# Encounter": what happens to a
 --hero who dies in this encounter or series part (EncounterOfTheWeekGame.
 --Consequence). Retreat: home to town at full Stamina and Recoveries, no
@@ -3654,9 +3689,12 @@ function EncounterScript.FinishNarrative(beat, warn)
                     s.kind = "choice"
                 else
                     s.kind = "group"
+                    --the Encounter Builder still lists the dropped ones, so
+                    --the author can see they are ignored and delete them.
+                    s.ignoredOptions = {}
                     for k = #s.options, 2, -1 do
                         warn(s.options[k].line or s.line, "%s", T("author.script.narrative.everyone_extra_option", { section = s.name, option = s.options[k].name }))
-                        table.remove(s.options, k)
+                        table.insert(s.ignoredOptions, 1, table.remove(s.options, k))
                     end
                     if first.roll.interrupted then
                         warn(first.roll.line or s.line, "%s", T("author.script.narrative.everyone_interrupted", { section = s.name }))
@@ -3690,6 +3728,9 @@ function EncounterScript.FinishNarrative(beat, warn)
             if s.kind ~= "challenge" and s.kind ~= "group" then
                 if o.roll ~= nil then
                     warn(o.roll.line or o.line, "%s", T("author.script.narrative.vote_roll_ignored", { option = o.name }))
+                    --kept for the Encounter Builder, which shows the test is
+                    --ignored and still knows where its lines are.
+                    o.ignoredRoll = o.roll
                     o.roll = nil
                 end
                 for _, k in ipairs(o.knacks or {}) do
@@ -6286,6 +6327,12 @@ function EncounterScript.Parse(text, opts)
                                 Warn(lineIndex, "%s", T("author.script.encounter.level_not_understood", { level = rest, max = EncounterScript.MAX_HERO_LEVEL }))
                                 instruction = { kind = "unknown" }
                             end
+                        end
+                    elseif EncounterScript.MIN_VICTORIES_LABELS[lower(trim(label))] then
+                        instruction = EncounterScript.ParseMinimumVictoriesInstruction(rest)
+                        if instruction == nil then
+                            Warn(lineIndex, "%s", T("author.script.encounter.min_victories_not_understood", { victories = rest, max = EncounterScript.MAX_MIN_VICTORIES }))
+                            instruction = { kind = "unknown" }
                         end
                     elseif EncounterScript.ConsequenceLabel(label) then
                         instruction = EncounterScript.ParseConsequenceInstruction(rest)
@@ -9005,6 +9052,8 @@ function EncounterScript.Describe(parse)
                     line("  %s: %s (parallaxratio %s)", ins.label, ins.level, tostring(ins.ratio))
                 elseif ins.kind == "herolevel" then
                     line("  %s: balanced for Level %d heroes", ins.label, ins.level)
+                elseif ins.kind == "minvictories" then
+                    line("  %s: heroes count at least %d Victories in this fight", ins.label, ins.count)
                 elseif ins.kind == "consequence" then
                     line("  %s: a hero who dies%s: %s", ins.label, ins.mode ~= nil and (" in " .. ins.mode .. " mode") or "", ins.consequence)
                 else

@@ -2446,7 +2446,10 @@ function B.CreateWindow(session, close)
     end
 
     --- the rules of an option or knack version: its test, or its no-roll rules, and riders ---
-    local function RulesEditor(entry, holder, children)
+    --opts.noRounds: no round picker on the knacks (a narrative has no rounds).
+    --opts.noSwitch: no test / no-roll switch button is made (an empty list
+    --comes back).
+    local function RulesEditor(entry, holder, children, opts)
         local parse = session.parse
         local roll = holder.roll
         if roll ~= nil then
@@ -2562,11 +2565,14 @@ function B.CreateWindow(session, close)
         for _, r in ipairs(holder.riders or {}) do riders[#riders + 1] = r end
         if roll ~= nil or holder.free ~= nil then
             children[#children + 1] = Label(T("author.montage_builder.rules.knacks_label"), { "mbFieldLabel" })
-            RiderRows(holder, riders, roll ~= nil, children)
+            RiderRows(holder, riders, roll ~= nil, children, opts ~= nil and opts.noRounds)
         end
 
         --switch between a test and no roll.
         local switch = {}
+        if opts ~= nil and opts.noSwitch then
+            return switch
+        end
         if roll ~= nil then
             switch[#switch + 1] = SmallButton(T("author.montage_builder.rules.make_no_roll"), function()
                 local block = { "|" .. E.LineText(roll.tiers[2]) }
@@ -2610,7 +2616,7 @@ function B.CreateWindow(session, close)
     end
 
     --- the editor for one knack version ---
-    local function KnackEditor(entry, o, k)
+    local function KnackEditor(entry, o, k, opts)
         local parse = session.parse
         local children = {}
         children[#children + 1] = Row({
@@ -2628,7 +2634,7 @@ function B.CreateWindow(session, close)
         if entry.scripted then
             children[#children + 1] = SceneEditor(T("author.montage_builder.knack.scene_before"), k.preLines, k.line, SceneCtx(entry, "option"))
         end
-        local switch = RulesEditor(entry, k, children)
+        local switch = RulesEditor(entry, k, children, opts)
         if entry.scripted then
             local anchor = B.RulesEnd(k)
             if anchor ~= nil then
@@ -3315,6 +3321,9 @@ function B.CreateWindow(session, close)
         OutcomeEditor = OutcomeEditor,
         AttrEditor = AttrEditor,
         RiderRows = RiderRows,
+        RulesEditor = RulesEditor,
+        KnackEditor = KnackEditor,
+        DefaultRoll = DefaultRoll,
         PickDropdown = PickDropdown,
         NameOptions = NameOptions,
         Word = Word,

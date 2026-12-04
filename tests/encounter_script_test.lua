@@ -3361,6 +3361,23 @@ end)()
     check(#bad.warnings > 0 and bad.beats[1].setup[1].kind == "unknown" and EncounterScript.FindHeroLevel(bad) == 1, "a Level line with no Level warns and leaves Level 1")
 end)()
 
+--- "Minimum Victories:" under "# Encounter": the Victories heroes count as having in the fight.
+;(function()
+    local NL = string.char(10)
+    local P = EncounterScript.ParseMinimumVictoriesInstruction
+    local ins = P("2")
+    check(ins ~= nil and ins.kind == "minvictories" and ins.count == 2, "Minimum Victories: 2")
+    check((P("3 Victories") or {}).count == 3, "the first number is the count")
+    check(P("16") == nil and P("lots") == nil, "out of range or no number is not a count")
+    local none = EncounterScript.Parse("# Encounter" .. NL .. NL .. "[[encounter]]" .. NL)
+    check(EncounterScript.FindMinimumVictories(none) == 0, "no line means no minimum")
+    local script = EncounterScript.Parse("# Encounter" .. NL .. NL .. "Level: 2" .. NL .. "Minimum Victories: 2" .. NL .. NL .. "[[encounter]]" .. NL)
+    check(#script.warnings == 0, "a Minimum Victories line parses clean: " .. table.concat(script.warnings, " | "))
+    check(EncounterScript.FindMinimumVictories(script) == 2 and EncounterScript.FindHeroLevel(script) == 2, "Minimum Victories: 2 beside Level: 2")
+    local bad = EncounterScript.Parse("# Encounter" .. NL .. NL .. "Minimum Victories: some" .. NL .. NL .. "[[encounter]]" .. NL)
+    check(#bad.warnings > 0 and EncounterScript.FindMinimumVictories(bad) == 0, "a Minimum Victories line with no number warns")
+end)()
+
 --- "Consequence:" under "# Encounter": what happens to a hero who dies.
 ;(function()
     local NL = string.char(10)

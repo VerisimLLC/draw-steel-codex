@@ -1292,8 +1292,21 @@ function E.ShoutLine(text)
 end
 
 --A narrative section's mode marker: "Choose together: Which way?".
+--"everyone" is a group test ("Everyone rolls:"). "test" (a hero takes a
+--choice's test) has no marker: its question goes on an "Options:" line, and
+--with no question there is no line at all ("").
 function E.NarrativeModeLine(mode, prompt)
-    local head = mode == "individual" and "Choose individually:" or "Choose together:"
+    local head = "Choose together:"
+    if mode == "individual" then
+        head = "Choose individually:"
+    elseif mode == "everyone" then
+        head = "Everyone rolls:"
+    elseif mode == "test" then
+        head = "Options:"
+        if E.LineText(prompt) == "" then
+            return ""
+        end
+    end
     prompt = E.LineText(prompt)
     if prompt == "" then
         return head

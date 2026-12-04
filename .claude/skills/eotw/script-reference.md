@@ -509,7 +509,15 @@ Arrows hiss from the trees. Draw steel!
   per **hero**. Default is together (warns if a section has 2+ options and no
   marker).
 - `### Option`: prose is its description; `|` lines are rules text (clauses).
-  **No power rolls in narratives.**
+  A vote (`Choose together:` / `Choose individually:`) has no tests: a roll
+  under its options is ignored.
+- **Tests (challenge sections).** A section with no `Choose ...:` line whose
+  options have power-roll blocks (written as in a montage, "Options and
+  tests") is a challenge: one hero claims an option and makes its test, and
+  others may assist. Options with no roll are taken without a test. Put the
+  question on an `Options: <question>` line. Tier lines may `go to <beat>`.
+  The Encounter Builder's narrative form edits these: pick "A hero takes on a
+  test" or "Everyone rolls" in the scene's dropdown.
 - A section with no options gets a Proceed button.
 - Together: rules text is aimed at the whole party; a split vote is settled by
   a random voter (with a dramatic flash). Individually: each option applies once
@@ -745,6 +753,15 @@ Trap: Place 4 Snare Trap objects in Trap zones and delete the other Trap zones.
   is re-levelled when heroes join late, and monsters an enemy summons
   mid-fight move by the difference rounded (a 1.5 party in a Level 1
   encounter meets Level 2 summons). Each part of a series reads its own line.
+- **Minimum Victories**: `Minimum Victories: 2` (also `Min Victories:`, 0 to
+  15): every hero plays this fight as if they had at least that many
+  Victories -- the heroic resource they start combat with, and any
+  `Victories` formula. A hero with more keeps their own. Only for the fight:
+  the hero's real count (what their sheet shows, and what a respite turns
+  into XP) is untouched, and they take home only the Victories the win
+  awards. Use it on a later series part balanced for the Victories the
+  earlier parts give, so a party that rested in town between parts is not
+  short. Each part of a series reads its own line.
 - **Consequence**: `Consequence: Retreat`, `Consequence: Death` or
   `Consequence: Lost` (also `If a hero dies:`) is what happens to a hero who
   dies in this encounter, the whole party falling included. **Retreat** (the

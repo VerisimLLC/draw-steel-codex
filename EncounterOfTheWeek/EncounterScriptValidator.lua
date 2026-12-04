@@ -371,6 +371,8 @@ local function Report(parse)
                 Row(1, "rule", "%s", T("author.validator.report.setup_parallax", { level = tostring(ins.level) }))
             elseif ins.kind == "herolevel" then
                 Row(1, "rule", "%s", T("author.validator.report.setup_hero_level", { level = tostring(ins.level) }))
+            elseif ins.kind == "minvictories" then
+                Row(1, "rule", "%s", T("author.validator.report.setup_min_victories", { count = tostring(ins.count) }))
             elseif ins.kind == "consequence" then
                 --shown below for every encounter beat, line or not.
             elseif ins.kind == "aibehavior" then

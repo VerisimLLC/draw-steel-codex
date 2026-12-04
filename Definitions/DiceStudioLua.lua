@@ -24,6 +24,20 @@
 --- @field haloSoftness number Softness of the outline/halo outer edge, 0 (crisp outline) to 1 (soft glow).
 --- @field haloIntensity number HDR brightness multiplier of the outline/halo (higher = glows brighter).
 --- @field haloOutsideOnly boolean When true, the halo is drawn only outside the die's silhouette, as a glow around its edges. Use it on see-through dice: by default the halo is drawn behind the die body, which on a see-through die also fills the die's interior and covers the billboard glow.
+--- @field innerCoreAvailable boolean True when this dice set has a glass surface material (the default or any per-die override) that can show an inner core. The Inner Core is only drawn on dice whose surface is glass: the PBRTexturedMagicGlass, PBRTexturedLiquid, PBRTexturedParticleGlass and CagedFlame shaders.
+--- @field innerCoreEnabled boolean Whether dice of this set draw a glowing ember core inside them (the Black Ash II core). Only shown on dice whose surface material is glass (see innerCoreAvailable). Its look is innerCoreHeat, innerCoreIntensity, the three innerCoreColor* and the other innerCore* settings; a dice script can drive the heat per die with die.coreHeat.
+--- @field innerCoreHeat number How hot the inner core burns, 0 to 2: brightness and colour (deep red when cool, gold when hot). A dice script can override it per die with die.coreHeat.
+--- @field innerCoreIntensity number Overall brightness of the inner core, 0 to 8.
+--- @field innerCoreColorDeep Color The inner core's coolest colour (the deep red of embers dying down).
+--- @field innerCoreColorHot Color The inner core's middle colour (hot embers).
+--- @field innerCoreColorCore Color The inner core's hottest colour, at the heart of the brightest embers.
+--- @field innerCoreScale number Size of the ember clumps in the inner core, 0.5 to 8 (higher = smaller clumps).
+--- @field innerCoreAmount number How much of the inner core glows, 0 to 1.
+--- @field innerCoreStreaks number Thin glowing streaks winding through the inner core, 0 to 1.
+--- @field innerCoreSwirlSpeed number How fast the inner core turns, 0 to 2.
+--- @field innerCoreSize number How far the inner core's glow reaches from the die's centre toward its faces, 0.2 to 1.5.
+--- @field innerCoreDepth number How deep into the die the inner core is sampled, 0.05 to 0.6: higher looks deeper.
+--- @field innerCoreSmoke number Dark smoke drifting through the inner core, dimming the embers behind it, 0 to 1.
 --- @field smokeTrailEnabled boolean Whether soft smoke trails behind each die while it moves: hundreds of overlapping puffs laid along its path that swirl, spread and fade like real smoke. See smokeTrailColor/smokeTrailIntensity/smokeTrailStrands/smokeTrailWidth/smokeTrailLength/smokeTrailWander/smokeTrailOpacity/smokeTrailWisp.
 --- @field smokeTrailColor Color The smoke strands' color (HDR: values above 1 glow brighter).
 --- @field smokeTrailIntensity number HDR brightness multiplier of the smoke strands.

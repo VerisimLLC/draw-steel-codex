@@ -2492,6 +2492,47 @@ do
 	g_materialFields.DualityDiceMaterial = fields
 end
 
+-- ObsidianEmberDiceMaterial: everything PBRTexturedDiceMaterial has, plus black obsidian glass
+-- with an ember core deep inside (see ObsidianEmber.shader). Heat sets how hot the core burns
+-- and is meant to be driven by the set's dice script: die.surface:SetFloat("_Heat", x).
+-- Built from the PBRTextured list above so the shared rows never drift apart.
+do
+	local fields = {}
+	for _, field in ipairs(g_materialFields.PBRTexturedDiceMaterial) do
+		fields[#fields + 1] = field
+	end
+
+	local emberFields = {
+		-- The ember core.
+		{ name = "_Heat", type = "Range", min = 0, max = 2, default = 0.5, description = "Heat" },
+		{ name = "_EmberIntensity", type = "Range", min = 0, max = 8, default = 2.5, description = "Ember Intensity" },
+		{ name = "_EmberColorDeep", type = "Color", description = "Ember Deep Color" },
+		{ name = "_EmberColorHot", type = "Color", description = "Ember Hot Color" },
+		{ name = "_EmberColorCore", type = "Color", description = "Ember Core Color" },
+		{ name = "_EmberScale", type = "Range", min = 0.5, max = 8, default = 2.4, description = "Ember Detail" },
+		{ name = "_EmberAmount", type = "Range", min = 0, max = 1, default = 0.5, description = "Ember Amount" },
+		{ name = "_Filaments", type = "Range", min = 0, max = 1, default = 0.8, description = "Swirl Streaks" },
+		{ name = "_SwirlSpeed", type = "Range", min = 0, max = 2, default = 0.35, description = "Swirl Speed" },
+		{ name = "_CoreSize", type = "Range", min = 0.2, max = 1.5, default = 0.75, description = "Core Size" },
+		{ name = "_EmberDepth", type = "Range", min = 0.05, max = 0.6, default = 0.28, description = "Core Depth" },
+		{ name = "_Smoke", type = "Range", min = 0, max = 1, default = 0.45, description = "Smoke" },
+
+		-- The obsidian glass.
+		{ name = "_GlassReflect", type = "Range", min = 0, max = 2, default = 1, description = "Reflection" },
+		{ name = "_Ripples", type = "Range", min = 0, max = 1, default = 0.35, description = "Fracture Ripples" },
+		{ name = "_AshSpecks", type = "Range", min = 0, max = 1, default = 0.4, description = "Ash" },
+		{ name = "_AshColor", type = "Color", description = "Ash Color" },
+		{ name = "_RimColor", type = "Color", description = "Rim Color" },
+		{ name = "_RimStrength", type = "Range", min = 0, max = 4, default = 0.35, description = "Rim Strength" },
+		{ name = "_RimPower", type = "Range", min = 0.5, max = 8, default = 3, description = "Rim Width" },
+	}
+	for _, field in ipairs(emberFields) do
+		fields[#fields + 1] = field
+	end
+
+	g_materialFields.ObsidianEmberDiceMaterial = fields
+end
+
 local CreateDicePanel
 
 -- Builds a panel that edits the tuned shader properties of a dice material.
@@ -5136,6 +5177,179 @@ end
 			},
 		},
 	}
+
+	-- Inner Core: the Black Ash II ember core drawn inside dice whose surface material is glass
+	-- (MagicGlass, Liquid, ParticleGlass, CagedFlame). Authored per set (dicestudio.innerCore*),
+	-- drawn by DiceController.UpdateInnerCore via DMHub-Dice-InnerCore. The whole section is hidden
+	-- unless the set has a glass surface (dicestudio.innerCoreAvailable); its rows collapse while it
+	-- is off. A dice script can drive the heat per die with die.coreHeat.
+	local innerCoreSection
+	do
+		local function CoreAvailable()
+			return dicestudio.innerCoreAvailable == true
+		end
+
+		local function CoreSlider(label, minv, maxv, default, getter, setter)
+			return gui.Panel{
+				classes = {"formPanel"},
+				gui.Label{
+					classes = {"formLabel"},
+					halign = "left",
+					text = label,
+				},
+				gui.Slider{
+					style = { height = 26, width = 240, fontSize = 14 },
+					sliderWidth = 180,
+					labelWidth = 50,
+					minValue = minv,
+					maxValue = maxv,
+					value = getter() or default,
+					newmaterial = function(element)
+						element.value = getter() or default
+					end,
+					change = function(element)
+						setter(element.value)
+						RefreshDice()
+					end,
+				},
+			}
+		end
+
+		local function CoreColor(label, default, getter, setter)
+			return gui.Panel{
+				classes = {"formPanel"},
+				gui.Label{
+					classes = {"formLabel"},
+					halign = "left",
+					text = label,
+				},
+				gui.ColorPicker{
+					border = 2,
+					borderColor = "white",
+					width = 16,
+					height = 16,
+					value = getter() or default,
+					newmaterial = function(element)
+						element.value = getter() or default
+					end,
+					change = function(element)
+						setter(element.value)
+						RefreshDice()
+					end,
+				},
+			}
+		end
+
+		innerCoreSection = gui.Panel{
+			width = "100%",
+			height = "auto",
+			flow = "vertical",
+			create = function(element)
+				element:SetClass("collapsed", not CoreAvailable())
+			end,
+			newmaterial = function(element)
+				element:SetClass("collapsed", not CoreAvailable())
+			end,
+			refreshDice = function(element)
+				element:SetClass("collapsed", not CoreAvailable())
+			end,
+
+			gui.TreeNode{
+				text = "Inner Core",
+				width = "100%",
+				contentPanel = gui.Panel{
+					width = "100%",
+					height = "auto",
+					flow = "vertical",
+
+					gui.Label{
+						width = "100%",
+						height = "auto",
+						halign = "left",
+						fontSize = 12,
+						color = "#bbbbbbff",
+						text = "A glowing ember core inside glass dice.",
+					},
+
+					-- Enabled
+					gui.Panel{
+						classes = {"formPanel"},
+						gui.Label{
+							classes = {"formLabel"},
+							halign = "left",
+							text = "Enabled:",
+						},
+						gui.Check{
+							text = "",
+							halign = "left",
+							width = "auto",
+							minWidth = 0,
+							value = dicestudio.innerCoreEnabled,
+							newmaterial = function(element)
+								element.value = dicestudio.innerCoreEnabled
+							end,
+							change = function(element)
+								dicestudio.innerCoreEnabled = element.value
+								RefreshDice()
+								element.root:FireEventTree("refreshDice")
+							end,
+						},
+					},
+
+					-- Everything else collapses while disabled.
+					gui.Panel{
+						width = "100%",
+						height = "auto",
+						flow = "vertical",
+
+						create = function(element)
+							element:SetClass("collapsed", dicestudio.innerCoreEnabled ~= true)
+						end,
+						refreshDice = function(element)
+							element:SetClass("collapsed", dicestudio.innerCoreEnabled ~= true)
+						end,
+
+						CoreSlider("Heat:", 0, 2, 0.5,
+							function() return dicestudio.innerCoreHeat end,
+							function(v) dicestudio.innerCoreHeat = v end),
+						CoreSlider("Intensity:", 0, 8, 2.5,
+							function() return dicestudio.innerCoreIntensity end,
+							function(v) dicestudio.innerCoreIntensity = v end),
+						CoreColor("Deep Color:", "#800a00ff",
+							function() return dicestudio.innerCoreColorDeep end,
+							function(v) dicestudio.innerCoreColorDeep = v end),
+						CoreColor("Hot Color:", "#ff5c0aff",
+							function() return dicestudio.innerCoreColorHot end,
+							function(v) dicestudio.innerCoreColorHot = v end),
+						CoreColor("Core Color:", "#ffc761ff",
+							function() return dicestudio.innerCoreColorCore end,
+							function(v) dicestudio.innerCoreColorCore = v end),
+						CoreSlider("Detail:", 0.5, 8, 2.4,
+							function() return dicestudio.innerCoreScale end,
+							function(v) dicestudio.innerCoreScale = v end),
+						CoreSlider("Amount:", 0, 1, 0.5,
+							function() return dicestudio.innerCoreAmount end,
+							function(v) dicestudio.innerCoreAmount = v end),
+						CoreSlider("Streaks:", 0, 1, 0.8,
+							function() return dicestudio.innerCoreStreaks end,
+							function(v) dicestudio.innerCoreStreaks = v end),
+						CoreSlider("Swirl Speed:", 0, 2, 0.35,
+							function() return dicestudio.innerCoreSwirlSpeed end,
+							function(v) dicestudio.innerCoreSwirlSpeed = v end),
+						CoreSlider("Size:", 0.2, 1.5, 0.75,
+							function() return dicestudio.innerCoreSize end,
+							function(v) dicestudio.innerCoreSize = v end),
+						CoreSlider("Depth:", 0.05, 0.6, 0.28,
+							function() return dicestudio.innerCoreDepth end,
+							function(v) dicestudio.innerCoreDepth = v end),
+						CoreSlider("Smoke:", 0, 1, 0.45,
+							function() return dicestudio.innerCoreSmoke end,
+							function(v) dicestudio.innerCoreSmoke = v end),
+					},
+				},
+			},
+		}
+	end
 
 	-- Landing Rays: a one-shot fan of prismatic light rays that bursts OUTWARD past each die's
 	-- silhouette the moment it lands. A surface material (e.g. Prismatic) can only draw rays inside
@@ -8118,6 +8332,9 @@ end
                             studio.material = idToMaterial[element.idChosen]
                             RefreshDice()
                             materialPropertiesPanel:FireEvent("newmaterial")
+                            -- Sections that depend on the surface (the Inner Core shows only for
+                            -- glass) re-check it.
+                            element.root:FireEventTree("refreshDice")
                         end,
                     },
                 },
@@ -8338,6 +8555,7 @@ end
 		physicsSection,
 
 		haloSection,
+		innerCoreSection,
 		rayBurstSection,
 		mapWarpSection,
 		infallHaloSection,

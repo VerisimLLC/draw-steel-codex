@@ -32,6 +32,8 @@
 --- @field haloRadius number Thickness of this die's outline/halo in die-local units (0 = none). Sticky. Setting it > 0 also turns the halo on unless die.halo was explicitly set false.
 --- @field haloSoftness number Softness of this die's outline/halo outer edge, 0 (crisp) to 1 (soft glow). Sticky.
 --- @field haloIntensity number HDR brightness multiplier of this die's outline/halo (higher = glows brighter). Sticky.
+--- @field rayBurstColor Color Sets the colour of this die's landing ray burst (HDR), overriding the dice set's Ray Burst colour. Set it before or as the die lands (e.g. once the result is known). Needs the set's Ray Burst turned on. Sticky.
+--- @field coreHeat number Sets how hot this die's Inner Core burns (0 to 2: brightness and colour, deep red when cool, gold when hot), overriding the dice set's Inner Core heat. Set it every frame to animate it, e.g. hotter while the die tumbles. Needs the set's Inner Core turned on and a glass surface material. Sticky.
 --- @field billboard boolean Turns this die's inner billboard glow on or off. Sticky. Overrides the dice set's authored Billboard 'enabled' setting.
 --- @field billboardColor Color Sets the center color of this die's billboard glow gradient (HDR); in image mode it tints the image. Sticky. Setting it also turns the billboard on unless die.billboard was explicitly set false.
 --- @field billboardColorOuter Color Sets the outer/edge color of this die's billboard glow gradient (HDR). Gradient mode only. Sticky.
@@ -51,6 +53,16 @@ DiceInstanceLua = {}
 --- @param args table|nil
 --- @return nil
 function DiceInstanceLua:SetHaloSplit(args) end
+
+--- Flings a one-shot ring of trail sprites outward from the die along the ground, slowing to a stop -- e.g. cinders or frost on landing. Uses the dice set's Trail Sprites look (glow, twinkle, fade). Call it once (e.g. on landing), not every frame. args fields: count (number, default 16), speed (number, default 1.5 -- die diameters per second), shape (string, default 'spark' -- a Trail Sprites shape: 'petal', 'star4', 'star5', 'spark', 'glint', 'ember', 'cinder', 'bubble'), color / color2 (Color, default white -- each sprite is a random mix of the two; color2 defaults to color), size (number, default 0.06 -- in die diameters), lifetime (number, default 0.8 -- seconds).
+--- @param args table
+--- @return nil
+function DiceInstanceLua:TrailBurst(args) end
+
+--- Leaves a mark on the table where the die is: 'scorch' (a blast of light, then charred ground whose cracks glow and cool) or 'frost' (a flash, then frost creeping out with ice cracks and crystal spikes, then melting). It spreads out from the die, holds, then fades; it stays put if the die moves and goes when the die does. Calling it again restarts it. args fields: style (string, default 'scorch' -- 'scorch' or 'frost'), color (Color -- the glow colour; default orange for scorch, pale blue for frost), size (number, default 4 -- the mark's width in die diameters), duration (number, default 3.5 -- seconds from start to gone).
+--- @param args table
+--- @return nil
+function DiceInstanceLua:GroundMark(args) end
 
 --- Removes all sticky overrides set by the script, reverting the die to its authored appearance.
 function DiceInstanceLua:ClearOverrides() end

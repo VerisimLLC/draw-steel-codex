@@ -8325,6 +8325,18 @@ local function ScoreSynthesizedAbilityPlan(token, ability, profile, plan)
     return math.min(0.94, score)
 end
 
+--- A synthesized ability is normally used once per turn, so one with no action
+--- cost cannot repeat forever. One that costs a main action or maneuver may be
+--- used again whenever that action can be paid for again (a critical hit's extra
+--- main action): CanAfford is what limits it.
+--- @param ability ActivatedAbility
+--- @return boolean
+function MonsterAI.SynthesizedAbilityMayRepeat(ability)
+    local resource = ability:ActionResource()
+    return resource == CharacterResource.actionResourceId
+        or resource == CharacterResource.maneuverResourceId
+end
+
 function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbilities)
     local best = nil
     local used = self:try_get("_tmp_synthesizedAbilitiesUsed", {})
@@ -8335,6 +8347,7 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
         local key = SynthesizedAbilityKey(ability)
         local moveid = SynthesizedMoveId(ability)
         local weight = scoreWeights[moveid] or 1
+        local usedUp = used[key] and not MonsterAI.SynthesizedAbilityMayRepeat(ability)
         if weight <= 0 and not claimedAbilities[ability.name] then
             self:SetMoveLogContext(token, {id = moveid, category = "Main Actions"})
             self:LogMove(token.properties.monster_type, moveid, "Score weight is 0%", {onlyIfEmpty = true})
@@ -8342,7 +8355,14 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
                 ability = ability.name,
                 reason = "its score weight is 0% for this monster",
             })
-        elseif not claimedAbilities[ability.name] and not used[key] and not failedMoves[moveid] then
+        elseif usedUp and not claimedAbilities[ability.name] and not failedMoves[moveid] then
+            self:SetMoveLogContext(token, {id = moveid, category = "Main Actions"})
+            self:LogDecision("MOVE REJECTED", {
+                ability = ability.name,
+                action = self.AbilityActionLogName(ability),
+                reason = "already used this turn, and it has no action cost to limit repeats",
+            })
+        elseif not claimedAbilities[ability.name] and not usedUp and not failedMoves[moveid] then
             local profile, profileReason = self:GetSynthesizedAbilityProfile(token, ability)
             local registration = {
                 id = moveid,

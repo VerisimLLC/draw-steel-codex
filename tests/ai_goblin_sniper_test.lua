@@ -53,6 +53,14 @@ MonsterAI = {
 }
 --Plan previews (Continue to go on) are off in these tests.
 MonsterAI.PlanPreviewsOn = function() return false end
+--No narration source or dev:aicamera framing, so no beat preview is built.
+MonsterAI.BeatPreviewsOn = function() return false end
+MonsterAI.CameraFixesOn = function() return false end
+--No fixture sniper is Dazed, and no hero takes the turn mid-move.
+MonsterAI.MovingCostsMainAction = function() return false end
+MonsterAI.TurnTakenBeforeMove = function() return false end
+--No fixture monster is "similar to" another, so each plays as its own type.
+MonsterAI.AIMonsterType = function(props) return props.monster_type end
 assert(load(section("function MonsterAI.TargetDistance", "-- Use the real token volume")))()
 assert(load(section("function MonsterAI:ExecuteSquadStrike(ability)", "function MonsterAI:FindBestMoveToUseStrike")))()
 
@@ -138,7 +146,13 @@ assert(load(section("function MonsterAI:FindSquadMemberStrikeOptions", "function
 local sniperTactic
 function MonsterAI:RegisterTactic(tactic) sniperTactic = tactic end
 function MonsterAI:RegisterMaliceAbility() end
+--The module also registers Goblin Underboss moves; they are not under test here.
+function MonsterAI:RegisterMove() end
 dmhub = {GetModLoading = function() return {} end}
+--stub, not plain assignment: LuaLS would read an assignment as a new type for the real global.
+local function stub(name, value) rawset(_G, name, value) end
+--The module chains creature:DispatchEvent for goblin trap speech.
+stub("creature", {DispatchEvent = noop})
 dofile("Monster AI/MonsterAIGoblins.lua")
 
 local function sniperFixture(count, stationaryTargets)

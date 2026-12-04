@@ -738,3 +738,259 @@ MonsterAI:RegisterMove{
         })
     end,
 }
+
+--------------------------------------------------------------------------------
+-- Goblin Underboss: Swordplay and Get Reckless!
+--
+-- Swordplay lets one ally adjacent to the target make a free strike against it
+-- (the generic "Adjacent Enemy Free Strike Me" prompt handler picks the ally),
+-- so the underboss prefers a target that already has an ally beside it.
+-- Get Reckless! gives every ally within 5 an edge on strikes until the
+-- underboss's next turn, and without Malice gives strikes against them an
+-- edge too. It is cast when enough allies in the burst will strike before then.
+--------------------------------------------------------------------------------
+
+local underbossMovementPause = 0.5
+local underbossAbilityPause = 0.6
+
+-- Handwritten signature moves conventionally score 1.
+local swordplayScore = 1
+-- The granted free strike is worth more than an edge (0.1 each) or the
+-- stamina lean (up to 0.2), so a target with an ally beside it wins.
+local swordplayAllyBesideBonus = 0.3
+
+-- What one ally in the burst is worth: it strikes later this round, or it
+-- already acted and may act again before the underboss's next turn.
+local recklessActsLaterValue = 1
+local recklessActedValue = 0.5
+-- An ally counts as striking when an enemy is within its speed plus this.
+local recklessReachSlack = 2
+-- Without Malice, each target near an enemy is easier to hit; this much comes
+-- off its value. Within this distance of an enemy counts as near.
+local recklessExposedPenalty = 0.35
+local recklessExposedDistance = 2
+-- Spend the 2 Malice to drop that drawback only while Goblin Mode (3) stays
+-- affordable afterwards.
+local recklessMaliceCost = 2
+local recklessMaliceReserve = 3
+-- Below this total value it is not worth the maneuver. At the "first" value it
+-- outscores Swordplay, so the underboss shouts it before striking.
+local recklessMinimumValue = 1
+local recklessFirstValue = 2
+local recklessMovementCostPenalty = 0.001
+local edgeOnStrikesEffectId = "44f31caa-771c-4cf2-a6bb-b3baf82b7cfb"
+
+local underbossRecklessSpeech = {
+    "Get reckless!",
+    "Stab first, think never!",
+    "All in, you lot!",
+}
+
+-- True when a live ally other than the underboss stands next to the target and
+-- has a melee free strike to answer Swordplay with.
+local function AllyBesideTarget(underboss, target)
+    for _,ally in ipairs(dmhub.allTokens) do
+        if LiveCreature(ally) and not ally.playerControlled
+            and ally.charid ~= underboss.charid
+            and dmhub.TokensAreFriendly(underboss, ally)
+            and MonsterAI.TargetDistance(ally, target) <= 1 then
+            for _,ability in ipairs(ally.properties:GetActivatedAbilities()) do
+                if ability.name == "Melee Free Strike" then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function SwordplayTargetScore(underboss, target, edges)
+    if target.isObject or target.properties == nil then
+        return 0.1
+    end
+    local score = 1 + (edges or 0)*0.1 + MonsterAI.TargetStaminaBias(target)
+    if AllyBesideTarget(underboss, target) then
+        score = score + swordplayAllyBesideBonus
+    end
+    return score
+end
+
+local function FindSwordplayLoc(ai, token, ability)
+    return ai:FindBestMoveToUseStrike(token, ability, function(target, edges)
+        return SwordplayTargetScore(token, target, edges)
+    end)
+end
+
+MonsterAI:RegisterMove{
+    id = "Goblin Underboss: Swordplay",
+    monsters = {"Goblin Underboss"},
+    abilities = {"Swordplay"},
+    description = "Strike with Swordplay, preferring a target with an ally beside it so that ally gets the free strike.",
+    score = function(self, ai, token, ability)
+        local loc = FindSwordplayLoc(ai, token, ability)
+        if loc == nil then
+            return nil, "no reachable square lets Swordplay reach an enemy"
+        end
+        return {score = swordplayScore, loc = loc}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        if not ai:MovementTokenIsAtLoc(token, scoringInfo.loc) then
+            ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
+        end
+        ai.Sleep(underbossMovementPause)
+
+        local targets = ai:FindValidTargetsOfStrike(token, ability, scoringInfo.loc)
+        table.sort(targets, function(a, b)
+            return SwordplayTargetScore(token, a.token, a.edges) > SwordplayTargetScore(token, b.token, b.edges)
+        end)
+        ai:ExecuteAbility(token, ability, targets)
+    end,
+}
+
+-- How much one creature in the burst gains from Get Reckless!, before the
+-- drawback: nothing unless it will strike before the underboss's next turn.
+local function RecklessStrikeValue(ai, underboss, ally, queue)
+    if HasOngoingEffect(ally, edgeOnStrikesEffectId) then
+        return 0
+    end
+    local speed = ally.properties:CurrentMovementSpeed() or 0
+    local inReach = false
+    for _,enemy in ipairs(ai.enemyTokens) do
+        if LiveCreature(enemy)
+            and MonsterAI.TargetDistance(ally, enemy) <= speed + recklessReachSlack then
+            inReach = true
+            break
+        end
+    end
+    if not inReach then
+        return 0
+    end
+
+    if queue == nil or queue.hidden then
+        return recklessActsLaterValue
+    end
+    local allyid = InitiativeQueue.GetInitiativeId(ally)
+    -- Creatures sharing the underboss's initiative entry act this same turn.
+    if allyid ~= nil and allyid == InitiativeQueue.GetInitiativeId(underboss) then
+        return recklessActsLaterValue
+    end
+    local entry = allyid ~= nil and queue.entries[allyid] or nil
+    if entry == nil then
+        return 0
+    end
+    if entry.round <= queue.round then
+        return recklessActsLaterValue
+    end
+    return recklessActedValue
+end
+
+local function NearAnEnemy(ai, creature)
+    for _,enemy in ipairs(ai.enemyTokens) do
+        if LiveCreature(enemy)
+            and MonsterAI.TargetDistance(creature, enemy) <= recklessExposedDistance then
+            return true
+        end
+    end
+    return false
+end
+
+-- The burst's value if the underboss casts it from loc in this mode.
+local function ScoreRecklessFrom(ai, token, ability, loc, mode, queue)
+    local value = 0
+    local targets = 0
+    local range = ability:GetRange(token.properties)
+    local symbols = {mode = mode}
+    ai:ExecuteWithTheoreticalMovementLoc(token, loc, function()
+        for _,ally in ipairs(dmhub.allTokens) do
+            if LiveCreature(ally) and ally.charid ~= token.charid
+                and MonsterAI.TargetDistance(ally, token) <= range
+                and ability:TargetPassesFilter(token, ally, symbols) then
+                targets = targets + 1
+                value = value + RecklessStrikeValue(ai, token, ally, queue)
+                if mode == 1 and NearAnEnemy(ai, ally) then
+                    value = value - recklessExposedPenalty
+                end
+            end
+        end
+    end)
+    return value, targets
+end
+
+local function FindRecklessPlan(ai, token, ability)
+    local mode = 1
+    if CharacterResource.GetMalice() >= recklessMaliceCost + recklessMaliceReserve
+        and ability:ModeAvailableForTarget(token, nil, 2) then
+        mode = 2
+    end
+
+    -- Cast where it stands, or from the square Swordplay will strike from, so
+    -- the shout never costs the strike. Once Swordplay is spent, anywhere it
+    -- can still reach is fine.
+    local candidates = {{loc = token.loc, cost = 0}}
+    local swordplay = nil
+    for _,candidate in ipairs(token.properties:GetActivatedAbilities()) do
+        if candidate.name == "Swordplay" then
+            swordplay = candidate
+        end
+    end
+    if swordplay ~= nil and swordplay:CanAfford(token) then
+        local loc = FindSwordplayLoc(ai, token, swordplay)
+        if loc ~= nil then
+            candidates[#candidates+1] = {loc = loc, cost = 0}
+        end
+    else
+        for _,info in pairs(ai.paths or {}) do
+            candidates[#candidates+1] = {loc = info.loc, cost = info.cost or 0}
+        end
+    end
+
+    local queue = dmhub.initiativeQueue
+    local best = nil
+    for _,candidate in ipairs(candidates) do
+        local value, targets = ScoreRecklessFrom(ai, token, ability, candidate.loc, mode, queue)
+        value = value - candidate.cost*recklessMovementCostPenalty
+        if best == nil or value > best.value then
+            best = {value = value, targets = targets, loc = candidate.loc}
+        end
+    end
+
+    if best == nil or best.value < recklessMinimumValue then
+        return nil, string.format("too few allies in the burst will strike before the underboss's next turn (value %.2f, needs %d)",
+            best ~= nil and best.value or 0, recklessMinimumValue)
+    end
+
+    local score = 0.5
+    if best.value >= recklessFirstValue then
+        score = 1.05 + math.min(0.15, (best.value - recklessFirstValue)*0.05)
+    end
+    return {
+        score = score,
+        loc = best.loc,
+        mode = mode,
+        value = best.value,
+        targets = best.targets,
+    }
+end
+
+MonsterAI:RegisterMove{
+    id = "Goblin Underboss: Get Reckless!",
+    category = "Maneuvers",
+    monsters = {"Goblin Underboss"},
+    abilities = {"Get Reckless!"},
+    description = "Maneuver: give allies within 5 an edge when those who will strike before the underboss's next turn outweigh the edge it gives against them. Goes before Swordplay when it helps two or more; spends 2 Malice to drop the drawback when 5 or more is banked.",
+    score = function(self, ai, token, ability)
+        return FindRecklessPlan(ai, token, ability)
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        if not ai:MovementTokenIsAtLoc(token, scoringInfo.loc) then
+            ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
+            ai.Sleep(underbossMovementPause)
+        end
+        ai:Speech(token, underbossRecklessSpeech)
+        ai.Sleep(speechPause)
+        ai:ExecuteAbility(token, ability, nil, {
+            sleep = underbossAbilityPause,
+            symbols = {mode = scoringInfo.mode},
+        })
+    end,
+}

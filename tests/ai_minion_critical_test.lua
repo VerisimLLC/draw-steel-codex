@@ -21,7 +21,9 @@ ActivatedAbility.SquadMemberParticipates = function() return true end
 ActivatedAbilityReplenishBehavior = {Cast = function() end}
 --The off-turn immediate action grant (same file) is not under test here.
 ActivatedAbility.GrantImmediateActionForCriticalHit = function() end
-CharacterResource = {actionResourceId = "action"}
+CharacterResource = {actionResourceId = "action", maneuverResourceId = "maneuver"}
+--No cast is running, so the wrapper works out who can pay from each member's resources.
+ActivatedAbility.CurrentCastInfo = function() return nil end
 --Simulate the base payment for participating attackers, then exercise the real
 --Draw Steel wrapper that also spends nonparticipants' shared action.
 function ActivatedAbility:ConsumeResources(caster, options)
@@ -35,7 +37,8 @@ function ActivatedAbility:ConsumeResources(caster, options)
         end
     end
 end
-local consumeStart = assert(rulesSource:find("local g_consumeResources_base =", 1, true))
+--Starts at the squad-payment helpers (RunningSquadCast, SquadMemberCanPay) the wrapper calls.
+local consumeStart = assert(rulesSource:find("function ActivatedAbility:RunningSquadCast(", 1, true))
 local consumeEnd = assert(rulesSource:find("function ActivatedAbility:CanTargetAdditionalTimes(", consumeStart, true))
 assert(load(rulesSource:sub(consumeStart, consumeEnd - 1)))()
 local ruleStart = assert(rulesSource:find("function ActivatedAbility:CanTargetAdditionalTimes(", 1, true))
@@ -72,6 +75,11 @@ MonsterAI = {
 }
 --Plan previews (Continue to go on) are off in these tests.
 MonsterAI.PlanPreviewsOn = function() return false end
+--No narration source or dev:aicamera framing, so no beat preview is built.
+MonsterAI.BeatPreviewsOn = function() return false end
+MonsterAI.CameraFixesOn = function() return false end
+--No fixture minion is Dazed, so moving never costs its main action.
+MonsterAI.MovingCostsMainAction = function() return false end
 local prefix = 'local g_moveResultExecuted="executed"; local g_moveResultNone="none"; local g_moveResultUnsafe="unsafe";\n'
 assert(load(section("function MonsterAI.TargetDistance", "-- Use the real token volume")))()
 assert(load(section("function MonsterAI:FindSquadActionToken()", "function MonsterAI:PlayTurnCoroutine")))()
@@ -80,8 +88,10 @@ assert(load(section("function MonsterAI:CalculateRemainingMovementPaths", "funct
 assert(load(prefix .. section("function MonsterAI:FindAndExecuteMove()", "function MonsterAI:ExecuteAbility(")))()
 --The cycle loop also checks that its turn is still current (6TTFJWFP).
 local turnCheck = section("local g_abortTurnTaken", "function MonsterAI:PlayTurnCoroutine")
+--The loop runs no cycles for a creature that retreated; these fixtures never retreat.
 local runCycles = assert(load(prefix .. turnCheck .. "return function(self, token, queue, initiativeid, squadid)\n" ..
-    section("                    for cycle=1,6 do", "\n                end)") .. "\nend"))()
+    "local retreated = false\n" ..
+    section("                    for cycle=1,(retreated and 0 or 6) do", "\n                end)") .. "\nend"))()
 
 local checks = 0
 local function check(value, message) assert(value, message); checks = checks + 1 end
@@ -108,6 +118,8 @@ local function fixture(count)
         return {details = {{paymentOptions = {{resourceid = "action", quantity = 1}}}}}
     end
     ability.ConsumeResources = ActivatedAbility.ConsumeResources
+    ability.RunningSquadCast = ActivatedAbility.RunningSquadCast
+    ability.SquadMemberCanPay = ActivatedAbility.SquadMemberCanPay
     ability.CanTargetAdditionalTimes = ActivatedAbility.CanTargetAdditionalTimes
     for i=1,count do
         local t = {charid = tostring(i), name = "Minion " .. i, valid = true, altitude = 0, tileSize = 1, actions = 1, moved = 0, loc = "start"}

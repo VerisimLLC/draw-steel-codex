@@ -18,13 +18,20 @@ local function try_get(t, k, default)
     if t[k] == nil then return default end
     return t[k]
 end
+--stub, not plain assignment: LuaLS would read an assignment as a new type for the real globals.
+local function stub(name, value) rawset(_G, name, value) end
+--the "similar to" lookups remember answers for a time (KitSimilarMonsterType, SimilarMonsterGroup).
+local now = 0
+stub("dmhub", {Time = function() return now end})
 --a file local in MonsterAI.lua that the registration section calls.
 function RegistrationCallSite() return "test" end
 
 MonsterAI = {tactics = {}, behaviors = {}, behaviorSources = {}, try_get = try_get,
     LogDecision = noop, SetLogContext = noop, TargetsLogName = tostring, LocLogName = tostring}
 assert(load(section('--"Similar to" ---', "function MonsterAI.MoveMatchesMonster")))()
-assert(load(section("--Behavior modules ---", "--- /testai support")))()
+--HasBehavior and the Malice matching call TokenLeftMap, a file local at the top of MonsterAI.lua.
+local tokenLeftMap = section("local function TokenLeftMap", "---@class MonsterAI: GameType")
+assert(load(tokenLeftMap .. section("--Behavior modules ---", "--- /testai support")))()
 assert(load(section("--- How many opportunity attacks a move ending at loc provokes: the engine's", "--- The enemies who could make an opportunity attack")))()
 assert(load(section("--- Choose a move for a creature avoiding opportunity attacks.", "function MonsterAI:CalculateMovementPaths")))()
 MonsterAI.opportunityAttackPenalty = 0.8
@@ -82,11 +89,7 @@ check(MonsterAI.HasBehavior(gnoll, "Everyone") and not MonsterAI.HasBehavior(gob
 
 --- band Malice for a monster "similar to" another ---------------------------
 assert(load(section("function MonsterAI.MoveMatchesMonster", "--Initiative choice")))()
-assert(load(section("local function GroupIsListed", "function MonsterAI:HandleMaliceAbilityStartOfTurn")))()
---stub, not plain assignment: LuaLS would read an assignment as a new type for the real globals.
-local function stub(name, value) rawset(_G, name, value) end
-local now = 0
-stub("dmhub", {Time = function() return now end})
+assert(load(tokenLeftMap .. section("local function GroupIsListed", "function MonsterAI:HandleMaliceAbilityStartOfTurn")))()
 local humanGroup = {name = "Human", id = "human-id"}
 local homebrewGroup = {name = "Homebrew", id = "homebrew-id"}
 local function GroupedProps(monsterType, group, similarTo)

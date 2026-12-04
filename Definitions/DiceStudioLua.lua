@@ -38,6 +38,18 @@
 --- @field innerCoreSize number How far the inner core's glow reaches from the die's centre toward its faces, 0.2 to 1.5.
 --- @field innerCoreDepth number How deep into the die the inner core is sampled, 0.05 to 0.6: higher looks deeper.
 --- @field innerCoreSmoke number Dark smoke drifting through the inner core, dimming the embers behind it, 0 to 1.
+--- @field innerCoreGlitter boolean Whether the inner core also fills the die with ember glitter: glowing flakes suspended all through it, drifting in a slow liquid swirl and heated with the core (innerCoreHeat, die.coreHeat). Needs innerCoreEnabled. Its look is the innerCoreGlitter* settings.
+--- @field innerCoreGlitterAmount number How many flakes the ember glitter has, 0 to 1.
+--- @field innerCoreGlitterFineness number Flake spacing of the ember glitter, 6 to 60: higher = finer and more numerous flakes.
+--- @field innerCoreGlitterSize number Size of the glitter flakes, 0.25 to 2 (1 = Black Ash II's).
+--- @field innerCoreGlitterBrightness number Brightness of the ember glitter, 0 to 6.
+--- @field innerCoreGlitterFlow number How fast the liquid carries the glitter flakes, 0 to 2.
+--- @field innerCoreGlitterCurrents number How much the glitter's glow gathers into broad drifting currents, 0 to 1 (0 = even everywhere).
+--- @field innerCoreGlitterTwinkle number How strongly the glitter flakes flash as the die turns, 0 to 1.
+--- @field innerCoreGlitterDepth number How deep into the die the glitter reaches, 0.05 to 1.
+--- @field innerCoreGlitterColorDeep Color The ember glitter's coolest colour (dim flakes deep in the die).
+--- @field innerCoreGlitterColorHot Color The ember glitter's middle colour (hot flakes).
+--- @field innerCoreGlitterColorFlash Color The ember glitter's hottest colour, also the colour a flake flashes when it faces the viewer.
 --- @field smokeTrailEnabled boolean Whether soft smoke trails behind each die while it moves: hundreds of overlapping puffs laid along its path that swirl, spread and fade like real smoke. See smokeTrailColor/smokeTrailIntensity/smokeTrailStrands/smokeTrailWidth/smokeTrailLength/smokeTrailWander/smokeTrailOpacity/smokeTrailWisp.
 --- @field smokeTrailColor Color The smoke strands' color (HDR: values above 1 glow brighter).
 --- @field smokeTrailIntensity number HDR brightness multiplier of the smoke strands.

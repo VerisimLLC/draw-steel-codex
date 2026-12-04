@@ -2517,10 +2517,15 @@ do
 		{ name = "_EmberDepth", type = "Range", min = 0.05, max = 0.6, default = 0.28, description = "Core Depth" },
 		{ name = "_Smoke", type = "Range", min = 0, max = 1, default = 0.45, description = "Smoke" },
 
-		-- Ember glitter: glowing flakes all through the die, in the ember colours and Heat above.
+		-- Ember glitter: glowing flakes all through the die, heated with the core (Heat above), in
+		-- their own colours. The defaults match the ember colours.
 		{ name = "_Glitter", type = "Range", min = 0, max = 1, default = 0.7, description = "Glitter Amount" },
-		{ name = "_GlitterScale", type = "Range", min = 6, max = 60, default = 30, description = "Glitter Fineness" },
+		{ name = "_GlitterScale", type = "Range", min = 6, max = 60, default = 24, description = "Glitter Fineness" },
+		{ name = "_GlitterSize", type = "Range", min = 0.25, max = 2, default = 1, description = "Glitter Size" },
 		{ name = "_GlitterBrightness", type = "Range", min = 0, max = 6, default = 2.4, description = "Glitter Brightness" },
+		{ name = "_GlitterColorDeep", type = "Color", description = "Glitter Deep Color" },
+		{ name = "_GlitterColorHot", type = "Color", description = "Glitter Hot Color" },
+		{ name = "_GlitterColorFlash", type = "Color", description = "Glitter Flash Color" },
 		{ name = "_GlitterFlow", type = "Range", min = 0, max = 2, default = 0.5, description = "Glitter Flow" },
 		{ name = "_GlitterCurrents", type = "Range", min = 0, max = 1, default = 0.95, description = "Glitter Currents" },
 		{ name = "_GlitterTwinkle", type = "Range", min = 0, max = 1, default = 0.6, description = "Glitter Twinkle" },
@@ -5191,7 +5196,8 @@ end
 	-- (MagicGlass, Liquid, ParticleGlass, CagedFlame). Authored per set (dicestudio.innerCore*),
 	-- drawn by DiceController.UpdateInnerCore via DMHub-Dice-InnerCore. The whole section is hidden
 	-- unless the set has a glass surface (dicestudio.innerCoreAvailable); its rows collapse while it
-	-- is off. A dice script can drive the heat per die with die.coreHeat.
+	-- is off. A dice script can drive the heat per die with die.coreHeat. The Glitter switch adds
+	-- Black Ash II's ember glitter (dicestudio.innerCoreGlitter*) to the same layer.
 	local innerCoreSection
 	do
 		local function CoreAvailable()
@@ -5354,6 +5360,81 @@ end
 						CoreSlider("Smoke:", 0, 1, 0.45,
 							function() return dicestudio.innerCoreSmoke end,
 							function(v) dicestudio.innerCoreSmoke = v end),
+
+						-- Ember glitter in the same layer (Black Ash II's glitter): a switch, then its
+						-- rows, which collapse while it is off.
+						gui.Panel{
+							classes = {"formPanel"},
+							gui.Label{
+								classes = {"formLabel"},
+								halign = "left",
+								text = "Glitter:",
+							},
+							gui.Check{
+								text = "",
+								halign = "left",
+								width = "auto",
+								minWidth = 0,
+								value = dicestudio.innerCoreGlitter,
+								newmaterial = function(element)
+									element.value = dicestudio.innerCoreGlitter
+								end,
+								change = function(element)
+									dicestudio.innerCoreGlitter = element.value
+									RefreshDice()
+									element.root:FireEventTree("refreshDice")
+								end,
+							},
+						},
+						gui.Panel{
+							width = "100%",
+							height = "auto",
+							flow = "vertical",
+
+							create = function(element)
+								element:SetClass("collapsed", dicestudio.innerCoreGlitter ~= true)
+							end,
+							newmaterial = function(element)
+								element:SetClass("collapsed", dicestudio.innerCoreGlitter ~= true)
+							end,
+							refreshDice = function(element)
+								element:SetClass("collapsed", dicestudio.innerCoreGlitter ~= true)
+							end,
+
+							CoreSlider("Glitter Amount:", 0, 1, 0.7,
+								function() return dicestudio.innerCoreGlitterAmount end,
+								function(v) dicestudio.innerCoreGlitterAmount = v end),
+							CoreSlider("Glitter Fineness:", 6, 60, 24,
+								function() return dicestudio.innerCoreGlitterFineness end,
+								function(v) dicestudio.innerCoreGlitterFineness = v end),
+							CoreSlider("Glitter Size:", 0.25, 2, 1,
+								function() return dicestudio.innerCoreGlitterSize end,
+								function(v) dicestudio.innerCoreGlitterSize = v end),
+							CoreSlider("Glitter Brightness:", 0, 6, 2.4,
+								function() return dicestudio.innerCoreGlitterBrightness end,
+								function(v) dicestudio.innerCoreGlitterBrightness = v end),
+							CoreSlider("Glitter Flow:", 0, 2, 0.5,
+								function() return dicestudio.innerCoreGlitterFlow end,
+								function(v) dicestudio.innerCoreGlitterFlow = v end),
+							CoreSlider("Glitter Currents:", 0, 1, 0.95,
+								function() return dicestudio.innerCoreGlitterCurrents end,
+								function(v) dicestudio.innerCoreGlitterCurrents = v end),
+							CoreSlider("Glitter Twinkle:", 0, 1, 0.6,
+								function() return dicestudio.innerCoreGlitterTwinkle end,
+								function(v) dicestudio.innerCoreGlitterTwinkle = v end),
+							CoreSlider("Glitter Depth:", 0.05, 1, 0.6,
+								function() return dicestudio.innerCoreGlitterDepth end,
+								function(v) dicestudio.innerCoreGlitterDepth = v end),
+							CoreColor("Glitter Deep Color:", "#800a00ff",
+								function() return dicestudio.innerCoreGlitterColorDeep end,
+								function(v) dicestudio.innerCoreGlitterColorDeep = v end),
+							CoreColor("Glitter Hot Color:", "#ff5c0aff",
+								function() return dicestudio.innerCoreGlitterColorHot end,
+								function(v) dicestudio.innerCoreGlitterColorHot = v end),
+							CoreColor("Glitter Flash Color:", "#ffc761ff",
+								function() return dicestudio.innerCoreGlitterColorFlash end,
+								function(v) dicestudio.innerCoreGlitterColorFlash = v end),
+						},
 					},
 				},
 			},

@@ -1,12 +1,12 @@
 local mod = dmhub.GetModLoading()
 
---Creature hooks let another mod add to how creatures work (their Stamina, upkeep on each
---token refresh) without replacing the functions in this file. The table survives reloads,
---so neither mod loses the other's changes whichever reloads first.
+--Creature hooks let another mod change or react to creature rules (maximum Stamina, Stamina
+--changes, token refreshes) without replacing functions in this file. The table is kept across
+--reloads, so a mod's hooks survive whichever mod reloads first. Sets run in no fixed order.
 --- @class CreatureHookSet
---- @field maxHitpoints? fun(creature: creature, maxStamina: number): number Adjusts maximum Stamina; return the new value.
---- @field baseRecoveryValue? fun(creature: creature): number|nil Supplies the base Recovery Value, or nil to leave it alone.
---- @field staminaChanged? fun(creature: creature, note: string|nil, staminaBefore: number, staminaAfter: number) Called after damage, healing or a direct Stamina change, with the Stamina before and after it.
+--- @field maxHitpoints? fun(creature: creature, maxStamina: number): number Adjusts maximum Stamina; return the new value. Each set adjusts the value the previous one returned.
+--- @field baseRecoveryValue? fun(creature: creature): number|nil Supplies the base Recovery Value, or nil to leave it alone. The first set to return a value wins.
+--- @field staminaChanged? fun(creature: creature, note: string|nil, staminaBefore: number, staminaAfter: number) Called after damage, healing or a direct Stamina change, with the Stamina before and after it. Can be called when nothing changed, so compare the two.
 --- @field refreshToken? fun(creature: creature, token: CharacterToken) Called on every token refresh.
 --- @field invalidate? fun(creature: creature) Called when the creature's remembered values are cleared.
 --- @field sharesStaminaBar? fun(creature: creature): boolean True when the creature's Stamina is shown somewhere else, to hide the token's own Stamina bar.
@@ -212,13 +212,22 @@ function creature:Invalidate()
     RunCreatureHooks("invalidate", self)
 end
 
-local g_creatureSingleMaxHitpoints = creature.MaxHitpoints
+--A hot reload re-runs this file but not Creature.lua, so creature.MaxHitpoints may already be
+--this file's wrapper. Each wrapper is recorded against the function it wraps; following the
+--record back to the real base keeps it to one wrapper.
+--- @type table<function, function>
+g_mcdmMaxHitpointsWrapped = rawget(_G, "g_mcdmMaxHitpointsWrapped") or setmetatable({}, { __mode = "k" })
 
---- Maximum Stamina before any creature hook adjusts it: a minion squad's pool, or the
---- creature's own maximum.
+local g_creatureSingleMaxHitpoints = creature.MaxHitpoints
+while g_mcdmMaxHitpointsWrapped[g_creatureSingleMaxHitpoints] ~= nil do
+    g_creatureSingleMaxHitpoints = g_mcdmMaxHitpointsWrapped[g_creatureSingleMaxHitpoints]
+end
+
+--- The work behind creature:MaxHitpointsWithoutHooks below.
+--- @param self creature
 --- @param modifiers nil|CharacterModifier[]
 --- @return number
-function creature:MaxHitpointsWithoutHooks(modifiers)
+local function MaxHitpointsWithoutHooks(self, modifiers)
     if (not mod.unloaded) and self.minion and self:has_key("_tmp_minionSquad") then
         local squad = self:MinionSquad()
         if squad ~= nil then
@@ -230,8 +239,17 @@ function creature:MaxHitpointsWithoutHooks(modifiers)
     return g_creatureSingleMaxHitpoints(self, modifiers)
 end
 
+--- Maximum Stamina before any creature hook adjusts it: a minion squad's pool, or the
+--- creature's own maximum.
+--- @param modifiers nil|CharacterModifier[]
+--- @return number
+function creature:MaxHitpointsWithoutHooks(modifiers)
+    return MaxHitpointsWithoutHooks(self, modifiers)
+end
+
 function creature.MaxHitpoints(self, modifiers)
-    local maxStamina = self:MaxHitpointsWithoutHooks(modifiers)
+    --Call this file's own copy: after a reload, self:MaxHitpointsWithoutHooks would find the newly loaded version instead.
+    local maxStamina = MaxHitpointsWithoutHooks(self, modifiers)
     if mod.unloaded then
         return maxStamina
     end
@@ -242,6 +260,7 @@ function creature.MaxHitpoints(self, modifiers)
     end
     return maxStamina
 end
+g_mcdmMaxHitpointsWrapped[creature.MaxHitpoints] = g_creatureSingleMaxHitpoints
 
 function creature:SingleMinionMaxStamina()
     return g_creatureSingleMaxHitpoints(self)
@@ -3583,9 +3602,11 @@ creature.RegisterSymbol {
 function creature:BaseRecoveryValue()
     if not mod.unloaded then
         for _, hookSet in pairs(CreatureHooks) do
-            local hookValue = hookSet.baseRecoveryValue ~= nil and hookSet.baseRecoveryValue(self) or nil
-            if hookValue ~= nil then
-                return hookValue
+            if hookSet.baseRecoveryValue ~= nil then
+                local hookValue = hookSet.baseRecoveryValue(self)
+                if hookValue ~= nil then
+                    return hookValue
+                end
             end
         end
     end
@@ -6124,9 +6145,33 @@ function creature.SetCurrentHitpoints(self, amount, note)
     g_creatureSetCurrentHitpoints(self, amount, note)
 end
 
---Creature hooks hear about every direct Stamina change, whichever way the function above returns.
+--How many TakeDamage or Heal calls each creature is inside right now. A minion's damage and
+--healing go through SetCurrentHitpoints, which must not report the same change a second time.
+--- @type table<creature, integer>
+local g_staminaHooksMuted = setmetatable({}, { __mode = "k" })
+
+--- Calls fn(creatureProps, ...) with this creature's staminaChanged hooks held back, so the
+--- caller can report the whole change once. Errors still come through.
+--- @param fn function
+--- @param creatureProps creature
+--- @param ... any
+local function CallWithStaminaHooksMuted(fn, creatureProps, ...)
+    g_staminaHooksMuted[creatureProps] = (g_staminaHooksMuted[creatureProps] or 0) + 1
+    local ok, err = pcall(fn, creatureProps, ...)
+    local depth = g_staminaHooksMuted[creatureProps] - 1
+    g_staminaHooksMuted[creatureProps] = cond(depth > 0, depth, nil)
+    if not ok then
+        error(err, 0)
+    end
+end
+
+--The function above has several early returns, so the hook is called from this wrapper to cover all of them.
 local g_creatureSetCurrentHitpointsBeforeHooks = creature.SetCurrentHitpoints
 function creature.SetCurrentHitpoints(self, amount, note)
+    if g_staminaHooksMuted[self] ~= nil then
+        g_creatureSetCurrentHitpointsBeforeHooks(self, amount, note)
+        return
+    end
     local staminaBefore = self:CurrentHitpoints()
     g_creatureSetCurrentHitpointsBeforeHooks(self, amount, note)
     RunCreatureHooks("staminaChanged", self, note, staminaBefore, self:CurrentHitpoints())
@@ -7818,11 +7863,11 @@ function creature.TakeDamage(self, amount, note, info)
     }
 end
 
---Creature hooks hear about every hit, whichever way the function above returns.
+--The function above has several early returns, so the hook is called from this wrapper to cover all of them.
 local g_creatureTakeDamageBeforeHooks = creature.TakeDamage
 function creature.TakeDamage(self, amount, note, info)
     local staminaBefore = self:CurrentHitpoints()
-    g_creatureTakeDamageBeforeHooks(self, amount, note, info)
+    CallWithStaminaHooksMuted(g_creatureTakeDamageBeforeHooks, self, amount, note, info)
     RunCreatureHooks("staminaChanged", self, note, staminaBefore, self:CurrentHitpoints())
 end
 
@@ -7918,7 +7963,7 @@ local g_creatureHeal = creature.Heal
 function creature.Heal(self, amount, note)
     local before = self:CurrentHitpoints()
     local wasWinded = self:IsWinded()
-    g_creatureHeal(self, amount, note)
+    CallWithStaminaHooksMuted(g_creatureHeal, self, amount, note)
     local regained = self:CurrentHitpoints() - before
     if regained > 0 then
         local recovered = nil

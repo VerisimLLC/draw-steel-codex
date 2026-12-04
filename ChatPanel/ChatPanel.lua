@@ -1806,7 +1806,10 @@ CreateChatPanel = function()
                         --Also say it aloud over the token. Players who don't know the
                         --language see the bubble in its unreadable font, as in chat.
                         --Only a token you control can carry the bubble; others get the chat line alone.
-                        if speaker.canControl then
+                        --A creature hidden from players gets none: its bubble would pop up when it is revealed.
+                        local hiddenFromPlayers = speaker.invisibleToPlayers
+                            or speaker.properties:try_get("_tmp_hiddenFromPlayers") == true
+                        if speaker.canControl and not hiddenFromPlayers then
                             --a creature with no language makes noise, not words
                             local bubbleText = "..."
                             if langid ~= nil then

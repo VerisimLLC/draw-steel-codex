@@ -4202,7 +4202,11 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			},
 		}
 
-	if options.add ~= nil then
+	--the floating window closes from its title bar and saves (or creates) with Save
+	--there, so it has no bottom row (but for Delete, when the opener offers it).
+	if floating then
+		--nothing here
+	elseif options.add ~= nil then
 
 		closePanel:AddChild(gui.Button{
 			classes = {"sizeL"},
@@ -4243,6 +4247,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	if deleteButton ~= nil then
 		closePanel:AddChild(deleteButton)
 	end
+	--the floating window shows the bottom row only for Delete.
+	local hasBottomRow = not floating or deleteButton ~= nil
+	closePanel:SetClass("collapsed", not hasBottomRow)
 
 	local titleLabel = gui.Label{
 		classes = themed and {"compendiumDialogTitle"} or nil,
@@ -4269,17 +4276,34 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		return resultPanel
 	end
 
+	--in the floating window's title bar: the editor's subtitle and its Simple / Advanced toggle.
+	--- @type Panel|nil
+	local headerSlot = nil
+	--the name the editor gave the title bar (adoptEditor), in place of the dialog's title.
+	--- @type string|nil
+	local headerTitle = nil
+	--beside the window buttons: the tab's Undo, Redo and Save.
+	--- @type Panel|nil
+	local toolsSlot = nil
+	--a new ability (options.add) is added by its first Save, which closes the window as Create did.
+	local added = false
 	local minimizer = gui.WindowMinimizer(GetWindow, {
 		width = ABILITY_WINDOW.MINIMIZED_WIDTH,
 		height = ABILITY_WINDOW.MINIMIZED_HEIGHT,
 		margin = ABILITY_WINDOW.MARGIN,
 		onChange = function(on)
 			--minimized, the bar names the ability, so several minimized windows can be told apart.
-			local name = nil
-			pcall(function() name = activatedAbility.name end)
-			titleLabel.text = (on and type(name) == "string" and name ~= "") and name or title
+			local name = headerTitle
+			if name == nil then
+				pcall(function() name = activatedAbility.name end)
+			end
+			titleLabel.text = ((on or headerTitle ~= nil) and type(name) == "string" and name ~= "") and name or title
+			--minimized, the bar is just the name and the window buttons.
+			if headerSlot ~= nil and headerSlot.valid then
+				headerSlot:SetClass("collapsed", on)
+			end
 			mainFormPanel:SetClass("collapsed", on)
-			closePanel:SetClass("collapsed", on)
+			closePanel:SetClass("collapsed", on or not hasBottomRow)
 			if resizeOverlay ~= nil then
 				resizeOverlay:SetClass("collapsed", on)
 			end
@@ -4391,12 +4415,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			ToggleMaximize()
 		end)
 		--the x closes as the bottom button does: Cancel when creating, Close otherwise.
-		local closeButton = Control("window-chrome/chrome-close.png", options.add ~= nil and "Cancel" or "Close", function(element)
-			if options.add ~= nil then
-				resultPanel:FireEvent("cancel")
-				resultPanel.data.close()
-				return
-			end
+		--the x asks first when there are unsaved changes (askClose); a new ability not
+		--yet saved is cancelled as it closes.
+		local closeButton = Control("window-chrome/chrome-close.png", "Close", function(element)
 			resultPanel.data.askClose()
 		end, true)
 		local barArgs = {
@@ -4412,8 +4433,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			doubleclick = function(element)
 				minimizer.Toggle()
 			end,
-			--the map window's title bar colours (Tabletop.lua g_titleStyles).
-			styles = ThemeEngine.MergeTokens({
+			--the theme's own rules first (the Simple / Advanced toggle needs them: a panel's
+			--styles replace what it inherits), then the map window's title bar colours
+			--(Tabletop.lua g_titleStyles).
+			styles = { ThemeEngine.GetStyles(), ThemeEngine.MergeTokens({
 				{
 					selectors = {"abilityWindowHeader"},
 					bgcolor = "@bgAlt",
@@ -4423,6 +4446,12 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					fontSize = 14,
 					bold = true,
 					color = "@fgStrong",
+				},
+				{
+					selectors = {"label", "abilityWindowSubtitle"},
+					fontSize = 14,
+					italics = true,
+					color = "@fgMuted",
 				},
 				{
 					selectors = {"abilityWindowControl"},
@@ -4448,13 +4477,33 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					selectors = {"abilityWindowControlIconDanger", "parent:hover"},
 					bgcolor = "#ffffff",
 				},
-			}) --[[@as table[] ]],
+			}) --[[@as table[] ]] },
 			titleLabel,
+			(function()
+				headerSlot = gui.Panel{
+					width = "auto",
+					height = "100%",
+					halign = "center",
+					valign = "center",
+					flow = "horizontal",
+				}
+				return headerSlot
+			end)(),
 			gui.Panel{
 				width = "auto",
 				height = "100%",
 				halign = "right",
 				flow = "horizontal",
+				(function()
+					toolsSlot = gui.Panel{
+						width = "auto",
+						height = "100%",
+						valign = "center",
+						flow = "horizontal",
+						rmargin = 8,
+					}
+					return toolsSlot
+				end)(),
 				minimizeButton,
 				maximizeButton,
 				closeButton,
@@ -4465,7 +4514,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		end
 		titleBar = gui.Panel(barArgs)
 		--the form fills the window under the header, less the button row.
-		mainFormPanel.selfStyle.height = "100%-64"
+		mainFormPanel.selfStyle.height = hasBottomRow and "100%-64" or "100%"
 	end
 
 	-- Themed overrides that beat the base Styles.Panel and prettyButton
@@ -4545,8 +4594,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				local editorPanel = editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner, kindChanged = kindChanged})
 				mainFormPanel.children = { editorPanel }
 				SetMinimized(false)
-				--frosted only while a view (the Simple tab) shows; the Advanced editor keeps its frame.
-				resultPanel.data.setBackdrop(editorPanel ~= nil and editorPanel:HasClass("nae-see"))
+				resultPanel.data.adoptEditor(editorPanel)
 
 			end,
 			--The ability editor calls this when its tab changes (AbilityEditor.lua):
@@ -4554,6 +4602,83 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			setBackdrop = function(seeThrough)
 				if floating and resultPanel ~= nil and resultPanel.valid then
 					_applyBackdrop(resultPanel, seeThrough == true)
+				end
+			end,
+			--A Save in the editor (AbilityEditor.lua's view body): a new ability is added
+			--by its first Save, and the window closes, as Create did.
+			editorSaved = function()
+				if options.add == nil or added or resultPanel == nil or not resultPanel.valid then
+					return
+				end
+				added = true
+				resultPanel:FireEvent("add")
+				--after the Save that called this has finished.
+				dmhub.Schedule(0.05, function()
+					if mod.unloaded or resultPanel == nil or not resultPanel.valid then
+						return
+					end
+					resultPanel.data.close()
+				end)
+			end,
+			--The editor shown (first, and after each tab change, from AbilityEditor.lua):
+			--its subtitle and tab toggle go in the title bar, and a view's tab
+			--(the Simple tab) gets the frosted backdrop.
+			adoptEditor = function(editorPanel)
+				if editorPanel == nil or resultPanel == nil or not resultPanel.valid then
+					return
+				end
+				resultPanel.data.setBackdrop(editorPanel:HasClass("nae-see"))
+				if headerSlot == nil or not headerSlot.valid then
+					return
+				end
+				local parts = nil
+				local data = editorPanel.data
+				if type(data) == "table" and data.headerParts ~= nil then
+					parts = data.headerParts()
+				end
+				if parts == nil then
+					headerSlot.children = {}
+					return
+				end
+				--the bar names what is being edited, where it said "Edit Ability".
+				if type(parts.title) == "string" and parts.title ~= "" then
+					headerTitle = parts.title
+					titleLabel.text = headerTitle
+				end
+				headerSlot.children = {
+					gui.Label{
+						classes = {"abilityWindowSubtitle"},
+						text = parts.subtitle,
+						width = "auto",
+						height = "auto",
+						valign = "center",
+						rmargin = 16,
+						textWrap = false,
+						interactable = false,
+					},
+					parts.toggle,
+				}
+				if toolsSlot ~= nil and toolsSlot.valid then
+					if parts.tools ~= nil then
+						toolsSlot.children = { parts.tools }
+					elseif options.add ~= nil then
+						--a tab with no Save of its own (the Advanced editor) on a new ability:
+						--Save adds it, as Create did.
+						toolsSlot.children = {
+							gui.Button{
+								classes = {"sizeS"},
+								width = "auto",
+								hpad = 14,
+								valign = "center",
+								text = "Save",
+								click = function(element)
+									resultPanel.data.editorSaved()
+								end,
+							},
+						}
+					else
+						toolsSlot.children = {}
+					end
 				end
 			end,
 			close = function()
@@ -4565,6 +4690,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			askClose = function()
 				local ask = { handled = false, proceed = function()
 					if resultPanel ~= nil and resultPanel.valid then
+						--a new ability closed without saving is not added.
+						if options.add ~= nil and not added then
+							resultPanel:FireEvent("cancel")
+						end
 						resultPanel.data.close()
 					end
 				end }

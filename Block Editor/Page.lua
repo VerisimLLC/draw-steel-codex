@@ -99,11 +99,18 @@ local function _switchRow(spec)
                     end
                 end,
             },
+            --the hint behind an "i" beside the switch, so it does not take a line of its own.
+            spec.hint ~= nil and gui.Panel{
+                classes = {"beInfoIcon"},
+                linger = function(element)
+                    gui.Tooltip(spec.hint)(element)
+                end,
+            } or nil,
         },
     }
-    local text = spec.disabled or spec.hint
-    if text ~= nil then
-        children[#children + 1] = gui.Label{ classes = {"beSwitchHint"}, text = text, interactable = false }
+    --why the switch is off is said in full: it explains a control that does nothing.
+    if spec.disabled ~= nil then
+        children[#children + 1] = gui.Label{ classes = {"beSwitchHint"}, text = spec.disabled, interactable = false }
     end
     if spec.notes ~= nil then
         local notes = spec.notes --[[@as fun(state: BEState): string[] ]]

@@ -80,7 +80,6 @@ Magic, Melee, Weapon Main action
 Self Self
 Effect: ...]])
 text("blockeditor.paste.build", [[Build blocks]])
-text("blockeditor.paste.tooltip", [[Build this ability from its text, copied from a book, PDF or statblock. It replaces the ability's header and steps (Undo takes it back).]])
 text("blockeditor.paste.close", [[Close]])
 text("blockeditor.paste.failed", [[Could not read the text: {reason}]])
 text("blockeditor.change.paste", [[Paste ability text]])
@@ -111,9 +110,7 @@ text("blockeditor.change.add", [[Add {block}]])
 -- (Page.lua, BlockPanel.lua, Slots.lua, Stack.lua, Shelf.lua, SidePanel.lua)
 ----------------------------------------------------------------------------
 
---The title bar's button that builds blocks from pasted ability text, and its
---tooltip while it is not connected yet.
-text("blockeditor.paste", [[Paste text]])
+--The tooltip of anything not connected yet.
 text("blockeditor.not_yet", [[Not connected yet.]])
 text("blockeditor.notice.updated", [[Someone else changed {name}; this is their version now.]])
 text("blockeditor.notice.conflict", [[Someone else changed {name} while you were editing it. Your changes are not saved yet.]])

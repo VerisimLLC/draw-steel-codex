@@ -645,6 +645,21 @@ local function _editorChromeStyles()
             priority = 12,
         },
 
+        -- The "i" beside a control: its hint shows on hover.
+        {
+            selectors = {"beInfoIcon"},
+            width = 18,
+            height = 18,
+            halign = "left",
+            valign = "center",
+            lmargin = 10,
+            bgimage = "phosphor/info.png",
+            bgcolor = "@fgMuted",
+        },
+        {
+            selectors = {"beInfoIcon", "hover"},
+            bgcolor = "@fgStrong",
+        },
         -- "This is [an ability | a triggered ability]"
         {
             selectors = {"beIsRow"},

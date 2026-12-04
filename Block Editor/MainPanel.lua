@@ -325,8 +325,107 @@ local function _windowRect()
     return { x = math.floor((areaWidth - width) / 2), y = math.floor((areaHeight - height) / 2), width = width, height = height }
 end
 
+--- Undo, Redo, the save mark and Save: in the editor's own bar, or in the title bar
+--- of the window around it (the ability dialog), where they cannot find the editor
+--- by its panels, so they are given it.
+--- @param fire fun(element: Panel, eventName: string) sends an event to the editor
+--- @param getState fun(element: Panel): BEState|nil the editor's state
+--- @param writesOnly boolean Save only writes into the record (the mark says "Applied")
+--- @return Panel[]
+local function _editTools(fire, getState, writesOnly)
+    local tools = {}
+    tools[#tools + 1] = gui.Button{
+        classes = {"sizeS"},
+        width = "auto",
+        hpad = 12,
+        valign = "center",
+        rmargin = 4,
+        text = T("blockeditor.undo"),
+        click = function(element)
+            fire(element, "editorUndo")
+        end,
+        linger = function(element)
+            local state = getState(element)
+            local change = state ~= nil and state:UndoDescription() or nil
+            if change ~= nil then
+                gui.Tooltip(T("blockeditor.undo_tooltip", { change = change }))(element)
+            else
+                gui.Tooltip(T("blockeditor.undo_nothing"))(element)
+            end
+        end,
+        [STATUS_EVENT] = function(element, state)
+            --- @cast state BEState
+            element:SetClass("disabled", not state:CanUndo())
+        end,
+    }
+    tools[#tools + 1] = gui.Button{
+        classes = {"sizeS"},
+        width = "auto",
+        hpad = 12,
+        valign = "center",
+        rmargin = 12,
+        text = T("blockeditor.redo"),
+        click = function(element)
+            fire(element, "editorRedo")
+        end,
+        linger = function(element)
+            local state = getState(element)
+            local change = state ~= nil and state:RedoDescription() or nil
+            if change ~= nil then
+                gui.Tooltip(T("blockeditor.redo_tooltip", { change = change }))(element)
+            else
+                gui.Tooltip(T("blockeditor.redo_nothing"))(element)
+            end
+        end,
+        [STATUS_EVENT] = function(element, state)
+            --- @cast state BEState
+            element:SetClass("disabled", not state:CanRedo())
+        end,
+    }
+    --Save and its mark: "Unsaved changes" while anything is unsaved; "Saved" after a
+    --save ("Applied" where Save only writes into the record and the editor around it uploads).
+    tools[#tools + 1] = gui.Label{
+        classes = {"beSaveMark"},
+        text = "",
+        interactable = false,
+        [STATUS_EVENT] = function(element, state)
+            --- @cast state BEState
+            local unsaved = state:HasUnsaved()
+            element:SetClass("beUnsaved", unsaved)
+            if unsaved then
+                element.text = T("blockeditor.save.unsaved")
+            elseif (state.saves or 0) > 0 then
+                element.text = T(writesOnly and "blockeditor.save.applied" or "blockeditor.save.saved")
+            else
+                element.text = ""
+            end
+        end,
+    }
+    tools[#tools + 1] = gui.Button{
+        classes = {"sizeS", "beSaveButton"},
+        width = "auto",
+        hpad = 14,
+        valign = "center",
+        rmargin = 12,
+        text = T("blockeditor.save"),
+        click = function(element)
+            fire(element, "editorSave")
+        end,
+        linger = function(element)
+            gui.Tooltip(T(writesOnly and "blockeditor.save.tooltip_applied" or "blockeditor.save.tooltip"))(element)
+        end,
+        [STATUS_EVENT] = function(element, state)
+            --- @cast state BEState
+            local unsaved = state:HasUnsaved()
+            element:SetClass("beSaveUnsaved", unsaved)
+            element:SetClass("disabled", not unsaved)
+        end,
+    }
+    return tools
+end
+
 --- The title bar: the title, the Simple / Advanced editor tabs, then on the
---- right the host's dropdown, Paste text, Undo, Redo and Close.
+--- right the host's dropdown, Undo, Redo, Save and Close.
 --- @param decl BlockHost
 --- @param embedded boolean inside another editor: no title, tabs or Close (that editor has its own)
 --- @return Panel
@@ -371,109 +470,9 @@ local function _titleBar(decl, embedded, writesOnly)
             end,
         }
     end
-    --"Paste text" opens the host's paste box (the same one "Quick start" offers).
-    local paste = decl.templates ~= nil and decl.templates.paste or nil
-    tools[#tools + 1] = gui.Button{
-        classes = {"sizeS"},
-        width = "auto",
-        hpad = 12,
-        valign = "center",
-        rmargin = 8,
-        text = T("blockeditor.paste"),
-        linger = function(element)
-            gui.Tooltip(T(paste ~= nil and "blockeditor.paste.tooltip" or "blockeditor.not_yet"))(element)
-        end,
-        click = paste ~= nil and function(element)
-            BEPage.OpenPasteBox(element, paste)
-        end or nil,
-    }
-    tools[#tools + 1] = gui.Button{
-        classes = {"sizeS"},
-        width = "auto",
-        hpad = 12,
-        valign = "center",
-        rmargin = 4,
-        text = T("blockeditor.undo"),
-        click = function(element)
-            _fireControllerEvent(element, "editorUndo")
-        end,
-        linger = function(element)
-            local state = _getState(element)
-            local change = state ~= nil and state:UndoDescription() or nil
-            if change ~= nil then
-                gui.Tooltip(T("blockeditor.undo_tooltip", { change = change }))(element)
-            else
-                gui.Tooltip(T("blockeditor.undo_nothing"))(element)
-            end
-        end,
-        [STATUS_EVENT] = function(element, state)
-            --- @cast state BEState
-            element:SetClass("disabled", not state:CanUndo())
-        end,
-    }
-    tools[#tools + 1] = gui.Button{
-        classes = {"sizeS"},
-        width = "auto",
-        hpad = 12,
-        valign = "center",
-        rmargin = 12,
-        text = T("blockeditor.redo"),
-        click = function(element)
-            _fireControllerEvent(element, "editorRedo")
-        end,
-        linger = function(element)
-            local state = _getState(element)
-            local change = state ~= nil and state:RedoDescription() or nil
-            if change ~= nil then
-                gui.Tooltip(T("blockeditor.redo_tooltip", { change = change }))(element)
-            else
-                gui.Tooltip(T("blockeditor.redo_nothing"))(element)
-            end
-        end,
-        [STATUS_EVENT] = function(element, state)
-            --- @cast state BEState
-            element:SetClass("disabled", not state:CanRedo())
-        end,
-    }
-    --Save and its mark: "Unsaved changes" while anything is unsaved; "Saved" after a
-    --save ("Applied" where Save only writes into the record and the editor around it uploads).
-    tools[#tools + 1] = gui.Label{
-        classes = {"beSaveMark"},
-        text = "",
-        interactable = false,
-        [STATUS_EVENT] = function(element, state)
-            --- @cast state BEState
-            local unsaved = state:HasUnsaved()
-            element:SetClass("beUnsaved", unsaved)
-            if unsaved then
-                element.text = T("blockeditor.save.unsaved")
-            elseif (state.saves or 0) > 0 then
-                element.text = T(writesOnly and "blockeditor.save.applied" or "blockeditor.save.saved")
-            else
-                element.text = ""
-            end
-        end,
-    }
-    tools[#tools + 1] = gui.Button{
-        classes = {"sizeS", "beSaveButton"},
-        width = "auto",
-        hpad = 14,
-        valign = "center",
-        rmargin = 12,
-        text = T("blockeditor.save"),
-        click = function(element)
-            _fireControllerEvent(element, "editorSave")
-        end,
-        linger = function(element)
-            gui.Tooltip(T(writesOnly and "blockeditor.save.tooltip_applied" or "blockeditor.save.tooltip"))(element)
-        end,
-        [STATUS_EVENT] = function(element, state)
-            --- @cast state BEState
-            local unsaved = state:HasUnsaved()
-            element:SetClass("beSaveUnsaved", unsaved)
-            element:SetClass("disabled", not unsaved)
-        end,
-    }
+    for _, tool in ipairs(_editTools(_fireControllerEvent, _getState, writesOnly)) do
+        tools[#tools + 1] = tool
+    end
     if not embedded then
         tools[#tools + 1] = gui.Panel{
             classes = {"beMinimize"},
@@ -920,6 +919,8 @@ function BlockEditor.CreatePanel(record, options)
 
     --- @type Panel
     local controller
+    --- @type Panel the editor's own bar (hidden when the window around takes its buttons)
+    local titleBar = _titleBar(decl, embedded, embedded or options.inPlace == true)
 
     --The window on its own floats over the game, where it can be moved,
     --resized and minimized; it opens where the last one was left.
@@ -996,6 +997,34 @@ function BlockEditor.CreatePanel(record, options)
         data = {
             state = state,
             host = host,
+            --For the ability dialog's title bar (AbilityEditor.lua's header): Undo, Redo
+            --and Save, told this editor directly; its own bar then goes. They follow the
+            --editor's state by checking it a few times a second.
+            headerTools = embedded and function()
+                titleBar:SetClass("collapsed", true)
+                local tools = _editTools(function(element, eventName)
+                    if controller ~= nil and controller.valid then
+                        controller:FireEvent(eventName)
+                    end
+                end, function(element)
+                    return state
+                end, true)
+                return gui.Panel{
+                    width = "auto",
+                    height = "100%",
+                    flow = "horizontal",
+                    valign = "center",
+                    styles = ThemeEngine.MergeStyles(BEStyles.GetStyles()),
+                    thinkTime = 0.2,
+                    think = function(element)
+                        if mod.unloaded or controller == nil or not controller.valid then
+                            return
+                        end
+                        element:FireEventTree(STATUS_EVENT, state)
+                    end,
+                    children = tools,
+                }
+            end or nil,
             --switches the editor around this one to the Advanced editor (a grey block's button); nil in the window.
             showAdvanced = options ~= nil and options.showAdvanced or nil,
         },
@@ -1166,6 +1195,20 @@ function BlockEditor.CreatePanel(record, options)
                 end
             end
             parent.children = children
+            --a window that shows this editor's buttons in its title bar (the ability dialog)
+            --takes the new editor's: the frame that offers them, then the window that adopts it.
+            local frame = parent
+            while frame ~= nil and not (type(frame.data) == "table" and frame.data.headerParts ~= nil) do
+                frame = frame.parent
+            end
+            local outer = frame ~= nil and frame.parent or nil
+            while outer ~= nil do
+                if type(outer.data) == "table" and outer.data.adoptEditor ~= nil then
+                    outer.data.adoptEditor(frame)
+                    break
+                end
+                outer = outer.parent
+            end
         end,
 
         --- The editor around this one is closing or switching tabs: with unsaved
@@ -1316,7 +1359,7 @@ function BlockEditor.CreatePanel(record, options)
             element:FireEvent("editorNextConflict")
         end,
 
-        _titleBar(decl, embedded, embedded or options.inPlace == true),
+        titleBar,
         _noticeBar(),
         _sectionStrip(decl),
         gui.Panel{

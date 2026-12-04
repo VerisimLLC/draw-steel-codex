@@ -2718,7 +2718,7 @@ end
 
 Block.RegisterKindSwitch{
     label = "This is",
-    hint = "A triggered ability fires by itself when something happens. If a player uses it by hand, even as a triggered action, keep it an ability.",
+    hint = "Abilities require a user to activate them. Triggers respond to an event happening in the game.",
     kinds = {
         { id = "ability", text = "an ability", host = "ability" },
         { id = "triggered", text = "a triggered ability", host = "trigger" },

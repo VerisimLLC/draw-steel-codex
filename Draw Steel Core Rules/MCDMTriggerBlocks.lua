@@ -1144,11 +1144,11 @@ local SLOTS = {
     eventPrt = { kind = "choice", default = "damaged", options = _eventOptions("prt", "other") },
     eventPrtYou = { kind = "choice", default = "damaged", options = _eventOptions("prt", "you") },
     condition = {
-        kind = "testFormula", style = "formula", default = "", empty = "+ test",
+        kind = "testFormula", style = "formula", default = "", empty = "+ requirement",
         who = "Checked when the event happens: a plain name is yours, Subject is the creature that set it off.",
     },
     conditionPrt = {
-        kind = "testFormula", style = "formula", default = "", empty = "+ test",
+        kind = "testFormula", style = "formula", default = "", empty = "+ requirement",
         who = "Checked as the roll is made: a plain name and Triggerer are yours; Caster is the creature rolling, Target the creature it targets.",
     },
     --copy row 9 of STEP8_KIND_SWITCH.md, and words for the engine's other settings (signed off 2026-11-30).
@@ -1363,15 +1363,15 @@ local SECTIONS = {
         },
     },
     --a power roll trigger only: what it does to the roll it is set off by.
-    { id = "roll", title = "Change the roll", stack = "rollChanges", fits = "rollchange", stackAddText = "add a roll change", when = _for("prt") },
+    { id = "roll", title = "Change the roll", stack = "rollChanges", fits = "rollchange", stackAddText = "add roll change", when = _for("prt") },
     {
         id = "affects",
-        title = "Who its steps affect",
+        title = "Who it affects",
         rows = {
             { id = "affects", sentence = { { slot = "affects" } }, slots = SLOTS, when = function(values) return values.affects ~= nil end },
         },
     },
-    { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add step" },
+    { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add block" },
 }
 
 TriggerBlocks.Slots = SLOTS
@@ -2507,12 +2507,10 @@ Block.RegisterHost{
                         words = option.text
                     end
                 end
-                result[#result + 1] = { severity = "warning", text = string.format("Who its steps affect: \"%s\" doesn't apply to this event. Pick someone else.", words) }
+                result[#result + 1] = { severity = "warning", text = string.format("Who it affects: \"%s\" doesn't apply to this event. Pick someone else.", words) }
             end
         end
-        if model.savesUnchanged == true then
-            result[#result + 1] = { severity = "success", text = "Saves back unchanged." }
-        elseif model.savesUnchanged == false then
+        if model.savesUnchanged == false then
             result[#result + 1] = { severity = "danger", text = "Saving would change this trigger: report it as a Block Editor bug." }
         end
         return result

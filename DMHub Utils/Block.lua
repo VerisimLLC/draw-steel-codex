@@ -1060,7 +1060,7 @@ Block.RegisterGroup{ id = "conditions", text = "Conditions", color = "#8e3f86", 
 Block.RegisterGroup{ id = "effects", text = "Effects", color = "#2b6f86", glyph = "sparkle", order = 130, desc = "Ongoing effects." }
 Block.RegisterGroup{ id = "help", text = "Help", color = "#277057", glyph = "heart", order = 140, desc = "Heal, end effects, temporary Stamina." }
 Block.RegisterGroup{ id = "potency", text = "Potency", color = "#2c7391", glyph = "magnifying-glass-bold", order = 150, desc = "Potency checks." }
-Block.RegisterGroup{ id = "tests", text = "Tests", color = "#4d6a8a", glyph = "check-square", order = 160, desc = "Test blocks." }
+Block.RegisterGroup{ id = "tests", text = "Requirements", color = "#4d6a8a", glyph = "check-square", order = 160, desc = "Requirement blocks: yes/no checks such as \"the target is prone\"." }
 Block.RegisterGroup{ id = "numbers", text = "Numbers", color = "#357a4d", glyph = "plus-minus", order = 170, desc = "Value pieces." }
 Block.RegisterGroup{ id = "growing", text = "Growing tables", color = "#8f3a2e", glyph = "stack-plus", order = 180, desc = "Rows unlocked by resource and level." }
 Block.RegisterGroup{ id = "recipes", text = "Your recipes", color = "#7a4f8f", glyph = "star", order = 190, desc = "Saved features." }
@@ -1069,4 +1069,4 @@ Block.RegisterGroup{ id = "scripts", text = "Scripts", color = "#55524c", glyph 
 Block.RegisterGroup{ id = "unique", text = "Unique", color = "#6a5a3c", glyph = "diamond", order = 220, desc = "One-offs." }
 Block.RegisterGroup{ id = "advanced", text = "Advanced", color = "#5b564e", glyph = "gear-six-fill", order = 230, desc = "Records no block shows." }
 --Header lines never move and have no glyph.
-Block.RegisterGroup{ id = "header", text = "Header lines", color = "#8c6a24", order = 240, desc = "Fixed \"what it is\" lines." }
+Block.RegisterGroup{ id = "header", text = "Header lines", color = "#3b4757", order = 240, desc = "Fixed \"what it is\" lines." }

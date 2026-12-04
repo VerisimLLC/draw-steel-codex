@@ -262,7 +262,8 @@ function BESidePanel.Card(card)
     }
 end
 
---- One check: a coloured dot and a sentence.
+--- One check: an icon for its severity (a tick, a warning sign, a cross: its shape
+--- says it as well as its colour does) and a sentence.
 --- @param check BlockCheck
 --- @return Panel
 local function _issue(check)
@@ -567,17 +568,16 @@ function BESidePanel.Create(host)
                         toFix = toFix + 1
                     end
                 end
-                local status = T("blockeditor.check.ready")
-                if toFix == 1 then
-                    status = T("blockeditor.check.to_fix_one")
-                elseif toFix > 1 then
-                    status = T("blockeditor.check.to_fix", { count = toFix })
+                if toFix == 0 then
+                    --nothing to fix: one green tick, like any other check.
+                    plate[#plate + 1] = _issue({ severity = "success", text = T("blockeditor.check.ready") })
+                else
+                    plate[#plate + 1] = gui.Label{
+                        classes = {"beStatusLine", "danger"},
+                        text = toFix == 1 and T("blockeditor.check.to_fix_one") or T("blockeditor.check.to_fix", { count = toFix }),
+                        interactable = false,
+                    }
                 end
-                plate[#plate + 1] = gui.Label{
-                    classes = {"beStatusLine", toFix > 0 and "danger" or "ready"},
-                    text = status,
-                    interactable = false,
-                }
                 for _, check in ipairs(checks) do
                     plate[#plate + 1] = _issue(check)
                 end

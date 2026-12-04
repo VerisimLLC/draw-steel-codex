@@ -3961,11 +3961,30 @@ local ABILITY_WINDOW = {
 	WIDTH = 1600,
 	HEIGHT = 1000,
 	MIN_SCREEN_SHARE = 0.75,
+	--the narrowest the Simple editor's page column may get beside its fixed shelf and
+	--side panel, and the window's edges around the columns.
+	MIN_PAGE_WIDTH = 300,
+	COLUMN_EDGES = 40,
 	MARGIN = 16,
 	TITLE_HEIGHT = 30,
 	MINIMIZED_WIDTH = 420,
 	MINIMIZED_HEIGHT = 32,
 }
+
+--The Font Size setting as a zoom on the floating window, while the icon rail is on:
+--the engine then holds text magnification at 1 and rail windows scale themselves
+--instead (PanelDocument.WindowUIScale, DocumentSystem.lua). 1 when off or unknown.
+--- @return number
+local function _abilityWindowScale()
+	local panelDocument = rawget(_G, "PanelDocument")
+	if panelDocument ~= nil and panelDocument.WindowUIScale ~= nil then
+		local ok, scale = pcall(panelDocument.WindowUIScale)
+		if ok and type(scale) == "number" and scale > 0 then
+			return scale
+		end
+	end
+	return 1
+end
 
 --The floating window's backdrop, as the character sheet's window: frosted and
 --lightly tinted, so the Simple editor's plates sit on the table behind; nearly
@@ -4053,26 +4072,41 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local areaWidth, areaHeight = 1920, 1080
 	--the smallest the floating window can be resized to, set from the screen below.
 	local minWidth, minHeight = 0, 0
+	--the window's zoom (Font Size in rail mode): its size is worked out in zoomed units,
+	--so a 140% window still fits the screen; its place stays in screen units.
+	local windowScale = floating and _abilityWindowScale() or 1
 	if floating then
 		local root = gamehud ~= nil and gamehud.parentPanel or nil
 		if root ~= nil and root.valid then
-			areaWidth, areaHeight = root.renderedWidth, root.renderedHeight
+			areaWidth, areaHeight = root.renderedWidth / windowScale, root.renderedHeight / windowScale
 		end
 		local loc = g_abilityWindowPlacement:try_get("_tmp_location")
 		local maxWidth = math.max(1, areaWidth - 2 * ABILITY_WINDOW.MARGIN)
 		local maxHeight = math.max(1, areaHeight - 2 * ABILITY_WINDOW.MARGIN)
 		--the area is in UI units, so the share scales with resolution and UI scale alike.
-		minWidth = math.min(maxWidth, math.floor(areaWidth * ABILITY_WINDOW.MIN_SCREEN_SHARE))
+		minWidth = math.floor(areaWidth * ABILITY_WINDOW.MIN_SCREEN_SHARE)
+		--never so narrow that the Simple editor's page column is crushed between its
+		--fixed shelf and side panel (a zoomed window in rail mode has less room).
+		local editorStyles = rawget(_G, "BEStyles")
+		local sizes = editorStyles ~= nil and editorStyles.SIZES or nil
+		if sizes ~= nil and sizes.EDITOR_SHELF_WIDTH ~= nil and sizes.EDITOR_SIDE_WIDTH ~= nil then
+			local columns = sizes.EDITOR_SHELF_WIDTH + sizes.EDITOR_SIDE_WIDTH + ABILITY_WINDOW.MIN_PAGE_WIDTH + ABILITY_WINDOW.COLUMN_EDGES
+			minWidth = math.max(minWidth, columns)
+		end
+		minWidth = math.min(maxWidth, minWidth)
 		minHeight = math.min(maxHeight, math.floor(areaHeight * ABILITY_WINDOW.MIN_SCREEN_SHARE))
 		--a size remembered from a smaller screen (or an older minimum) grows to fit.
 		dialogWidth = math.floor(clamp(loc ~= nil and loc.width or ABILITY_WINDOW.WIDTH, minWidth, maxWidth))
 		dialogHeight = math.floor(clamp(loc ~= nil and loc.height or ABILITY_WINDOW.HEIGHT, minHeight, maxHeight))
+		--the window takes (size x zoom) of the screen.
+		local screenWidth, screenHeight = areaWidth * windowScale, areaHeight * windowScale
+		local shownWidth, shownHeight = dialogWidth * windowScale, dialogHeight * windowScale
 		if loc ~= nil and loc.x ~= nil and loc.y ~= nil then
-			dialogX = math.floor(clamp(loc.x, 0, math.max(0, areaWidth - dialogWidth)))
-			dialogY = math.floor(clamp(loc.y, 0, math.max(0, areaHeight - dialogHeight)))
+			dialogX = math.floor(clamp(loc.x, 0, math.max(0, screenWidth - shownWidth)))
+			dialogY = math.floor(clamp(loc.y, 0, math.max(0, screenHeight - shownHeight)))
 		else
-			dialogX = math.floor((areaWidth - dialogWidth) / 2)
-			dialogY = math.floor((areaHeight - dialogHeight) / 2)
+			dialogX = math.floor((screenWidth - shownWidth) / 2)
+			dialogY = math.floor((screenHeight - shownHeight) / 2)
 		end
 	end
 
@@ -4609,6 +4643,23 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		cornerRadius = themed and 6 or nil,
 
 		floating = true,
+
+		--the Font Size zoom in rail mode, kept current while the window is open (as rail
+		--document windows do: DocumentSystem.lua setWindowScale). Applied on the attached
+		--window, pinned at its top-left corner so it grows down and right.
+		thinkTime = 0.2,
+		think = function(element)
+			if not floating then
+				return
+			end
+			local scale = _abilityWindowScale()
+			if element.data.windowScale == scale then
+				return
+			end
+			element.data.windowScale = scale
+			element.selfStyle.pivot = {x = 0, y = 1}
+			element.selfStyle.uiscale = scale
+		end,
 
 		captureEscape = true,
 		escapePriority = EscapePriority.EXIT_MODAL_DIALOG,

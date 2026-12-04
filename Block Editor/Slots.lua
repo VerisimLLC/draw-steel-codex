@@ -252,11 +252,120 @@ end
 --- @field disabled? boolean drawn faded; a click does nothing
 --- @field heading? string a group title shown above this entry when it starts a new group
 --- @field divider? boolean a thin line above this entry (a numbered group starts)
+--- @field block? string a block colour group: the entry adds or builds a piece, so it is drawn like a shelf block (its colour and glyph)
 --- @field click? fun() what choosing it does (the menu is closed first)
 
 --the menu's limits: the list's height before it scrolls, how many entries need a
 --search box, and how many rows are drawn at once (typing narrows the rest).
 local MENU = { MAX_HEIGHT = 380, SEARCH_AT = 9, MAX_ROWS = 80, ROW = 34, DESC = 20, HEADING = 30, DIVIDER = 9 }
+
+--how often a menu looks at the arrow keys, and the keys it answers.
+local MENU_KEY_POLL = 0.04
+local MENU_KEYS = { UpArrow = -1, DownArrow = 1, Return = 0, KeypadEnter = 0 }
+
+--- An invisible panel that lets the keyboard work a menu: Up and Down move a
+--- highlight over its rows (any panel with the "beMenuPick" class), Enter picks the
+--- highlighted row, or the first row while a search has narrowed the list. The
+--- engine has no arrow-key input events, so it watches the keys, as the EotW sheet does.
+--- @param popup fun(): Panel|nil the menu's panel, once it exists
+--- @param searching? fun(): boolean whether a search is narrowing the list
+--- @return Panel
+local function _menuKeys(popup, searching)
+    local down = {}
+    local index = nil
+    return gui.Panel{
+        floating = true,
+        width = 1,
+        height = 1,
+        interactable = false,
+        thinkTime = MENU_KEY_POLL,
+        think = function(element)
+            local step = nil
+            for key, dir in pairs(MENU_KEYS) do
+                local pressed = dmhub.KeyPressed(key) == true
+                if pressed and not down[key] then
+                    step = dir
+                end
+                down[key] = pressed
+            end
+            if step ~= nil then
+                element:FireEvent("menuStep", step)
+            end
+        end,
+        --- One key: -1 up, 1 down, 0 Enter.
+        --- @param step integer
+        menuStep = function(element, step)
+            local panel = popup()
+            if panel == nil or not panel.valid then
+                return
+            end
+            local rows = {}
+            for _, row in ipairs(panel:GetChildrenWithClassRecursive("beMenuPick")) do
+                if row.valid and not row:HasClass("beMenuDisabled") and not row:HasClass("collapsed") then
+                    rows[#rows + 1] = row
+                end
+            end
+            if #rows == 0 then
+                return
+            end
+            if step == 0 then
+                local target = index ~= nil and rows[index] or nil
+                if target == nil and searching ~= nil and searching() then
+                    target = rows[1]
+                end
+                if target ~= nil and target.valid then
+                    target:FireEvent("press")
+                end
+                return
+            end
+            index = index == nil and (step > 0 and 1 or #rows) or math.max(1, math.min(#rows, index + step))
+            for i, row in ipairs(rows) do
+                row:SetClass("beMenuActive", i == index)
+            end
+            --keep the highlighted row in view: 1 is the top of the list, 0 the bottom.
+            local scroller = rows[index].parent
+            while scroller ~= nil and scroller ~= panel and not scroller:HasClass("beMenuList") and not scroller:HasClass("bePickList") do
+                scroller = scroller.parent
+            end
+            if scroller ~= nil and scroller ~= panel and #rows > 1 then
+                scroller.vscrollPosition = 1 - (index - 1) / (#rows - 1)
+            end
+        end,
+        --a fresh list (a search narrowed it) starts with nothing highlighted.
+        menuRowsChanged = function(element)
+            index = nil
+        end,
+    }
+end
+
+--- A menu entry drawn as a block, as on the shelf: the group's colour and glyph,
+--- the name, and a quieter line under it. For entries that add or build a piece
+--- (a step, a test, an amount), so they look like what they put on the page.
+--- @param group string a block colour group
+--- @param text string
+--- @param desc string|nil
+--- @param press fun(element: Panel)
+--- @param disabled? boolean
+--- @return Panel
+local function _blockRow(group, text, desc, press, disabled)
+    local children = {}
+    local glyph = BEStyles.Glyph(group)
+    if glyph ~= nil then
+        glyph:SetClass("beShelfGlyph", true)
+        children[#children + 1] = glyph
+    end
+    children[#children + 1] = gui.Panel{
+        classes = {"beMenuBlockText"},
+        interactable = false,
+        gui.Label{ classes = {"beShelfName"}, text = _escape(text), interactable = false },
+        desc ~= nil and desc ~= "" and gui.Label{ classes = {"beMenuBlockDesc"}, text = _escape(desc), interactable = false } or nil,
+    }
+    return gui.Panel{
+        classes = {"beShelfRow", "beMenuBlockRow", "beMenuPick", BEStyles.GroupClass(group), disabled and "beMenuDisabled" or nil},
+        press = press,
+        children = children,
+    }
+end
 
 --- Where a menu opens beside the panel it came from: under it, or above it when
 --- the panel is in the lower half of the screen, so a tall menu does not end up
@@ -281,6 +390,10 @@ function BESlots.Menu(anchor, entries, options)
     end
     --- @type Panel
     local list
+    --what the search box holds, so Enter can pick the first match.
+    local query = ""
+    --Up, Down and Enter work the list (_menuKeys).
+    local keys = _menuKeys(function() return anchor.valid and anchor.popup or nil end, function() return query ~= "" end)
     local function Close()
         if anchor.valid then
             anchor.popup = nil
@@ -304,17 +417,21 @@ function BESlots.Menu(anchor, entries, options)
                     elseif entry.divider and index > 1 and query == "" then
                         rows[#rows + 1] = gui.Panel{ classes = {"beMenuDivider"}, interactable = false }
                     end
+                    local function Pick(element)
+                        if entry.disabled then
+                            return
+                        end
+                        Close()
+                        if entry.click ~= nil then
+                            entry.click()
+                        end
+                    end
+                    if entry.block ~= nil then
+                        rows[#rows + 1] = _blockRow(entry.block, text, entry.desc, Pick, entry.disabled)
+                    else
                     rows[#rows + 1] = gui.Panel{
-                        classes = {"beMenuRow", entry.disabled and "beMenuDisabled" or nil},
-                        press = function(element)
-                            if entry.disabled then
-                                return
-                            end
-                            Close()
-                            if entry.click ~= nil then
-                                entry.click()
-                            end
-                        end,
+                        classes = {"beMenuRow", "beMenuPick", entry.disabled and "beMenuDisabled" or nil},
+                        press = Pick,
                         gui.Panel{
                             classes = {"beMenuLine"},
                             interactable = false,
@@ -323,6 +440,7 @@ function BESlots.Menu(anchor, entries, options)
                         },
                         entry.desc ~= nil and gui.Label{ classes = {"beMenuDesc"}, text = _escape(entry.desc), interactable = false } or nil,
                     }
+                    end
                 end
             end
         end
@@ -367,7 +485,9 @@ function BESlots.Menu(anchor, entries, options)
             --typing goes straight to the search.
             hasFocus = true,
             search = function(element, text)
-                Fill(string.lower(trim(text or "")))
+                query = string.lower(trim(text or ""))
+                Fill(query)
+                keys:FireEvent("menuRowsChanged")
             end,
         }
     end
@@ -375,6 +495,7 @@ function BESlots.Menu(anchor, entries, options)
     for _, panel in ipairs(options.footer or {}) do
         children[#children + 1] = panel
     end
+    children[#children + 1] = keys
     anchor.popupsInheritStyles = true
     anchor.popupPositioning = "panel"
     anchor.popup = gui.Panel{
@@ -402,6 +523,7 @@ function BESlots.MenuEntries(entries)
             current = entry.check == true,
             disabled = entry.disabled == true,
             divider = index > 1 and entry.group ~= group,
+            block = entry.block,
             click = entry.click,
         }
         group = entry.group
@@ -589,18 +711,27 @@ local function _pickerHead(args)
     return gui.Panel{ classes = {"bePickHead"}, children = children }
 end
 
---- One choice: a chip in a group's colour with its name, and its example beside it.
+--- One choice in a picker: a piece it builds (a test, a kind of amount), so it is
+--- drawn as a block of its group (_blockRow), with its example under its name.
 --- @param name string
 --- @param desc string|nil
---- @param group string the colour group of the chip ("numbers", "tests")
 --- @param press fun(element: Panel)
+--- @param group? string the block colour group ("tests", "numbers"); a plain menu row when absent
 --- @return Panel
-local function _pickerRow(name, desc, group, press)
+local function _pickerRow(name, desc, press, group)
+    if group ~= nil then
+        return _blockRow(group, name, desc, press)
+    end
     return gui.Panel{
-        classes = {"bePickRow"},
+        classes = {"beMenuRow", "beMenuPick"},
         press = press,
-        gui.Label{ classes = {"bePickChip", BEStyles.GroupClass(group)}, text = _escape(name), interactable = false },
-        desc ~= nil and desc ~= "" and gui.Label{ classes = {"bePickDesc"}, text = _escape(desc), interactable = false } or nil,
+        gui.Panel{
+            classes = {"beMenuLine"},
+            interactable = false,
+            gui.Panel{ classes = {"beMenuCheck"}, interactable = false },
+            gui.Label{ classes = {"beMenuText"}, text = _escape(name), interactable = false },
+        },
+        desc ~= nil and desc ~= "" and gui.Label{ classes = {"beMenuDesc"}, text = _escape(desc), interactable = false } or nil,
     }
 end
 
@@ -701,7 +832,7 @@ local function _openAmountPicker(word, slot, value, commit)
                 shown = string.find(string.lower(kind.name) .. " " .. kind.words, query, 1, true) ~= nil
             end
             if shown then
-                rows[#rows + 1] = _pickerRow(kind.name, kind.example, "numbers", function(element)
+                rows[#rows + 1] = _pickerRow(kind.name, kind.example, function(element)
                     word.popup = nil
                     if kind.action == "number" then
                         --the box starts at 1 for an amount that is not a number yet.
@@ -710,7 +841,7 @@ local function _openAmountPicker(word, slot, value, commit)
                     elseif kind.value ~= current then
                         commit(kind.value)
                     end
-                end)
+                end, "numbers")
             end
         end
         if #rows == 0 then
@@ -723,6 +854,14 @@ local function _openAmountPicker(word, slot, value, commit)
 
     list = gui.Panel{ classes = {"beAmountList", "bePickList"}, vscroll = true }
     Fill("")
+    --Up, Down and Enter work the list, as in every editor menu (_menuKeys).
+    local query = ""
+    local keys = _menuKeys(function() return word.valid and word.popup or nil end, function() return query ~= "" end)
+    local function Search(text)
+        query = text or ""
+        Fill(query)
+        keys:FireEvent("menuRowsChanged")
+    end
 
     --the editor menu's frame and place (BESlots.Menu): under the word, never the whole screen.
     word.popupsInheritStyles = true
@@ -733,6 +872,7 @@ local function _openAmountPicker(word, slot, value, commit)
         valign = _menuSide(word),
         interactable = true,
         swallowPress = true,
+        keys,
         _pickerHead{
             title = slot.title or T("blockeditor.amount.title"),
             badge = T(slot.dice and "blockeditor.amount.badge_dice" or "blockeditor.amount.badge"),
@@ -740,7 +880,7 @@ local function _openAmountPicker(word, slot, value, commit)
             who = slot.who,
             now = current,
             placeholder = T("blockeditor.amount.search"),
-            onSearch = slot.kinds == nil and Fill or nil,
+            onSearch = slot.kinds == nil and Search or nil,
         },
         list,
         _formulaFoot(word, value, function(text) commit(text) end),
@@ -1011,10 +1151,10 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
     --- @type Panel
     local list
     local function Row(name, example, pick)
-        return _pickerRow(name, example, "tests", function(element)
+        return _pickerRow(name, example, function(element)
             word.popup = nil
             pick()
-        end)
+        end, "tests")
     end
     local function Fill(query)
         local rows = {}
@@ -1056,13 +1196,21 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
         list.children = rows
     end
     list = gui.Panel{ classes = {"beAmountList", "bePickList"}, vscroll = true }
+    --Up, Down and Enter work the list, as in every editor menu (_menuKeys).
+    local query = ""
+    local keys = _menuKeys(function() return word.valid and word.popup or nil end, function() return query ~= "" end)
     local children = {
+        keys,
         _pickerHead{
             title = T("blockeditor.test.title"),
             badge = T("blockeditor.test.badge"),
             who = who,
             placeholder = T("blockeditor.test.search"),
-            onSearch = Fill,
+            onSearch = function(text)
+                query = text or ""
+                Fill(query)
+                keys:FireEvent("menuRowsChanged")
+            end,
         },
         list,
         --a typed formula replaces this part; one that does not read is not used.
@@ -1214,7 +1362,9 @@ local function _plainWord(text, args)
     }
 end
 
---- The keyword chips of a "many" slot, then a word that adds one.
+--- The keywords of a "many" slot, then a word that adds one. Each keyword is an
+--- editable word like any other ("Melee, Strike, Weapon"); a click opens a menu
+--- that removes it, so nothing depends on a hover-only control.
 --- @param row table the children being built
 --- @param decl BlockDecl|BlockHeaderRow
 --- @param slotId string
@@ -1226,27 +1376,40 @@ local function _chips(row, decl, slotId, slot, value, onChange, gap)
     local chosen = type(value) == "table" and value or {}
     for i, item in ipairs(chosen) do
         local text = Block.SlotText(decl --[[@as BlockDecl]], slotId, item)
-        row[#row + 1] = gui.Panel{
-            classes = {"beChip"},
-            lmargin = (i == 1 and gap) and BEStyles.SIZES.WORD_GAP or 0,
-            gui.Label{
-                classes = {"beChipText"},
-                text = _escape(text),
-                interactable = false,
-            },
-            gui.Panel{
-                classes = {"beChipX"},
-                press = function(element)
-                    local remaining = {}
-                    for _, other in ipairs(chosen) do
-                        if other ~= item then
-                            remaining[#remaining + 1] = other
-                        end
-                    end
-                    onChange(slotId, remaining, T("blockeditor.change.remove_chip", { what = text }), element)
-                end,
-            },
+        local removeText = T("blockeditor.change.remove_chip", { what = text })
+        row[#row + 1] = gui.Label{
+            classes = {"beWord"},
+            text = _escape(text),
+            lmargin = (i > 1 or gap) and BEStyles.SIZES.WORD_GAP or 0,
+            lpad = 2,
+            rpad = 2,
+            hover = function(element)
+                element:SetClass("beWordHot", true)
+            end,
+            dehover = function(element)
+                element:SetClass("beWordHot", false)
+            end,
+            press = function(element)
+                BESlots.Menu(element, {
+                    {
+                        text = removeText,
+                        click = function()
+                            local remaining = {}
+                            for _, other in ipairs(chosen) do
+                                if other ~= item then
+                                    remaining[#remaining + 1] = other
+                                end
+                            end
+                            onChange(slotId, remaining, removeText, element)
+                        end,
+                    },
+                })
+            end,
         }
+        --a comma between keywords, as the card lists them.
+        if i < #chosen then
+            row[#row + 1] = _plainWord(",", { gap = false })
+        end
     end
 
     --- @type Label

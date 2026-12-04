@@ -205,6 +205,8 @@ local function _addStepRow(text, fits, dashed)
                         if kind == fits then
                             entries[#entries + 1] = {
                                 text = decl.label,
+                                --drawn as the block it adds, as on the shelf.
+                                block = decl.group,
                                 click = function()
                                     element.popup = nil
                                     BEStack.Append(element, decl.id)

@@ -595,9 +595,21 @@ local function _noticeBar()
                 _fireControllerEvent(element, "editorKeepMine", bar.data.recordId)
             end,
         },
-        --- @param kind string|nil "updated", "conflict", "closing" (a close waiting on a conflict), or nil to hide
+        --after "Deleted X.": puts it back (the same as the Undo button).
+        gui.Button{
+            classes = {"sizeS", "beNoticeUndo", "collapsed"},
+            width = "auto",
+            hpad = 12,
+            text = T("blockeditor.notice.undo"),
+            click = function(element)
+                _fireControllerEvent(element, "editorUndo")
+                bar:FireEvent("editorNotice", nil)
+            end,
+        },
+        --- @param kind string|nil "updated", "conflict", "closing" (a close waiting on a conflict),
+        --- "failed" (a change could not be made), "undoReset" (after the kind switch), "deleted"; nil hides it
         --- @param recordId string|nil
-        --- @param name string|nil the record's name
+        --- @param name string|nil the record's name (the step's, for "deleted")
         editorNotice = function(element, kind, recordId, name)
             element.data.serial = element.data.serial + 1
             element.data.recordId = recordId
@@ -610,15 +622,23 @@ local function _noticeBar()
                 element.children[1].text = T("blockeditor.notice.conflict", { name = name or "" })
             elseif kind == "closing" then
                 element.children[1].text = T("blockeditor.notice.close_conflict", { name = name or "" })
+            elseif kind == "failed" then
+                element.children[1].text = T("blockeditor.notice.failed")
+            elseif kind == "undoReset" then
+                element.children[1].text = T("blockeditor.notice.undo_reset")
+            elseif kind == "deleted" then
+                element.children[1].text = T("blockeditor.notice.deleted", { name = name or "" })
             else
                 element.children[1].text = T("blockeditor.notice.updated", { name = name or "" })
             end
             for _, child in ipairs(element.children) do
                 if child:HasClass("beNoticeChoice") then
                     child:SetClass("collapsed", not choosing)
+                elseif child:HasClass("beNoticeUndo") then
+                    child:SetClass("collapsed", kind ~= "deleted")
                 end
             end
-            if kind == "updated" then
+            if not choosing then
                 --the note goes by itself, unless a newer one replaced it.
                 local serial = element.data.serial
                 dmhub.Schedule(BlockEditor.NOTICE_SECONDS, function()
@@ -631,86 +651,6 @@ local function _noticeBar()
         end,
     }
     return bar
-end
-
---- The strip of section names. A click marks the section and scrolls the page to it.
---- @param decl BlockHost
---- @return Panel
-local function _sectionStrip(decl)
-    local children = {}
-    for i, section in ipairs(decl.sections or {}) do
-        local rowChildren = {
-            gui.Label{ classes = {"beNavText"}, text = section.title, interactable = false },
-        }
-        if section.stack ~= nil then
-            local field = section.stack
-            rowChildren[#rowChildren + 1] = gui.Label{
-                classes = {"beCount"},
-                text = "",
-                interactable = false,
-                [BlockEditor.REFRESH_EVENT] = function(element, state)
-                    --- @cast state BEState
-                    local model = state:Model()
-                    local count = model ~= nil and #(model[field] or {}) or 0
-                    element.text = count == 1 and T("blockeditor.count.one_step") or T("blockeditor.count.steps", { count = count })
-                end,
-            }
-        end
-        local when = section.when
-        children[#children + 1] = gui.Panel{
-            classes = {"beNavRow", cond(i == 1, "selected")},
-            data = { section = section.id },
-            children = rowChildren,
-            --a section shown only for some records leaves the strip with it.
-            [BlockEditor.REFRESH_EVENT] = when ~= nil and function(element, state)
-                --- @cast state BEState
-                local model = state:Model()
-                local ok, shown = pcall(when, model ~= nil and model.values or {})
-                element:SetClass("collapsed", ok and shown == false)
-            end or nil,
-            press = function(element)
-                element.parent:FireEventTree("selectSection", element.data.section)
-                local controller = BlockEditor._getController(element)
-                local detail = controller ~= nil and controller:Get(BEPage.DETAIL_ID) or nil
-                if detail ~= nil then
-                    BEPage.ScrollTo(detail, element.data.section)
-                end
-            end,
-            selectSection = function(element, sectionId)
-                element:SetClass("selected", element.data.section == sectionId)
-            end,
-        }
-    end
-    return gui.Panel{
-        classes = {"beStrip"},
-        children = children,
-        --the mark follows scrolling: the section whose header is last at or above
-        --the page's top edge (the first section while nothing has scrolled past).
-        thinkTime = 0.25,
-        think = function(element)
-            local controller = BlockEditor._getController(element)
-            local detail = controller ~= nil and controller:Get(BEPage.DETAIL_ID) or nil
-            if detail == nil or not detail.valid then
-                return
-            end
-            local viewTop = detail.positionInScreenSpace.y + detail.renderedHeight / 2
-            local current = nil
-            for _, child in ipairs(detail.children) do
-                local sectionId = child.data ~= nil and child.data.sectionId or nil
-                if sectionId ~= nil and child.valid then
-                    local top = child.positionInScreenSpace.y + child.renderedHeight / 2
-                    if current == nil or top >= viewTop - 20 then
-                        current = sectionId
-                    end
-                end
-            end
-            if current ~= nil and current ~= element.data.current then
-                element.data.current = current
-                element:FireEventTree("selectSection", current)
-            end
-        end,
-        data = { current = nil },
-    }
 end
 
 --- The records someone else changed since this editor last saw or wrote them.
@@ -1096,6 +1036,9 @@ function BlockEditor.CreatePanel(record, options)
             local changed = state:Change(description, fn, recordIds)
             if changed ~= nil then
                 element:FireEvent("editorRefresh", changed)
+            elseif state.lastChangeFailed then
+                --rolled back: say so, or the click looks like it did nothing.
+                element:FireEventTree("editorNotice", "failed")
             end
         end,
 
@@ -1191,6 +1134,7 @@ function BlockEditor.CreatePanel(record, options)
                 return
             end
             --this editor goes without writing anything: its changes travel in the copy.
+            local hadUndo = state:CanUndo()
             state:Discard()
             local parent = element.parent
             if parent == nil then
@@ -1203,6 +1147,10 @@ function BlockEditor.CreatePanel(record, options)
                 end
             end
             parent.children = children
+            --the new editor starts its own undo history: say so, since Undo just went grey.
+            if hadUndo then
+                replacement:FireEventTree("editorNotice", "undoReset")
+            end
             --a window that shows this editor's buttons in its title bar (the ability dialog)
             --takes the new editor's: the frame that offers them, then the window that adopts it.
             local frame = parent
@@ -1369,7 +1317,6 @@ function BlockEditor.CreatePanel(record, options)
 
         titleBar,
         _noticeBar(),
-        _sectionStrip(decl),
         gui.Panel{
             classes = {"beColumns", "beDropArea"},
             --a drop target, so a drag the ghost carries ends here.
@@ -1409,7 +1356,7 @@ end
 Commands.RegisterMacro{
     name = "blockeditor",
     summary = "open an ability in the Block Editor (developers)",
-    doc = "Usage: /blockeditor [ability name]\nWith a name, opens that class or subclass ability as blocks; steps no block reads yet open as Advanced blocks. Without one, opens the stub demo (\"Out of the Way!\"). Edits save into the ability's class or subclass two seconds after the last change. Developer mode only.",
+    doc = "Usage: /blockeditor [ability name]\nWith a name, opens that class or subclass ability as blocks; blocks the Simple editor cannot read yet open as Advanced blocks. Without one, opens the stub demo (\"Out of the Way!\"). Edits save into the ability's class or subclass two seconds after the last change. Developer mode only.",
     command = function(str)
         if not BlockEditor._isDeveloper() then
             dmhub.Log("The Block Editor is in development: turn on developer mode and the Block Editor setting (developer settings) to open it.")

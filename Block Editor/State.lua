@@ -213,6 +213,8 @@ end
 --- @param recordIds? string[] the records fn touches; the record being shown when absent. List a record fn creates too.
 --- @return string[]|nil changedIds the records touched, or nil when nothing was changed
 function BEState:Change(description, fn, recordIds)
+    --set when fn raised, so the editor can say the change was not made.
+    self.lastChangeFailed = false
     if recordIds == nil then
         if self.current == nil then
             return nil
@@ -227,6 +229,7 @@ function BEState:Change(description, fn, recordIds)
         for id, model in pairs(before) do
             self.models[id] = model or nil
         end
+        self.lastChangeFailed = true
         return nil
     end
 

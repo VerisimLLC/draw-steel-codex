@@ -70,6 +70,61 @@ local function _wrapperOf(blockId)
     return nil
 end
 
+--- Every other list on the page this block could move into, for "Move to": the
+--- host's sections, and the inner lists of other blocks (a power roll's results,
+--- a wrapper's inside), never the block's own list, its own inside, or a full list.
+--- @param model BERecordModel
+--- @param hostDecl BlockHost|nil
+--- @param uid string the block being moved
+--- @param fits string[] the kinds of list it goes in
+--- @param current BlockInstance[] the list it is in now
+--- @return {label: string, ref: BEListRef}[]
+local function _moveTargets(model, hostDecl, uid, fits, current)
+    local function Fits(kind)
+        for _, fit in ipairs(fits) do
+            if fit == kind then
+                return true
+            end
+        end
+        return false
+    end
+    local result = {}
+    for _, section in ipairs(hostDecl ~= nil and hostDecl.sections or {}) do
+        local shown = true
+        if section.when ~= nil then
+            local ok, value = pcall(section.when, model.values or {})
+            shown = ok and value == true
+        end
+        if shown and section.stack ~= nil and Fits(section.fits or "step") and model[section.stack] ~= current then
+            result[#result + 1] = { label = section.title, ref = { field = section.stack } }
+        end
+    end
+    local function Walk(items)
+        for _, other in ipairs(items or {}) do
+            --the block's own inside is not a place it can go.
+            if other.uid ~= uid then
+                local otherDecl = Block.GetBlock(other.block)
+                for _, body in ipairs(otherDecl ~= nil and otherDecl.bodies or {}) do
+                    local list = (other.bodies or {})[body.id] or {}
+                    local full = body.max ~= nil and #list >= body.max
+                    if otherDecl ~= nil and Fits(body.fits) and list ~= current and not full and other.uid ~= nil then
+                        local label = body.label ~= nil
+                            and T("blockeditor.menu.move_part", { block = otherDecl.label, part = body.label })
+                            or T("blockeditor.menu.move_inside", { block = otherDecl.label })
+                        result[#result + 1] = { label = label, ref = { owner = other.uid, body = body.id } }
+                    end
+                    Walk(list)
+                end
+            end
+        end
+    end
+    Walk(model.blocks)
+    for _, field in ipairs(model.lists or {}) do
+        Walk(model[field])
+    end
+    return result
+end
+
 --- Whether two blocks share a kind of list they fit in.
 --- @param a string[]|nil
 --- @param b string[]|nil
@@ -134,6 +189,7 @@ local function _openBlockMenu(element, uid, label)
                 Run(T("blockeditor.change.move", { block = label }), function(m) BEState.Move(m, uid, 1) end)
             end,
         },
+        --then "Move to" each other list it fits (added below), then the edits.
         {
             text = T("blockeditor.menu.duplicate"),
             group = "edit",
@@ -149,6 +205,33 @@ local function _openBlockMenu(element, uid, label)
             end,
         },
     }
+
+    --"Move to" each other list the block fits: the click route for what a drag does
+    --(Move up and Move down only step within its own list).
+    --- @type BlockHost|nil
+    local hostDecl = host ~= nil and host.decl or nil
+    if decl ~= nil and model ~= nil then
+        local position = 3
+        for _, target in ipairs(_moveTargets(model, hostDecl, uid, decl.fits or {}, list)) do
+            table.insert(entries, position, {
+                text = T("blockeditor.menu.move_to", { list = target.label }),
+                group = "moveto",
+                click = function()
+                    Run(T("blockeditor.change.move", { block = label }), function(m)
+                        local moved = BEState.Remove(m, uid)
+                        if moved ~= nil then
+                            local destination = BEState.GetList(m, target.ref)
+                            BEState.Insert(m, target.ref, #(destination or {}) + 1, moved)
+                        end
+                    end)
+                    if controller ~= nil and controller.valid then
+                        controller:FireEventTree("flashBlock", uid)
+                    end
+                end,
+            })
+            position = position + 1
+        end
+    end
 
     --wrap in any wrapper block on the shelf that goes where this block goes.
     if decl ~= nil and instance.block ~= advancedBlock then
@@ -201,7 +284,19 @@ local function _openBlockMenu(element, uid, label)
         text = T("blockeditor.menu.delete"),
         group = "delete",
         click = function()
-            Run(T("blockeditor.change.delete", { block = label }), function(m) BEState.Remove(m, uid) end)
+            local description = T("blockeditor.change.delete", { block = label })
+            --a cursor after this block would point at nothing: clear it first.
+            if controller ~= nil and controller.valid then
+                local cursor = controller.data.cursor
+                if cursor ~= nil and cursor.afterUid == uid then
+                    controller:FireEvent("editorCursor", nil)
+                end
+            end
+            Run(description, function(m) BEState.Remove(m, uid) end)
+            --no confirmation: a short notice says what went, with Undo beside it.
+            if controller ~= nil and controller.valid and state ~= nil and state:UndoDescription() == description then
+                controller:FireEventTree("editorNotice", "deleted", nil, label)
+            end
         end,
     }
 

@@ -331,7 +331,7 @@ local function _plateColor()
 end
 
 --- The editor's chrome, following the mockup: window, title bar, section
---- strip, columns, section headers, add rows, slivers, shelf and checks.
+--- columns, section headers, add rows, slivers, shelf and checks.
 --- @return table[]
 local function _editorChromeStyles()
     local SIZES = BEStyles.SIZES
@@ -485,54 +485,6 @@ local function _editorChromeStyles()
             rmargin = 8,
         },
 
-        -- The section strip: a row of section names under the title bar, on the
-        -- plates' fill so its small counts stay readable over the window's frost.
-        {
-            selectors = {"beStrip"},
-            width = "100%",
-            height = "auto",
-            flow = "horizontal",
-            bgimage = true,
-            bgcolor = plateColor,
-            border = {x1 = 0, x2 = 0, y1 = 1, y2 = 0},
-            borderColor = "@borderSolid",
-        },
-        {
-            selectors = {"beNavRow"},
-            halign = "left",
-            width = "auto",
-            height = 34,
-            flow = "horizontal",
-            hpad = 12,
-            borderBox = true,
-            bgimage = true,
-            bgcolor = "clear",
-            border = {x1 = 0, x2 = 0, y1 = 3, y2 = 0},
-            borderColor = "clear",
-        },
-        {
-            selectors = {"beNavRow", "hover"},
-            bgcolor = "@bgAlt",
-        },
-        {
-            selectors = {"beNavRow", "selected"},
-            bgcolor = "@bgAlt",
-            borderColor = "@accent",
-        },
-        {
-            selectors = {"label", "beNavText"},
-            halign = "left",
-            width = "auto",
-            height = "auto",
-            valign = "center",
-            fontSize = 16,
-            color = "@fg",
-        },
-        {
-            selectors = {"label", "beNavText", "parent:selected"},
-            bold = true,
-            color = "@fgStrong",
-        },
         {
             selectors = {"label", "beCount"},
             halign = "left",
@@ -996,13 +948,12 @@ local function _editorChromeStyles()
         {
             selectors = {"beIssueDot"},
             halign = "left",
-            width = 8,
-            height = 8,
+            width = 15,
+            height = 15,
             valign = "top",
-            tmargin = 6,
+            tmargin = 2,
             rmargin = 8,
             bgimage = true,
-            cornerRadius = 4,
         },
         -- The shelf's hint under its search box, and a section's rows (its caret folds them).
         {
@@ -1306,14 +1257,17 @@ local function _editorChromeStyles()
         },
         {
             selectors = {"beIssueDot", "success"},
+            bgimage = "phosphor/check-circle-fill.png",
             bgcolor = "@success",
         },
         {
             selectors = {"beIssueDot", "warning"},
+            bgimage = "phosphor/warning-fill.png",
             bgcolor = "@warning",
         },
         {
             selectors = {"beIssueDot", "danger"},
+            bgimage = "phosphor/x-circle-fill.png",
             bgcolor = "@danger",
         },
         {
@@ -1389,6 +1343,18 @@ local function _editorChromeStyles()
         {
             selectors = {"beMenuRow", "hover"},
             bgcolor = "#ffffff18",
+        },
+        -- The row the arrow keys are on (Slots.lua _menuKeys): a fill like hover, and a
+        -- white outline on a block-coloured row, so it shows on any colour.
+        {
+            selectors = {"beMenuRow", "beMenuActive"},
+            bgcolor = "#ffffff26",
+        },
+        {
+            selectors = {"beMenuBlockRow", "beMenuActive"},
+            border = 2,
+            borderColor = "#ffffff",
+            priority = 12,
         },
         {
             selectors = {"label", "beMenuText", "beMenuTextOff"},
@@ -1564,9 +1530,11 @@ local function _editorChromeStyles()
         {
             selectors = {"label", "beTestGroupHelp"},
             halign = "left",
-            width = "100%",
+            width = "100%-26",
             height = "auto",
-            hpad = 6,
+            --lined up under its group heading.
+            lmargin = 26,
+            hpad = 0,
             bmargin = 2,
             borderBox = true,
             fontSize = 12,
@@ -1583,49 +1551,6 @@ local function _editorChromeStyles()
             hpad = 6,
             vpad = 6,
             borderBox = true,
-        },
-        {
-            selectors = {"bePickRow"},
-            width = "100%",
-            height = "auto",
-            flow = "horizontal",
-            hpad = 6,
-            vpad = 4,
-            borderBox = true,
-            bgimage = true,
-            bgcolor = "clear",
-            cornerRadius = 4,
-        },
-        {
-            selectors = {"bePickRow", "hover"},
-            bgcolor = "@bgAlt",
-        },
-        {
-            selectors = {"label", "bePickChip"},
-            halign = "left",
-            width = "auto",
-            height = "auto",
-            valign = "center",
-            hpad = 9,
-            vpad = 2,
-            borderBox = true,
-            fontSize = 13,
-            color = "#ffffff",
-            bgimage = true,
-            cornerRadius = 10,
-            textWrap = false,
-        },
-        {
-            selectors = {"label", "bePickDesc"},
-            halign = "left",
-            width = "auto",
-            maxWidth = 210,
-            height = "auto",
-            valign = "center",
-            lmargin = 8,
-            fontSize = 13,
-            color = "@fgMuted",
-            textWrap = true,
         },
         {
             selectors = {"label", "bePickNote"},
@@ -1907,15 +1832,17 @@ local function _editorBlockStyles()
         },
         -- A group title in the test picker.
         {
+            --the same as an editor menu's group heading (beMenuHeading).
             selectors = {"label", "beTestGroup"},
             width = "100%",
             height = "auto",
-            fontSize = 13,
+            fontSize = 12,
             bold = true,
-            color = "@accent",
+            uppercase = true,
+            color = "@fgMuted",
             tmargin = 8,
             bmargin = 2,
-            hpad = 6,
+            hpad = 12,
             borderBox = true,
         },
         -- The small "fx" beside an amount: quieter than the words it follows (its text is italic).
@@ -1988,53 +1915,6 @@ local function _editorBlockStyles()
         },
 
         -- Keyword chips, with an X that shows under the pointer.
-        {
-            selectors = {"beChip"},
-            halign = "left",
-            width = "auto",
-            height = "auto",
-            flow = "horizontal",
-            valign = "center",
-            rmargin = 4,
-            vmargin = 2,
-            hpad = 6,
-            vpad = 1,
-            borderBox = true,
-            bgimage = true,
-            bgcolor = Fixed(FIXED.WORD_FILL),
-            border = 1,
-            borderColor = Fixed(FIXED.CHIP_EDGE),
-            cornerRadius = 5,
-            priority = 10,
-        },
-        {
-            selectors = {"label", "beChipText"},
-            halign = "left",
-            width = "auto",
-            height = "auto",
-            valign = "center",
-            fontFace = "@input",
-            fontSize = 13,
-            color = Fixed(FIXED.BLOCK_TEXT),
-            priority = 10,
-        },
-        {
-            selectors = {"beChipX"},
-            halign = "left",
-            width = 12,
-            height = 12,
-            valign = "center",
-            lmargin = 4,
-            bgimage = "phosphor/x-bold.png",
-            bgcolor = "white",
-            opacity = 0,
-            priority = 10,
-        },
-        {
-            selectors = {"beChipX", "parent:hover"},
-            opacity = 1,
-            priority = 10,
-        },
 
         -- A block's bodies: tier rows (a label beside an inner list) or an
         -- inset list on the window's own colour.
@@ -2185,6 +2065,35 @@ local function _editorBlockStyles()
             valign = "center",
             tmargin = 0,
             priority = 11,
+        },
+        -- A menu entry that adds a piece, drawn as its block (Slots.lua _blockRow): the
+        -- shelf row's look, growing to fit a second line, inside the menu's margins.
+        {
+            selectors = {"beShelfRow", "beMenuBlockRow"},
+            width = "100%-16",
+            height = "auto",
+            vmargin = 2,
+            vpad = 6,
+            priority = 11,
+        },
+        {
+            selectors = {"beMenuBlockText"},
+            width = "100%-30",
+            height = "auto",
+            flow = "vertical",
+            valign = "center",
+        },
+        {
+            selectors = {"label", "beMenuBlockDesc"},
+            width = "100%",
+            height = "auto",
+            textWrap = true,
+            fontSize = 13,
+            italics = true,
+            color = Fixed(FIXED.BLOCK_TEXT),
+            opacity = 0.75,
+            tmargin = 1,
+            priority = 10,
         },
         {
             selectors = {"label", "beShelfName"},
@@ -2363,11 +2272,6 @@ local function _blockStyles()
         }
         styles[#styles + 1] = {
             selectors = {"beShelfSwatch", groupClass},
-            bgcolor = Fixed(entry.color),
-            priority = 10,
-        }
-        styles[#styles + 1] = {
-            selectors = {"bePickChip", groupClass},
             bgcolor = Fixed(entry.color),
             priority = 10,
         }

@@ -516,8 +516,8 @@ Block.RegisterHost{
                 return string.format("%s within %s square%s of you.", who, range, range == "1" and "" or "s")
             end,
         },
-        { id = "req", title = "Can only be used when", optional = true, addText = "add a requirement" },
-        { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add step" },
+        { id = "req", title = "Only usable if", optional = true, addText = "add requirement" },
+        { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add block" },
     },
     shelfSections = {
         { title = "Common", fits = "step" },
@@ -569,7 +569,6 @@ Block.RegisterHost{
         if FindBlock(model.blocks, "stub.text") ~= nil then
             result[#result + 1] = { severity = "warning", text = "One sentence is card text only: the game won't deal the opportunity-attack damage back." }
         end
-        result[#result + 1] = { severity = "success", text = "Saves back unchanged." }
         return result
     end,
     demo = {

@@ -249,7 +249,7 @@ local SLOTS = {
             { id = "5", text = "five times" },
         },
     },
-    filter = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ test" },
+    filter = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ requirement" },
 }
 
 --- The record's own fields, by the header slot that shows them.
@@ -707,7 +707,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Only in a mode",
-    desc = "The steps inside only happen when the ability is used in this mode.",
+    desc = "The blocks inside only happen when the ability is used in this mode.",
     sentence = { { text = "Only when used as", bold = true }, " ", { slot = "mode" }, ":" },
     slots = { mode = { kind = "fixed", default = "" } },
     bodies = { { id = "steps", fits = "step" } },
@@ -1084,7 +1084,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Option",
-    desc = "One option of Choose one when used: its name, any extra cost, and the steps that happen with it.",
+    desc = "One option of Choose one when used: its name, any extra cost, and the blocks that happen with it.",
     sentence = { { text = "Option:", bold = true }, " ", { slot = "name" }, ", ", { slot = "cost" }, ". ", { slot = "rules" } },
     slots = {
         name = { kind = "text", default = "", empty = "+ name" },
@@ -1134,7 +1134,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Targets differently",
-    desc = "Put in an option to give it its own distance and targets. The option then replaces the whole ability when picked, so steps outside Choose one when used do not happen with it.",
+    desc = "Put in an option to give it its own distance and targets. The option then replaces the whole ability when picked, so blocks outside Choose one when used do not happen with it.",
     sentence = { { text = "Targets differently:", bold = true }, " ", { slot = "distance" }, " ", { slot = "range" }, ", ", { slot = "count" }, " ", { slot = "target" } },
     slots = { distance = SLOTS.distance, range = SLOTS.range, count = SLOTS.count, target = SLOTS.target },
     fits = { "optiontargets" },
@@ -1151,7 +1151,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Only if Strained",
-    desc = "The steps inside only happen when you are (or are not) Strained.",
+    desc = "The blocks inside only happen when you are (or are not) Strained.",
     sentence = { { text = "Only if", bold = true }, " you are ", { slot = "strain" }, ":" },
     slots = {
         strain = { kind = "choice", default = "strained", options = { { id = "strained", text = "Strained" }, { id = "unstrained", text = "not Strained" } } },
@@ -1188,7 +1188,7 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Only on a tier",
-    desc = "The steps inside only happen on some power roll results.",
+    desc = "The blocks inside only happen on some power roll results.",
     sentence = { { text = "Only on", bold = true }, " ", { slot = "tiers" }, ":" },
     slots = {
         tiers = {
@@ -1232,9 +1232,9 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Only if",
-    desc = "Steps inside only happen to targets that pass a test, such as \"only if the target is prone\". In a tier, use it for results like \"if already slowed, restrained instead\".",
+    desc = "Blocks inside only happen to targets that pass a requirement, such as \"only if the target is prone\". In a tier, use it for results like \"if already slowed, restrained instead\".",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ":" },
-    slots = { test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "Target.Winded", empty = "+ test" } },
+    slots = { test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "Target.Winded", empty = "+ requirement" } },
     bodies = { { id = "steps", fits = "step" } },
     fits = { "step" },
     order = 76,
@@ -1289,10 +1289,10 @@ Block.RegisterBlock{
     family = "logic",
     group = "logic",
     label = "Requirement",
-    desc = "The ability can only be used on a target that passes this test; otherwise the player is told why.",
+    desc = "The ability can only be used on a target that passes this requirement; otherwise the player is told why.",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ", otherwise the player is told: ", { slot = "reason" } },
     slots = {
-        test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ test" },
+        test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ requirement" },
         reason = { kind = "text", default = "", empty = "+ reason" },
     },
     fits = { "requirement" },
@@ -1831,7 +1831,7 @@ Block.RegisterBlock{
     family = "step",
     group = "advanced",
     label = "Advanced",
-    desc = "A step no block reads yet. It is kept exactly as saved; edit it in the Advanced editor.",
+    desc = "A block the Simple editor cannot read yet. It is kept exactly as saved; edit it in the Advanced editor.",
     sentence = { { slot = "summary" } },
     slots = { summary = { kind = "fixed", default = "" } },
     tag = "Advanced",
@@ -2540,12 +2540,12 @@ ABILITY_HOST = {
                 { id = "filter", sentence = { "Only affects a creature if ", { slot = "filter" } }, slots = SLOTS },
             },
         },
-        { id = "req", title = "Can only be used when", optional = true, stack = "requirements", fits = "requirement", stackAddText = "add a requirement" },
-        { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add step" },
+        { id = "req", title = "Only usable if", optional = true, stack = "requirements", fits = "requirement", stackAddText = "add requirement" },
+        { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add block" },
     },
     --the add row at the end of each list inside a block, by the kind of list.
     addTexts = {
-        step = "add step",
+        step = "add block",
         tier = "add result",
         option = "add option",
         optiontargets = "targets differently",
@@ -2577,7 +2577,7 @@ ABILITY_HOST = {
         { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, hint = "The level of automation is noted to players." },
     },
     --names the shelf uses for the blocks that only go in one kind of list.
-    listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Can only be used when" },
+    listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Only usable if" },
     shelfCategories = {
         { title = "Power roll", group = "rolls", blocks = { "ability.powerroll", "tier.potency" } },
         { title = "Harm", group = "harm", blocks = { "ability.damage", "tier.damage", "tier.addeddamage", "ability.destroy" } },
@@ -2664,8 +2664,8 @@ ABILITY_HOST = {
         local result = {}
         local advanced = _countBlocks(model.blocks, "ability.advanced")
         if advanced > 0 then
-            local text = advanced == 1 and "No block reads one of the steps yet: it opens as an Advanced block and saves back unchanged."
-                or string.format("No block reads %d of the steps yet: they open as Advanced blocks and save back unchanged.", advanced)
+            local text = advanced == 1 and "One block can't be read here yet: it opens as an Advanced block and saves back unchanged."
+                or string.format("%d blocks can't be read here yet: they open as Advanced blocks and save back unchanged.", advanced)
             result[#result + 1] = { severity = "warning", text = text }
         end
         local words = _countBlocks(model.blocks, Block.TIER_TEXT_BLOCK)
@@ -2681,8 +2681,8 @@ ABILITY_HOST = {
             end
         end
         if untested > 0 then
-            local text = untested == 1 and "A requirement has no test yet: it stops nothing, and a new one is not saved until it has one."
-                or string.format("%d requirements have no test yet: they stop nothing, and a new one is not saved until it has one.", untested)
+            local text = untested == 1 and "A requirement has nothing to check yet: it stops nothing, and a new one is not saved until it has one."
+                or string.format("%d requirements have nothing to check yet: they stop nothing, and a new one is not saved until it has one.", untested)
             result[#result + 1] = { severity = "warning", text = text }
         end
         local unnamed = 0
@@ -2700,9 +2700,7 @@ ABILITY_HOST = {
         if chooser ~= nil and #((chooser.bodies or {}).options or {}) < 2 then
             result[#result + 1] = { severity = "warning", text = "Choose one when used needs at least two options to be a choice." }
         end
-        if model.savesUnchanged == true then
-            result[#result + 1] = { severity = "success", text = "Saves back unchanged." }
-        elseif model.savesUnchanged == false then
+        if model.savesUnchanged == false then
             result[#result + 1] = { severity = "danger", text = "Saving would change this ability: report it as a Block Editor bug." }
         end
         return result

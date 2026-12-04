@@ -455,7 +455,7 @@ target differently / variations, design 4n); add a requirement; drop-slot precis
   that cannot go there fade (`beNoFit`); the chosen block keeps its ring, a chosen list is
   outlined (`beCursorList`). Not an edit: undo does not touch it.
 - **Headers (decision 4):** smaller, dimmer titles, a faint rule; "optional" only while empty
-  (`emptyFn`); the section strip's mark follows scrolling (`think` on the strip).
+  (`emptyFn`); the section strip's mark follows scrolling (`think` on the strip). (The strip was removed 2026-12-04: HODENT_REVIEW.md P10.)
 - **Drag:** the moved block fades (`beDragSource`); hint slots use the accent. The open slot keeps
   its fixed size (an inline height cannot be cleared reliably afterwards).
 - Still open: the test picker, keyboard paths, the open slot sized to the block, curated Common.

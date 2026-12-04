@@ -8145,6 +8145,7 @@ function creature:CanOpportunityAttack(observerToken, moverToken)
     end
 
     return self:TargetPassesFilter("opportunityattack", moverToken.properties)
+        and self:CanUseAsTrigger(moverToken.properties)
 end
 
 CreatureFilter.Register{
@@ -8152,6 +8153,25 @@ CreatureFilter.Register{
     text = "Can Opportunity Attack",
     description = "This filter controls whether a creature can make an opportunity attack against a target. If any of the filters are false, opportunity attacks cannot be made.",
 }
+
+CreatureFilter.Register{
+    id = "triggersource",
+    text = "Can Use As Trigger",
+    description = "This filter controls which creatures this creature can use as the trigger for its triggered actions and opportunity attacks. If any of the filters are false for a creature, a triggered action that creature set off is not offered.",
+}
+
+--- Whether this creature may take a triggered action that sourceCreature set off. Filter
+--- modifiers under "triggersource" bar particular creatures, e.g. Locratix's Flighty:
+--- "that enemy can't use Locratix as the trigger for any of their triggered actions",
+--- written as the filter Target != ConditionCaster("Flighty").
+--- @param sourceCreature nil|creature the creature whose action set the trigger off
+--- @return boolean
+function creature:CanUseAsTrigger(sourceCreature)
+    if sourceCreature == nil or sourceCreature == self then
+        return true
+    end
+    return (self:TargetPassesFilter("triggersource", sourceCreature))
+end
 
 creature._tmp_triggeredOpportunityAttacks = 0
 

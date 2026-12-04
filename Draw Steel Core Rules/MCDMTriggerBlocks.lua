@@ -34,69 +34,77 @@ TriggerBlocks = {}
       powerRollModifier.keywords.
 ]]
 
---- The merged event list, in menu order: the common ones first (the
---- prototype's order), then the rest. ta / prt: the id each record kind saves.
---- @type {id: string, you: string, other: string, ta?: string, prt?: string, common?: boolean}[]
+--- The merged event list, in menu order, by group. Each group lists its events by how
+--- often the game's own triggers use them (counted over all 1,783 triggers,
+--- 2026-12-03); "Most used" holds the nine used most, so the menu opens on them.
+--- ta / prt: the id each record kind saves.
+--- @type {id: string, you: string, other: string, ta?: string, prt?: string, group: string}[]
 local EVENTS = {
-    { id = "damaged", you = "take damage", other = "takes damage", ta = "losehitpoints", prt = "takedamage", common = true },
-    { id = "struck", you = "are targeted by a strike", other = "is targeted by a strike", ta = "targetwithability", prt = "strike", common = true },
-    { id = "rolls", you = "make a power roll", other = "makes a power roll", ta = "rollpower", prt = "powerroll", common = true },
-    { id = "dealsdamage", you = "deal damage", other = "deals damage", ta = "dealdamage", prt = "dealdamage", common = true },
-    { id = "forcemoved", you = "are force moved", other = "is force moved", ta = "forcemove", prt = "forcemoved", common = true },
-    { id = "startturn", you = "start your turn", other = "starts their turn", ta = "beginturn", common = true },
-    { id = "endturn", you = "end your turn", other = "ends their turn", ta = "endturn", common = true },
-    { id = "winded", you = "become winded", other = "becomes winded", ta = "winded", common = true },
-    { id = "zero", you = "drop to 0 Stamina", other = "drops to 0 Stamina", ta = "zerohitpoints", common = true },
-    { id = "dies", you = "die", other = "dies", ta = "creaturedeath", common = true },
-    { id = "condition", you = "gain a condition", other = "gains a condition", ta = "inflictcondition", common = true },
-    { id = "usesability", you = "use an ability", other = "uses an ability", ta = "useability", common = true },
-    { id = "finishmove", you = "finish moving", other = "finishes moving", ta = "finishmove", common = true },
-    { id = "drawsteel", you = "roll initiative", other = "rolls initiative", ta = "rollinitiative", common = true },
+    { id = "damaged", you = "take damage", other = "takes damage", ta = "losehitpoints", prt = "takedamage", group = "Most used" },
+    { id = "startturn", you = "start your turn", other = "starts their turn", ta = "beginturn", group = "Most used" },
+    { id = "endturn", you = "end your turn", other = "ends their turn", ta = "endturn", group = "Most used" },
+    { id = "dies", you = "die", other = "dies", ta = "creaturedeath", group = "Most used" },
+    { id = "dealsdamage", you = "deal damage", other = "deals damage", ta = "dealdamage", prt = "dealdamage", group = "Most used" },
+    { id = "condition", you = "gain a condition", other = "gains a condition", ta = "inflictcondition", group = "Most used" },
+    { id = "drawsteel", you = "roll initiative", other = "rolls initiative", ta = "rollinitiative", group = "Most used" },
+    { id = "zero", you = "drop to 0 Stamina", other = "drops to 0 Stamina", ta = "zerohitpoints", group = "Most used" },
+    { id = "usesability", you = "use an ability", other = "uses an ability", ta = "useability", group = "Most used" },
 
-    { id = "attack", you = "attack an enemy", other = "attacks an enemy", ta = "attack" },
-    { id = "forcemoves", you = "force move a creature", other = "force moves a creature", prt = "forcemove" },
-    { id = "casting", you = "start using an ability", other = "starts using an ability", prt = "casting" },
-    { id = "move", you = "start moving", other = "starts moving", ta = "move" },
-    { id = "teleport", you = "teleport", other = "teleports", ta = "teleport" },
-    { id = "teleportmove", you = "teleport as movement", other = "teleports as movement", ta = "teleportmove" },
-    { id = "startround", you = "a round starts", other = "a round starts", ta = "beginround" },
-    { id = "endround", you = "a round ends", other = "a round ends", ta = "endround" },
-    { id = "endcombat", you = "combat ends", other = "combat ends", ta = "endcombat" },
-    { id = "collide", you = "collide with a creature or object", other = "collides with a creature or object", ta = "collide" },
-    { id = "fall", you = "land from a fall", other = "lands from a fall", ta = "fall" },
-    { id = "fallenon", you = "have a creature land on you from a fall", other = "has a creature land on them from a fall", ta = "fallenon" },
-    { id = "wallbreak", you = "break through a wall", other = "breaks through a wall", ta = "wallbreak" },
-    { id = "dying", you = "become dying", other = "becomes dying", ta = "dying" },
-    { id = "savefail", you = "fail a saving throw", other = "fails a saving throw", ta = "savefail" },
-    { id = "fumble", you = "fumble an attack", other = "fumbles an attack", ta = "fumble" },
-    { id = "miss", you = "miss with an attack", other = "misses with an attack", ta = "miss" },
-    { id = "attacked", you = "are attacked", other = "is attacked", ta = "attacked" },
-    { id = "kill", you = "kill a creature", other = "kills a creature", ta = "kill" },
-    { id = "startrespite", you = "start a respite", other = "starts a respite", ta = "startrespite" },
-    { id = "endrespite", you = "finish a respite", other = "finishes a respite", ta = "endrespite" },
-    { id = "custom", you = "set off a custom trigger", other = "sets off a custom trigger", ta = "custom" },
-    { id = "linked", you = "set off a linked trigger", other = "sets off a linked trigger", ta = "linkedtrigger" },
-    { id = "movethrough", you = "move through a creature's space", other = "moves through a creature's space", ta = "movethrough" },
-    { id = "finishability", you = "finish using an ability", other = "finishes using an ability", ta = "finishability" },
-    { id = "usesignature", you = "use a signature strike or area ability", other = "uses a signature strike or area ability", ta = "castsignature" },
-    { id = "usetriggered", you = "use a triggered action", other = "uses a triggered action", ta = "usetriggeredaction" },
-    { id = "regainstamina", you = "regain Stamina", other = "regains Stamina", ta = "regainhitpoints" },
-    { id = "gaintempstamina", you = "gain temporary Stamina", other = "gains temporary Stamina", ta = "gaintempstamina" },
-    { id = "useresource", you = "use a resource", other = "uses a resource", ta = "useresource" },
-    { id = "gainresource", you = "gain a resource", other = "gains a resource", ta = "gainresource" },
-    { id = "earnvictory", you = "earn a Victory", other = "earns a Victory", ta = "earnvictory" },
-    { id = "departadjacent", you = "move away from a creature", other = "moves away from a creature", ta = "departadjacent" },
-    { id = "leaveadjacent", you = "have a creature move away from you", other = "has a creature move away from them", ta = "leaveadjacent" },
-    { id = "leaveadjacentorshift", you = "have a creature move or shift away from you", other = "has a creature move or shift away from them", ta = "leaveadjacentorshift" },
-    { id = "prestartturn", you = "are about to start your turn", other = "is about to start their turn", ta = "prestartturn" },
-    { id = "reactiveroll", you = "make a reactive roll against damage", other = "makes a reactive roll against damage", ta = "saveagainstdamage" },
-    { id = "squadminions", you = "lose minions from your squad", other = "loses minions from their squad", ta = "squadminiondeaths" },
-    { id = "placed", you = "are placed on the map", other = "is placed on the map", ta = "placedonmap" },
-    { id = "pressureplate", you = "step on a pressure plate", other = "steps on a pressure plate", ta = "pressureplate" },
-    { id = "pressureplateoff", you = "step off a pressure plate", other = "steps off a pressure plate", ta = "pressureplateoff" },
-    { id = "objectdestroyed", you = "are destroyed (objects)", other = "is destroyed (objects)", ta = "objectdestroyed" },
-    { id = "objectturnstart", you = "any turn starts (objects)", other = "any turn starts (objects)", ta = "objectturnstart" },
-    { id = "objectturnend", you = "any turn ends (objects)", other = "any turn ends (objects)", ta = "objectturnend" },
+    { id = "struck", you = "are targeted by a strike", other = "is targeted by a strike", ta = "targetwithability", prt = "strike", group = "Strikes and rolls" },
+    { id = "rolls", you = "make a power roll", other = "makes a power roll", ta = "rollpower", prt = "powerroll", group = "Strikes and rolls" },
+    { id = "attack", you = "attack an enemy", other = "attacks an enemy", ta = "attack", group = "Strikes and rolls" },
+    { id = "kill", you = "kill a creature", other = "kills a creature", ta = "kill", group = "Strikes and rolls" },
+    { id = "attacked", you = "are attacked", other = "is attacked", ta = "attacked", group = "Strikes and rolls" },
+    { id = "savefail", you = "fail a saving throw", other = "fails a saving throw", ta = "savefail", group = "Strikes and rolls" },
+    { id = "reactiveroll", you = "make a reactive roll against damage", other = "makes a reactive roll against damage", ta = "saveagainstdamage", group = "Strikes and rolls" },
+    { id = "miss", you = "miss with an attack", other = "misses with an attack", ta = "miss", group = "Strikes and rolls" },
+    { id = "fumble", you = "fumble an attack", other = "fumbles an attack", ta = "fumble", group = "Strikes and rolls" },
+
+    { id = "finishmove", you = "finish moving", other = "finishes moving", ta = "finishmove", group = "Movement" },
+    { id = "forcemoved", you = "are force moved", other = "is force moved", ta = "forcemove", prt = "forcemoved", group = "Movement" },
+    { id = "movethrough", you = "move through a creature's space", other = "moves through a creature's space", ta = "movethrough", group = "Movement" },
+    { id = "move", you = "start moving", other = "starts moving", ta = "move", group = "Movement" },
+    { id = "fall", you = "land from a fall", other = "lands from a fall", ta = "fall", group = "Movement" },
+    { id = "collide", you = "collide with a creature or object", other = "collides with a creature or object", ta = "collide", group = "Movement" },
+    { id = "teleport", you = "teleport", other = "teleports", ta = "teleport", group = "Movement" },
+    { id = "departadjacent", you = "move away from a creature", other = "moves away from a creature", ta = "departadjacent", group = "Movement" },
+    { id = "leaveadjacent", you = "have a creature move away from you", other = "has a creature move away from them", ta = "leaveadjacent", group = "Movement" },
+    { id = "leaveadjacentorshift", you = "have a creature move or shift away from you", other = "has a creature move or shift away from them", ta = "leaveadjacentorshift", group = "Movement" },
+    { id = "fallenon", you = "have a creature land on you from a fall", other = "has a creature land on them from a fall", ta = "fallenon", group = "Movement" },
+    { id = "forcemoves", you = "force move a creature", other = "force moves a creature", prt = "forcemove", group = "Movement" },
+    { id = "teleportmove", you = "teleport as movement", other = "teleports as movement", ta = "teleportmove", group = "Movement" },
+    { id = "wallbreak", you = "break through a wall", other = "breaks through a wall", ta = "wallbreak", group = "Movement" },
+
+    { id = "startround", you = "a round starts", other = "a round starts", ta = "beginround", group = "Turns, rounds and combat" },
+    { id = "endcombat", you = "combat ends", other = "combat ends", ta = "endcombat", group = "Turns, rounds and combat" },
+    { id = "prestartturn", you = "are about to start your turn", other = "is about to start their turn", ta = "prestartturn", group = "Turns, rounds and combat" },
+    { id = "endround", you = "a round ends", other = "a round ends", ta = "endround", group = "Turns, rounds and combat" },
+
+    { id = "dying", you = "become dying", other = "becomes dying", ta = "dying", group = "Stamina" },
+    { id = "winded", you = "become winded", other = "becomes winded", ta = "winded", group = "Stamina" },
+    { id = "regainstamina", you = "regain Stamina", other = "regains Stamina", ta = "regainhitpoints", group = "Stamina" },
+    { id = "gaintempstamina", you = "gain temporary Stamina", other = "gains temporary Stamina", ta = "gaintempstamina", group = "Stamina" },
+
+    { id = "custom", you = "set off a custom trigger", other = "sets off a custom trigger", ta = "custom", group = "Abilities" },
+    { id = "finishability", you = "finish using an ability", other = "finishes using an ability", ta = "finishability", group = "Abilities" },
+    { id = "casting", you = "start using an ability", other = "starts using an ability", prt = "casting", group = "Abilities" },
+    { id = "usetriggered", you = "use a triggered action", other = "uses a triggered action", ta = "usetriggeredaction", group = "Abilities" },
+    { id = "usesignature", you = "use a signature strike or area ability", other = "uses a signature strike or area ability", ta = "castsignature", group = "Abilities" },
+    { id = "linked", you = "set off a linked trigger", other = "sets off a linked trigger", ta = "linkedtrigger", group = "Abilities" },
+
+    { id = "endrespite", you = "finish a respite", other = "finishes a respite", ta = "endrespite", group = "Resources and respites" },
+    { id = "useresource", you = "use a resource", other = "uses a resource", ta = "useresource", group = "Resources and respites" },
+    { id = "gainresource", you = "gain a resource", other = "gains a resource", ta = "gainresource", group = "Resources and respites" },
+    { id = "startrespite", you = "start a respite", other = "starts a respite", ta = "startrespite", group = "Resources and respites" },
+    { id = "earnvictory", you = "earn a Victory", other = "earns a Victory", ta = "earnvictory", group = "Resources and respites" },
+
+    { id = "placed", you = "are placed on the map", other = "is placed on the map", ta = "placedonmap", group = "Minions and objects" },
+    { id = "squadminions", you = "lose minions from your squad", other = "loses minions from their squad", ta = "squadminiondeaths", group = "Minions and objects" },
+    { id = "pressureplate", you = "step on a pressure plate", other = "steps on a pressure plate", ta = "pressureplate", group = "Minions and objects" },
+    { id = "pressureplateoff", you = "step off a pressure plate", other = "steps off a pressure plate", ta = "pressureplateoff", group = "Minions and objects" },
+    { id = "objectdestroyed", you = "are destroyed (objects)", other = "is destroyed (objects)", ta = "objectdestroyed", group = "Minions and objects" },
+    { id = "objectturnstart", you = "any turn starts (objects)", other = "any turn starts (objects)", ta = "objectturnstart", group = "Minions and objects" },
+    { id = "objectturnend", you = "any turn ends (objects)", other = "any turn ends (objects)", ta = "objectturnend", group = "Minions and objects" },
 }
 
 --- Who sets a trigger off, and what each record kind saves it as (nil: that
@@ -182,7 +190,8 @@ function TriggerBlocks.Events()
             other = event.other,
             ta = event.ta,
             prt = event.prt,
-            common = event.common,
+            group = event.group,
+            common = event.group == EVENTS[1].group,
             order = index,
             symbols = event.ta ~= nil and _symbols(engine[event.ta]) or nil,
         }
@@ -195,7 +204,7 @@ function TriggerBlocks.Events()
     for id, def in pairs(engine) do
         if not named[id] then
             local words = string.lower(tostring(def.text or id))
-            extra[#extra + 1] = { id = "ta:" .. id, you = words, other = words, ta = id, symbols = _symbols(def) }
+            extra[#extra + 1] = { id = "ta:" .. id, you = words, other = words, ta = id, group = "Other", symbols = _symbols(def) }
         end
     end
     table.sort(extra, function(a, b) return a.id < b.id end)
@@ -986,7 +995,8 @@ local function _eventOptions(kind, person)
         for _, entry in ipairs(Block.All("trigger")) do
             --- @cast entry BlockTrigger
             if entry[kind] ~= nil then
-                result[#result + 1] = { id = entry.id, text = entry[person], group = entry.common and 1 or 2 }
+                --a named group draws a heading in the menu.
+                result[#result + 1] = { id = entry.id, text = entry[person], group = entry.group or "Other" }
             end
         end
         local raw = _unraw(kind, value)
@@ -1021,8 +1031,79 @@ local AFFECTS = {
     { id = "abilitycaster", text = "the creature using the ability" },
     { id = "abilitytarget", text = "the ability's target" },
     { id = "triggerer", text = "you (the trigger's owner)" },
-    { id = "map", text = "a place on the map" },
+    { id = "map", text = "every creature in the encounter" },
+    { id = "pathmoved", text = "the squares moved through" },
+    { id = "pathmovednodest", text = "the squares moved through, not where it ended" },
+    { id = "aura", text = "creatures in the aura" },
 }
+
+--a power roll trigger's steps run inside the roll (as the roll's custom trigger), so
+--they land on you, an area, or a creature in the roll (ActivatedAbilityEditor.lua
+--g_customTriggerTargetOptions); the event-based choices never apply to them.
+local PRT_AFFECTS = { self = true, all = true, map = true, abilitycaster = true, abilitytarget = true, triggerer = true }
+
+--- Who a trigger's steps can affect for the event it has: the engine's own rule
+--- (TriggeredAbility.TargetTypes, each with its condition: "the attacker" only
+--- where the event has one), and "the creature moved away from" only on that
+--- event. The current choice always stays in the list.
+--- @param value any
+--- @param values? table the row's values: kind, event and who
+--- @return {id: string, text: string}[]
+local function _affectsOptions(value, values)
+    if values == nil then
+        return _withCurrent(AFFECTS, value)
+    end
+    local allowed = {}
+    if values.kind == "prt" then
+        allowed = PRT_AFFECTS
+    else
+        local engineId = nil
+        for _, event in ipairs(Block.All("trigger")) do
+            --- @cast event BlockTrigger
+            if event.id == values.event then
+                engineId = event.ta
+            end
+        end
+        local targetTypes = rawget(_G, "TriggeredAbility") ~= nil and TriggeredAbility.TargetTypes or nil
+        if engineId == nil or targetTypes == nil then
+            return _withCurrent(AFFECTS, value)
+        end
+        local whoId = "self"
+        for _, who in ipairs(WHO) do
+            if who.id == values.who and who.ta ~= nil then
+                whoId = who.ta
+            end
+        end
+        --what the engine's conditions read from an ability: its event and who sets it off.
+        local probe = { trigger = engineId, subject = whoId, silent = false }
+        function probe:try_get(key, default)
+            local found = rawget(self, key)
+            if found == nil then
+                return default
+            end
+            return found
+        end
+        for _, targetType in ipairs(targetTypes) do
+            local ok, passes = true, true
+            if targetType.condition ~= nil then
+                ok, passes = pcall(targetType.condition, probe)
+            end
+            if ok and passes then
+                allowed[targetType.id] = true
+            end
+        end
+        if engineId == "departadjacent" then
+            allowed.departedcreature = true
+        end
+    end
+    local result = {}
+    for _, option in ipairs(AFFECTS) do
+        if allowed[option.id] then
+            result[#result + 1] = option
+        end
+    end
+    return _withCurrent(result, value)
+end
 
 local SLOTS = {
     name = AbilityBlocks.Slots.name,
@@ -1087,9 +1168,7 @@ local SLOTS = {
     affects = {
         kind = "choice",
         default = "subject",
-        options = function(value)
-            return _withCurrent(AFFECTS, value)
-        end,
+        options = _affectsOptions,
     },
 }
 
@@ -1154,6 +1233,19 @@ end
 --- @return boolean
 local function _byYou(values)
     return values.who == "self"
+end
+
+--- Whether the chosen event also has a power roll trigger form (take damage, a
+--- strike, a power roll...): only then is "it cannot change the roll" worth saying.
+--- @param values table
+--- @return boolean
+local function _eventHasRollForm(values)
+    for _, event in ipairs(EVENTS) do
+        if event.id == values.event then
+            return event.prt ~= nil
+        end
+    end
+    return false
 end
 
 --- Whether a resource is chosen, for the cost rows.
@@ -1261,7 +1353,9 @@ local SECTIONS = {
             { id = "whenother", sentence = { "When ", { slot = "who" }, " within ", { slot = "range" }, " squares ", { slot = "event" } }, slots = SLOTS, when = _for("ta", function(values) return not _byYou(values) end) },
             { id = "whenprt", sentence = { "When ", { slot = "whoPrt" }, " ", { slot = "eventPrtYou" } }, slots = SLOTS, when = _for("prt", _byYou) },
             { id = "whenprtother", sentence = { "When ", { slot = "whoPrt" }, " within ", { slot = "range" }, " squares ", { slot = "eventPrt" } }, slots = SLOTS, when = _for("prt", function(values) return not _byYou(values) end) },
-            { id = "after", sentence = { "It happens after the event, so it cannot change the roll." }, when = _for("ta") },
+            --a triggered ability runs after its event; changing the roll is a Power Roll
+            --Trigger's job, a different modifier type, so the line says where to go.
+            { id = "after", sentence = { "It happens after the event. To change the roll instead, use a Power Roll Trigger." }, when = _for("ta", _eventHasRollForm) },
             { id = "askfirst", sentence = { "It ", { slot = "askFirst" } }, slots = SLOTS, when = _for("ta") },
             { id = "during", sentence = { "It happens during the roll, and can change it." }, when = _for("prt") },
             { id = "cond", sentence = { "Only triggers if ", { slot = "condition" } }, slots = SLOTS, when = _for("ta") },
@@ -2244,7 +2338,7 @@ local function _cardPlace(record)
     return _listHolding(root, record)
 end
 
-local CARD_NO_PLACE = "could not find where this trigger is kept, so its card cannot be added"
+local CARD_NO_PLACE = "could not find where this trigger is kept, so its Display Tooltip cannot be added"
 
 --- @type BlockPartner
 local CARD = {
@@ -2299,8 +2393,8 @@ SLOTS.card = {
     kind = "choice",
     default = "on",
     options = {
-        { id = "on", text = "shows a triggered ability card" },
-        { id = "off", text = "has no display card" },
+        { id = "on", text = "has a Display Tooltip" },
+        { id = "off", text = "has no Display Tooltip" },
     },
 }
 
@@ -2377,9 +2471,9 @@ Block.RegisterHost{
     end,
     --the card toggle sits right above the card it turns on or off.
     cardRows = {
-        { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS },
+        { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS, hint = "A tooltip is generated for the player." },
         --how much the app runs it (a power roll trigger has no such setting).
-        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, when = _for("ta") },
+        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, when = _for("ta"), hint = "The level of automation is noted to players." },
     },
     sections = SECTIONS,
     partner = CARD,
@@ -2394,8 +2488,27 @@ Block.RegisterHost{
     lists = { rollChanges = ROLL_CHANGE_LIST },
     checks = function(model)
         local result = {}
-        if (model.values or {}).kind == "ta" and #(model.rollChanges or {}) > 0 then
+        local values = model.values or {}
+        if values.kind == "ta" and #(model.rollChanges or {}) > 0 then
             result[#result + 1] = { severity = "warning", text = "Roll changes only work on a power roll trigger. This is a triggered ability, so they are not saved." }
+        end
+        --a choice kept from before the event changed ("the attacker" on start of turn):
+        --the engine would find no one there, so say so rather than drop it.
+        local affects = values.affects
+        if affects ~= nil then
+            local fits = false
+            for _, option in ipairs(_affectsOptions(nil, values)) do
+                fits = fits or option.id == affects
+            end
+            if not fits then
+                local words = tostring(affects)
+                for _, option in ipairs(AFFECTS) do
+                    if option.id == affects then
+                        words = option.text
+                    end
+                end
+                result[#result + 1] = { severity = "warning", text = string.format("Who its steps affect: \"%s\" doesn't apply to this event. Pick someone else.", words) }
+            end
         end
         if model.savesUnchanged == true then
             result[#result + 1] = { severity = "success", text = "Saves back unchanged." }
@@ -2451,9 +2564,6 @@ local TRIGGER_TARGETS = {
     subject = true, attacker = true, departedcreature = true, casttargets = true, pathmoved = true,
     pathmovednodest = true, abilitycaster = true, abilitytarget = true, triggerer = true,
 }
-
---the categories other pages pick from: losing one is warned about (copy row 12).
-local PICKED_CATEGORIES = { ["Signature Ability"] = true, ["Heroic Ability"] = true }
 
 --- Which kind a modifier is: "ability", "triggered", or nil (neither).
 --- @param modifier table
@@ -2620,91 +2730,6 @@ local function _convert(modifier, toKind, stash, live)
     return modifier
 end
 
---- The names of abilities that use this one by name (copy row 11), in its stored entry.
---- @param live table
---- @param name string
---- @return string[]
-local function _usedByName(live, name)
-    local result = {}
-    local root = _rootOf(live)
-    if root == nil or name == "" then
-        return result
-    end
-    local wanted = string.lower(name)
-    local seen = {}
-    local function Walk(obj, owner, depth)
-        if type(obj) ~= "table" or depth > 20 or seen[obj] then
-            return
-        end
-        seen[obj] = true
-        local typeName, ownName = nil, nil
-        pcall(function()
-            typeName = obj.typeName
-            ownName = rawget(obj, "name")
-        end)
-        if typeName == "ActivatedAbility" or typeName == "TriggeredAbility" then
-            owner = ownName or owner
-        end
-        local named = rawget(obj, "namedAbility")
-        if type(named) == "string" and string.lower(named) == wanted and owner ~= nil and string.lower(owner) ~= wanted then
-            result[#result + 1] = owner
-        end
-        pcall(function()
-            for _, value in pairs(obj) do
-                Walk(value, owner, depth + 1)
-            end
-        end)
-    end
-    Walk(root, nil, 0)
-    return result
-end
-
---- What the editor says before Save when the kind changed (copy rows 3-5, 11-13).
---- @param fromKind string the kind it was saved as
---- @param toKind string the kind shown now
---- @param model table
---- @param live table the live modifier
---- @param start table the modifier as it was when the session started
---- @return string[]
-local function _notes(fromKind, toKind, model, live, start)
-    if fromKind == toKind then
-        return {}
-    end
-    local values = model.values or {}
-    local lines = {}
-    if toKind == "triggered" then
-        if values.card == "on" then
-            lines[#lines + 1] = "When you save, this becomes a triggered ability. It leaves the action bar and appears with its card among the triggered actions. You can switch it back later."
-        else
-            lines[#lines + 1] = "When you save, this becomes a triggered ability. It leaves the action bar and is listed with the feature, with no card. You can switch it back later."
-        end
-        local ability = _kindOf(start) == "ability" and rawget(start, "activatedAbility") or nil
-        local category = ability ~= nil and rawget(ability, "categorization") or nil
-        if category ~= nil and PICKED_CATEGORIES[category] then
-            lines[#lines + 1] = string.format("It will no longer be a %s, so anything that offers a choice of %ss won't list it.", category, category)
-        end
-        local name = tostring(values.name or model.name or "")
-        local users = _usedByName(live, name)
-        if #users > 0 then
-            lines[#lines + 1] = string.format("%s use this ability by name. As a triggered ability, they won't find it.", table.concat(users, ", "))
-        end
-    else
-        lines[#lines + 1] = "When you save, this becomes an ability. It moves to the action bar, and what sets it off and its condition are removed. You can switch it back later."
-        local trigger = _kindOf(start) == "triggered" and rawget(start, "triggeredAbility") or nil
-        local targetType = trigger ~= nil and rawget(trigger, "targetType") or nil
-        if targetType ~= nil and TRIGGER_TARGETS[targetType] then
-            local who = targetType
-            for _, option in ipairs(AFFECTS) do
-                if option.id == targetType then
-                    who = option.text
-                end
-            end
-            lines[#lines + 1] = string.format("Its steps affected %s. As an ability, they affect creatures you target.", who)
-        end
-    end
-    return lines
-end
-
 --- A card beside the live modifier with this name, other than one to ignore.
 --- @param live table
 --- @param name string
@@ -2781,7 +2806,6 @@ Block.RegisterKindSwitch{
             model.values.card = "on"
         end
     end,
-    notes = _notes,
     --a trigger switched to an ability: its card goes, unless another trigger uses it
     --or the ability already had it when this session started (R3).
     afterSave = function(live, fromKind, toKind, stash, start)

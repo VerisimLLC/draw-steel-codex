@@ -273,6 +273,31 @@ local function _issue(check)
     }
 end
 
+--the card's long text boxes: an input does not grow with its text, so its height is
+--set from the lines the text needs at its width (beCardInputLong: 13 px text).
+local CARD_INPUT = { CHAR_WIDTH = 6.6, LINE_HEIGHT = 18, PAD = 8, MIN = 64, MAX = 260 }
+
+--- Sets a long card text box's height to fit its text, between three lines and
+--- about twelve (past that it scrolls).
+--- @param input Input
+--- @param text string
+local function _fitCardInput(input, text)
+    local width = input.selfStyle.width
+    if type(width) ~= "number" then
+        width = 300
+    end
+    local perLine = math.max(10, math.floor((width - 12) / CARD_INPUT.CHAR_WIDTH))
+    local lines = 0
+    for paragraph in (text .. "\n"):gmatch("(.-)\n") do
+        lines = lines + math.max(1, math.ceil(#paragraph / perLine))
+    end
+    --one spare line, so the next words have room before the box grows.
+    local height = (lines + 1) * CARD_INPUT.LINE_HEIGHT + CARD_INPUT.PAD
+    input.selfStyle.height = math.max(CARD_INPUT.MIN, math.min(CARD_INPUT.MAX, height))
+    --the scrollbar only once the text is longer than the box can show.
+    input.verticalScrollbar = height > CARD_INPUT.MAX
+end
+
 --- Types over one line of the card where it sits: the line hides and a text
 --- box takes its place. A change saves as one undo step; Escape cancels.
 --- @param line Panel the card's label (or the "+ add" link)
@@ -321,12 +346,22 @@ local function _editCardLine(line, entry)
         end)
     end
     input = gui.Input{
-        classes = {"beCardInput"},
+        --flavor and effect text: a box as wide as the card that grows with the text,
+        --so the whole paragraph shows while it is typed over.
+        classes = {"beCardInput", entry.multiline and "beCardInputLong" or nil},
         text = entry.value or "",
+        multiline = entry.multiline == true,
         lineType = entry.multiline and "MultiLineNewLine" or "MultiLineSubmit",
         selectAllOnFocus = false,
+        editlag = 0.1,
         create = function(element)
             element.hasInputFocus = true
+        end,
+        edit = function(element)
+            --- @cast element Input
+            if entry.multiline then
+                _fitCardInput(element, element.text or "")
+            end
         end,
         submit = function()
             Finish()
@@ -346,6 +381,14 @@ local function _editCardLine(line, entry)
             end
         end,
     }
+    if entry.multiline then
+        --as wide as the line it replaces (the card's text column), and tall enough for the text.
+        local width = line.renderedWidth
+        if type(width) == "number" and width > 40 then
+            input.selfStyle.width = width
+        end
+        _fitCardInput(input, entry.value or "")
+    end
     line:SetClass("collapsed", true)
     local children = parent.children
     for i, child in ipairs(children) do
@@ -381,7 +424,7 @@ local function _editableCard(card, entries)
                 _editCardLine(element, entry)
             end,
             linger = function(element)
-                gui.Tooltip(T("blockeditor.card.edit", { what = entry.what }))(element)
+                BlockEditor.Tooltip(T("blockeditor.card.edit", { what = entry.what }))(element)
             end,
         }
     end

@@ -33,7 +33,7 @@ local mod = dmhub.GetModLoading()
 --- @class BlockSlot
 --- @field kind string which control edits it: "number", "choice", "stat", "test", "text", "formula", "many" (a list of chips), ...
 --- @field default any the value a new block starts with; a list of option ids for "many"
---- @field options? {id: string, text: string, group?: integer|string}[]|fun(value?: any): {id: string, text: string, group?: integer|string}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time with the slot's value, for lists read from data tables or choices that build on the value. A change of group draws a line in the menu, or a heading in a searchable picker when the group is words
+--- @field options? {id: string, text: string, group?: integer|string}[]|fun(value?: any, values?: table): {id: string, text: string, group?: integer|string}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time with the slot's value and the row's other values, for lists read from data tables or choices that build on the value or depend on another slot. A change of group draws a line in the menu, or a heading in a searchable picker when the group is words
 --- @field style? string how its word looks: "formula" draws it in the mono font
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
 --- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
@@ -98,6 +98,7 @@ local mod = dmhub.GetModLoading()
 --- @field sentence BlockSentencePart[]
 --- @field slots? table<string, BlockSlot>
 --- @field when? fun(values: table): boolean shows the row only while this is true (a count only once there is a limit)
+--- @field hint? string what the row means, behind an "i" at its end
 
 --- One section of a host's page (plan section 6).
 --- @class BlockHostSection
@@ -203,7 +204,6 @@ local mod = dmhub.GetModLoading()
 --- @field wrap fun(container: table, saved: table, kind: string): table the container with a saved record put back in
 --- @field convert fun(container: table, toKind: string, stash: table, live: table): table a copy of the container as the other kind; stash keeps what each kind dropped, for switching back
 --- @field afterOpen? fun(model: table, kind: string) adjusts a switched record's model when it opens (a new trigger's card)
---- @field notes? fun(fromKind: string, toKind: string, model: table, live: table, start: table): string[] what Save will do, said before it
 --- @field afterSave? fun(live: table, fromKind: string, toKind: string, stash: table, start: table) tidies up after a kind-changing Save (a card no longer used)
 
 --- A list of blocks a host keeps in one record field, besides its steps (an
@@ -283,7 +283,8 @@ local mod = dmhub.GetModLoading()
 --- @field other string the event after "When an ally" ("takes damage")
 --- @field ta? string the triggered ability event id it saves as ("losehitpoints")
 --- @field prt? string the power roll trigger event id it saves as ("takedamage")
---- @field common? boolean listed first in the event menu
+--- @field common? boolean in the first group of the event menu (the most used)
+--- @field group? string the heading it is listed under in the event menu ("Most used", "Movement")
 --- @field symbols? table<string, {name: string, type: string, desc?: string, prose?: string, options?: string}> what the event provides to formulas, by symbol id
 --- @field order? number
 
@@ -928,11 +929,12 @@ end
 --- A slot's options, asking for them when they are a function.
 --- @param slot BlockSlot
 --- @param value? any the slot's value, for options that build on it
---- @return {id: string, text: string, group?: integer}[]
-function Block.SlotOptions(slot, value)
+--- @param values? table the other values in the row, for options that depend on them (who a trigger affects depends on its event)
+--- @return {id: string, text: string, group?: integer|string}[]
+function Block.SlotOptions(slot, value, values)
     local options = slot.options
     if type(options) == "function" then
-        local ok, result = pcall(options, value)
+        local ok, result = pcall(options, value, values)
         if ok and type(result) == "table" then
             return result
         end

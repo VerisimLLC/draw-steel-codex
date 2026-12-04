@@ -88,9 +88,11 @@ BEStyles.FIXED = {
     WORD_REST = "#00000055",
     WORD_HOVER = "#ffffff70",
     CHIP = "#14141438",
-    -- A changeable word in the editor, as Body Banks draws one: a dotted line
-    -- under it, and a light outlined fill under the pointer or while its menu is open.
-    WORD_EDGE = "#ffffff99",
+    -- A changeable word in the editor: a solid line under it and a faint dark wash,
+    -- so it reads as changeable on every block colour (a dotted line alone was hard
+    -- to see); a light outlined fill under the pointer or while its menu is open.
+    WORD_EDGE = "#ffffffd9",
+    WORD_FILL_REST = "#00000030",
     WORD_FILL_HOT = "#ffffff2e",
     WORD_EDGE_HOT = "#ffffffb3",
     -- A dark inset of the block's own colour (keyword chips).
@@ -401,7 +403,7 @@ local function _editorChromeStyles()
         --a later rule, so its padding wins over the title bar's.
         -- The window's minimize button, beside its close button.
         {
-            --the kind switch at the top of the page, its hint, and what Save will do.
+            --the kind switch, first in the page's first section, and why it is off.
             selectors = {"beSwitchBox"},
             width = "100%",
             height = "auto",
@@ -417,22 +419,6 @@ local function _editorChromeStyles()
             color = "@fgMuted",
             lmargin = 4,
             tmargin = 2,
-        },
-        {
-            selectors = {"label", "beSwitchNotes"},
-            width = "100%",
-            height = "auto",
-            textWrap = true,
-            fontSize = 14,
-            color = "@fg",
-            hpad = 10,
-            vpad = 8,
-            tmargin = 6,
-            borderBox = true,
-            bgimage = true,
-            bgcolor = "@bgAlt",
-            border = {x1 = 3, x2 = 0, y1 = 0, y2 = 0},
-            borderColor = "@accent",
         },
         {
             --the mark beside Save: muted when saved, the accent while unsaved.
@@ -645,20 +631,21 @@ local function _editorChromeStyles()
             priority = 12,
         },
 
-        -- The "i" beside a control: its hint shows on hover.
+        -- The "i" beside a control: its hint shows on hover. The same near-white as an
+        -- editable word's underline, so it shows on the gold plates as well as the dark ones.
         {
             selectors = {"beInfoIcon"},
-            width = 18,
-            height = 18,
+            width = 20,
+            height = 20,
             halign = "left",
             valign = "center",
             lmargin = 10,
             bgimage = "phosphor/info.png",
-            bgcolor = "@fgMuted",
+            bgcolor = Fixed(FIXED.WORD_EDGE),
         },
         {
             selectors = {"beInfoIcon", "hover"},
-            bgcolor = "@fgStrong",
+            bgcolor = "#ffffff",
         },
         -- "This is [an ability | a triggered ability]"
         {
@@ -1050,7 +1037,7 @@ local function _editorChromeStyles()
             borderColor = "@accent",
             priority = 12,
         },
-        -- "Click any text on the card to change it.", above the card: a pencil on a soft strip.
+        -- "Click any text to override it", above the card: a pencil on a soft strip.
         {
             selectors = {"beCardEditHint"},
             width = "100%",
@@ -1120,6 +1107,20 @@ local function _editorChromeStyles()
             minHeight = 28,
             fontSize = 13,
             vmargin = 2,
+        },
+        -- Flavor and effect text: the card's full width, at least three lines, growing
+        -- with the text up to about twelve before it scrolls.
+        {
+            selectors = {"beCardInputLong"},
+            halign = "left",
+            minHeight = 64,
+            maxHeight = 260,
+            wrap = true,
+            textAlignment = "topleft",
+            hpad = 6,
+            vpad = 4,
+            borderBox = true,
+            priority = 5,
         },
         -- The "Paste ability text" box.
         {
@@ -1338,6 +1339,144 @@ local function _editorChromeStyles()
 
         -- The amount picker (Slots.lua): a title, what the slot is now, a
         -- search, then one row per kind of amount with its example.
+        -- The editor's menu (Slots.lua BESlots.Menu): one dark frame for every list the
+        -- editor opens, rows with a hover fill, a check on the current choice, grey
+        -- group headings, a quiet second line, and a list that scrolls past a cap.
+        {
+            selectors = {"beMenu"},
+            width = 340,
+            height = "auto",
+            flow = "vertical",
+            vpad = 6,
+            borderBox = true,
+            bgimage = true,
+            bgcolor = "@bgAlt",
+            borderWidth = 1,
+            borderColor = "@border",
+            cornerRadius = 8,
+        },
+        {
+            selectors = {"beMenuSearch"},
+            width = "100%-16",
+            halign = "center",
+            bmargin = 4,
+        },
+        {
+            selectors = {"beMenuList"},
+            width = "100%",
+            height = "auto",
+            maxHeight = 380,
+            flow = "vertical",
+        },
+        {
+            selectors = {"beMenuRows"},
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            valign = "top",
+        },
+        {
+            selectors = {"beMenuRow"},
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            hpad = 12,
+            vpad = 6,
+            borderBox = true,
+            bgimage = true,
+            bgcolor = "clear",
+        },
+        {
+            selectors = {"beMenuRow", "hover"},
+            bgcolor = "#ffffff18",
+        },
+        {
+            selectors = {"label", "beMenuText", "beMenuTextOff"},
+            color = "@fgMuted",
+            opacity = 0.6,
+        },
+        {
+            selectors = {"beMenuRow", "beMenuDisabled", "hover"},
+            bgcolor = "clear",
+        },
+        {
+            selectors = {"beMenuLine"},
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+        },
+        {
+            selectors = {"beMenuCheck"},
+            width = 14,
+            height = 14,
+            valign = "center",
+            rmargin = 8,
+            bgimage = "phosphor/check-bold.png",
+            bgcolor = "clear",
+        },
+        {
+            selectors = {"beMenuCheck", "beMenuChecked"},
+            bgcolor = "@accent",
+        },
+        {
+            selectors = {"label", "beMenuText"},
+            width = "100%-22",
+            height = "auto",
+            halign = "left",
+            valign = "center",
+            textWrap = true,
+            fontSize = 16,
+            color = "@fg",
+        },
+        {
+            selectors = {"label", "beMenuText", "beMenuCurrent"},
+            color = "@accent",
+            bold = true,
+        },
+        {
+            selectors = {"label", "beMenuDesc"},
+            width = "100%-22",
+            height = "auto",
+            halign = "right",
+            textWrap = true,
+            fontSize = 13,
+            italics = true,
+            color = "@fgMuted",
+            tmargin = 1,
+        },
+        {
+            selectors = {"label", "beMenuHeading"},
+            width = "100%",
+            height = "auto",
+            hpad = 12,
+            tmargin = 8,
+            bmargin = 2,
+            borderBox = true,
+            fontSize = 12,
+            bold = true,
+            uppercase = true,
+            color = "@fgMuted",
+        },
+        {
+            selectors = {"beMenuDivider"},
+            width = "100%-24",
+            height = 1,
+            halign = "center",
+            vmargin = 4,
+            bgimage = true,
+            bgcolor = "@border",
+        },
+        {
+            selectors = {"label", "beMenuEmpty"},
+            width = "100%",
+            height = "auto",
+            hpad = 12,
+            vpad = 8,
+            borderBox = true,
+            fontSize = 14,
+            italics = true,
+            color = "@fgMuted",
+        },
         {
             selectors = {"beAmountPicker"},
             width = 380,
@@ -1438,6 +1577,8 @@ local function _editorChromeStyles()
             selectors = {"bePickList"},
             width = "100%",
             height = "auto",
+            --a long list (every test) scrolls rather than running off the screen.
+            maxHeight = 420,
             flow = "vertical",
             hpad = 6,
             vpad = 6,
@@ -1742,9 +1883,9 @@ local function _editorBlockStyles()
             color = Fixed(FIXED.BLOCK_TEXT),
             vmargin = 1,
             bgimage = true,
-            bgcolor = "clear",
-            border = {x1 = 0, x2 = 0, y1 = 1, y2 = 0},
-            borderStyle = "dotted",
+            bgcolor = Fixed(FIXED.WORD_FILL_REST),
+            border = {x1 = 0, x2 = 0, y1 = 2, y2 = 0},
+            borderStyle = "solid",
             borderColor = Fixed(FIXED.WORD_EDGE),
             cornerRadius = 0,
             priority = 10,
@@ -1757,10 +1898,11 @@ local function _editorBlockStyles()
             bold = true,
             priority = 11,
         },
-        -- A test's own words and its joining words: clickable, but no line under them.
+        -- A test's own words and its joining words: clickable, but no line or wash.
         {
             selectors = {"label", "beWordTest"},
             border = 0,
+            bgcolor = "clear",
             priority = 11,
         },
         -- A group title in the test picker.
@@ -1782,6 +1924,7 @@ local function _editorBlockStyles()
             fontSize = 13,
             opacity = 0.75,
             border = 0,
+            bgcolor = "clear",
             priority = 11,
         },
         {

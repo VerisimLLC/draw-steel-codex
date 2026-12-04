@@ -205,14 +205,7 @@ local function _openBlockMenu(element, uid, label)
         end,
     }
 
-    element.popupsInheritStyles = true
-    element.popupPositioning = "mouse"
-    element.popup = gui.ContextMenu{
-        entries = entries,
-        click = function()
-            element.popup = nil
-        end,
-    }
+    BESlots.Menu(element, BESlots.MenuEntries(entries))
 end
 
 --- The sentence for a block's current values.

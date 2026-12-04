@@ -5422,10 +5422,6 @@ local function _rebuildInPlace(root, regenerate)
     while outer ~= nil do
         local data = outer.data
         if type(data) == "table" and data.adoptEditor ~= nil then
-            --a Save at the switch's prompt may have just added a new ability: stay open.
-            if data.keepOpen ~= nil then
-                data.keepOpen()
-            end
             data.adoptEditor(replacement)
             return
         end
@@ -5592,7 +5588,7 @@ local function _viewBody(record, view, showAdvanced, extra, getRoot)
     extra = extra or {}
     local ok, body = pcall(view.create, record, {
         --a Save in the view: the window around (the ability dialog) is told, so a new
-        --ability is added then (the Save does what Create did).
+        --ability is kept and added when the window closes.
         changed = function()
             local outer = getRoot ~= nil and getRoot() or nil
             while outer ~= nil do

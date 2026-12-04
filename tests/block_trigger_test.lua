@@ -534,12 +534,6 @@ local plain = ks.convert(Copy(ta), "ability", {}, ta)
 Check(plain.activatedAbility.categorization == "Ability", "a trigger that was never an ability becomes a plain Ability")
 Check(plain.activatedAbility.actionResourceId == rawget(ta.triggeredAbility, "actionResourceId"), "and keeps its triggered action (used by hand)")
 Check(ks.recordFor(asTrigger, "triggered") == asTrigger and ks.recordFor(abilityMod, "ability") == abilityMod.activatedAbility, "each kind's host edits its own record")
-local notes = ks.notes("ability", "triggered", { values = { card = "on", name = "Riposte" } }, abilityMod, abilityMod)
-Check(notes[1]:find("appears with its card", 1, true) ~= nil and notes[2]:find("no longer be a Signature Ability", 1, true) ~= nil,
-    "before Save it says what will happen, and that a Signature Ability stops being one")
-local backNotes = ks.notes("triggered", "ability", { values = {} }, ta, (function() local t = Copy(ta); t.triggeredAbility.targetType = "attacker"; return t end)())
-Check(backNotes[1]:find("becomes an ability", 1, true) ~= nil and backNotes[2]:find("the attacker", 1, true) ~= nil, "and to an ability, what its steps affected")
-Check(#ks.notes("ability", "ability", { values = {} }, abilityMod, abilityMod) == 0, "nothing is said while the kind is unchanged")
 
 Check(#g_errors == 0, "no errors reported: " .. table.concat(g_errors, "; "))
 print("block_trigger_test: " .. g_checks .. " checks passed")

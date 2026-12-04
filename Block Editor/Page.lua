@@ -74,11 +74,10 @@ local function _kindRow(choice)
     }
 end
 
---- The kind switch at the top of the page ("This is [an ability | a triggered
---- ability]"), from the game system's BlockKindSwitch: the choice, a hint, and
---- what Save will do once the kind differs from the saved one. Turned off,
---- with the reason, where the record cannot switch.
---- @param spec {label: string, hint?: string, options: {id: string, text: string}[], current: string|nil, disabled?: string, onPick: fun(element: Panel, id: string), notes?: fun(state: BEState): string[]}
+--- The kind switch, first in the page's first section ("This is [an ability | a
+--- triggered ability]"), from the game system's BlockKindSwitch: the choice and a
+--- hint. Turned off, with the reason, where the record cannot switch.
+--- @param spec {label: string, hint?: string, options: {id: string, text: string}[], current: string|nil, disabled?: string, onPick: fun(element: Panel, id: string)}
 --- @return Panel
 local function _switchRow(spec)
     local children = {
@@ -103,7 +102,7 @@ local function _switchRow(spec)
             spec.hint ~= nil and gui.Panel{
                 classes = {"beInfoIcon"},
                 linger = function(element)
-                    gui.Tooltip(spec.hint)(element)
+                    BlockEditor.Tooltip(spec.hint)(element)
                 end,
             } or nil,
         },
@@ -111,21 +110,6 @@ local function _switchRow(spec)
     --why the switch is off is said in full: it explains a control that does nothing.
     if spec.disabled ~= nil then
         children[#children + 1] = gui.Label{ classes = {"beSwitchHint"}, text = spec.disabled, interactable = false }
-    end
-    if spec.notes ~= nil then
-        local notes = spec.notes --[[@as fun(state: BEState): string[] ]]
-        children[#children + 1] = gui.Label{
-            classes = {"beSwitchNotes", "collapsed"},
-            text = "",
-            interactable = false,
-            [BlockEditor.REFRESH_EVENT] = function(element, state)
-                --- @cast state BEState
-                local ok, lines = pcall(notes, state)
-                local shown = ok and type(lines) == "table" and #lines > 0
-                element:SetClass("collapsed", not shown)
-                element.text = shown and table.concat(lines, "\n") or ""
-            end,
-        }
     end
     return gui.Panel{
         classes = {"beSwitchBox"},
@@ -166,10 +150,19 @@ local function _headerGroup(rows)
                     BESlots.SentenceRow{
                         decl = row,
                         values = model.values or {},
+                        --room for the "i" (20 wide, 10 margin) inside the row.
+                        width = row.hint ~= nil and "100%-32" or nil,
                         onChange = function(slotId, value, description, source)
                             _setField(source, slotId, value, description)
                         end,
                     },
+                    --what the row means, behind an "i" so it does not take a line of its own.
+                    row.hint ~= nil and gui.Panel{
+                        classes = {"beInfoIcon"},
+                        linger = function(icon)
+                            BlockEditor.Tooltip(row.hint)(icon)
+                        end,
+                    } or nil,
                 }
             end,
         }
@@ -187,7 +180,7 @@ local function _addRequirementRow(text)
     return gui.Panel{
         classes = {"beAddReq"},
         linger = function(element)
-            gui.Tooltip(T("blockeditor.not_yet"))(element)
+            BlockEditor.Tooltip(T("blockeditor.not_yet"))(element)
         end,
         gui.Panel{ classes = {"beAddIcon"}, interactable = false },
         gui.Label{ classes = {"beAddText", "beAddReqText"}, text = text, interactable = false },
@@ -227,14 +220,7 @@ local function _addStepRow(text, fits, dashed)
                 entries[1].click()
                 return
             end
-            element.popupsInheritStyles = true
-            element.popupPositioning = "mouse"
-            element.popup = gui.ContextMenu{
-                entries = entries,
-                click = function()
-                    element.popup = nil
-                end,
-            }
+            BESlots.Menu(element, BESlots.MenuEntries(entries))
         end,
         gui.Panel{ classes = {"beAddIcon"}, interactable = false },
         gui.Label{ classes = {"beAddText", dashed and "beAddReqText" or nil}, text = text, interactable = false },
@@ -243,9 +229,13 @@ end
 
 --- One section: its header, then its body, on a plate of its own.
 --- @param section BlockHostSection
+--- @param lead? Panel drawn first in the body (the kind switch, in the first section)
 --- @return Panel[]
-local function _section(section)
+local function _section(section, lead)
     local body = {}
+    if lead ~= nil then
+        body[#body + 1] = lead
+    end
     if section.rows ~= nil and #section.rows > 0 then
         body[#body + 1] = _headerGroup(section.rows)
     end
@@ -441,7 +431,7 @@ local function _templates(templates)
             text = text,
             click = click,
             linger = tooltip ~= nil and function(element)
-                gui.Tooltip(tooltip)(element)
+                BlockEditor.Tooltip(tooltip)(element)
             end or nil,
         }
     end
@@ -513,8 +503,12 @@ end
 --- @return Panel
 function BEPage.Create(host, extra)
     local children = {}
-    if extra ~= nil and extra.switch ~= nil then
-        children[#children + 1] = gui.Panel{ classes = {"bePlate"}, _switchRow(extra.switch) }
+    --"This is an ability / a triggered ability" opens the first section (What it is),
+    --rather than taking a plate of its own.
+    local switchRow = (extra ~= nil and extra.switch ~= nil) and _switchRow(extra.switch) or nil
+    if switchRow ~= nil and #(host.sections or {}) == 0 then
+        children[#children + 1] = gui.Panel{ classes = {"bePlate"}, switchRow }
+        switchRow = nil
     end
     if host.kindChoice ~= nil then
         children[#children + 1] = gui.Panel{ classes = {"bePlate"}, _kindRow(host.kindChoice) }
@@ -523,8 +517,8 @@ function BEPage.Create(host, extra)
     if host.templates ~= nil then
         children[#children + 1] = _templates(host.templates)
     end
-    for _, section in ipairs(host.sections or {}) do
-        for _, panel in ipairs(_section(section)) do
+    for index, section in ipairs(host.sections or {}) do
+        for _, panel in ipairs(_section(section, index == 1 and switchRow or nil)) do
             children[#children + 1] = panel
         end
     end

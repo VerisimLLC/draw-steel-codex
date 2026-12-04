@@ -3955,12 +3955,12 @@ local g_abilityWindowPlacement = {
 }
 
 --The themed Edit Ability window: its size when first opened, the smallest it
---can be resized to, and its size while minimized to just its title bar.
+--can be resized to (a share of the screen, so it holds at any resolution), and
+--its size while minimized to just its title bar.
 local ABILITY_WINDOW = {
 	WIDTH = 1600,
 	HEIGHT = 1000,
-	MIN_WIDTH = 900,
-	MIN_HEIGHT = 560,
+	MIN_SCREEN_SHARE = 0.75,
 	MARGIN = 16,
 	TITLE_HEIGHT = 30,
 	MINIMIZED_WIDTH = 420,
@@ -4051,16 +4051,22 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	end
 	local dialogX, dialogY = nil, nil
 	local areaWidth, areaHeight = 1920, 1080
+	--the smallest the floating window can be resized to, set from the screen below.
+	local minWidth, minHeight = 0, 0
 	if floating then
 		local root = gamehud ~= nil and gamehud.parentPanel or nil
 		if root ~= nil and root.valid then
 			areaWidth, areaHeight = root.renderedWidth, root.renderedHeight
 		end
 		local loc = g_abilityWindowPlacement:try_get("_tmp_location")
-		local maxWidth = math.max(ABILITY_WINDOW.MIN_WIDTH, areaWidth - 2 * ABILITY_WINDOW.MARGIN)
-		local maxHeight = math.max(ABILITY_WINDOW.MIN_HEIGHT, areaHeight - 2 * ABILITY_WINDOW.MARGIN)
-		dialogWidth = math.floor(clamp(loc ~= nil and loc.width or ABILITY_WINDOW.WIDTH, ABILITY_WINDOW.MIN_WIDTH, maxWidth))
-		dialogHeight = math.floor(clamp(loc ~= nil and loc.height or ABILITY_WINDOW.HEIGHT, ABILITY_WINDOW.MIN_HEIGHT, maxHeight))
+		local maxWidth = math.max(1, areaWidth - 2 * ABILITY_WINDOW.MARGIN)
+		local maxHeight = math.max(1, areaHeight - 2 * ABILITY_WINDOW.MARGIN)
+		--the area is in UI units, so the share scales with resolution and UI scale alike.
+		minWidth = math.min(maxWidth, math.floor(areaWidth * ABILITY_WINDOW.MIN_SCREEN_SHARE))
+		minHeight = math.min(maxHeight, math.floor(areaHeight * ABILITY_WINDOW.MIN_SCREEN_SHARE))
+		--a size remembered from a smaller screen (or an older minimum) grows to fit.
+		dialogWidth = math.floor(clamp(loc ~= nil and loc.width or ABILITY_WINDOW.WIDTH, minWidth, maxWidth))
+		dialogHeight = math.floor(clamp(loc ~= nil and loc.height or ABILITY_WINDOW.HEIGHT, minHeight, maxHeight))
 		if loc ~= nil and loc.x ~= nil and loc.y ~= nil then
 			dialogX = math.floor(clamp(loc.x, 0, math.max(0, areaWidth - dialogWidth)))
 			dialogY = math.floor(clamp(loc.y, 0, math.max(0, areaHeight - dialogHeight)))
@@ -4136,15 +4142,20 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local deleteButton = nil
 	if options.delete ~= nil then
 		--we have a delete handler so show a delete button.
+		--floating, it sits in the title bar beside Save (small, as the other tools are);
+		--otherwise in the bottom row.
 		deleteButton = gui.Button{
-			classes = {"sizeL"},
+			classes = {floating and "sizeS" or "sizeL"},
 			styles = {
 				{
 					selectors = {"label"},
 					color = "red",
 				},
 			},
-			text = "DELETE",
+			text = floating and "Delete" or "DELETE",
+			width = floating and "auto" or nil,
+			hpad = floating and 14 or nil,
+			rmargin = floating and 8 or nil,
 			halign = "right",
 			valign = "center",
 			click = function(element)
@@ -4244,11 +4255,11 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 
 	end
 
-	if deleteButton ~= nil then
+	if deleteButton ~= nil and not floating then
 		closePanel:AddChild(deleteButton)
 	end
-	--the floating window shows the bottom row only for Delete.
-	local hasBottomRow = not floating or deleteButton ~= nil
+	--the floating window has no bottom row: Delete is in its title bar.
+	local hasBottomRow = not floating
 	closePanel:SetClass("collapsed", not hasBottomRow)
 
 	local titleLabel = gui.Label{
@@ -4285,26 +4296,28 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--beside the window buttons: the tab's Undo, Redo and Save.
 	--- @type Panel|nil
 	local toolsSlot = nil
-	--a new ability (options.add) is added by its first Save, which closes the window as Create did.
+	--a new ability (options.add) joins its owner at its first Save ("add"); every Save after
+	--that, and every Save of an existing ability, fires "saved" so the opener can upload now.
+	--The window stays open after a Save.
 	local added = false
-	--the close that first Save schedules; a tab switch or rebuild clears it (keepOpen), so
-	--saving at the switch's "Save your changes?" does not close the window under the author.
-	--- @type table|nil
-	local pendingClose = nil
+	--the record the window shows now (a kind switch shows another), for its live name.
+	local shownItem = activatedAbility
 	local minimizer = gui.WindowMinimizer(GetWindow, {
 		width = ABILITY_WINDOW.MINIMIZED_WIDTH,
 		height = ABILITY_WINDOW.MINIMIZED_HEIGHT,
 		margin = ABILITY_WINDOW.MARGIN,
 		onChange = function(on)
 			--minimized, the bar names the ability, so several minimized windows can be told apart.
-			local name = headerTitle
-			if name == nil then
-				pcall(function() name = activatedAbility.name end)
-			end
-			titleLabel.text = ((on or headerTitle ~= nil) and type(name) == "string" and name ~= "") and name or title
+			titleLabel:FireEvent("refreshName")
 			--minimized, the bar is just the name and the window buttons.
 			if headerSlot ~= nil and headerSlot.valid then
 				headerSlot:SetClass("collapsed", on)
+			end
+			if toolsSlot ~= nil and toolsSlot.valid then
+				toolsSlot:SetClass("collapsed", on)
+			end
+			if floating and deleteButton ~= nil and deleteButton.valid then
+				deleteButton:SetClass("collapsed", on)
 			end
 			mainFormPanel:SetClass("collapsed", on)
 			closePanel:SetClass("collapsed", on or not hasBottomRow)
@@ -4354,6 +4367,21 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			lmargin = 12,
 			textWrap = false,
 			interactable = false,
+			--the bar names the ability as it is now (renames follow), once an editor
+			--gave it a name or while minimized; otherwise the dialog's title.
+			refreshName = function(element)
+				local name = nil
+				pcall(function() name = shownItem.name end)
+				local useName = (headerTitle ~= nil or minimizer.IsMinimized()) and type(name) == "string" and name ~= ""
+				local text = useName and name or title
+				if element.text ~= text then
+					element.text = text
+				end
+			end,
+			thinkTime = 0.5,
+			think = function(element)
+				element:FireEvent("refreshName")
+			end,
 		}
 		--- A caption cell, as the map window's: a glyph in a full-height cell
 		--- that lights under the pointer (red for close).
@@ -4507,6 +4535,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					}
 					return toolsSlot
 				end)(),
+				--Delete when the opener offers it (an empty panel holds its place, so the
+				--window buttons after it are not lost from the list).
+				deleteButton or gui.Panel{ classes = {"collapsed"} },
 				minimizeButton,
 				maximizeButton,
 				closeButton,
@@ -4588,6 +4619,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		data = {
 			show = function(editItem)
 				newItem = nil
+				shownItem = editItem
 
 				-- C6b: forward options.reopen to the inner editor.
 				-- Triggered ability editor reads this to surface an
@@ -4607,29 +4639,20 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					_applyBackdrop(resultPanel, seeThrough == true)
 				end
 			end,
-			--A Save in the editor (AbilityEditor.lua's view body): a new ability is added
-			--by its first Save, and the window closes, as Create did.
+			--A Save in the editor (AbilityEditor.lua's view body): a new ability joins its
+			--owner ("add") the first time; later Saves, and an existing ability's, fire
+			--"saved" so the opener uploads what is saved so far. The window stays open.
 			editorSaved = function()
-				if options.add == nil or added or resultPanel == nil or not resultPanel.valid then
+				if resultPanel == nil or not resultPanel.valid then
 					return
 				end
-				added = true
-				resultPanel:FireEvent("add")
-				--after the Save that called this has finished (and any tab switch it was for).
-				local token = {}
-				pendingClose = token
-				dmhub.Schedule(0.05, function()
-					if mod.unloaded or pendingClose ~= token or resultPanel == nil or not resultPanel.valid then
-						return
-					end
-					pendingClose = nil
-					resultPanel.data.close()
-				end)
-			end,
-			--The editor inside is being rebuilt (a tab switch, AbilityEditor.lua): the
-			--window stays open even if a Save just added the new ability.
-			keepOpen = function()
-				pendingClose = nil
+				if options.add ~= nil and not added then
+					added = true
+					resultPanel:FireEvent("add")
+				else
+					resultPanel:FireEvent("saved")
+				end
+				titleLabel:FireEvent("refreshName")
 			end,
 			--The editor shown (first, and after each tab change, from AbilityEditor.lua):
 			--its subtitle and tab toggle go in the title bar, and a view's tab
@@ -4654,7 +4677,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				--the bar names what is being edited, where it said "Edit Ability".
 				if type(parts.title) == "string" and parts.title ~= "" then
 					headerTitle = parts.title
-					titleLabel.text = headerTitle
+					titleLabel:FireEvent("refreshName")
 				end
 				headerSlot.children = {
 					gui.Label{
@@ -4674,7 +4697,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 						toolsSlot.children = { parts.tools }
 					elseif options.add ~= nil then
 						--a tab with no Save of its own (the Advanced editor) on a new ability:
-						--Save adds it, as Create did.
+						--Save adds it now, and later Saves upload it.
 						toolsSlot.children = {
 							gui.Button{
 								classes = {"sizeS"},
@@ -4693,6 +4716,11 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				end
 			end,
 			close = function()
+				--a new ability already added: what was changed since its last Save (the
+				--Advanced tab writes in place, with no Save of its own) goes up now.
+				if options.add ~= nil and added then
+					resultPanel:FireEvent("saved")
+				end
 				resultPanel:FireEvent("close")
 				resultPanel:DestroySelf()
 			end,
@@ -4730,6 +4758,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 								text = "Add",
 								click = function()
 									resultPanel.data.editorSaved()
+									resultPanel.data.close()
 								end,
 							},
 							{ text = "Discard", click = Finish },
@@ -4801,8 +4830,8 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--resize handles on every edge; last, so they sit above the content.
 	if floating then
 		resizeOverlay = gui.WindowResizePanel(g_abilityWindowPlacement, dialogWidth, dialogHeight, {
-			minWidth = ABILITY_WINDOW.MIN_WIDTH,
-			minHeight = ABILITY_WINDOW.MIN_HEIGHT,
+			minWidth = minWidth,
+			minHeight = minHeight,
 		})
 		args.children[#args.children + 1] = resizeOverlay
 	end

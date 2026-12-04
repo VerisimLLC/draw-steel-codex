@@ -140,6 +140,18 @@ local mod = dmhub.GetModLoading()
 --- @class BlockEditor
 BlockEditor = {}
 
+--- A hover handler that shows a tooltip above what it explains, so the pointer
+--- does not cover it (the engine's default puts it right under the pointer). The
+--- engine flips it below when there is no room above (the title bar's buttons).
+--- Use it as `linger = function(element) BlockEditor.Tooltip(text)(element) end`.
+--- @param text string
+--- @return function
+function BlockEditor.Tooltip(text)
+    --gui.Tooltip returns nil only for nil args; these are never nil.
+    local handler = gui.Tooltip{ text = text, valign = "top" }
+    return handler --[[@as function]]
+end
+
 --The class on the controller panel; _getController looks for it.
 BlockEditor.CONTROLLER_CLASS = "beController"
 

@@ -351,16 +351,37 @@ local function NewAbility(from)
         return
     end
     local ability = ActivatedAbility.Create{name = "New Ability"}
+    --the window edits its own draft: the Hero gets a copy at the first Save (add) and a
+    --fresh copy at each later one (saved), so every Save is a real change that uploads.
+    local charid = HeroSheet.Token() ~= nil and HeroSheet.Token().charid or nil
+    local guid = ability:try_get("guid")
     local editor = ability:ShowEditActivatedAbilityDialog{
         add = function(element)
             HeroSheetWrite.Save{
                 description = "New ability",
+                charid = charid,
                 execute = function(props)
-                    props:AddInnateActivatedAbility(ability)
+                    props:AddInnateActivatedAbility(DeepCopy(ability))
                 end,
             }
             HeroSheet.Saved()
             WarnIfCompanion(ability)
+        end,
+        saved = function(element)
+            HeroSheetWrite.Save{
+                description = "Edit ability",
+                charid = charid,
+                execute = function(props)
+                    local list = props:try_get("innateActivatedAbilities") or {}
+                    for index, entry in ipairs(list) do
+                        if guid ~= nil and entry:try_get("guid") == guid then
+                            list[index] = DeepCopy(ability)
+                            return
+                        end
+                    end
+                end,
+            }
+            HeroSheet.Saved()
         end,
     }
     DialogLayer(from):AddChild(editor)
@@ -415,13 +436,18 @@ local function EditAbility(item, from)
     args = {
         description = "Edit ability",
         fields = {"innateActivatedAbilities"},
-        open = function(props, done)
+        open = function(props, done, commit)
             local ability = props:IsActivatedAbilityInnate(item.ability)
             if not ability then
                 done()
                 return
             end
             local editor = ability:ShowEditActivatedAbilityDialog{
+                --a Save in the editor goes up now; the window stays open.
+                saved = function(element)
+                    commit()
+                    HeroSheet.Saved()
+                end,
                 close = function(element)
                     done()
                     HeroSheet.Saved()

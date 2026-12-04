@@ -63,7 +63,7 @@ local function GetTriggerInfo(id)
     return g_triggeredAbilityTypes[1]
 end
 
-CharacterModifier.RegisterType("triggerdisplay", "Triggered Ability Display")
+CharacterModifier.RegisterType("triggerdisplay", "Display Tooltip")
 
 CharacterModifier.TypeInfo.triggerdisplay = {
     init = function(modifier)

@@ -36,14 +36,11 @@ text("blockeditor.tab.simple", [[Simple]])
 text("blockeditor.tab.simple_tooltip", [[Edit this ability as blocks (in development).]])
 --The Simple tab's name while it has changes not yet saved.
 text("blockeditor.tab.simple_unsaved", [[Simple (unsaved)]])
---The Save button, and the mark beside it. "Applied" is used where Save writes into
---the record and the editor around it uploads (inside the Edit Ability dialog).
+--The Save button, and the mark beside it.
 text("blockeditor.save", [[Save]])
 text("blockeditor.save.unsaved", [[Unsaved changes]])
 text("blockeditor.save.saved", [[Saved]])
-text("blockeditor.save.applied", [[Applied]])
 text("blockeditor.save.tooltip", [[Save your changes (Ctrl+S).]])
-text("blockeditor.save.tooltip_applied", [[Apply your changes to this ability (Ctrl+S). The editor around this one saves it.]])
 --A minimized window's title while it has unsaved changes.
 text("blockeditor.title_unsaved", [[{name} (unsaved)]])
 --Asked when closing, or switching to the Advanced editor, with unsaved changes.
@@ -71,7 +68,7 @@ text("blockeditor.search.placeholder", [[Search...]])
 text("blockeditor.shelf.common", [[Common]])
 text("blockeditor.paste.pill", [[Paste ability text...]])
 text("blockeditor.card.edit", [[Click to change the {what}.]])
-text("blockeditor.card.hint_edit", [[Click any text on the card to change it.]])
+text("blockeditor.card.hint_edit", [[Click any text to override it]])
 text("blockeditor.paste.title", [[Paste ability text]])
 text("blockeditor.paste.help", [[Copy an ability from a book, PDF or statblock. Its name, cost, keywords, distance, target and power roll become blocks; its effect text goes on the card.]])
 text("blockeditor.paste.placeholder", [[Raise Hell 5 Insight
@@ -94,6 +91,8 @@ text("blockeditor.shelf.results", [[Results]])
 text("blockeditor.shelf.no_results", [[No block matches]])
 text("blockeditor.shelf.other", [[Other]])
 text("blockeditor.search.more", [[{count} more: type to narrow the list]])
+--The editor's menus, when a search finds nothing.
+text("blockeditor.menu.no_matches", [[No matches.]])
 text("blockeditor.restore", [[Restore]])
 --Its tooltips. {change} is what the step did, e.g. "Add Deal damage".
 text("blockeditor.undo_tooltip", [[Undo: {change}]])

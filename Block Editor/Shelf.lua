@@ -87,7 +87,7 @@ local function _row(decl)
         end,
         linger = function(element)
             if decl.desc ~= nil then
-                gui.Tooltip(decl.desc)(element)
+                BlockEditor.Tooltip(decl.desc)(element)
             end
         end,
         shelfSearch = function(element, text)

@@ -341,9 +341,8 @@ end
 --- by its panels, so they are given it.
 --- @param fire fun(element: Panel, eventName: string) sends an event to the editor
 --- @param getState fun(element: Panel): BEState|nil the editor's state
---- @param writesOnly boolean Save only writes into the record (the mark says "Applied")
 --- @return Panel[]
-local function _editTools(fire, getState, writesOnly)
+local function _editTools(fire, getState)
     local tools = {}
     tools[#tools + 1] = gui.Button{
         classes = {"sizeS"},
@@ -359,9 +358,9 @@ local function _editTools(fire, getState, writesOnly)
             local state = getState(element)
             local change = state ~= nil and state:UndoDescription() or nil
             if change ~= nil then
-                gui.Tooltip(T("blockeditor.undo_tooltip", { change = change }))(element)
+                BlockEditor.Tooltip(T("blockeditor.undo_tooltip", { change = change }))(element)
             else
-                gui.Tooltip(T("blockeditor.undo_nothing"))(element)
+                BlockEditor.Tooltip(T("blockeditor.undo_nothing"))(element)
             end
         end,
         [STATUS_EVENT] = function(element, state)
@@ -383,9 +382,9 @@ local function _editTools(fire, getState, writesOnly)
             local state = getState(element)
             local change = state ~= nil and state:RedoDescription() or nil
             if change ~= nil then
-                gui.Tooltip(T("blockeditor.redo_tooltip", { change = change }))(element)
+                BlockEditor.Tooltip(T("blockeditor.redo_tooltip", { change = change }))(element)
             else
-                gui.Tooltip(T("blockeditor.redo_nothing"))(element)
+                BlockEditor.Tooltip(T("blockeditor.redo_nothing"))(element)
             end
         end,
         [STATUS_EVENT] = function(element, state)
@@ -393,8 +392,7 @@ local function _editTools(fire, getState, writesOnly)
             element:SetClass("disabled", not state:CanRedo())
         end,
     }
-    --Save and its mark: "Unsaved changes" while anything is unsaved; "Saved" after a
-    --save ("Applied" where Save only writes into the record and the editor around it uploads).
+    --Save and its mark: "Unsaved changes" while anything is unsaved; "Saved" after a save.
     tools[#tools + 1] = gui.Label{
         classes = {"beSaveMark"},
         text = "",
@@ -406,7 +404,7 @@ local function _editTools(fire, getState, writesOnly)
             if unsaved then
                 element.text = T("blockeditor.save.unsaved")
             elseif (state.saves or 0) > 0 then
-                element.text = T(writesOnly and "blockeditor.save.applied" or "blockeditor.save.saved")
+                element.text = T("blockeditor.save.saved")
             else
                 element.text = ""
             end
@@ -423,7 +421,7 @@ local function _editTools(fire, getState, writesOnly)
             fire(element, "editorSave")
         end,
         linger = function(element)
-            gui.Tooltip(T(writesOnly and "blockeditor.save.tooltip_applied" or "blockeditor.save.tooltip"))(element)
+            BlockEditor.Tooltip(T("blockeditor.save.tooltip"))(element)
         end,
         [STATUS_EVENT] = function(element, state)
             --- @cast state BEState
@@ -440,7 +438,7 @@ end
 --- @param decl BlockHost
 --- @param embedded boolean inside another editor: no title, tabs or Close (that editor has its own)
 --- @return Panel
-local function _titleBar(decl, embedded, writesOnly)
+local function _titleBar(decl, embedded)
     local tools = {}
     local toolbar = decl.toolbar
     if toolbar ~= nil then
@@ -481,7 +479,7 @@ local function _titleBar(decl, embedded, writesOnly)
             end,
         }
     end
-    for _, tool in ipairs(_editTools(_fireControllerEvent, _getState, writesOnly)) do
+    for _, tool in ipairs(_editTools(_fireControllerEvent, _getState)) do
         tools[#tools + 1] = tool
     end
     if not embedded then
@@ -491,7 +489,7 @@ local function _titleBar(decl, embedded, writesOnly)
                 _fireControllerEvent(element, "editorMinimize")
             end,
             linger = function(element)
-                gui.Tooltip(T(element:HasClass("beMinimized") and "blockeditor.restore" or "blockeditor.minimize"))(element)
+                BlockEditor.Tooltip(T(element:HasClass("beMinimized") and "blockeditor.restore" or "blockeditor.minimize"))(element)
             end,
         }
         tools[#tools + 1] = gui.Button{
@@ -543,7 +541,7 @@ local function _titleBar(decl, embedded, writesOnly)
                 width = 190,
                 text = T("blockeditor.tab.advanced"),
                 linger = function(element)
-                    gui.Tooltip(T("blockeditor.tab.advanced_tooltip"))(element)
+                    BlockEditor.Tooltip(T("blockeditor.tab.advanced_tooltip"))(element)
                 end,
             },
         },
@@ -775,7 +773,9 @@ _askToSave = function(controller, proceed)
     end
     dialog = gamehud:ModalDialog{
         title = T("blockeditor.ask.title"),
-        width = 620,
+        --three fixed-width buttons plus their margins need about 600 of room: wide
+        --enough that Keep editing stays inside at any UI scale.
+        width = 760,
         height = 240,
         flow = "vertical",
         buttonsHalign = "center",
@@ -802,7 +802,7 @@ _askToSave = function(controller, proceed)
         },
         children = {
             gui.Label{
-                width = 560,
+                width = 680,
                 height = "auto",
                 halign = "center",
                 valign = "center",
@@ -912,9 +912,6 @@ function BlockEditor.CreatePanel(record, options)
                 onPick = function(element, id)
                     _fireControllerEvent(element, "editorSwitchKind", id)
                 end,
-                notes = kindSwitch.notes ~= nil and function(st)
-                    return kindSwitch.notes(info.startKind, info.kind, st:Model() or {}, info.live, info.start)
-                end or nil,
             }
         elseif kindSwitch.disabledReason ~= nil then
             local ok, reason = pcall(kindSwitch.disabledReason, record)
@@ -931,7 +928,7 @@ function BlockEditor.CreatePanel(record, options)
     --- @type Panel
     local controller
     --- @type Panel the editor's own bar (hidden when the window around takes its buttons)
-    local titleBar = _titleBar(decl, embedded, embedded or options.inPlace == true)
+    local titleBar = _titleBar(decl, embedded)
 
     --The window on its own floats over the game, where it can be moved,
     --resized and minimized; it opens where the last one was left.
@@ -1019,7 +1016,7 @@ function BlockEditor.CreatePanel(record, options)
                     end
                 end, function(element)
                     return state
-                end, true)
+                end)
                 return gui.Panel{
                     width = "auto",
                     height = "100%",

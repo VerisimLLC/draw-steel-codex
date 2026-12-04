@@ -313,10 +313,19 @@ local FIELDS = {
             elseif values.distance == "ranged" and (range == nil or range <= 1) then
                 values.range = RANGED_DEFAULT
             end
-            --switching melee and ranged swaps that keyword too, so the card agrees.
+            --switching melee and ranged swaps that keyword too, so the card agrees. An
+            --ability with both keywords (used either way) keeps them as they are.
             local swaps = { melee = "Ranged", ranged = "Melee" }
             local from = swaps[values.distance]
-            if from ~= nil and type(values.keywords) == "table" then
+            local hasBoth = false
+            if type(values.keywords) == "table" then
+                local present = {}
+                for _, keyword in ipairs(values.keywords) do
+                    present[keyword] = true
+                end
+                hasBoth = present["Melee"] == true and present["Ranged"] == true
+            end
+            if from ~= nil and not hasBoth and type(values.keywords) == "table" then
                 local keywords = {}
                 for _, keyword in ipairs(values.keywords) do
                     if keyword == from then
@@ -2359,7 +2368,7 @@ local function _cardLines(saved)
                 model.values.category = _optionByText("category", text) or model.values.category
             end,
         },
-        { slot = "flavor", value = flavor, what = "flavor", empty = "+ flavor", match = { string.format("<i>%s</i>", flavor) } },
+        { slot = "flavor", value = flavor, what = "flavor", empty = "+ flavor", multiline = true, match = { string.format("<i>%s</i>", flavor) } },
         {
             value = table.concat(keywords, ", "),
             what = "keywords",
@@ -2565,7 +2574,7 @@ ABILITY_HOST = {
     templates = { label = "Quick start", items = ABILITY_STARTERS, paste = _pasteAbility },
     --how much the app runs it, beside the card that shows it.
     cardRows = {
-        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS },
+        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, hint = "The level of automation is noted to players." },
     },
     --names the shelf uses for the blocks that only go in one kind of list.
     listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Can only be used when" },

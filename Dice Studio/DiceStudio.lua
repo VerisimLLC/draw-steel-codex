@@ -2517,6 +2517,15 @@ do
 		{ name = "_EmberDepth", type = "Range", min = 0.05, max = 0.6, default = 0.28, description = "Core Depth" },
 		{ name = "_Smoke", type = "Range", min = 0, max = 1, default = 0.45, description = "Smoke" },
 
+		-- Ember glitter: glowing flakes all through the die, in the ember colours and Heat above.
+		{ name = "_Glitter", type = "Range", min = 0, max = 1, default = 0.7, description = "Glitter Amount" },
+		{ name = "_GlitterScale", type = "Range", min = 6, max = 60, default = 30, description = "Glitter Fineness" },
+		{ name = "_GlitterBrightness", type = "Range", min = 0, max = 6, default = 2.4, description = "Glitter Brightness" },
+		{ name = "_GlitterFlow", type = "Range", min = 0, max = 2, default = 0.5, description = "Glitter Flow" },
+		{ name = "_GlitterCurrents", type = "Range", min = 0, max = 1, default = 0.95, description = "Glitter Currents" },
+		{ name = "_GlitterTwinkle", type = "Range", min = 0, max = 1, default = 0.6, description = "Glitter Twinkle" },
+		{ name = "_GlitterDepth", type = "Range", min = 0.05, max = 1, default = 0.6, description = "Glitter Depth" },
+
 		-- The obsidian glass.
 		{ name = "_GlassReflect", type = "Range", min = 0, max = 2, default = 1, description = "Reflection" },
 		{ name = "_Ripples", type = "Range", min = 0, max = 1, default = 0.35, description = "Fracture Ripples" },

@@ -258,6 +258,55 @@ function TriggerBlocks.Inner(record)
     return nil
 end
 
+--- A power roll trigger's power modifier (powerRollModifier), or nil.
+--- @param record table
+--- @return table|nil
+local function _powerModifier(record)
+    if TriggerBlocks.Kind(record) ~= "prt" then
+        return nil
+    end
+    local modifier = rawget(record, "powerRollModifier")
+    return type(modifier) == "table" and modifier or nil
+end
+
+--- The inner ability holding a power roll trigger's before-the-roll blocks
+--- (powerRollModifier.triggerBefore), or nil when it has none yet.
+--- @param record table
+--- @return table|nil
+function TriggerBlocks.BeforeInner(record)
+    local modifier = _powerModifier(record)
+    local inner = modifier ~= nil and rawget(modifier, "triggerBefore") or nil
+    return type(inner) == "table" and inner or nil
+end
+
+--- Makes a power roll trigger's follow-up (customTrigger) in the copy being saved,
+--- as its Advanced editor does, when the author adds its first block.
+--- @param result table
+--- @return table|nil
+local function _createFollowUp(result)
+    local modifier = _powerModifier(result)
+    if modifier == nil then
+        return nil
+    end
+    modifier.hasCustomTrigger = true
+    modifier.customTrigger = TriggeredAbility.Create{ trigger = "custom", modifierCustomTrigger = true }
+    return modifier.customTrigger
+end
+
+--- Makes a power roll trigger's before-the-roll ability (triggerBefore) in the copy
+--- being saved, as its Advanced editor does, when the author adds its first block.
+--- @param result table
+--- @return table|nil
+local function _createBefore(result)
+    local modifier = _powerModifier(result)
+    if modifier == nil then
+        return nil
+    end
+    modifier.hasTriggerBefore = true
+    modifier.triggerBefore = TriggeredAbility.Create{ trigger = "custom" }
+    return modifier.triggerBefore
+end
+
 --- Where one kind of trigger keeps a field.
 --- @class TriggerFieldSpec
 --- @field get fun(record: table): table|nil the table holding the field (the record, or an ability inside it)
@@ -364,6 +413,11 @@ FIELDS.name = {
     write = function(record, value, original)
         local inner = TriggerBlocks.Kind(record) == "ta" and _ta(record) or nil
         if inner == nil then
+            --a power roll trigger's Advanced form shows its power modifier's name and keeps the two alike.
+            local modifier = rawget(record, "powerRollModifier")
+            if type(modifier) == "table" and rawget(modifier, "name") == rawget(record, "name") and value ~= rawget(record, "name") then
+                modifier.name = value
+            end
             AbilityBlocks.Set(record, "name", value, original)
             return
         end
@@ -491,12 +545,29 @@ FIELDS.condition = _kindField(
     _same, _same
 )
 
---Which kind the record is ("ta" or "prt"), so rows can show for one kind only.
---Never written: an opened trigger keeps its kind.
+--Which kind the record is ("ta" or "prt"), so rows can show for one kind only. The
+--author changes it as "It happens [after the event | during the roll]" (STEP9_TIMING_SWITCH.md):
+--the other slots are mapped at once, and Save rebuilds the record as the other type.
 FIELDS.kind = {
-    touches = {},
+    touches = { "behavior" },
+    reshapes = true,
     read = function(record)
         return TriggerBlocks.Kind(record)
+    end,
+    write = function(record, value, original)
+        TriggerBlocks.ConvertTiming(record, value)
+    end,
+    changed = function(values, previous)
+        TriggerBlocks.SwitchTimingValues(values, previous)
+    end,
+}
+
+--Settings only the Advanced tab shows, which the other kind has no place for: read
+--so the checks can warn that switching the timing drops them. Never written.
+FIELDS.advancedOnly = {
+    touches = {},
+    read = function(record)
+        return TriggerBlocks.AdvancedOnly(record)
     end,
     write = function(record, value, original) end,
 }
@@ -629,6 +700,26 @@ FIELDS.askFirst = _within(_taOnly, {
 FIELDS.eventYou = FIELDS.event
 FIELDS.whoPrt = FIELDS.who
 FIELDS.conditionPrt = FIELDS.condition
+
+--a power roll trigger's "the roll only changes if", checked after its before-the-roll
+--blocks run (triggerBeforeCondition; the engine reads it in DSActionBar.lua).
+FIELDS.beforeCondition = {
+    touches = { "powerRollModifier" },
+    read = function(record)
+        local modifier = _powerModifier(record)
+        return modifier ~= nil and tostring(rawget(modifier, "triggerBeforeCondition") or "") or ""
+    end,
+    write = function(record, value, original)
+        local modifier = _powerModifier(record)
+        if modifier == nil then
+            return
+        end
+        value = tostring(value or "")
+        if tostring(rawget(modifier, "triggerBeforeCondition") or "") ~= value then
+            modifier.triggerBeforeCondition = value
+        end
+    end,
+}
 
 TriggerBlocks.Fields = FIELDS
 
@@ -1151,6 +1242,10 @@ local SLOTS = {
         kind = "testFormula", style = "formula", default = "", empty = "+ requirement",
         who = "Checked as the roll is made: a plain name and Triggerer are yours; Caster is the creature rolling, Target the creature it targets.",
     },
+    beforeCondition = {
+        kind = "testFormula", style = "formula", default = "", empty = "+ requirement",
+        who = "Checked after the blocks below run: a plain name and Triggerer are yours; Caster is the creature rolling, Target the creature it targets.",
+    },
     --copy row 9 of STEP8_KIND_SWITCH.md, and words for the engine's other settings (signed off 2026-11-30).
     askFirst = {
         kind = "choice",
@@ -1233,19 +1328,6 @@ end
 --- @return boolean
 local function _byYou(values)
     return values.who == "self"
-end
-
---- Whether the chosen event also has a power roll trigger form (take damage, a
---- strike, a power roll...): only then is "it cannot change the roll" worth saying.
---- @param values table
---- @return boolean
-local function _eventHasRollForm(values)
-    for _, event in ipairs(EVENTS) do
-        if event.id == values.event then
-            return event.prt ~= nil
-        end
-    end
-    return false
 end
 
 --- Whether a resource is chosen, for the cost rows.
@@ -1353,13 +1435,25 @@ local SECTIONS = {
             { id = "whenother", sentence = { "When ", { slot = "who" }, " within ", { slot = "range" }, " squares ", { slot = "event" } }, slots = SLOTS, when = _for("ta", function(values) return not _byYou(values) end) },
             { id = "whenprt", sentence = { "When ", { slot = "whoPrt" }, " ", { slot = "eventPrtYou" } }, slots = SLOTS, when = _for("prt", _byYou) },
             { id = "whenprtother", sentence = { "When ", { slot = "whoPrt" }, " within ", { slot = "range" }, " squares ", { slot = "eventPrt" } }, slots = SLOTS, when = _for("prt", function(values) return not _byYou(values) end) },
-            --a triggered ability runs after its event; changing the roll is a Power Roll
-            --Trigger's job, a different modifier type, so the line says where to go.
-            { id = "after", sentence = { "It happens after the event. To change the roll instead, use a Power Roll Trigger." }, when = _for("ta", _eventHasRollForm) },
+            --after the event (a triggered ability) or during the roll (a power roll trigger).
+            { id = "timing", sentence = { "It happens ", { slot = "kind" } }, slots = SLOTS },
             { id = "askfirst", sentence = { "It ", { slot = "askFirst" } }, slots = SLOTS, when = _for("ta") },
-            { id = "during", sentence = { "It happens during the roll, and can change it." }, when = _for("prt") },
             { id = "cond", sentence = { "Only triggers if ", { slot = "condition" } }, slots = SLOTS, when = _for("ta") },
             { id = "condprt", sentence = { "Only triggers if ", { slot = "conditionPrt" } }, slots = SLOTS, when = _for("prt") },
+        },
+    },
+    --a power roll trigger only: blocks that run as the roll is made, before it is changed
+    --(powerRollModifier.triggerBefore); then whether the roll still changes.
+    {
+        id = "before",
+        title = "Before the roll",
+        optional = true,
+        stack = "beforeBlocks",
+        fits = "step",
+        stackAddText = "add block",
+        when = _for("prt"),
+        rows = {
+            { id = "beforecond", sentence = { "The roll only changes if ", { slot = "beforeCondition" }, ", checked after the blocks below" }, slots = SLOTS, when = _for("prt") },
         },
     },
     --a power roll trigger only: what it does to the roll it is set off by.
@@ -2154,6 +2248,35 @@ end
 SLOTS.conditionPrt.scope = function(values)
     return TriggerBlocks.ConditionScope("prt", values.event)
 end
+SLOTS.beforeCondition.scope = SLOTS.conditionPrt.scope
+
+--"It happens [after the event | during the roll, so it can change it]". An event with
+--only one timing shows the other faded, with why (copy signed off 2026-12-04).
+SLOTS.kind = {
+    kind = "choice",
+    default = "ta",
+    options = function(value, values)
+        values = values or {}
+        local hasAfter, hasDuring = false, false
+        local raw = tostring(values.event or "")
+        for _, event in ipairs(Block.All("trigger")) do
+            --- @cast event BlockTrigger
+            if event.id == values.event then
+                hasAfter, hasDuring = event.ta ~= nil, event.prt ~= nil
+            end
+        end
+        --an event the editor has no word for is kept as saved, so it keeps its kind.
+        if string.sub(raw, 1, 3) == "ta:" then
+            hasAfter = true
+        elseif string.sub(raw, 1, 4) == "prt:" then
+            hasDuring = true
+        end
+        return {
+            { id = "ta", text = "after the event", disabled = (not hasAfter and value ~= "ta") and "This event only happens during a roll." or nil },
+            { id = "prt", text = "during the roll, so it can change it", disabled = (not hasDuring and value ~= "prt") and "Only events with a roll can change it." or nil },
+        }
+    end,
+}
 
 ----------------------------------------------------------------------------
 -- The card: a trigger's Triggered Ability Display (a "triggerdisplay"
@@ -2458,6 +2581,10 @@ Block.RegisterHost{
     fields = FIELDS,
     stepsField = "behaviors",
     stepsOwner = TriggerBlocks.Inner,
+    --a power roll trigger with no follow-up gets one when its first block is added.
+    stepsCreate = _createFollowUp,
+    --a power roll trigger's before-the-roll blocks: a second list (section "Before the roll").
+    stepLists = { { field = "beforeBlocks", owner = TriggerBlocks.BeforeInner, create = _createBefore } },
     advancedBlock = "ability.advanced",
     records = _tableTriggers,
     stepName = AbilityBlocks.StepName,
@@ -2489,8 +2616,9 @@ Block.RegisterHost{
     checks = function(model)
         local result = {}
         local values = model.values or {}
-        if values.kind == "ta" and #(model.rollChanges or {}) > 0 then
-            result[#result + 1] = { severity = "warning", text = "Roll changes only work on a power roll trigger. This is a triggered ability, so they are not saved." }
+        --the timing switched since the last Save: what saving it drops or changes.
+        for _, line in ipairs(TriggerBlocks.TimingWarnings(model)) do
+            result[#result + 1] = { severity = "warning", text = line }
         end
         --a choice kept from before the event changed ("the attacker" on start of turn):
         --the engine would find no one there, so say so rather than drop it.
@@ -2835,3 +2963,354 @@ Block.RegisterKindSwitch{
 }
 
 TriggerBlocks.ConvertKind = _convert
+
+----------------------------------------------------------------------------
+-- "It happens [after the event | during the roll]" (docs/block-editor/
+-- STEP9_TIMING_SWITCH.md). After the event is a triggered ability (`trigger`),
+-- during the roll a power roll trigger (`powertabletrigger`). Switching maps the
+-- editor's values at once (one undo step); Save rebuilds the modifier as the
+-- other type in place, keeping its guid. What the other type has no place for
+-- is dropped, and the checks name it until Save.
+----------------------------------------------------------------------------
+
+--a power roll trigger's own fields, cleared when it becomes a triggered ability.
+local POWER_ROLL_ONLY = {
+    "rules", "forceReroll", "powerRollModifier", "additionalCostModifiers", "type", "targetType",
+    "trigger", "multitarget", "range", "damageType", "castingFilter", "castingCostOverride",
+    "usableWhileSurprised", "autoActivate", "abilityTargets", "abilityFilter", "targetFilter",
+}
+
+--settings only the Advanced tab shows: for each kind, the ones the other kind has no place for.
+local ADVANCED_ONLY = {
+    ta = { "triggerFilter", "characterConditionRequired", "whenActive", "allowDuplicateTriggers",
+        "waitForOtherCasts", "triggerAfterCasts", "despawnBehavior", "auraBurstRadius", "triggerPrompt" },
+    prt = { "forceReroll", "additionalCostModifiers", "multitarget", "damageType", "castingFilter",
+        "castingCostOverride", "usableWhileSurprised", "autoActivate", "abilityTargets", "abilityFilter" },
+}
+
+--who sets it off, when the other kind has no such choice: the nearest one it has.
+local NEAREST_WHO = { otherheroes = "ally", selfandheroes = "selfally", other = "any" }
+
+--- Whether a saved setting holds something (not nil, false, "" or an empty table).
+--- @param value any
+--- @return boolean
+local function _isSet(value)
+    if value == nil or value == false or value == "" then
+        return false
+    end
+    if type(value) == "table" then
+        return next(value) ~= nil
+    end
+    return true
+end
+
+--- The Advanced-only settings a trigger has set, by name, which switching its timing drops.
+--- @param record table
+--- @return string[]
+function TriggerBlocks.AdvancedOnly(record)
+    local result = {}
+    local kind = TriggerBlocks.Kind(record)
+    local holder = kind == "ta" and _ta(record) or record
+    if kind == nil or holder == nil then
+        return result
+    end
+    for _, key in ipairs(ADVANCED_ONLY[kind]) do
+        local value = rawget(holder, key)
+        if _isSet(value) and not (kind == "prt" and key == "damageType" and value == "all") then
+            result[#result + 1] = key
+        end
+    end
+    return result
+end
+
+--- Rebuilds a copy of a trigger as the other kind, in place: the steps in "When it's
+--- used" move with it and the guid stays. The fields are then written into it by the
+--- editor (Save writes every value after a field that reshapes the record).
+--- @param record table the copy being saved
+--- @param toKind string "ta" or "prt"
+function TriggerBlocks.ConvertTiming(record, toKind)
+    local fromKind = TriggerBlocks.Kind(record)
+    if fromKind == nil or fromKind == toKind or (toKind ~= "ta" and toKind ~= "prt") then
+        return
+    end
+    if toKind == "prt" then
+        local inner = _ta(record)
+        record.triggeredAbility = nil
+        --the usage limit the Advanced editor copies onto the modifier: a power roll trigger has none.
+        record.resourceRefreshType = nil
+        record.numCharges = nil
+        record.behavior = "powertabletrigger"
+        CharacterModifier.TypeInfo.powertabletrigger.init(record)
+        if inner ~= nil then
+            --its card is now linked by the modifier's name.
+            local name = rawget(inner, "name")
+            if type(name) == "string" and name ~= "" then
+                record.name = name
+            end
+        end
+        --the Advanced form shows the power modifier's name and keeps it the same as the trigger's.
+        record.powerRollModifier.name = rawget(record, "name") or ""
+        if inner ~= nil then
+            for _, key in ipairs(TRIGGER_ONLY) do
+                inner[key] = nil
+            end
+            --as the Advanced editor makes a power roll trigger's follow-up.
+            inner.trigger = "custom"
+            inner.modifierCustomTrigger = true
+            record.powerRollModifier.hasCustomTrigger = true
+            record.powerRollModifier.customTrigger = inner
+        end
+    else
+        local modifier = rawget(record, "powerRollModifier")
+        local inner = type(modifier) == "table" and rawget(modifier, "customTrigger") or nil
+        for _, key in ipairs(POWER_ROLL_ONLY) do
+            record[key] = nil
+        end
+        record.behavior = "trigger"
+        if type(inner) == "table" then
+            inner.modifierCustomTrigger = nil
+            record.triggeredAbility = inner
+        else
+            CharacterModifier.TypeInfo.trigger.init(record)
+        end
+        --a triggered ability's card is linked by the inner ability's name.
+        record.triggeredAbility.name = rawget(record, "name") or ""
+    end
+    pcall(function()
+        local inner = TriggerBlocks.Inner(record)
+        if inner ~= nil then
+            inner:SetDomains(record:Domains())
+        end
+    end)
+end
+
+--- A new trigger of one kind, to read the editor's starting values from.
+--- @param kind string
+--- @return table
+local function _blankOf(kind)
+    local record = { behavior = kind == "prt" and "powertabletrigger" or "trigger" }
+    if kind == "prt" then
+        CharacterModifier.TypeInfo.powertabletrigger.init(record)
+    else
+        record.triggeredAbility = TriggeredAbility.Create()
+    end
+    return record
+end
+
+--- Rewrites a requirement in the other kind's names: each part must read as a test
+--- the other kind also offers, about the creature that set it off or about you.
+--- @param text any the formula
+--- @param fromKind string
+--- @param toKind string
+--- @param eventId any the editor's event id
+--- @return string|nil the rewritten formula, or nil when a part can't be rewritten
+local function _rewriteRequirement(text, fromKind, toKind, eventId)
+    text = tostring(text or "")
+    if trim(text) == "" then
+        return ""
+    end
+    local ast = Block.ParseFormula(text)
+    if ast == nil then
+        return nil
+    end
+    local fromScope = TriggerBlocks.ConditionScope(fromKind, eventId)
+    local toScope = TriggerBlocks.ConditionScope(toKind, eventId)
+    --the creature that set it off comes first in both scopes; "you" is in both.
+    local roleMap = { [fromScope.roles[1].id] = toScope.roles[1], you = nil }
+    for _, role in ipairs(toScope.roles) do
+        if role.id == "you" then
+            roleMap.you = role
+        end
+    end
+    local offered = {}
+    for _, test in ipairs(Block.TestsFor(toScope)) do
+        offered[test.id] = offered[test.id] or test
+    end
+    --- @param node BlockFormulaNode
+    --- @return BlockFormulaNode|nil
+    local function Convert(node)
+        if node.k == "and" or node.k == "or" then
+            local left, right = Convert(node.l), Convert(node.r)
+            if left == nil or right == nil then
+                return nil
+            end
+            local copy = DeepCopy(node)
+            copy.l, copy.r = left, right
+            return copy
+        end
+        local test, values = Block.ReadTest(node, fromScope)
+        local target = test ~= nil and offered[test.id] or nil
+        if target == nil or target.write == nil or values == nil then
+            return nil
+        end
+        values = DeepCopy(values)
+        if values.who ~= nil then
+            local role = roleMap[values.who]
+            if role == nil then
+                return nil
+            end
+            values.who = role.id
+            values.prefix = role.write ~= "" and role.write or nil
+        end
+        local ok, out = pcall(target.write, values, nil, toScope)
+        if not ok or type(out) ~= "table" then
+            return nil
+        end
+        --only a part that reads back as the same test counts as rewritten.
+        local back = Block.ReadTest(out, toScope)
+        if back == nil or back.id ~= target.id then
+            return nil
+        end
+        out.parens = node.parens
+        return out
+    end
+    local converted = Convert(ast)
+    return converted ~= nil and Block.PrintFormula(converted) or nil
+end
+
+--- Sets a slot and the slots that mirror it (MIRRORS).
+--- @param values table
+--- @param slotId string
+--- @param value any
+local function _setWithMirrors(values, slotId, value)
+    values[slotId] = value
+    for _, group in ipairs(MIRRORS) do
+        for _, id in ipairs(group) do
+            if id == slotId then
+                for _, other in ipairs(group) do
+                    values[other] = value
+                end
+            end
+        end
+    end
+end
+
+--- The timing just changed: maps who sets it off and the requirement to the new kind,
+--- and fills the new kind's own slots with a new trigger's values. Switching back
+--- before saving restores what the mapping changed.
+--- @param values table the editor's values, already holding the new kind
+--- @param previous any the kind before
+function TriggerBlocks.SwitchTimingValues(values, previous)
+    local toKind = values.kind
+    if previous == toKind or (previous ~= "ta" and previous ~= "prt") or (toKind ~= "ta" and toKind ~= "prt") then
+        return
+    end
+    local stash = values.timingStash
+    if type(stash) == "table" and stash.kind == toKind then
+        if values.who == stash.mappedWho then
+            _setWithMirrors(values, "who", stash.who)
+        end
+        if values.condition == stash.mappedCondition then
+            _setWithMirrors(values, "condition", stash.condition)
+        end
+        if values.action == stash.mappedAction then
+            values.action = stash.action
+        end
+        values.timingStash = nil
+    else
+        local who = values.who
+        local mappedWho = who
+        local known = false
+        for _, entry in ipairs(WHO) do
+            if entry.id == who then
+                known = true
+                if entry[toKind] == nil then
+                    mappedWho = NEAREST_WHO[who] or "self"
+                end
+            end
+        end
+        if not known then
+            mappedWho = "self"
+        end
+        local condition = values.condition
+        local mappedCondition = _rewriteRequirement(condition, previous, toKind, values.event) or ""
+        --an action the editor has no word for (kept as saved) is the old kind's own: a triggered action.
+        local action = values.action
+        local mappedAction = action
+        if type(action) == "string" and string.sub(action, 1, #previous + 1) == previous .. ":" then
+            mappedAction = "trigger"
+        end
+        _setWithMirrors(values, "who", mappedWho)
+        _setWithMirrors(values, "condition", mappedCondition)
+        values.action = mappedAction
+        values.timingStash = { kind = previous, who = who, condition = condition, mappedWho = mappedWho, mappedCondition = mappedCondition, action = action, mappedAction = mappedAction }
+    end
+    local blank = _blankOf(toKind)
+    for slotId, field in pairs(FIELDS) do
+        if values[slotId] == nil then
+            local ok, value = pcall(field.read, blank)
+            if ok then
+                values[slotId] = value
+            end
+        end
+    end
+end
+
+--- What a choice reads as ("an ally").
+--- @param list {id: string, text: string}[]
+--- @param id any
+--- @return string
+local function _textOf(list, id)
+    for _, entry in ipairs(list) do
+        if entry.id == id then
+            return entry.text
+        end
+    end
+    return tostring(id)
+end
+
+--- The checks' lines while the timing differs from the last Save: what Save drops
+--- ("Saving drops: Halve the damage."), and who sets it off when that changed.
+--- @param model table
+--- @return string[]
+function TriggerBlocks.TimingWarnings(model)
+    local result = {}
+    local values = model.values or {}
+    local saved = model.savedValues or model.openValues or {}
+    local toKind = values.kind
+    if saved.kind == nil or toKind == saved.kind then
+        return result
+    end
+    local drops = {}
+    local stash = values.timingStash
+    if type(stash) == "table" and trim(tostring(stash.condition or "")) ~= "" and stash.mappedCondition == "" then
+        drops[#drops + 1] = string.format("the requirement \"%s\"", tostring(stash.condition))
+    end
+    if toKind == "ta" then
+        for _, instance in ipairs(model.rollChanges or {}) do
+            local decl = Block.GetBlock(instance.block)
+            drops[#drops + 1] = decl ~= nil and decl.label or tostring(instance.block)
+        end
+        local before = #(model.beforeBlocks or {})
+        if before > 0 then
+            drops[#drops + 1] = before == 1 and "the block before the roll" or string.format("the %d blocks before the roll", before)
+        end
+        if trim(tostring(values.beforeCondition or "")) ~= "" then
+            drops[#drops + 1] = "the requirement before the roll"
+        end
+        if values.prtResource ~= nil and values.prtResource ~= "none" then
+            drops[#drops + 1] = "its cost"
+        end
+    else
+        if values.resource ~= nil and values.resource ~= "none" then
+            drops[#drops + 1] = "its cost"
+        end
+        if values.limit ~= nil and values.limit ~= "none" then
+            drops[#drops + 1] = "its usage limit"
+        end
+    end
+    local advanced = values.advancedOnly
+    if type(advanced) == "table" and #advanced > 0 then
+        drops[#drops + 1] = "settings from the Advanced tab"
+    end
+    if #drops > 0 then
+        result[#result + 1] = string.format("Saving drops: %s.", table.concat(drops, ", "))
+    end
+    if type(stash) == "table" and stash.action ~= stash.mappedAction then
+        result[#result + 1] = "Its action becomes a triggered action."
+    end
+    if type(stash) == "table" and stash.who ~= stash.mappedWho then
+        result[#result + 1] = string.format("Who sets it off changes from \"%s\" to \"%s\".", _textOf(WHO, stash.who), _textOf(WHO, stash.mappedWho))
+    end
+    return result
+end

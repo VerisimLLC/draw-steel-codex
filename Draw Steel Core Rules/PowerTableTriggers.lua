@@ -192,12 +192,11 @@ local function ComputeTriggerRange(modifier, creature)
     return range
 end
 
---- A power roll trigger's form in a feature, made to look like a triggered ability's: its
---- filter condition and an "Edit Ability" button. The button opens the same dialog, with the
---- Simple tab and this type's full form as the Advanced tab, so authors see one kind of trigger.
+--- What the Edit Ability dialog shows for a power roll trigger: its name, and an editor
+--- with the Simple tab and this type's full form as the Advanced tab.
 --- @param modifier CharacterModifier
---- @param element Panel
-local function _powerRollTriggerSummary(modifier, element)
+--- @return table
+local function _powerRollTriggerItem(modifier)
     local abilityEditor = rawget(_G, "AbilityEditor")
     --the dialog asks what it shows for a name (read live, for the minimized bar) and an editor.
     local editItem = setmetatable({}, { __index = function(_, key)
@@ -224,9 +223,19 @@ local function _powerRollTriggerSummary(modifier, element)
                 CharacterModifier.TypeInfo.powertabletrigger.createEditor(modifier, form, { inDialog = true })
                 return form
             end,
-            viewOptions = { owner = modifier },
+            viewOptions = { owner = modifier, kindChanged = options.kindChanged },
         })
     end
+    return editItem
+end
+
+--- A power roll trigger's form in a feature, made to look like a triggered ability's: its
+--- filter condition and an "Edit Ability" button. The button opens the same dialog, with the
+--- Simple tab and this type's full form as the Advanced tab, so authors see one kind of trigger.
+--- @param modifier CharacterModifier
+--- @param element Panel
+local function _powerRollTriggerSummary(modifier, element)
+    local editItem = _powerRollTriggerItem(modifier)
 
     element.children = {
         modifier:FilterConditionEditor(),
@@ -251,6 +260,13 @@ local function _powerRollTriggerSummary(modifier, element)
                             end
                         end,
                         owner = modifier,
+                        --switched to happen after the event: this form is for the old type, so rebuild it.
+                        onKindChanged = function()
+                            if element.valid then
+                                element:FireEvent("create")
+                                element:FireEvent("refreshModifier")
+                            end
+                        end,
                     }))
                 end
                 button.root:FireEventTree("editCompendiumFeature", modifier, fn)
@@ -263,6 +279,9 @@ end
 CharacterModifier.RegisterType("powertabletrigger", "Power Roll Trigger")
 
 CharacterModifier.TypeInfo.powertabletrigger = {
+    --the Edit Ability dialog's item, for a dialog that switches to this type.
+    dialogItem = _powerRollTriggerItem,
+
     init = function(modifier)
         modifier.type = "trigger"
         modifier.targetType = "self"

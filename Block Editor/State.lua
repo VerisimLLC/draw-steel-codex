@@ -31,6 +31,7 @@ local mod = dmhub.GetModLoading()
 --- @field values? table<string, any> the record's own fields that header rows show, by slot id
 --- @field nextUid? integer the next number BEState.NewUid hands out
 --- @field openValues? table<string, any> the header values as opened (BERecordCache writes only slots that differ)
+--- @field savedValues? table<string, any> the header values at the last Save (the checks tell what is still unsaved, like a trigger's timing)
 --- @field savesUnchanged? boolean whether an untouched save matched the record when it opened (shown in the checks)
 --- @field locked? table<string, boolean> header slots shown but never written: their writer could not reproduce the record
 --- @field hidden? boolean soft-deleted; undo clears it

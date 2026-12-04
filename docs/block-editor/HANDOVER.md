@@ -1,8 +1,9 @@
-# Block Editor: handover (2026-11-27)
+# Block Editor: handover (started 2026-11-27, last updated 2026-12-04: see section 26)
 
 For the next Claude Code session, running on the owner's computer in the local draw-steel-codex
-clone. The earlier work happened in a cloud session that could not reach this computer, so
-nothing below has been run in DMHub yet.
+clone. Sections are in date order; the newest (at the end) is the current state. Sections 1-7
+were written from a cloud session before anything ran in DMHub; from section 9 on, work was run
+in the app unless a section says otherwise.
 
 ## 1. What this is
 
@@ -556,3 +557,48 @@ and "Steps 2 and 3 done" sections.
   removing the card, its safety items (upload at once, the stale-kind guard) and the small fixes; power roll
   triggers now open in the same Edit Ability dialog (see PHASE3_DESIGN.md "Owner's answers" and the brief's ledger for what was checked and the known limits). Block Editor's CodeMod now depends on DMHub Utils, DMHub
   Core UI, Draw Steel Core Rules and Draw Steel Ability Editor, so it loads after them.
+
+## 26. Hodent review, step 8 done, step 9 nearly done (2026-12-03 to 2026-12-04, run in DMHub)
+
+**Read first for current work:** [`STEP9_TIMING_SWITCH.md`](STEP9_TIMING_SWITCH.md) (locked
+brief; its ledger at the end is the latest state). Step 8's brief and ledger:
+[`STEP8_KIND_SWITCH.md`](STEP8_KIND_SWITCH.md).
+
+- **Hodent review** ([`HODENT_REVIEW.md`](HODENT_REVIEW.md), owner's decisions in its section 7).
+  Done and committed: one look for editable values (underlined words), menus that add a piece look
+  like blocks, slate base-detail rows, keyboard in every menu, "Move to ...", check severity icons,
+  Font Size zoom in rail mode, section tab strip removed, "block" and "requirement" wording.
+  Not done: P1 developer text (wanted while building; revisit before release), P8 notices for
+  silent failures (a failed change, the undo reset after "This is", a deleted block with Undo),
+  the dock-mode (rail off) font path.
+- **Step 8** (the "This is an ability / a triggered ability" switch and the Save model): built,
+  tested live and committed. Known limits are in its ledger.
+- **Step 9** (switching an opened trigger between "after the event" and "during the roll"):
+  parts 1-4 built, part 5 mostly checked. **All of it is uncommitted** on `New-Block-UI`:
+  - `Draw Steel Core Rules/MCDMTriggerBlocks.lua`: "Before the roll" section; the timing row
+    "It happens [after the event | during the roll, so it can change it]" (`SLOTS.kind`, the
+    other choice dimmed with its reason); the converter `FIELDS.kind` (`reshapes = true`,
+    `TriggerBlocks.ConvertTiming`, `SwitchTimingValues` with a stash so switching back before
+    Save restores exactly, `_rewriteRequirement` which rewrites readable requirements and drops
+    the rest); `TriggerBlocks.TimingWarnings` for the Checks rows ("Saving drops: ...", "Its
+    action becomes a triggered action.", "Who sets it off changes from ... to ...").
+  - `DMHub Utils/Block.lua`: `BlockField.reshapes`; slot options take `disabled` (the reason).
+  - `Block Editor/RecordCache.lua`: Save writes reshaping fields first, then every other field
+    afresh; a stepList create hook returning nil is a refusal, not an error.
+  - `Block Editor/MainPanel.lua` / `State.lua`: `model.savedValues`; `kindChanged` fires on a
+    reshaping Save too.
+  - `Block Editor/Slots.lua`: dimmed menu choices show their reason.
+  - `Draw Steel Core Rules/PowerTableTriggers.lua` and `DMHub Compendium/ActivatedAbilityEditor.lua`:
+    a power roll trigger's dialog reopens on its new type after a switching Save
+    (`_powerRollTriggerItem`, `TypeInfo.powertabletrigger.dialogItem`).
+  - Verified: all 1,785 triggers save back unchanged (plain and forced); all 548 that can switch
+    convert both ways and restore exactly; a scratch trigger in the real Edit Ability dialog
+    (in memory, nothing uploaded) switched and saved each way with the guid kept and the dialog
+    reopening on the new type. Type check and `tools/block_editor/check_ui.py` clean.
+- **Next:** (1) commit step 9; (2) check a switched trigger in play: its card (Display Tooltip),
+  the action bar and the roll dialog, on a token on a map; (3) record the result in the step 9
+  ledger. After that the Hodent "Do" items left (P8) or the next phase, as the owner picks.
+- **Working rules this session kept:** don't drive the mouse in DMHub while the owner uses it
+  (probe with `execute_lua` and `FireEvent`); test on scratch or in-memory records, never upload
+  real content without asking; a bulk test over every trigger in one frame logs HANG warnings,
+  which are the test's, not the editor's.

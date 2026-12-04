@@ -601,6 +601,17 @@ function BERecordCache.Open(record, host, partner)
         blocks = steps,
     }
     _openPartner(model, host, partner ~= nil and DeepCopy(partner) or nil)
+    --more lists of blocks in other inner abilities (BlockStepList), read like the main steps.
+    for _, stepList in ipairs(host.stepLists or {}) do
+        local ok, listOwner = pcall(stepList.owner, record)
+        if not ok or type(listOwner) ~= "table" then
+            listOwner = nil
+        end
+        local listSource = host.stepsField ~= nil and listOwner ~= nil and rawget(listOwner, host.stepsField) or nil
+        model[stepList.field] = BERecordCache.OpenSteps(listSource, host, _context(host, listOwner or record))
+        model.lists = model.lists or {}
+        model.lists[#model.lists + 1] = stepList.field
+    end
     for field, list in pairs(host.lists or {}) do
         local ok, instances = pcall(list.read, record)
         if not ok or type(instances) ~= "table" then
@@ -648,7 +659,17 @@ function BERecordCache.Save(model, record, host, forced)
     for slotId, _ in pairs(host.fields or {}) do
         slotIds[#slotIds + 1] = slotId
     end
-    table.sort(slotIds)
+    table.sort(slotIds, function(a, b)
+        --a field that rebuilds the record as another kind goes first, so the rest land in the new shape.
+        local reshapesA, reshapesB = host.fields[a].reshapes == true, host.fields[b].reshapes == true
+        if reshapesA ~= reshapesB then
+            return reshapesA
+        end
+        return a < b
+    end)
+    --once the record is rebuilt, every value is written into it afresh: the opened values
+    --describe the old shape, so comparing against them would skip what the new one needs.
+    local reshaped = false
     for _, slotId in ipairs(slotIds) do
         local field = host.fields[slotId]
         if not locked[slotId] then
@@ -662,10 +683,11 @@ function BERecordCache.Save(model, record, host, forced)
             end
             if readsSame then
                 --nothing to write
-            elseif forced then
+            elseif forced or (reshaped and value ~= nil) then
                 field.write(result, value, NOT_OPENED)
             elseif not _same(value, original) then
                 field.write(result, value, original)
+                reshaped = reshaped or field.reshapes == true
             end
         end
     end
@@ -673,9 +695,18 @@ function BERecordCache.Save(model, record, host, forced)
     if host.stepsField ~= nil then
         local owner = BERecordCache.StepsOwner(record, host)
         local ownerResult = BERecordCache.StepsOwner(result, host)
-        if owner ~= nil and ownerResult ~= nil then
-            local source = rawget(owner, host.stepsField) or {}
-            local out, untouched = BERecordCache.SaveSteps(model.blocks, source, host, _context(host, owner, forced, ownerResult))
+        --the first block added to a record with nowhere to keep steps makes that place.
+        if ownerResult == nil and #(model.blocks or {}) > 0 and host.stepsCreate ~= nil then
+            local made, created = pcall(host.stepsCreate, result)
+            if made and type(created) == "table" then
+                ownerResult = created
+                owner = owner or created
+            end
+        end
+        if ownerResult ~= nil then
+            --a record rebuilt as another kind may have its steps' place only in the copy.
+            local source = owner ~= nil and rawget(owner, host.stepsField) or {}
+            local out, untouched = BERecordCache.SaveSteps(model.blocks, source, host, _context(host, owner or ownerResult, forced, ownerResult))
             --only a list that changed is replaced, so an untouched one keeps its own form.
             if not untouched then
                 ownerResult[host.stepsField] = out
@@ -683,6 +714,30 @@ function BERecordCache.Save(model, record, host, forced)
         elseif #(model.blocks or {}) > 0 then
             --the record has nowhere to keep steps yet (a power roll trigger with no follow-up).
             dmhub.Error("BlockEditor: this record has no place for its steps yet, so they were not saved.")
+        end
+    end
+
+    for _, stepList in ipairs(host.stepLists or {}) do
+        local instances = model[stepList.field] or {}
+        local okOwner, listOwner = pcall(stepList.owner, record)
+        local okResult, listResult = pcall(stepList.owner, result)
+        listOwner = okOwner and type(listOwner) == "table" and listOwner or nil
+        listResult = okResult and type(listResult) == "table" and listResult or nil
+        if listResult == nil and #instances > 0 and stepList.create ~= nil then
+            local made, created = pcall(stepList.create, result)
+            if made and type(created) == "table" then
+                listResult = created
+            end
+        end
+        if listResult ~= nil and host.stepsField ~= nil then
+            local source = listOwner ~= nil and rawget(listOwner, host.stepsField) or {}
+            local out, untouched = BERecordCache.SaveSteps(instances, source, host, _context(host, listOwner or listResult, forced, listResult))
+            if not untouched then
+                listResult[host.stepsField] = out
+            end
+        elseif #instances > 0 and stepList.create == nil then
+            --(a create hook that makes nothing is the record saying it has no such list: its checks warn.)
+            dmhub.Error(string.format("BlockEditor: this record has no place for the list '%s' yet, so it was not saved.", stepList.field))
         end
     end
 

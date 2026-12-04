@@ -33,7 +33,7 @@ local mod = dmhub.GetModLoading()
 --- @class BlockSlot
 --- @field kind string which control edits it: "number", "choice", "stat", "test", "text", "formula", "many" (a list of chips), ...
 --- @field default any the value a new block starts with; a list of option ids for "many"
---- @field options? {id: string, text: string, group?: integer|string}[]|fun(value?: any, values?: table): {id: string, text: string, group?: integer|string}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula"; a function is asked each time with the slot's value and the row's other values, for lists read from data tables or choices that build on the value or depend on another slot. A change of group draws a line in the menu, or a heading in a searchable picker when the group is words
+--- @field options? {id: string, text: string, group?: integer|string, disabled?: string}[]|fun(value?: any, values?: table): {id: string, text: string, group?: integer|string, disabled?: string}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula" (disabled: why a choice can't be picked now, shown faded under it); a function is asked each time with the slot's value and the row's other values, for lists read from data tables or choices that build on the value or depend on another slot. A change of group draws a line in the menu, or a heading in a searchable picker when the group is words
 --- @field style? string how its word looks: "formula" draws it in the mono font
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
 --- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
@@ -129,6 +129,7 @@ local mod = dmhub.GetModLoading()
 --- @field write fun(record: table, value: any, original: any) sets the record's fields for a value; original is the value read when opened, so a writer can keep the saved spelling
 --- @field touches string[] the record fields it reads and writes
 --- @field changed? fun(values: table, previous: any) called when the author changes this slot, to adjust the slots that depend on it in the same undo step (a ranged distance needs a range above 1)
+--- @field reshapes? boolean writing it rebuilds the record as another kind (a trigger's timing): it is written before every other field, and those are then written afresh
 
 --- One line in a host's checks.
 --- @class BlockCheck
@@ -161,6 +162,8 @@ local mod = dmhub.GetModLoading()
 --- @field partner? BlockPartner a second record edited with this one (a trigger's card)
 --- @field cardRows? BlockHeaderRow[] rows drawn in the side panel right above its card (a trigger's card toggle, the automation level)
 --- @field stepsOwner? fun(record: table): table|nil the table inside the record that holds stepsField and whose fields the steps read (a trigger's inner ability); the record itself when absent, nil when the record has none yet
+--- @field stepsCreate? fun(result: table): table|nil makes the steps' table in the copy being saved when stepsOwner finds none and the author added blocks (a power roll trigger's follow-up)
+--- @field stepLists? BlockStepList[] more lists of blocks kept in other inner abilities (a power roll trigger's before-the-roll blocks), read and saved like the main steps
 --- @field lists? table<string, BlockList> more lists of blocks than the steps, by the model field a section's stack names ("requirements")
 --- @field advancedBlock? string the block a step opens as when no block reads it
 --- @field related? {tableName: string, field: string, label: string} records shown as pills beside this one
@@ -170,6 +173,14 @@ local mod = dmhub.GetModLoading()
 --- @field stepName? fun(step: table): string how a step no block reads is named on its Advanced block; its typeName split into words when absent
 --- @field order? number
 --- @field stub? boolean
+
+--- One more list of blocks a host keeps in an inner ability of its record,
+--- beside its main steps: the model holds it under `field`, and a host
+--- section shows it with `stack = field`.
+--- @class BlockStepList
+--- @field field string the model field holding the list ("beforeBlocks")
+--- @field owner fun(record: table): table|nil the inner ability holding the host's stepsField; nil when the record has none yet
+--- @field create? fun(result: table): table|nil makes that inner ability in the copy being saved, when the author adds the first block
 
 --- A second record a host edits with its own, kept beside it rather than
 --- inside it (a trigger's card, the Triggered Ability Display). Its slots join
@@ -930,7 +941,7 @@ end
 --- @param slot BlockSlot
 --- @param value? any the slot's value, for options that build on it
 --- @param values? table the other values in the row, for options that depend on them (who a trigger affects depends on its event)
---- @return {id: string, text: string, group?: integer|string}[]
+--- @return {id: string, text: string, group?: integer|string, disabled?: string}[]
 function Block.SlotOptions(slot, value, values)
     local options = slot.options
     if type(options) == "function" then

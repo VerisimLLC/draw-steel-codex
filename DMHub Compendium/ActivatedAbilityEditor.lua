@@ -4896,6 +4896,11 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--after a kind-changing Save the modifier holds a different inner ability: show that one.
 	kindChanged = function(modifier)
 		local inner = rawget(modifier, "triggeredAbility") or rawget(modifier, "activatedAbility")
+		--a type with no inner ability (a power roll trigger) gives the dialog its own item.
+		local typeInfo = CharacterModifier.TypeInfo[rawget(modifier, "behavior") or ""]
+		if inner == nil and typeInfo ~= nil and typeInfo.dialogItem ~= nil then
+			inner = typeInfo.dialogItem(modifier)
+		end
 		if inner ~= nil and resultPanel ~= nil and resultPanel.valid then
 			owner = modifier
 			resultPanel.data.show(inner)

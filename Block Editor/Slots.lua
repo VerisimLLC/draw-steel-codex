@@ -55,7 +55,8 @@ local function _choices(slot, value, values)
                 result[#result + 1] = "-"
             end
             group = option.group or group
-            result[#result + 1] = { text = option.text, value = option.id }
+            --a choice that can't be picked now stays in the list, faded, with why under it.
+            result[#result + 1] = { text = option.text, value = option.id, disabled = option.disabled ~= nil, desc = option.disabled }
         end
         if slot.kind == "formula" then
             result[#result + 1] = "-"
@@ -522,6 +523,7 @@ function BESlots.MenuEntries(entries)
             text = entry.text,
             current = entry.check == true,
             disabled = entry.disabled == true,
+            desc = type(entry.desc) == "string" and entry.desc or nil,
             divider = index > 1 and entry.group ~= group,
             block = entry.block,
             click = entry.click,
@@ -549,6 +551,7 @@ local function _openPicker(word, slot, value, commit, values)
                 group = tostring(group),
                 check = choice.value ~= nil and choice.value == value,
                 disabled = choice.disabled,
+                desc = choice.desc,
                 click = function()
                     word.popup = nil
                     if choice.action == "type" then

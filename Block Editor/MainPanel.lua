@@ -197,6 +197,15 @@ local function _recordHost(decl, options)
                 end
             end
             local saved = BERecordCache.Save(model, source, decl)
+            --a field that rebuilds the record as another kind (a trigger's timing) is about to
+            --change it: the opener then shows the new kind, as after the kind switch.
+            local reshaped = false
+            for slotId, field in pairs(decl.fields or {}) do
+                if field.reshapes then
+                    local ok, current = pcall(field.read, record)
+                    reshaped = reshaped or (ok and current ~= (model.values or {})[slotId])
+                end
+            end
             local sw = options.switch
             local kindSwitch = Block.KindSwitch()
             local kindSaved = false
@@ -216,9 +225,10 @@ local function _recordHost(decl, options)
                 _writeInto(record, saved)
             end
             known[model.id] = DeepCopy(record)
+            model.savedValues = DeepCopy(model.values)
             --the opener reopens on the new kind (the dialog, the modifier's form): after this save returns.
             local kindChanged = options.kindChanged
-            if kindSaved and kindChanged ~= nil then
+            if (kindSaved or reshaped) and kindChanged ~= nil then
                 dmhub.Schedule(0.05, function()
                     if mod.unloaded then
                         return
@@ -1110,6 +1120,10 @@ function BlockEditor.CreatePanel(record, options)
             local container = ks.wrap(DeepCopy(base), saved, info.kind)
             local converted = ks.convert(container, toKind, info.stash, info.live)
             local newRecord = ks.recordFor(converted, toKind)
+            --a record this switch cannot convert (changed in another way first) stays as it is.
+            if newRecord == nil then
+                return
+            end
             local unsaved = state:HasUnsaved()
             if options.switch ~= nil then
                 unsaved = options.switch.unsaved or state:CanUndo()

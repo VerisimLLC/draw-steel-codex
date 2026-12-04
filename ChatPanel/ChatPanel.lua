@@ -1754,16 +1754,33 @@ CreateChatPanel = function()
                     end
 
                     if tokenid ~= nil then
-                        local languagesKnown = tokens[1].properties:LanguagesKnown()
+                        local speaker = tokens[1]
+                        local languagesKnown = speaker.properties:LanguagesKnown()
+                        local langid = creature.CurrentlySpokenLanguage(m_speakingCreature, languagesKnown)
                         chat.SendCustom(
                             InCharacterChatMessage.new{
                                 channel = "chat",
-                                charname = creature.GetTokenDescription(tokens[1]),
+                                charname = creature.GetTokenDescription(speaker),
                                 text = text,
                                 tokenid = tokenid,
-                                langid = creature.CurrentlySpokenLanguage(m_speakingCreature, languagesKnown),
+                                langid = langid,
                             }
                         )
+
+                        --Also say it aloud over the token. Players who don't know the
+                        --language see the bubble in its unreadable font, as in chat.
+                        if speaker.canControl then
+                            speaker:ModifyProperties{
+                                description = "Speech",
+                                undoable = false,
+                                execute = function()
+                                    speaker.properties:CharacterSpeech{
+                                        text = text,
+                                        langid = langid,
+                                    }
+                                end,
+                            }
+                        end
                     else
                         chat.Send(text)
                     end

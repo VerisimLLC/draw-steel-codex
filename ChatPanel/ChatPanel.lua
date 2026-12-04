@@ -771,6 +771,42 @@ local function SetCurrentLanguage(token, langid)
     }
 end
 
+--Longer in-character messages are cut short in the speech bubble; chat keeps the whole message.
+local g_speechBubbleMaxChars = 120
+
+--- Turns an in-character chat message into the text of the speech bubble over the token.
+--- The bubble draws no markdown and types its text out letter by letter, so markdown
+--- symbols and rich text tags such as <b> would show as raw characters: they are removed.
+--- A message longer than g_speechBubbleMaxChars is cut short and ends in "...".
+--- @param text string The message as typed into chat.
+--- @return string
+local function SpeechBubbleText(text)
+    text = text:gsub("</?%a[^<>]*>", "")
+    text = text:gsub("%[([^%]]*)%]%([^%)]*%)", "%1")
+    text = text:gsub("%*+", ""):gsub("~~", ""):gsub("`+", ""):gsub("__", "")
+    --_italic_ markers, but not the underscore inside a word like snake_case
+    text = (" " .. text .. " "):gsub("([%s%p])_([^_]+)_([%s%p])", "%1%2%3")
+    text = text:gsub("\n#+%s*", "\n"):gsub("^%s*#+%s*", "")
+    text = string.trim((text:gsub("%s+", " ")))
+
+    local length = utf8.len(text)
+    if (length or #text) > g_speechBubbleMaxChars then
+        --cut between characters, never inside a multi-byte letter
+        local cutAt = g_speechBubbleMaxChars - 2
+        if length ~= nil then
+            cutAt = utf8.offset(text, cutAt)
+        end
+        local shortened = text:sub(1, cutAt - 1)
+        --end on a whole word when one ends near the cut
+        local lastSpace = shortened:match(".*()%s")
+        if lastSpace ~= nil and lastSpace > #shortened - 20 then
+            shortened = shortened:sub(1, lastSpace - 1)
+        end
+        text = string.trim(shortened) .. "..."
+    end
+    return text
+end
+
 local g_settingChatOOC = setting{
     id = "chatspeaker",
     default = true,
@@ -1769,13 +1805,19 @@ CreateChatPanel = function()
 
                         --Also say it aloud over the token. Players who don't know the
                         --language see the bubble in its unreadable font, as in chat.
+                        --Only a token you control can carry the bubble; others get the chat line alone.
                         if speaker.canControl then
+                            --a creature with no language makes noise, not words
+                            local bubbleText = "..."
+                            if langid ~= nil then
+                                bubbleText = SpeechBubbleText(text)
+                            end
                             speaker:ModifyProperties{
                                 description = "Speech",
                                 undoable = false,
                                 execute = function()
                                     speaker.properties:CharacterSpeech{
-                                        text = text,
+                                        text = bubbleText,
                                         langid = langid,
                                     }
                                 end,

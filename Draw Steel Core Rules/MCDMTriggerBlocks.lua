@@ -2231,19 +2231,37 @@ local CARD_FIELDS = {
     },
 }
 
+--- The list that holds a live trigger and its place in it, where a new card
+--- goes right after it; nil when the trigger is not in a stored record yet.
+--- @param record table
+--- @return table|nil list
+--- @return number|nil index
+local function _cardPlace(record)
+    local root = _rootOf(record)
+    if root == nil then
+        return nil, nil
+    end
+    return _listHolding(root, record)
+end
+
+local CARD_NO_PLACE = "could not find where this trigger is kept, so its card cannot be added"
+
 --- @type BlockPartner
 local CARD = {
     find = _findCard,
     fields = CARD_FIELDS,
     toggle = "card",
-    create = function(record)
-        local root = _rootOf(record)
-        local list, index = nil, nil
-        if root ~= nil then
-            list, index = _listHolding(root, record)
-        end
+    canCreate = function(record)
+        local list, index = _cardPlace(record)
         if list == nil or index == nil then
-            error("could not find where this trigger is kept, so its card cannot be added")
+            return CARD_NO_PLACE
+        end
+        return nil
+    end,
+    create = function(record)
+        local list, index = _cardPlace(record)
+        if list == nil or index == nil then
+            error(CARD_NO_PLACE)
         end
         local card = CharacterModifier.new{
             guid = dmhub.GenerateGuid(),

@@ -239,7 +239,17 @@ local function _powerRollTriggerSummary(modifier, element)
                 --feature is being edited, and passes savefn when it saves it on close.
                 local fn = function(from, _, savefn)
                     from.root:AddChild(ActivatedAbility.ShowEditActivatedAbilityDialog(editItem --[[@as ActivatedAbility]], {
-                        destroy = savefn,
+                        --the dialog sits at the root, outside this form, so its edits
+                        --reach the feature editor (which then saves the class) only
+                        --through this: as the full form did when it lived here.
+                        destroy = function(...)
+                            if element.valid then
+                                element:FireEvent("refreshModifier")
+                            end
+                            if savefn ~= nil then
+                                savefn(...)
+                            end
+                        end,
                         owner = modifier,
                     }))
                 end

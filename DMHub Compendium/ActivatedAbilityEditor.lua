@@ -4205,7 +4205,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--the floating window closes from its title bar and saves (or creates) with Save
 	--there, so it has no bottom row (but for Delete, when the opener offers it).
 	if floating then
-		--nothing here
+		--no bottom buttons
 	elseif options.add ~= nil then
 
 		closePanel:AddChild(gui.Button{
@@ -4287,6 +4287,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local toolsSlot = nil
 	--a new ability (options.add) is added by its first Save, which closes the window as Create did.
 	local added = false
+	--the close that first Save schedules; a tab switch or rebuild clears it (keepOpen), so
+	--saving at the switch's "Save your changes?" does not close the window under the author.
+	--- @type table|nil
+	local pendingClose = nil
 	local minimizer = gui.WindowMinimizer(GetWindow, {
 		width = ABILITY_WINDOW.MINIMIZED_WIDTH,
 		height = ABILITY_WINDOW.MINIMIZED_HEIGHT,
@@ -4414,9 +4418,8 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		end, function(element)
 			ToggleMaximize()
 		end)
-		--the x closes as the bottom button does: Cancel when creating, Close otherwise.
-		--the x asks first when there are unsaved changes (askClose); a new ability not
-		--yet saved is cancelled as it closes.
+		--the x asks first when there are unsaved changes (askClose), and a new
+		--ability not yet added asks whether to add it.
 		local closeButton = Control("window-chrome/chrome-close.png", "Close", function(element)
 			resultPanel.data.askClose()
 		end, true)
@@ -4612,13 +4615,21 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				end
 				added = true
 				resultPanel:FireEvent("add")
-				--after the Save that called this has finished.
+				--after the Save that called this has finished (and any tab switch it was for).
+				local token = {}
+				pendingClose = token
 				dmhub.Schedule(0.05, function()
-					if mod.unloaded or resultPanel == nil or not resultPanel.valid then
+					if mod.unloaded or pendingClose ~= token or resultPanel == nil or not resultPanel.valid then
 						return
 					end
+					pendingClose = nil
 					resultPanel.data.close()
 				end)
+			end,
+			--The editor inside is being rebuilt (a tab switch, AbilityEditor.lua): the
+			--window stays open even if a Save just added the new ability.
+			keepOpen = function()
+				pendingClose = nil
 			end,
 			--The editor shown (first, and after each tab change, from AbilityEditor.lua):
 			--its subtitle and tab toggle go in the title bar, and a view's tab
@@ -4688,7 +4699,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			--Closes, but first lets an editor inside with unsaved changes (the
 			--Simple tab) ask "Save your changes?"; it closes once the author chooses.
 			askClose = function()
-				local ask = { handled = false, proceed = function()
+				local function Finish()
 					if resultPanel ~= nil and resultPanel.valid then
 						--a new ability closed without saving is not added.
 						if options.add ~= nil and not added then
@@ -4696,6 +4707,46 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 						end
 						resultPanel.data.close()
 					end
+				end
+				local ask = { handled = false, proceed = function()
+					if resultPanel == nil or not resultPanel.valid then
+						return
+					end
+					--a new ability not yet added (the Advanced tab writes into it with no
+					--Save of its own, and an untouched one has nothing to save) asks
+					--whether to add it, as the Create and Cancel buttons did.
+					if options.add == nil or added then
+						Finish()
+						return
+					end
+					gamehud:ModalDialog{
+						title = "Add this ability?",
+						width = 560,
+						height = 240,
+						flow = "vertical",
+						buttonsHalign = "center",
+						buttons = {
+							{
+								text = "Add",
+								click = function()
+									resultPanel.data.editorSaved()
+								end,
+							},
+							{ text = "Discard", click = Finish },
+							{ text = "Keep editing", escapeActivates = true },
+						},
+						children = {
+							gui.Label{
+								--fixed width: the dialog body sizes to its content.
+								width = 500,
+								height = "auto",
+								halign = "center",
+								valign = "center",
+								textAlignment = "center",
+								text = "This new ability has not been added yet. Add it, or discard it?",
+							},
+						},
+					}
 				end }
 				resultPanel:FireEventTree("beforeClose", ask)
 				if not ask.handled then

@@ -185,6 +185,17 @@ local function _recordHost(decl, options)
                 dmhub.Debug(string.format("BLOCKEDITOR:: demo '%s' has %d blocks (nothing to save)", model.name, #model.blocks))
                 return true
             end
+            --a card that is wanted but cannot be added refuses the whole Save before
+            --anything changes, so the edit stays unsaved and shows as a check.
+            local partnerSpec = decl.partner
+            if partnerSpec ~= nil and partnerSpec.canCreate ~= nil
+                and BERecordCache.WantsPartner(model, decl)
+                and BERecordCache.FindPartner(record, decl) == nil then
+                local reason = partnerSpec.canCreate(record)
+                if reason ~= nil then
+                    error(reason)
+                end
+            end
             local saved = BERecordCache.Save(model, source, decl)
             local sw = options.switch
             local kindSwitch = Block.KindSwitch()

@@ -178,6 +178,7 @@ local mod = dmhub.GetModLoading()
 --- @field fields table<string, BlockField> the slots it holds, by slot id; a slot the host's own fields also hold is read from the record and written to both
 --- @field toggle? string a slot whose value "off" means the record should have no partner: saving removes it, and "on" adds one
 --- @field create? fun(record: table): table|nil adds a new partner beside the live record and returns it
+--- @field canCreate? fun(record: table): string|nil why create would fail for this live record, or nil when it can add one; Save checks it before changing anything
 --- @field remove? fun(record: table, partner: table) takes the partner away from beside the live record
 
 --- "Quick start" above a blank record's page: common shapes to begin from.

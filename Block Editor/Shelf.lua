@@ -17,6 +17,19 @@ local T = UIText.T
 --- @class BEShelf
 BEShelf = {}
 
+--- Whether a block can go in a kind of list (as itself or one of its variants).
+--- @param decl BlockDecl
+--- @param kind string
+--- @return boolean
+local function _fitsKind(decl, kind)
+    for _, fit in ipairs(Block.AllFits(decl)) do
+        if fit == kind then
+            return true
+        end
+    end
+    return false
+end
+
 --- The blocks a shelf section lists: those that fit its kind of list (any
 --- kind when fits is nil). A real host never lists stub blocks: they cannot be
 --- saved, so dropping one would lose it.
@@ -30,11 +43,9 @@ local function _blocksFor(fits, host)
         --- @cast decl BlockDecl
         --a variant (BlockDecl.variantOf) is shown as the block it belongs to.
         if decl.shelf ~= false and (showStubs or not decl.stub) and decl.variantOf == nil then
-            for _, kind in ipairs(decl.fits or {}) do
-                if fits == nil or kind == fits then
-                    result[#result + 1] = decl
-                    break
-                end
+            --its variants' lists count too ("Deal damage" goes in a tier as well).
+            if fits == nil or _fitsKind(decl, fits) then
+                result[#result + 1] = decl
             end
         end
     end
@@ -84,16 +95,7 @@ local function _row(decl)
         end,
         --with an insertion cursor, a block that cannot go there keeps its colour, outlined dashed.
         cursorChanged = function(element, cursor)
-            local fits = true
-            if cursor ~= nil then
-                fits = false
-                for _, kind in ipairs(decl.fits or {}) do
-                    if kind == cursor.kind then
-                        fits = true
-                    end
-                end
-            end
-            element:SetClass("beNoFit", not fits)
+            element:SetClass("beNoFit", cursor ~= nil and not _fitsKind(decl, cursor.kind))
         end,
     }
 end
@@ -106,19 +108,6 @@ end
 -- in place. The shelf redraws itself when the search, the cursor or the open
 -- category changes.
 ----------------------------------------------------------------------------
-
---- Whether a block can go in a kind of list (as itself or one of its variants).
---- @param decl BlockDecl
---- @param kind string
---- @return boolean
-local function _fitsKind(decl, kind)
-    for _, fit in ipairs(Block.AllFits(decl)) do
-        if fit == kind then
-            return true
-        end
-    end
-    return false
-end
 
 --- The host's categories with their blocks found. A shelf block the host does
 --- not list joins the category of its colour group, else a last "Other".

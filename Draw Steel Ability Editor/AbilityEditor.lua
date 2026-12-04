@@ -5422,6 +5422,10 @@ local function _rebuildInPlace(root, regenerate)
     while outer ~= nil do
         local data = outer.data
         if type(data) == "table" and data.adoptEditor ~= nil then
+            --a Save at the switch's prompt may have just added a new ability: stay open.
+            if data.keepOpen ~= nil then
+                data.keepOpen()
+            end
             data.adoptEditor(replacement)
             return
         end

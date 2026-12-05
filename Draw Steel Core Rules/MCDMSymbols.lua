@@ -102,13 +102,35 @@ creature.RegisterSymbol{
 -- Teleport departure symbols (Trail of Cinders: bring an adjacent ally along)
 ----------------------------------------------------------------------
 
+--Living creatures adjacent to the square c teleported away from on its latest
+--teleport: its allies (friends = true) or its enemies. 0 if it has not teleported.
+--- @param c creature
+--- @param friends boolean
+--- @return integer
+local function CountAdjacentToTeleportOrigin(c, friends)
+    local token = dmhub.LookupToken(c)
+    if token == nil or c:TeleportOriginFootprint() == nil then
+        return 0
+    end
+
+    local count = 0
+    for _,other in ipairs(dmhub.allTokens) do
+        if other.valid and other.charid ~= token.charid and (not other.isObject)
+            and other.properties ~= nil and other:IsFriend(token) == friends and (not other.properties:IsDead())
+            and c:DistanceToTeleportOrigin(other.properties) <= 1 then
+            count = count + 1
+        end
+    end
+    return count
+end
+
 creature.RegisterSymbol{
     symbol = "teleportorigindistance",
     help = {
         name = "TeleportOriginDistance",
         type = "function",
         desc = UIText.T("symbol.teleportorigindistance.desc"),
-        seealso = {"AlliesAdjacentToTeleportOrigin", "UnoccupiedAdjacentSpaces"},
+        seealso = {"AlliesAdjacentToTeleportOrigin", "EnemiesAdjacentToTeleportOrigin", "UnoccupiedAdjacentSpaces"},
         examples = {
             'Caster.TeleportOriginDistance(Target) <= 1',
         },
@@ -131,20 +153,21 @@ creature.RegisterSymbol{
     },
 
     lookup = function(c)
-        local token = dmhub.LookupToken(c)
-        if token == nil or c:TeleportOriginFootprint() == nil then
-            return 0
-        end
+        return CountAdjacentToTeleportOrigin(c, true)
+    end,
+}
 
-        local count = 0
-        for _,other in ipairs(dmhub.allTokens) do
-            if other.valid and other.charid ~= token.charid and (not other.isObject)
-                and other.properties ~= nil and other:IsFriend(token) and (not other.properties:IsDead())
-                and c:DistanceToTeleportOrigin(other.properties) <= 1 then
-                count = count + 1
-            end
-        end
-        return count
+creature.RegisterSymbol{
+    symbol = "enemiesadjacenttoteleportorigin",
+    help = {
+        name = "EnemiesAdjacentToTeleportOrigin",
+        type = "number",
+        desc = UIText.T("symbol.enemiesadjacenttoteleportorigin.desc"),
+        seealso = {"TeleportOriginDistance", "AlliesAdjacentToTeleportOrigin"},
+    },
+
+    lookup = function(c)
+        return CountAdjacentToTeleportOrigin(c, false)
     end,
 }
 

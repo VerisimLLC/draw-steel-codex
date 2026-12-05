@@ -72,13 +72,10 @@ local function FindTriggerById(token, id)
     return nil
 end
 
---Hold the casting coroutine until the triggered ability we just fired has been
---resolved. Without this the trigger is served from its own coroutine while the
---cast marches on, so any behavior sequenced *after* the trigger actually
---resolves *before* it. That inverts abilities whose later behaviors the
---trigger is meant to precede -- e.g. Black Ash Teleport fires Burning Ash and
---then offers the Hide, and the deferred Burning Ash damage was stripping the
---hidden the player had just gained.
+--Hold the casting coroutine until the trigger fired on another creature has been
+--resolved, by watching that creature's trigger panel. A mandatory trigger never
+--shows there, so this only waits for prompted ones. Mastermind's Overwatch calls
+--it too (AbilityMidMoveTriggers.lua).
 function ActivatedAbilityCustomTriggerBehavior:WaitForTriggerResolution(token)
     local name = self.triggerName
     if name == nil or name == "" then
@@ -134,6 +131,27 @@ function ActivatedAbilityCustomTriggerBehavior:WaitForTriggerResolution(token)
     end
 end
 
+--Fire the trigger on the caster's own triggers and run them inside this cast, so
+--behaviors after it wait for it (Black Ash Teleport's Burning Ash must land before
+--the Hide). Other creatures still hear the event the usual way.
+--- @param token CharacterToken
+--- @param info table
+function ActivatedAbilityCustomTriggerBehavior:FireOnCasterAndWait(token, info)
+    if info.aiActivityId == nil then
+        info.aiActivityId = creature.GetAIActivityInProgress()
+    end
+
+    token.properties:DispatchEventOnOthers("custom", info)
+
+    local waiter = {pending = 0}
+    token.properties:TriggerEvent("custom", info, true, nil, waiter)
+
+    local deadline = dmhub.Time() + g_triggerResolveTimeout
+    while waiter.pending > 0 and dmhub.Time() < deadline and not mod.unloaded do
+        coroutine.yield(0.1)
+    end
+end
+
 function ActivatedAbilityCustomTriggerBehavior:SummarizeBehavior(ability, creatureLookup)
     return "Custom Trigger"
 end
@@ -157,14 +175,21 @@ function ActivatedAbilityCustomTriggerBehavior:Cast(ability, casterToken, target
                 aiActivityId = nil
             end
 
-            target.token.properties:DispatchEvent("custom", {
+            local info = {
                 triggername = self.triggerName,
                 triggervalue = value,
                 aiActivityId = aiActivityId,
-            })
+            }
 
-            if self:try_get("waitForResolution", false) then
-                self:WaitForTriggerResolution(target.token)
+            local waitOnCaster = self:try_get("waitForResolution", false) and casterToken ~= nil
+                and target.token.charid == casterToken.charid
+            if waitOnCaster then
+                self:FireOnCasterAndWait(target.token, info)
+            else
+                target.token.properties:DispatchEvent("custom", info)
+                if self:try_get("waitForResolution", false) then
+                    self:WaitForTriggerResolution(target.token)
+                end
             end
         end
     end

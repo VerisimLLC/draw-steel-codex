@@ -4171,7 +4171,9 @@ end
 
 --modContext is a 'mod context' as returned by creature.GetActiveModifiers(). We use it to affect the ongoing effect or other context.
 --localFilter: nil = all triggers, "localOnly" = only local-only triggers, "skipLocal" = skip local-only triggers
-function CharacterModifier:TriggerEvent(creature, eventName, info, modContext, debugLog, localFilter)
+--waiter: see creature:TriggerEvent.
+--- @param waiter? {pending: integer}
+function CharacterModifier:TriggerEvent(creature, eventName, info, modContext, debugLog, localFilter, waiter)
 	--See HasTriggeredEvent: a stale triggeredAbility left behind by a
 	--behavior switch must never auto-fire.
 	if self.behavior ~= "trigger" then
@@ -4201,7 +4203,13 @@ function CharacterModifier:TriggerEvent(creature, eventName, info, modContext, d
 		--respects the same modifications as the manual-cast / display version
 		--(GetActivatedAbilities{manualTriggers=true} already does this).
 		local ability = creature:ApplyAbilityModifiers(self.triggeredAbility, nil, "triggered") or self.triggeredAbility
-		ability:Trigger(self, creature, info, nil, modContext, {debugLog = debugLog, remote = (localFilter == "skipLocal"), gatedByModifier = true})
+		local complete = nil
+		if waiter ~= nil then
+			--Trigger calls complete exactly once, whatever happens to the trigger.
+			waiter.pending = waiter.pending + 1
+			complete = function() waiter.pending = waiter.pending - 1 end
+		end
+		ability:Trigger(self, creature, info, nil, modContext, {debugLog = debugLog, remote = (localFilter == "skipLocal"), gatedByModifier = true, complete = complete})
 		return true
 	end
 

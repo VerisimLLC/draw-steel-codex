@@ -39,12 +39,9 @@ dmhub.RegisterEventHandler("refreshTables", function(keys)
 	g_tagCache = {}
     g_optCache = {}
     g_skillsVersion = g_skillsVersion + 1
-    --Creature.lua's handler cleared heroes' cached modifiers before this one ran; clear
-    --them again in case a hero was rebuilt in between from the old skill list.
-    local creatureCache = rawget(_G, "CreatureCache")
-    if creatureCache ~= nil then
-        creatureCache.Reset()
-    end
+    --Clear heroes' cached modifiers after the bump, so a hero rebuilt earlier in this
+    --refresh does not keep the old skill list.
+    CreatureCache.Reset()
 end)
 
 function CharacterSkillChoice:HasFilters()

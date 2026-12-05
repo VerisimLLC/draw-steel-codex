@@ -598,6 +598,164 @@ function RollUtils.SyncMultitargetSurges(rollProperties, multitargets)
     end
 end
 
+--Conditional cost discounts: roll modifiers that lower the cost only when the
+--roll meets a requirement, such as the Shadow's "1 less Insight with an edge".
+
+--Steps that may run before the power roll without committing the cast to paying.
+local g_stepsThatDoNotCommit = {
+    ActivatedAbilityRememberBehavior = true,
+}
+
+--- True when nothing that commits the cast to paying runs before this ability's own
+--- power roll, so the roll card can still cancel the cast for free.
+--- A roll whose filterTarget starts with "0" is display-only and never rolls.
+--- @return boolean
+function ActivatedAbility:PowerRollPrecedesPayment()
+    for _,behavior in ipairs(self.behaviors or {}) do
+        local typeName = behavior.typeName
+        if typeName == "ActivatedAbilityPowerRollBehavior" then
+            local filter = trim(tostring(behavior:try_get("filterTarget", "")))
+            if filter ~= "0" and string.find(filter, "^0[%s{]") == nil then
+                return true
+            end
+        elseif not g_stepsThatDoNotCommit[typeName] then
+            return false
+        end
+    end
+    return false
+end
+
+--- The discounts the caster's roll modifiers could give this ability once its roll
+--- meets their requirement (e.g. an edge). Target-dependent conditions are left out:
+--- there is no target yet when the action bar asks.
+--- @param casterToken CharacterToken
+--- @return nil|{cost: number, names: string[], requirements: string[], guids: string[]} the cheapest heroic cost, and the names, rollRequirement ids and guids of the modifiers giving it
+function ActivatedAbility:ConditionalRollDiscount(casterToken)
+    local creature = casterToken ~= nil and casterToken.properties or nil
+    if creature == nil or self.resourceCost ~= CharacterResource.heroicResourceId or not self:PowerRollPrecedesPayment() then
+        return nil
+    end
+
+    local best = nil
+    local nullTarget = {lookupSymbols = {}}
+    for _,context in ipairs(creature:GetActiveModifiers()) do
+        local modifier = context.mod
+        if modifier ~= nil and modifier:try_get("behavior") == "power" and modifier:try_get("overrideCost", false)
+                and modifier:try_get("rollRequirement", "none") ~= "none" then
+            local condition = modifier:try_get("activationCondition", false)
+            if not (type(condition) == "string" and string.find(condition:lower(), "target") ~= nil) then
+                local rollOptions = { ability = self, caster = creature, target = nullTarget }
+                local hint = nil
+                if modifier:ShouldShowInPowerRollDialog(context, creature, "ability_power_roll", rollOptions) then
+                    hint = modifier:HintModifyPowerRolls(context, creature, "ability_power_roll", rollOptions)
+                end
+                if hint ~= nil and hint.result then
+                    --Same symbols as when the cast pays, so the bar and the payment agree on the cost.
+                    modifier:InstallSymbolsFromContext(context)
+                    local symbols = { ability = self, mode = 1, charges = 1 }
+                    modifier:AppendSymbols(symbols)
+                    local cost = tonumber(ExecuteGoblinScript(modifier:try_get("resourceCostAmount", "1"), creature:LookupSymbol(symbols), 0, "Conditional cost discount"))
+                    if cost ~= nil then
+                        local requirement = modifier:try_get("rollRequirement", "none")
+                        local guid = modifier:try_get("guid", "")
+                        if best == nil or cost < best.cost then
+                            best = { cost = cost, names = { modifier.name }, requirements = { requirement }, guids = { guid } }
+                        elseif cost == best.cost then
+                            best.names[#best.names+1] = modifier.name
+                            best.requirements[#best.requirements+1] = requirement
+                            best.guids[#best.guids+1] = guid
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+--A heroic cost the creature can't pay counts as affordable when a roll discount
+--(e.g. an edge) would cover it. Nothing more is charged: if the roll earns the
+--discount, the discounted cost replaces this one when the cast pays.
+local g_getCostBeforeConditionalDiscount = ActivatedAbility.GetCost
+function ActivatedAbility:GetCost(casterToken, options)
+    local result = g_getCostBeforeConditionalDiscount(self, casterToken, options)
+    if result.canAfford or result.cannotMove or result.outOfAmmo or casterToken == nil or casterToken.properties == nil then
+        return result
+    end
+
+    local heroicEntry = nil
+    for _,entry in ipairs(result.details or {}) do
+        if entry.cost == CharacterResource.heroicResourceId and not entry.canAfford then
+            heroicEntry = entry
+        elseif not entry.canAfford then
+            --something else (an action, a use limit) is unaffordable too.
+            return result
+        end
+    end
+    if heroicEntry == nil then
+        return result
+    end
+
+    local discount = self:ConditionalRollDiscount(casterToken)
+    if discount == nil or discount.cost >= (tonumber(heroicEntry.quantity) or 0) then
+        return result
+    end
+
+    local discounted = DeepCopy(self)
+    discounted.resourceNumber = discount.cost
+    local discountedCost = g_getCostBeforeConditionalDiscount(discounted, casterToken, options)
+    if not discountedCost.canAfford then
+        return result
+    end
+
+    heroicEntry.canAfford = true
+    heroicEntry.conditionalQuantity = discount.cost
+    result.canAfford = true
+    result.conditionalDiscount = {
+        cost = tonumber(heroicEntry.quantity) or 0,
+        discountedCost = discount.cost,
+        names = discount.names,
+        requirements = discount.requirements,
+        guids = discount.guids,
+    }
+    return result
+end
+
+--How each roll requirement reads after "or 4 ..." in the roll card's explanation.
+local g_rollRequirementPhrases = {
+    edge = "with an edge",
+    doubleedge = "with a double edge",
+    bane = "with a bane",
+    doublebane = "with a double bane",
+    nobane = "without a bane",
+    noedge = "without an edge",
+    surges = "with a surge",
+    skilled = "when skilled",
+    unskilled = "when unskilled",
+}
+
+--- The roll card's explanation for a cast held until its conditional discount applies,
+--- e.g. "You have 4 Insight. Coup de Grace costs 5, or 4 with an edge."
+--- @param ability ActivatedAbility
+--- @param caster creature
+--- @param conditional {cost: number, discountedCost: number, names: string[], requirements: string[]}
+--- @return string
+function RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
+    local phrases = {}
+    local seen = {}
+    for i,requirement in ipairs(conditional.requirements or {}) do
+        local phrase = g_rollRequirementPhrases[requirement] or string.format("with %s", conditional.names[i] or "a discount")
+        if not seen[phrase] then
+            seen[phrase] = true
+            phrases[#phrases+1] = phrase
+        end
+    end
+    local resourceName = caster:GetHeroicResourceName()
+    local available = tonumber(caster:GetHeroicOrMaliceResourcesAvailableToSpend()) or 0
+    return string.format("You have %d %s. %s costs %d, or %d %s.", available, resourceName, ability.name,
+        conditional.cost, conditional.discountedCost, table.concat(phrases, " or "))
+end
+
 -- Local alias so existing call sites in this file keep working.
 local DiceResultToTier = RollUtils.DiceResultToTier
 
@@ -2225,7 +2383,27 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
     if not dialog.valid then
         return
     end
+
+    --Under strict resources a player could only start this cast because a roll
+    --modifier's discount (e.g. an edge) would make it affordable. The roll card
+    --holds the roll, offering Cancel instead, until that discount applies.
+    local requireCostDiscount = nil
+    local requireCostDiscountGuids = nil
+    if StrictActionEconomyEnforced() and not options.pay and followUpDice == nil then
+        --The action bar hands its GetCost result in as costOverride; Lua casts have none.
+        local cost = options.costOverride or ability:GetCost(casterToken, {mode = options.symbols ~= nil and options.symbols.mode or 1})
+        local conditional = cost.conditionalDiscount
+        if conditional ~= nil then
+            requireCostDiscount = RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
+            requireCostDiscountGuids = conditional.guids
+        end
+    end
+
     rollKey = dialog.data.ShowDialog{
+        requireCostDiscount = requireCostDiscount,
+        --Only these modifiers release the hold: another cost change the roll used
+        --(Hexed by the Jade Hand's +2) must not let an unaffordable cast roll.
+        requireCostDiscountGuids = requireCostDiscountGuids,
         description = ability.name .. cond(followUpDice ~= nil, ": Power Roll (same dice)", ": Power Roll"),
         title = ability.name,
         type = "ability_power_roll",

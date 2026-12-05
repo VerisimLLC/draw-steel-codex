@@ -1636,6 +1636,10 @@ function GameHud.CreateEmbeddedRollDialog()
     local rollDiceButton
     local rollAllPromptsCheck
 
+    --Holds a roll whose cast the caster can only pay with a conditional discount
+    --(options.requireCostDiscount). Its functions are set once the roll button exists.
+    local m_costGate = { blocked = false, shown = false, lastDisallowed = nil, Recompute = nil, Show = nil, DiscountUsed = nil }
+
     --The roller asked for "Roll all prompts" (see rollAllPromptsCheck): tell
     --the request listener so its remaining prompts for this request follow suit.
     local NotifyRollAllPrompts = function()
@@ -2397,6 +2401,12 @@ function GameHud.CreateEmbeddedRollDialog()
         end
 
         rollDiceButton:SetClass("hidden", rollDisallowed ~= nil)
+
+        --The lines above reset the button and message; put a held roll's Cancel back.
+        m_costGate.lastDisallowed = rollDisallowed
+        if m_costGate.Show ~= nil then
+            m_costGate.Show()
+        end
 
         local rollInfo = dmhub.ParseRoll(roll, creature)
 
@@ -5975,6 +5985,10 @@ function GameHud.CreateEmbeddedRollDialog()
         fontSize = 22,
         events = {
             press = function(element)
+                if m_costGate.blocked then
+                    resultPanel.data.Cancel()
+                    return
+                end
                 if string.find(rollInput.text, "d") ~= nil then
                     dice.Click()
                 else
@@ -5987,6 +6001,52 @@ function GameHud.CreateEmbeddedRollDialog()
             end,
         }
     }
+
+    --Puts the held-roll state on screen: Cancel and the explanation while blocked,
+    --the normal Roll Dice (or the existing roll-disabled message) once it isn't.
+    m_costGate.Show = function()
+        if m_costGate.blocked then
+            m_costGate.shown = true
+            rollDiceButton.text = "Cancel"
+            rollDiceButton:SetClass("hidden", false)
+            rollDisabledLabel.text = m_options.requireCostDiscount
+            rollDisabledLabel:SetClass("collapsed-anim", false)
+        elseif m_costGate.shown then
+            m_costGate.shown = false
+            rollDiceButton.text = "Roll Dice"
+            rollDiceButton:SetClass("hidden", m_costGate.lastDisallowed ~= nil)
+            rollDisabledLabel:SetClass("collapsed-anim", m_costGate.lastDisallowed == nil)
+            if m_costGate.lastDisallowed ~= nil then
+                rollDisabledLabel.text = m_costGate.lastDisallowed
+            end
+        end
+    end
+
+    --True once some target's "modifiers used" list (the lists the cast pays from)
+    --holds one of the discounts this cast is waiting for.
+    m_costGate.DiscountUsed = function()
+        local wanted = {}
+        for _, guid in ipairs(m_options.requireCostDiscountGuids or {}) do
+            wanted[guid] = true
+        end
+        for _, target in ipairs(m_multitargets or {}) do
+            for _, usedModifier in ipairs(target.modifiersUsed or {}) do
+                if wanted[usedModifier:try_get("guid", "")] then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    --Decides whether the roll is held, so it goes ahead exactly when the discount will
+    --be charged. Once the dice are thrown the hold no longer applies.
+    m_costGate.Recompute = function()
+        local rolled = resultPanel:HasClass("rolling") or resultPanel:HasClass("finishedRolling")
+        m_costGate.blocked = m_options ~= nil and m_options.requireCostDiscount ~= nil and not rolled
+            and not m_costGate.DiscountUsed()
+        m_costGate.Show()
+    end
 
     --Cancel button removed: cancelling is now done via the close (X) button in
     --the top-right of the ability card. ESC still cancels via resultPanel's own
@@ -6827,6 +6887,11 @@ function GameHud.CreateEmbeddedRollDialog()
         end
 
         resultPanel:FireEventTree("recalculatedMultiTargets", m_multitargets, rollProperties)
+
+        --Every target's used modifiers are now current: settle Roll Dice / Cancel.
+        if m_costGate.Recompute ~= nil then
+            m_costGate.Recompute()
+        end
 
         -- Now that every target's rollProperties/boons/banes have been updated
         -- for the current modifier set, refresh all targeting-ray labels using
@@ -8489,6 +8554,11 @@ function GameHud.CreateEmbeddedRollDialog()
                 element.data.Cancel()
             end,
             submit = function(element)
+                --A held roll cannot be thrown, from the cage or by autoroll: cancel the cast unpaid.
+                if m_costGate.blocked then
+                    element.data.Cancel()
+                    return
+                end
                 --The dice are being thrown (Roll Dice and a hurl from the cage
                 --both land here). A roll that must stand once thrown loses its
                 --close (X) and ESC now (RollDialogCancelOffered), so a landed

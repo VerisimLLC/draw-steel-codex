@@ -202,6 +202,8 @@ function StatHistory:Append(data)
 	if owner ~= nil then
 		local key = self._tmp_key --[[@as string]]
 		local existing = owner:try_get(key)
+		--Two reads of the same stat can each make an unsaved history. Whichever appends
+		--first is saved, and later appends go to the saved one.
 		if existing ~= nil and existing ~= self and existing.typeName == "StatHistory" then
 			existing:Append(data)
 			return
@@ -2125,8 +2127,7 @@ end
 
 --- Gets the stat history tracker for the given stat id (e.g. "stamina", "max_stamina").
 --- When the stat has no history yet this returns an empty one that is NOT stored on the
---- creature: reading it (tooltips do) changes nothing. Its first Append stores it. Storing
---- it on a read put it on this client only, so the server dropped every later entry.
+--- creature: reading it (tooltips do) changes nothing. Its first Append stores it.
 --- @param id string
 --- @return StatHistory
 function creature:GetStatHistory(id)

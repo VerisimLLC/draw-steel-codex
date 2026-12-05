@@ -364,15 +364,29 @@ mod.shared.CreateMapPackChip = function(options)
 	}
 end
 
---Creator branding: the pack id is "<author>-<module>", and the author id is a
---/ModuleAuthor record (a creator organization, or a plain author id) whose
---displayName and logo we show. Looked up once per author and cached for the
---session; callers waiting on the same lookup are queued.
+--Creator branding: the creator is the organization the pack is published
+--under (its /MapPackIndex pointer's org), falling back to the "<author>" part
+--of the "<author>-<module>" pack id. It names a /ModuleAuthor record (a
+--creator organization, or a plain author id) whose displayName and logo we
+--show. Looked up once per creator and cached for the session; callers waiting
+--on the same lookup are queued.
 local g_creators = {}
 local g_creatorWaiting = {}
 
 mod.shared.MapPackCreatorId = function(entry)
+	--search results carry the org; a bare {pack = id} asks the synced index,
+	--which itself falls back to the id prefix for packs it does not know.
+	local org = entry.org
+	if type(org) == "string" and org ~= "" then
+		return org
+	end
 	local pack = entry.pack or ""
+	if pack ~= "" and mappacks ~= nil then
+		local access = mappacks.GetPackAccess(pack)
+		if access ~= nil and type(access.org) == "string" and access.org ~= "" then
+			return access.org
+		end
+	end
 	local dash = string.find(pack, "-", 1, true)
 	if dash == nil then
 		return pack

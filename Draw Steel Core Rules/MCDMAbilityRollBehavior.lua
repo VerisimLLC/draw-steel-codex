@@ -693,8 +693,9 @@ function ActivatedAbility:ConditionalRollDiscount(casterToken)
 end
 
 --A heroic cost the creature can't pay counts as affordable when a roll discount
---(e.g. an edge) would cover it. Nothing more is charged: if the roll earns the
---discount, the discounted cost replaces this one when the cast pays.
+--(e.g. an edge) would cover it. If the roll earns the discount, the discounted cost
+--replaces this line when the cast pays; if it doesn't, the full cost is charged
+--(RollUtils.ChargeFullCostIfDiscountUnused).
 local g_getCostBeforeConditionalDiscount = ActivatedAbility.GetCost
 function ActivatedAbility:GetCost(casterToken, options)
     local result = g_getCostBeforeConditionalDiscount(self, casterToken, options)
@@ -729,6 +730,8 @@ function ActivatedAbility:GetCost(casterToken, options)
 
     heroicEntry.canAfford = true
     heroicEntry.conditionalQuantity = discount.cost
+    --What the full cost would pay. Charged only if the roll never earns the discount.
+    heroicEntry.conditionalFullPayment = DeepCopy(heroicEntry.expendedOptions or {})
     result.canAfford = true
     result.conditionalDiscount = {
         cost = tonumber(heroicEntry.quantity) or 0,
@@ -738,6 +741,57 @@ function ActivatedAbility:GetCost(casterToken, options)
         guids = discount.guids,
     }
     return result
+end
+
+--- Call just before a cast pays. A heroic line still marked conditionalFullPayment means
+--- nothing re-priced it: the roll never earned the discount that let the cast start, so
+--- the full cost is charged after all. Paying more than the creature has stops at 0
+--- (CharacterResource:ClampQuantity). Returns the cost to pay instead, or nil when
+--- there is no such line.
+--- @param cost table a GetCost result
+--- @return nil|table
+function RollUtils.ChargeFullCostIfDiscountUnused(cost)
+    local marked = false
+    for _,entry in ipairs(cost.details or {}) do
+        if entry.conditionalFullPayment ~= nil then
+            marked = true
+            break
+        end
+    end
+    if not marked then
+        return nil
+    end
+
+    local result = table.shallow_copy(cost)
+    result.details = {}
+    for _,entry in ipairs(cost.details or {}) do
+        if entry.conditionalFullPayment ~= nil then
+            local full = table.shallow_copy(entry)
+            full.paymentOptions = DeepCopy(entry.conditionalFullPayment)
+            full.conditionalFullPayment = nil
+            entry = full
+        end
+        result.details[#result.details+1] = entry
+    end
+    result.conditionalDiscount = nil
+    return result
+end
+
+--- CommitToPaying for a power roll cast. The cost is paid when the cast finishes, from
+--- options.costOverride, so this swaps in the full cost when the roll never earned the
+--- discount that let the cast start (RollUtils.ChargeFullCostIfDiscountUnused).
+--- @param ability ActivatedAbility
+--- @param casterToken CharacterToken
+--- @param options table the cast's options
+local function CommitToPayingPowerRoll(ability, casterToken, options)
+    if not options.alreadyPaid then
+        local cost = options.costOverride or ability:GetCost(casterToken, ActivatedAbility.PaymentCostOptions(options))
+        local full = RollUtils.ChargeFullCostIfDiscountUnused(cost)
+        if full ~= nil then
+            options.costOverride = full
+        end
+    end
+    ability:CommitToPaying(casterToken, options)
 end
 
 --How each roll requirement reads after "or 4 ..." in the roll card's explanation.
@@ -2403,25 +2457,33 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
         return
     end
 
-    --Under strict resources a player could only start this cast because a roll
-    --modifier's discount (e.g. an edge) would make it affordable. The roll card
-    --holds the roll, offering Cancel instead, until that discount applies.
+    --The caster can only afford this cast if a roll modifier's discount (e.g. an edge)
+    --applies. Under strict resources the roll card holds the roll, offering Cancel
+    --instead, until it does. Otherwise it shows the same explanation as a warning and
+    --lets them roll; without the discount the full cost is charged (CommitToPayingPowerRoll).
     local requireCostDiscount = nil
+    local costDiscountWarning = nil
     local requireCostDiscountGuids = nil
-    if StrictActionEconomyEnforced() and not options.pay and followUpDice == nil then
+    if not options.pay and followUpDice == nil then
         --The action bar hands its GetCost result in as costOverride; Lua casts have none.
         local cost = options.costOverride or ability:GetCost(casterToken, {mode = options.symbols ~= nil and options.symbols.mode or 1})
         local conditional = cost.conditionalDiscount
         if conditional ~= nil then
-            requireCostDiscount = RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
+            local explanation = RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
+            if StrictActionEconomyEnforced() then
+                requireCostDiscount = explanation
+            else
+                costDiscountWarning = explanation
+            end
             requireCostDiscountGuids = conditional.guids
         end
     end
 
     rollKey = dialog.data.ShowDialog{
         requireCostDiscount = requireCostDiscount,
-        --Only these modifiers release the hold: another cost change the roll used
-        --(Hexed by the Jade Hand's +2) must not let an unaffordable cast roll.
+        costDiscountWarning = costDiscountWarning,
+        --Only these modifiers release the hold or clear the warning: another cost change
+        --the roll used (Hexed by the Jade Hand's +2) must not let an unaffordable cast roll.
         requireCostDiscountGuids = requireCostDiscountGuids,
         description = ability.name .. cond(followUpDice ~= nil, ": Power Roll (same dice)", ": Power Roll"),
         title = ability.name,
@@ -2763,7 +2825,7 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
         end
     end
 
-    ability:CommitToPaying(casterToken, options)
+    CommitToPayingPowerRoll(ability, casterToken, options)
 
     if ability.keywords["Strike"] then
         --trigger the attack trigger when attacking.
@@ -4874,7 +4936,7 @@ function ActivatedAbilityPowerRollBehavior:CastResistance(ability, casterToken, 
         return
     end
 
-    ability:CommitToPaying(casterToken, options)
+    CommitToPayingPowerRoll(ability, casterToken, options)
 
     for i,target in ipairs(targets) do
         if target.token ~= nil then
@@ -4934,7 +4996,7 @@ function ActivatedAbilityPowerRollBehavior:CastCustom(ability, casterToken, targ
         return
     end
 
-    ability:CommitToPaying(casterToken, options)
+    CommitToPayingPowerRoll(ability, casterToken, options)
 
     for i,target in ipairs(targets) do
         if target.token ~= nil then

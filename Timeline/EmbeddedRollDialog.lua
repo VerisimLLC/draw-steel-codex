@@ -1637,8 +1637,9 @@ function GameHud.CreateEmbeddedRollDialog()
     local rollAllPromptsCheck
 
     --Holds a roll whose cast the caster can only pay with a conditional discount
-    --(options.requireCostDiscount). Its functions are set once the roll button exists.
-    local m_costGate = { blocked = false, shown = false, lastDisallowed = nil, Recompute = nil, Show = nil, DiscountUsed = nil }
+    --(options.requireCostDiscount), or warns about it when not bound by strict resources
+    --(options.costDiscountWarning). Its functions are set once the roll button exists.
+    local m_costGate = { blocked = false, warning = false, shown = false, lastDisallowed = nil, Recompute = nil, Show = nil, DiscountUsed = nil }
 
     --The roller asked for "Roll all prompts" (see rollAllPromptsCheck): tell
     --the request listener so its remaining prompts for this request follow suit.
@@ -6011,6 +6012,14 @@ function GameHud.CreateEmbeddedRollDialog()
             rollDiceButton:SetClass("hidden", false)
             rollDisabledLabel.text = m_options.requireCostDiscount
             rollDisabledLabel:SetClass("collapsed-anim", false)
+        elseif m_costGate.warning then
+            --Not bound by strict resources: Roll Dice stays, and the explanation shows as a
+            --warning. A roll-disabled message, if any, takes the label instead.
+            m_costGate.shown = true
+            rollDiceButton.text = "Roll Dice"
+            rollDiceButton:SetClass("hidden", m_costGate.lastDisallowed ~= nil)
+            rollDisabledLabel.text = m_costGate.lastDisallowed or m_options.costDiscountWarning
+            rollDisabledLabel:SetClass("collapsed-anim", false)
         elseif m_costGate.shown then
             m_costGate.shown = false
             rollDiceButton.text = "Roll Dice"
@@ -6039,12 +6048,13 @@ function GameHud.CreateEmbeddedRollDialog()
         return false
     end
 
-    --Decides whether the roll is held, so it goes ahead exactly when the discount will
-    --be charged. Once the dice are thrown the hold no longer applies.
+    --Decides whether the roll is held (or warned about), so it goes ahead freely exactly
+    --when the discount will be charged. Once the dice are thrown neither applies.
     m_costGate.Recompute = function()
         local rolled = resultPanel:HasClass("rolling") or resultPanel:HasClass("finishedRolling")
-        m_costGate.blocked = m_options ~= nil and m_options.requireCostDiscount ~= nil and not rolled
-            and not m_costGate.DiscountUsed()
+        local waiting = m_options ~= nil and not rolled and not m_costGate.DiscountUsed()
+        m_costGate.blocked = waiting and m_options.requireCostDiscount ~= nil
+        m_costGate.warning = waiting and not m_costGate.blocked and m_options.costDiscountWarning ~= nil
         m_costGate.Show()
     end
 
@@ -8345,6 +8355,11 @@ function GameHud.CreateEmbeddedRollDialog()
                 end
 
                 m_options = options
+
+                --A reused dialog must not carry the last roll's cost hold or warning over;
+                --RecalculateMultiTargets below decides them again for this roll.
+                m_costGate.blocked = false
+                m_costGate.warning = false
 
                 --this dialog is reused: a fresh roll can be backed out of
                 --until its dice are thrown (see submit), unless it was shown

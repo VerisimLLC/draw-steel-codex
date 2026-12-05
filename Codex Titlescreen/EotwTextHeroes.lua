@@ -615,8 +615,6 @@ text("herocard.back.potency.tip", [[An ability's potency effect lands only on a 
 text("herocard.back.summoner.title", [[Minion squads]])
 text("herocard.back.summoner.count", [[{live}/{total} up {dot} {stamina}]])
 text("herocard.back.summoner.none", [[No minions summoned]])
-text("herocard.back.summoner.sacrifice", [[Sacrifice]])
-text("herocard.back.summoner.sacrifice_tip", [[Sacrifice one or more of your minions to reduce the cost of a heroic ability by 1 or more.]])
 text("herocard.back.summoner.edit", [[Edit squads]])
 text("herocard.back.summoner.edit_tip", [[Open the squad manager to reassign, combine, split, rename, recolor, or delete your squads.]])
 --Markdown: the hover on the Minion squads label.

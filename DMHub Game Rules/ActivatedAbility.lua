@@ -2186,15 +2186,16 @@ end
 --- @param casterToken nil|CharacterToken nil skips the caster check
 --- @param targetToken nil|CharacterToken nil skips the target check
 --- @param modeIndex integer
+--- @param symbols nil|table the cast's symbols, so a condition can read them (e.g. Cost Discount).
 --- @return boolean available
 --- @return nil|"caster"|"target" failedOn which check failed, when not available
-function ActivatedAbility:ModeAvailableForTarget(casterToken, targetToken, modeIndex)
+function ActivatedAbility:ModeAvailableForTarget(casterToken, targetToken, modeIndex, symbols)
     local mode = self:try_get("modeList", {})[modeIndex]
     if mode == nil or casterToken == nil then
         return mode ~= nil, nil
     end
     if (mode.condition or "") ~= "" then
-        local result = ExecuteGoblinScript(mode.condition, casterToken.properties:LookupSymbol(), 1, "Mode condition")
+        local result = ExecuteGoblinScript(mode.condition, casterToken.properties:LookupSymbol(symbols or {}), 1, "Mode condition")
         if not (type(result) == "number" and result > 0) then
             return false, "caster"
         end

@@ -2902,22 +2902,6 @@ local function MinionSquads(tok, c)
     if control then
         local buttons = {}
         buttons[#buttons+1] = LinkButton{
-            text = T("herocard.back.summoner.sacrifice"),
-            tip = T("herocard.back.summoner.sacrifice_tip"),
-            click = function()
-                if not tok.valid or not tok.canControlAsUser then
-                    return
-                end
-                local utils = rawget(_G, "MCDMUtils")
-                local ability = utils ~= nil and utils.GetStandardAbility("Summoner Sacrifice Minions") or nil
-                local hud = rawget(_G, "gamehud")
-                if ability == nil or hud == nil or hud.actionBarPanel == nil then
-                    return
-                end
-                hud.actionBarPanel:FireEventTree("invokeAbility", tok, ability:MakeTemporaryClone(), {})
-            end,
-        }
-        buttons[#buttons+1] = LinkButton{
             text = T("herocard.back.summoner.edit"),
             tip = T("herocard.back.summoner.edit_tip"),
             click = function()

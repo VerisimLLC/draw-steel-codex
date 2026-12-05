@@ -8004,33 +8004,6 @@ function TacPanel.Summoner()
             flow = "vertical",
             vmargin = 4,
 
-            gui.Button{
-                --Shown to whoever controls the summoner, even when the panel
-                --is read-only. It used to be hidden on your own hero in
-                --Encounter of the Week.
-                classes = {"sizeM", "collapsed"},
-                halign = "center",
-                width = 175,
-                height = 40,
-                text = "Sacrifice Minions",
-                hover = function(element)
-                    element.tooltip = gui.Tooltip("You can willingly sacrifice one or more of your minions to reduce the cost of a heroic ability by 1 or more.")
-                end,
-                data = { token = nil },
-                refreshToken = function(element, token)
-                    element.data.token = token
-                    element:SetClass("collapsed", token == nil or not token.valid or not token.canControlAsUser)
-                end,
-                press = function(element)
-                    local token = element.data.token
-                    if token == nil or not token.valid or not token.canControlAsUser then return end
-                    local ability = MCDMUtils.GetStandardAbility("Summoner Sacrifice Minions")
-                    if ability == nil then return end
-                    local clone = ability:MakeTemporaryClone()
-                    gamehud.actionBarPanel:FireEventTree("invokeAbility", token, clone, {})
-                end,
-            },
-
             gui.Panel{
                 classes = {"summoner-squads"},
                 width = "100%",

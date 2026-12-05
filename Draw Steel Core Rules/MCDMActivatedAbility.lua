@@ -1703,6 +1703,200 @@ local function ScaleStyleSizes(styles, scale)
     return result
 end
 
+--Cost reducers: a way for a class feature to lower the heroic resource cost of an
+--ability while it is being cast, at a price paid when the ability resolves (the
+--Summoner's Sacrifice Minions is the first). The ability card shows a pill for each
+--reducer that applies; pressing it runs a map targeting step with the reducer's own
+--ability, then reopens the cast with the cost lowered. The action bar drives the flow
+--(DrawSteelActionBar._costReducers); a reducer only answers the questions below.
+--- @class CostReducer
+--- @field id string unique id.
+--- @field Offer fun(casterToken: CharacterToken, ability: ActivatedAbility): nil|table Starts a state table for this cast, or nil when the reducer does not apply. CostReducerOffers then adds reducer, casterToken and ability to it.
+--- @field MaxDiscount fun(state: table): number The most it could take off with the best choices available now. Used to let a player start an ability they can only afford with it.
+--- @field Discount fun(state: table): number What the current choices take off.
+--- @field Describe fun(state: table): {title: string, detail: string, tokens: CharacterToken[], tooltip: string} What the card's pill shows.
+--- @field ChooserAbility fun(state: table): nil|ActivatedAbility A temporary ability whose targeting step makes the choices.
+--- @field Preset fun(state: table): AbilityTarget[] Targets the step starts with (the current choices).
+--- @field SetChoices fun(state: table, targets: AbilityTarget[]) Records the targets picked in the step.
+--- @field Resolve fun(state: table) Pays the price, once the ability has resolved and paid its cost.
+--- @field needsText string|nil Shown on an ability card the caster can only afford with this reducer.
+
+--- The reducer states for one cast, as CostReducerOffers returns them.
+--- @class CostReducerStates
+--- @field forced boolean|nil true when a strict-rules player could only start the ability through a reducer.
+--- @field mode integer|nil the cast's mode when a reducer's step put it on hold.
+--- @field charges number|nil the cast's channeled amount when a reducer's step put it on hold.
+--- @field [integer] table
+
+--- @type CostReducer[]
+ActivatedAbility.CostReducers = {}
+
+--- Adds a cost reducer, replacing one with the same id (so a reload doesn't add it twice).
+--- @param reducer CostReducer
+function ActivatedAbility.RegisterCostReducer(reducer)
+    for i, existing in ipairs(ActivatedAbility.CostReducers) do
+        if existing.id == reducer.id then
+            ActivatedAbility.CostReducers[i] = reducer
+            return
+        end
+    end
+    ActivatedAbility.CostReducers[#ActivatedAbility.CostReducers+1] = reducer
+end
+
+--- The reducers that apply to this cast, each as a fresh state table.
+--- @param casterToken CharacterToken
+--- @param ability ActivatedAbility
+--- @return CostReducerStates
+function ActivatedAbility.CostReducerOffers(casterToken, ability)
+    --- @type CostReducerStates
+    local result = {}
+    if casterToken == nil or not casterToken.valid or casterToken.properties == nil then
+        return result
+    end
+    for _, reducer in ipairs(ActivatedAbility.CostReducers) do
+        local ok, state = pcall(reducer.Offer, casterToken, ability)
+        if not ok then
+            print("CostReducer:: offer failed:", reducer.id, state)
+        elseif state ~= nil then
+            state.reducer = reducer
+            state.casterToken = casterToken
+            state.ability = ability
+            result[#result+1] = state
+        end
+    end
+    return result
+end
+
+--- Total of each state's current discount (useMax: the most each could take off).
+--- @param states CostReducerStates from CostReducerOffers
+--- @param useMax? boolean
+--- @return number
+function ActivatedAbility.CostReducerDiscount(states, useMax)
+    local total = 0
+    for _, state in ipairs(states) do
+        if useMax then
+            total = total + state.reducer.MaxDiscount(state)
+        else
+            total = total + state.reducer.Discount(state)
+        end
+    end
+    return total
+end
+
+--Cost reducers lower the heroic resource cost of a cast. The action bar passes the
+--discount in the cost options as costdiscount. The cost never drops below 1.
+local g_baseReducerGetCost = ActivatedAbility.GetCost
+--- @return table
+function ActivatedAbility:GetCost(casterToken, options)
+    local result = g_baseReducerGetCost(self, casterToken, options)
+    local discount = options ~= nil and tonumber(options.costdiscount) or 0
+    if mod.unloaded or discount <= 0 or result.details == nil
+        or casterToken == nil or casterToken.properties == nil then
+        return result
+    end
+
+    local heroic = CharacterResource.heroicResourceId
+    local total = 0
+    for _, detail in ipairs(result.details) do
+        if detail.cost == heroic then
+            total = total + (tonumber(detail.quantity) or 0)
+        end
+    end
+
+    local reduction = math.min(discount, total - 1)
+    if reduction <= 0 then
+        return result
+    end
+
+    local canAffordHeroic = casterToken.properties:GetHeroicOrMaliceResourcesAvailableToSpend() >= total - reduction
+
+    --Take the reduction off the last heroic entries first (the base cost comes after
+    --channeled charges), then re-price each entry against the new total.
+    local remaining = reduction
+    for i = #result.details, 1, -1 do
+        local detail = result.details[i]
+        if detail.cost == heroic then
+            local quantity = tonumber(detail.quantity) or 0
+            local cut = math.min(quantity, remaining)
+            remaining = remaining - cut
+            quantity = quantity - cut
+            detail.quantity = quantity
+            detail.canAfford = canAffordHeroic
+            if quantity <= 0 or not canAffordHeroic then
+                detail.paymentOptions = {}
+            else
+                detail.paymentOptions = {{resourceid = heroic, quantity = quantity}}
+            end
+            if canAffordHeroic or quantity <= 0 then
+                detail.expendedOptions = {}
+            else
+                detail.expendedOptions = {{resourceid = heroic, quantity = quantity}}
+            end
+        end
+    end
+
+    local canAfford = not result.cannotMove and not result.outOfAmmo
+    for _, detail in ipairs(result.details) do
+        canAfford = canAfford and detail.canAfford
+    end
+    result.canAfford = canAfford
+    return result
+end
+
+--- A cost reducer's pill for the ability card, styled like the ability improvement
+--- pills. Pressing it starts the reducer's map targeting step
+--- (DrawSteelActionBar._costReducers.StartChoosing).
+--- @param state table one of the cast's reducer states.
+--- @param states CostReducerStates all of the cast's reducer states.
+--- @param cardScale number the card's size scale.
+--- @return Panel
+function ActivatedAbility:CostReducerPill(state, states, cardScale)
+    local styles = ThemeEngine.MergeStyles(ScaleStyleSizes(g_improvementPillStyles, cardScale))
+    local shown = state.reducer.Describe(state)
+
+    --Portraits of what the choice spends (e.g. the minions to sacrifice).
+    local portraits = {}
+    for _, tok in ipairs(shown.tokens or {}) do
+        portraits[#portraits+1] = gui.CreateTokenImage(tok, {
+            width = 22 * cardScale,
+            height = 22 * cardScale,
+            valign = "center",
+            lmargin = 4,
+            interactable = false,
+        })
+    end
+
+    local pill = gui.Panel{
+        styles = styles,
+        classes = {"improvementPill"},
+        gui.Label{
+            classes = {"improvementLabel"},
+            text = shown.title,
+        },
+        gui.Label{
+            classes = {"improvementLabel"},
+            lmargin = 4,
+            text = shown.detail,
+        },
+        gui.Panel{
+            width = "auto",
+            height = "auto",
+            flow = "horizontal",
+            valign = "center",
+            children = portraits,
+        },
+        linger = gui.Tooltip{
+            text = shown.tooltip,
+            maxWidth = 600,
+        },
+        press = function(el)
+            DrawSteelActionBar._costReducers.StartChoosing(state, states)
+        end,
+    }
+    pill:SetClassTree("selected", state.reducer.Discount(state) > 0 or #portraits > 0)
+    return pill
+end
+
 --- One of the card's gold bookmark tabs, or an inert stand-in.
 ---
 --- The tabs float OUTSIDE the card's left edge (x = -26 to -46), which only
@@ -3481,12 +3675,16 @@ function ActivatedAbility:Render(options, params)
                         element.children = {}
                         return
                     end
-                    local improvements = options.improvements
-                    if improvements == nil or #improvements == 0 then
+                    local improvements = options.improvements or {}
+                    local reducers = options.reducers or {}
+                    if #improvements == 0 and #reducers == 0 then
                         element.children = {}
                         return
                     end
                     local children = {}
+                    for _, state in ipairs(reducers) do
+                        children[#children+1] = self:CostReducerPill(state, reducers, cardScale)
+                    end
                     for _, entry in ipairs(improvements) do
                         local capturedEntry = entry
                         local m_value = capturedEntry.checked

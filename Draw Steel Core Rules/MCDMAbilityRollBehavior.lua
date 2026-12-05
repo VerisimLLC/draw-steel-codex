@@ -73,14 +73,20 @@ ActivatedAbilityPowerRollBehavior = RegisterGameType("ActivatedAbilityPowerRollB
 --including its trailing whitespace.
 local g_tierDamageTypes = "([a-zA-Z]+(?:(?:,\\s*[a-zA-Z]+)*,?\\s+or\\s+[a-zA-Z]+)?\\s+)?"
 
+--Any number of extra dice terms ("+ 2d6 + 9d6 "), each with its trailing space.
+local g_tierDiceTerms = "(?:\\+\\s*\\d+d\\d+\\s+)*"
+
 --The rest of a tier's damage after its first term: any further dice terms
 --("+ 9d6"), the optional damage type, then "damage".
-local g_tierDamageTail = "\\s+(?:\\+\\s*\\d+d\\d+\\s+)*" .. g_tierDamageTypes .. "damage"
+local g_tierDamageTail = "\\s+" .. g_tierDiceTerms .. g_tierDamageTypes .. "damage"
 
---A tier's flat damage number, in the named group "damage": 20 in "20 + 9d6 fire
---damage". The lookbehind stops a die size (the 6 of 9d6) being read as the number.
+--A flat number, in the named group "damage". The lookbehind stops a die size (the
+--6 of 9d6) being read as the number.
+local g_tierFlatNumber = "(?<![\\dd])(?<damage>\\d+)"
+
+--A tier's flat damage number: 20 in "20 + 9d6 fire damage".
 --Other files use it through RollPropertiesPowerTable.MatchFlatDamage.
-local g_tierFlatDamage = "(?<![\\dd])(?<damage>\\d+)" .. g_tierDamageTail
+local g_tierFlatDamage = g_tierFlatNumber .. g_tierDamageTail
 
 --The first dice term of a tier, in the named group "dice": 9d6 in "9d6 damage".
 --Other files use it through RollPropertiesPowerTable.MatchDiceOnlyDamage.
@@ -3662,8 +3668,9 @@ function RollPropertiesPowerTable:ModifyDamageWithType(damage, damageType)
     damageType = damageType or "untyped"
     
     for i, tier in ipairs(self.tiers) do
-        -- First, try to find existing damage of the same type and add to it
-        local pattern = "(?<damage>\\d+)\\s+" .. damageType .. "\\s+damage"
+        -- Find existing damage of this type and add to it. Dice terms are skipped and a die
+        -- size never counts, so "20 + 9d6 fire damage" adds to the 20, not the 6 of 9d6.
+        local pattern = g_tierFlatNumber .. "\\s+" .. g_tierDiceTerms .. damageType .. "\\s+damage"
         local match = regex.MatchGroups(tier, pattern, {indexes = true})
         
         if match ~= nil then

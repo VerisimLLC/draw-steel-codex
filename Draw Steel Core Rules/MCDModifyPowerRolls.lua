@@ -282,44 +282,86 @@ local g_edgeBaneRequirements = {
     bane = true, doublebane = true, edge = true, doubleedge = true, nobane = true, noedge = true,
 }
 
+--True for a power-roll modifier whose requirement reads the roll's edge/bane tally.
+---@param modifier CharacterModifier
+---@return boolean
+local function HasEdgeBaneRequirement(modifier)
+    return modifier:try_get("behavior") == "power" and g_edgeBaneRequirements[modifier:try_get("rollRequirement", "none")] == true
+end
+
 --- A modifier that adds its own edge or bane and has an edge/bane roll requirement
 --- (e.g. Convocation of Quartz: "takes a bane if it doesn't already have a bane") has
 --- that requirement judged on the roll WITHOUT its own edge/bane. Returns what it adds,
 --- or nil when that rule does not apply to this modifier.
 --- @return nil|{edges: integer, banes: integer}
 function CharacterModifier:RollRequirementOwnContribution()
-    if self:try_get("behavior") ~= "power" or not g_edgeBaneRequirements[self:try_get("rollRequirement", "none")] then
+    if not HasEdgeBaneRequirement(self) then
         return nil
     end
     return g_ownRollCountByModtype[self:try_get("modtype", "none")]
 end
 
---- The roll dialogs build the roll text first and check roll requirements after. If the
---- check turns on or off a modifier whose own edge/bane counts in the text (see
---- RollRequirementOwnContribution), the text is stale and must be built again.
+--- True when this modifier removes, converts or ignores the very edges or banes its own
+--- requirement reads (Memonek Keeper of Order: "Remove Bane", needs a bane). Its check sees
+--- the roll after its own effect, so applying it can make its own check fail. It must not start a
+--- rebuild of the roll (RollRequirementChangedModifiers), and a rebuild started by another
+--- modifier keeps its effect in the rebuilt roll (KeepSelfJudgingModifiersOn).
+--- @return boolean
+function CharacterModifier:RollRequirementJudgesOwnEffect()
+    if not HasEdgeBaneRequirement(self) then
+        return false
+    end
+    local modType = ActivatedAbilityPowerRollBehavior.s_modificationTypesById[self:try_get("modtype", "none")]
+    return modType ~= nil and (modType.remove_edge or modType.remove_bane or modType.ignore_edges or modType.ignore_banes) == true
+end
+
+--- Call just before a roll dialog rebuilds its roll after the requirement check. Turns
+--- each self-judging modifier in `enabled` (the entries that were on when the pass began)
+--- back on. Its failure may be caused by its own effect alone, so the rebuild applies that
+--- effect again. The rebuild's own check usually turns it off afterwards; the rebuilt text
+--- and active list keep the effect.
+--- @param enabled table[] the enabled modifier entries the pass started with
+function CharacterModifier.KeepSelfJudgingModifiersOn(enabled)
+    for _,entry in ipairs(enabled) do
+        if entry.modifier ~= nil and entry.modifier:RollRequirementJudgesOwnEffect() then
+            entry.failsRequirement = nil
+            if entry.override == false then
+                entry.override = true
+            end
+        end
+    end
+end
+
+--- The roll dialogs build the roll text and the list of active modifiers first, and check
+--- roll requirements after. If the check turned a modifier on or off, both are stale and
+--- must be built again: the text may count that modifier's edge or bane, and the active
+--- list decides which modifiers' costs are paid when the roll is accepted (and what History
+--- shows, such as the damage type a surge dealt). A modifier whose requirement judges its own
+--- effect (RollRequirementJudgesOwnEffect) is not counted: applying it can make its own
+--- check fail, so counting it could rebuild on every pass.
 --- @param before table[] the enabled modifier entries the roll text was built from
 --- @param after table[] the enabled modifier entries after the requirement check
 --- @return boolean
-function CharacterModifier.RollRequirementChangedRollText(before, after)
+function CharacterModifier.RollRequirementChangedModifiers(before, after)
     local function Collect(entries)
         local result = {}
         for _,entry in ipairs(entries) do
-            if entry.modifier ~= nil and entry.modifier:RollRequirementOwnContribution() ~= nil then
+            if entry.modifier ~= nil and not entry.modifier:RollRequirementJudgesOwnEffect() then
                 result[entry] = true
             end
         end
         return result
     end
 
-    local a = Collect(before)
-    local b = Collect(after)
-    for entry,_ in pairs(a) do
-        if not b[entry] then
+    local enabledBefore = Collect(before)
+    local enabledAfter = Collect(after)
+    for entry,_ in pairs(enabledBefore) do
+        if not enabledAfter[entry] then
             return true
         end
     end
-    for entry,_ in pairs(b) do
-        if not a[entry] then
+    for entry,_ in pairs(enabledAfter) do
+        if not enabledBefore[entry] then
             return true
         end
     end

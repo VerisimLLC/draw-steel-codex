@@ -1241,8 +1241,8 @@ CharacterModifier.TypeInfo.power = {
 
                 for i,tier in ipairs(rollProperties.tiers) do
                     if damageModifierType == "none" then
-                        --add to existing damage
-                        local match = regex.MatchGroups(tier, "(?<damage>\\d+)\\s+" .. g_tierDamageTypes .. "damage", {indexes = true})
+                        --add to the tier's flat number: "20 + 9d6 damage" -> "23 + 9d6 damage".
+                        local match = RollPropertiesPowerTable.MatchFlatDamage(tier)
                         if match ~= nil then
                             local index = match.damage.index
                             local length = match.damage.length
@@ -1260,6 +1260,15 @@ CharacterModifier.TypeInfo.power = {
                             end
 
                             --printf("ROLL PROPERTIES: [%d]: %s -> %s", i, tier, rollProperties.tiers[i])
+                        else
+                            --dice-only damage ("9d6 damage"): put the bonus in front of the dice. Skip
+                            --a negative one, which the next modifier would read as positive ("-3 + 9d6"
+                            --reads as 3). tonumber, as safe_toint("-3") is nil; "1d4" counts as positive.
+                            local diceMatch = RollPropertiesPowerTable.MatchDiceOnlyDamage(tier)
+                            if diceMatch ~= nil and (tonumber(damage) or 1) > 0 then
+                                local diceIndex = diceMatch.dice.index
+                                tier = string.format("%s%s + %s", string.sub(tier, 1, diceIndex-1), damage, string.sub(tier, diceIndex))
+                            end
                         end
                     else
                         local extraDamage = string.format("%s %s damage", damage, damageModifierType)
@@ -1305,7 +1314,7 @@ CharacterModifier.TypeInfo.power = {
             reduction = tonumber(reduction) or 0
             if reduction > 0 then
                 for i,tier in ipairs(rollProperties.tiers) do
-                    local match = regex.MatchGroups(tier, "(?<damage>\\d+)\\s+(\\+\\s*\\d+d\\d+\\s+)?" .. g_tierDamageTypes .. "damage", {indexes = true})
+                    local match = RollPropertiesPowerTable.MatchFlatDamage(tier)
                     if match ~= nil then
                         local index = match.damage.index
                         local length = match.damage.length

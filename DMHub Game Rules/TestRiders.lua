@@ -1321,9 +1321,9 @@ function TestRiders.CreatureFacts(c)
         for _, info in ipairs(c:GetClassFeaturesAndChoicesWithDetails() or {}) do
             local feature = info.feature
             local guid = feature ~= nil and feature.guid or nil
-            --a signature trait that is a choice counts as the trait itself, picked or
-            --not: a Dwarf can re-carve Runic Carving between scenes, so every rune
-            --counts. (GetClassFeatures lists only the picks, never the choice.)
+            --Signature traits you pick an option for (Runic Carving, Wyrmplate) also count
+            --by their own name, whatever was picked: a Dwarf can re-carve the rune between
+            --scenes. GetClassFeatures above only lists the picked option.
             pcall(function()
                 if feature.typeName == "CharacterFeatureChoice"
                     and string.match(TestRiders.NormalizeName(feature.name), "^signature trait:") ~= nil then

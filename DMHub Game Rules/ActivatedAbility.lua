@@ -2606,7 +2606,7 @@ function ActivatedAbility:GetOperatorToken()
 end
 
 --returns a { canAfford = bool, moveCost (optional) = number, cannotMove (optional) = true, details = list, consumables (optional) = { itemid -> quantity }, outOfAmmo (optional) = true }, each item in the list representing a cost that needs to be paid.
---an item in the details list is the form { cost = string resourceid, quantity = (optional) number, canAfford = bool, paymentOptions = {{resourceid = string, quantity = number}}, expendedOptions = {{resourceid = string, quantity = number}}, refreshType (optional) = string resource refresh frequency, description = optional string describing resource available/max, maxCharges (optional) = int, availableCharges (optional) = int, payerTokenId (optional) = charid of a token other than the caster that pays this entry }
+--an item in the details list is the form { cost = string resourceid, quantity = (optional) number, canAfford = bool, paymentOptions = {{resourceid = string, quantity = number}}, expendedOptions = {{resourceid = string, quantity = number}}, refreshType (optional) = string resource refresh frequency, description = optional string describing resource available/max, maxCharges (optional) = int, availableCharges (optional) = int, payerTokenId (optional) = charid of a token other than the caster that pays this entry, abilityResourceCost (optional) = true on the ability's own resource and channeled lines, which a modifier that replaces the cost swaps for re-priced ones }
 --the cost gives the listed resource id cost, but paymentOptions is a list of resources the token has which it could use, in preferred order.
 --expendedOptions is a list of resources the token has expended which could normally be used to pay.
 --- @return table
@@ -2724,6 +2724,8 @@ function ActivatedAbility:GetCost(casterToken, options)
 				canAfford = canAfford,
 				paymentOptions = cond(canAfford, {{resourceid = self.channeledResource, quantity = resourceCost}}, {}),
 				expendedOptions = cond(not canAfford, {{resourceid = self.channeledResource, quantity = resourceCost}}, {}),
+				--the ability's own cost (see abilityResourceCost above GetCost).
+				abilityResourceCost = true,
 			}
 		end
 	end
@@ -2815,6 +2817,10 @@ function ActivatedAbility:GetCost(casterToken, options)
 		end
 
 		if resourceDetails ~= nil then
+			--the ability's own cost (see abilityResourceCost above GetCost). Lines added after
+			--GetCost, such as an improvement's cost, can pay the same resource, so the resource id
+			--alone cannot pick this one out.
+			resourceDetails.abilityResourceCost = true
 			result.canAfford = result.canAfford and resourceDetails.canAfford
 			result.details[#result.details+1] = resourceDetails
 		end

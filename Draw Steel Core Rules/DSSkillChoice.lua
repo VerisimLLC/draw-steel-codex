@@ -30,11 +30,18 @@ end
 local g_allCache = {}
 local g_tagCache = {}
 local g_optCache = {}
+--Bumped on every table refresh so GetSkillFeatures rebuilds: a skill added after a
+--choice first built its list (homebrew, or a module merged after load) is otherwise never granted.
+local g_skillsVersion = 0
 
 dmhub.RegisterEventHandler("refreshTables", function(keys)
     g_allCache = {}
 	g_tagCache = {}
     g_optCache = {}
+    g_skillsVersion = g_skillsVersion + 1
+    --Clear heroes' cached modifiers after the bump, so a hero rebuilt earlier in this
+    --refresh does not keep the old skill list.
+    CreatureCache.Reset()
 end)
 
 function CharacterSkillChoice:HasFilters()
@@ -160,30 +167,28 @@ local g_hit = 0
 local g_miss = 0
 
 function CharacterSkillChoice:GetSkillFeatures()
-    --keyed on both lists. The key used to merge individualSkills into a copy of categories
-    --and then compare it with categories alone, so any choice naming individual skills
-    --missed every time and rebuilt its features on every modifier rebuild.
+    --One feature per skill this choice allows, each granting that skill. Cached until the
+    --skills table refreshes or the choice's categories or individual skills change.
     if self:try_get("_tmp_skillFeatures") ~= nil
+        and self:try_get("_tmp_skillFeaturesVersion") == g_skillsVersion
         and dmhub.DeepEqual(self:try_get("_tmp_skillFeaturesKey"), self.categories)
         and dmhub.DeepEqual(self:try_get("_tmp_skillFeaturesIndividualKey"), self.individualSkills) then
         g_hit = g_hit + 1
         return self._tmp_skillFeatures
     end
 
+    self._tmp_skillFeaturesVersion = g_skillsVersion
     self._tmp_skillFeaturesKey = table.shallow_copy(self.categories)
     self._tmp_skillFeaturesIndividualKey = table.shallow_copy(self.individualSkills)
 
-    local skillFeatureIndex = 1
-    if not self:has_key("_tmp_skillFeatures") then
-        self._tmp_skillFeatures = {}
-    end
-
+    --a new list of new features, never reusing the old ones: heroes' cached modifiers
+    --hold these objects, so rewriting one in place could grant a hero the wrong skill.
+    local skillFeatures = {}
     local hasFilters = self:HasFilters()
     local skillsTable = dmhub.GetTable(Skill.tableName)
     for k,skill in pairs(skillsTable) do
         if (not skill:try_get("hidden", false)) and (not hasFilters or self.categories[skill.category] or self.individualSkills[k]) then
-            local feature = self._tmp_skillFeatures[skillFeatureIndex] or DeepCopy(MCDMImporter.GetStandardFeature("Skill"))
-            skillFeatureIndex = skillFeatureIndex + 1
+            local feature = DeepCopy(MCDMImporter.GetStandardFeature("Skill"))
             feature.id = k
             feature.guid = k
             feature.name = skill.name
@@ -191,15 +196,12 @@ function CharacterSkillChoice:GetSkillFeatures()
             feature.modifiers[1].skills = {[k] = true}
             feature.modifiers[1].sourceguid = self.guid
 
-            self._tmp_skillFeatures[#self._tmp_skillFeatures+1] = feature
+            skillFeatures[#skillFeatures+1] = feature
         end
     end
 
-    while #self._tmp_skillFeatures >= skillFeatureIndex do
-        table.remove(self._tmp_skillFeatures)
-    end
-
-    return self._tmp_skillFeatures
+    self._tmp_skillFeatures = skillFeatures
+    return skillFeatures
 end
 
 function CharacterSkillChoice:FillChoice(choices, result)

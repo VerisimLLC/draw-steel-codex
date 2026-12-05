@@ -36,6 +36,9 @@ dmhub.RegisterEventHandler("refreshTables", function(keys)
 	g_tagCache = {}
     g_optCache = {}
     g_languageVersion = g_languageVersion + 1
+    --Clear heroes' cached modifiers after the bump, so a hero rebuilt earlier in this
+    --refresh does not keep the old language list.
+    CreatureCache.Reset()
 end)
 
 --The cached option and feature names are display names, so flipping the Plain

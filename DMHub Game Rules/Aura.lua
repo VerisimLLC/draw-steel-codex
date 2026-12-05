@@ -27,6 +27,7 @@ local mod = dmhub.GetModLoading()
 --- @field includeAdjacent boolean If true, the engine extends the aura's area one tile outward (8-way) and marks the extension tiles as adjacent-only. Creatures on those tiles count as touching the aura for enter/start-of-turn trigger contact (the simple power roll fires for them at the start of their turn, with a bane), but the tiles do not take the aura's terrain rules, move damage, or modifiers.
 --- @field damaging boolean Explicitly marks the aura as damaging terrain for movement advisories (the red "moving into damaging terrain" line on the drag tooltip). Only needed for auras whose damage comes from custom triggers: an entry power roll or per-tile move damage already implies it (see Aura:IsDamaging).
 --- @field environmentalKeywordId string|nil Id in the environmentalKeywords table of the Environmental Keyword this aura is marked with. Set on map-markup zone auras (see MapMarkup BuildZoneAuraInstance) and settable on any hand-authored aura definition. When an aura is created, EnvironmentalKeyword.ApplyToAura folds the keyword's effects (terrain flags, modifiers, move damage, entry power roll) into the definition; the id is also read by the creature and Loc "Environment" GoblinScript symbols and by creature:HasConcealmentIgnoringDarkness.
+--- @field applyKeywordEffects boolean If false, the Environmental Keyword is only a label: the aura keeps environmentalKeywordId (Environment symbols, AI directives) but EnvironmentalKeyword.ApplyToAura adds none of the keyword's effects. Class default true.
 --- @field difficultTerrainKeywords? table<string, boolean> Keywords describing where this aura's difficult terrain came from (keyword -> true), e.g. {Magic = true}. Stamped from the creating ability's keywords in ActivatedAbilityAuraBehavior:CastOnArea and from the Environmental Keyword's terrainKeywords. A creature with an Ignore Difficult Terrain modifier naming any of them ignores this aura's difficult terrain (engine: AuraInstance:GetDifficultTerrainKeywords). Read with try_get.
 --- @field water? boolean Tiles in the area count as water (engine tile rule via AuraInstance:GetWater); read with try_get.
 --- @field fastTerrain? boolean Fast Terrain: entering the area's squares on foot or swimming costs half (AuraInstance:GetFastTerrain); read with try_get.
@@ -134,6 +135,7 @@ Aura.hasCustomIcon = false
 Aura.includeAdjacent = false
 Aura.powerRollShiftEntryMode = "normal"
 Aura.powerRollEnterOnly = false
+Aura.applyKeywordEffects = true
 
 Aura.PowerRollShiftEntryModeOptions = {
     {
@@ -1078,8 +1080,27 @@ function Aura:GenerateEditor(options)
                             keywordid = nil
                         end
                         self.environmentalKeywordId = keywordid --[[@as string|nil]]
+                        resultPanel:FireEventTree("refreshAura")
                     end,
                 },
+            },
+
+            --Unticked, the keyword is only a label (Environment symbols, AI directives).
+            gui.Check{
+                styles = ThemeEngine.GetStyles(),
+                halign = "left",
+                text = "Apply Keyword Effects",
+                hover = gui.Tooltip("Give the aura the keyword's terrain, damage and modifiers."),
+                value = self:try_get("applyKeywordEffects", true),
+                change = function(element)
+                    self.applyKeywordEffects = element.value
+                end,
+                create = function(element)
+                    element:FireEvent("refreshAura")
+                end,
+                refreshAura = function(element)
+                    element:SetClass("collapsed", environmentalKeywordType == nil or self:try_get("environmentalKeywordId") == nil)
+                end,
             },
 
             gui.Panel {

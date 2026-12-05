@@ -195,6 +195,11 @@ function EnvironmentalKeyword.ApplyToAura(auraDef, keywordid)
 	--creature:HasConcealmentIgnoringDarkness, both resolve it against this table.
 	auraDef.environmentalKeywordId = keywordid
 
+	--The aura's author can make the keyword a label only.
+	if auraDef:try_get("applyKeywordEffects", true) == false then
+		return auraDef
+	end
+
 	--Terrain rule flags, sharing the tile-rule flag names. try_get throughout:
 	--older serialized keywords predate some fields, and game-typed instances
 	--raise on unknown-field reads.

@@ -2641,13 +2641,11 @@ local function TrackerHistory(record)
         return CharacterResource.GetGlobalResourceHistory(resourceid)
     end
     if record.type == "hero" then
-        --read without GetStatHistory, which would make an empty one.
         local token = HeroToken(record)
-        local history = token ~= nil and token.properties ~= nil and token.properties:try_get(CharacterResource.heroicResourceId .. "_history") or nil
-        if history ~= nil and history.typeName == "StatHistory" then
-            return history:GetHistory()
+        if token == nil or token.properties == nil then
+            return {}
         end
-        return {}
+        return token.properties:GetStatHistory(CharacterResource.heroicResourceId):GetHistory()
     end
     return CounterHistory(record)
 end

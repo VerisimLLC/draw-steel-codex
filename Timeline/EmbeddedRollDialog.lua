@@ -7073,7 +7073,8 @@ function GameHud.CreateEmbeddedRollDialog()
 
             local rowIndex = i
             local rowPanel = gui.TableRow{
-                --Click to override result post-roll; no-op before roll completes.
+                --Click to override the result; OverrideToRow ignores it until the
+                --table is "selectable".
                 press = function(element)
                     if OverrideToRow ~= nil then
                         OverrideToRow(rowIndex)
@@ -7140,9 +7141,9 @@ function GameHud.CreateEmbeddedRollDialog()
                 brightness = 3,
                 transitionTime = 1,
             },
-            --Hover outline once "rollComplete" is set, to advertise override.
+            --Hover outline while the table is "selectable", to advertise override.
             {
-                selectors = { "row", "parent:rollComplete", "hover", "~highlighted" },
+                selectors = { "row", "parent:selectable", "hover", "~highlighted" },
                 borderWidth = 1,
                 borderColor = "@accent",
             },
@@ -7326,9 +7327,10 @@ function GameHud.CreateEmbeddedRollDialog()
         end
     end
 
-    --Override the rolled result to point at a different row. No-op until the
-    --original roll has completed. Mirrors the power-roll tier override.
+    --Override the rolled result to point at a different row. Like the power-roll
+    --tier override, one "selectable" class both shows the hover and allows the click.
     OverrideToRow = function(rowIndex)
+        if not m_tableRoll_table:HasClass("selectable") then return end
         local last = m_tableRoll_state.lastRollInfo
         local t = m_tableRoll_state.table
         if last == nil or t == nil then return end
@@ -7831,9 +7833,10 @@ function GameHud.CreateEmbeddedRollDialog()
             tableModePanel:SetClassTree("rolling", false)
             tableModePanel:SetClassTree("finishedRolling", true)
             ShowTableDiceFaces(rollInfoArg)
-            --Highlight result immediately and enable click-to-override.
+            --Highlight the result and allow click-to-override, except under
+            --Strictly Enforce Rolls, where the dice result stands.
             m_tableRoll_table:FireEvent("completeRollHighlight", rollInfoArg)
-            m_tableRoll_table:SetClass("rollComplete", true)
+            m_tableRoll_table:SetClass("selectable", not m_strictRolls)
         end
         SetProceedForRollInfo(rollInfoArg)
     end
@@ -7973,7 +7976,7 @@ function GameHud.CreateEmbeddedRollDialog()
         m_tableRoll_state.rolls = nil
         m_tableRoll_state.lastRollInfo = nil
         m_tableRoll_state.lastRollProperties = nil
-        m_tableRoll_table:SetClass("rollComplete", false)
+        m_tableRoll_table:SetClass("selectable", false)
         resultPanel.data.cancelWithdrawn = false
 
         --Outer-closure cancelRoll is read by CancelTableRoll.

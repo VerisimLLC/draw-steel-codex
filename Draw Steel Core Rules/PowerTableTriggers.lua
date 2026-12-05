@@ -90,9 +90,17 @@ end
 --Ask Questions Later) ignores only Surprised's share of it, so Dazed still blocks it.
 --- @param modifier CharacterModifier the powertabletrigger modifier
 --- @param creature Creature the creature that owns the trigger
+--- @param sourceToken nil|CharacterToken the token whose roll set the trigger off
 --- @return boolean
-local function TriggeredActionBlocked(modifier, creature)
-    if modifier.type == "passive" or creature:CanUseTriggeredAbilities() then
+local function TriggeredActionBlocked(modifier, creature, sourceToken)
+    if modifier.type == "passive" then
+        return false
+    end
+    --The roller set this trigger off; a "Can Use As Trigger" filter (Flighty) can bar them.
+    if sourceToken ~= nil and sourceToken.properties ~= nil and not creature:CanUseAsTrigger(sourceToken.properties) then
+        return true
+    end
+    if creature:CanUseTriggeredAbilities() then
         return false
     end
     if creature:IsDead() or not modifier:try_get("usableWhileSurprised", false) then
@@ -228,7 +236,7 @@ CharacterModifier.TypeInfo.powertabletrigger = {
         --Triggered and free triggered actions are both forbidden by effects like "Can't use
         --triggered actions" (a trigger marked Usable While Surprised ignores Surprised);
         --passive entries are not actions.
-        if TriggeredActionBlocked(self, token.properties) then
+        if TriggeredActionBlocked(self, token.properties, casterToken) then
             return false
         end
 
@@ -351,7 +359,7 @@ CharacterModifier.TypeInfo.powertabletrigger = {
         --Triggered and free triggered actions are both forbidden by effects like "Can't use
         --triggered actions" (a trigger marked Usable While Surprised ignores Surprised);
         --passive entries are not actions.
-        if TriggeredActionBlocked(self, token.properties) then
+        if TriggeredActionBlocked(self, token.properties, casterToken) then
             return false
         end
 

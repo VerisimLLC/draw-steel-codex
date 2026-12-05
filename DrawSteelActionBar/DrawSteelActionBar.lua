@@ -10043,20 +10043,39 @@ end
 -- Proximity Targeting: once a target is chosen, the next one is measured from
 -- the first target (or, with Proximity Chain, the last target chosen) at the
 -- proximity range, for range and line of effect alike. Returns that token and
--- range, or nil while targets are still measured from the caster.
--- Pass a target that is already chosen and you get nil: it keeps the origin it
--- was picked against. Defined on DrawSteelActionBar rather than as a local
--- because this file has hit Lua's limit of 200 locals.
+-- range, or nil when the target is measured from the caster: no target chosen yet,
+-- or targetToken is the first one chosen.
+-- A target already chosen is measured by its place in the list: the first from the
+-- caster, the rest from the first target (with a chain, from the target just before
+-- it). So after a deselect the others re-link to whoever now comes first or just
+-- before them.
+-- Defined on DrawSteelActionBar rather than as a local because this file has hit
+-- Lua's limit of 200 locals.
 function DrawSteelActionBar.ProximityTargetingOrigin(ability, casterToken, targetToken)
     if ability == nil or casterToken == nil or not ability.proximityTargeting or g_firstTarget == nil then
         return nil
     end
-    if targetToken ~= nil and list_contains(g_targetsChosen, targetToken.id) then
-        return nil
-    end
 
+    local chain = ability:try_get("proximityChain")
     local originId = g_firstTarget
-    if ability:try_get("proximityChain") and #g_targetsChosen > 0 then
+    --where the target first appears in the chosen list (a target can be picked twice).
+    local position = nil
+    if targetToken ~= nil then
+        for index, chosenId in ipairs(g_targetsChosen) do
+            if chosenId == targetToken.id then
+                position = index
+                break
+            end
+        end
+    end
+    if position ~= nil then
+        if position == 1 then
+            return nil
+        end
+        if chain then
+            originId = g_targetsChosen[position - 1]
+        end
+    elseif chain and #g_targetsChosen > 0 then
         originId = g_targetsChosen[#g_targetsChosen]
     end
     local originToken = dmhub.GetTokenById(originId)
@@ -10284,10 +10303,12 @@ local function ReplaceTargetLineOfSightRays(rays, ability, range)
     m_targetLineOfSightRays = t
 end
 
-local function RemoveLineOfSightRaysTargetingToken(tokenid)
+--Removes the arrows to a deselected target. With includeArrowsFromIt, also the arrows that
+--start at it: under proximity targeting a later target's arrow is drawn from an earlier one.
+local function RemoveLineOfSightRaysForToken(tokenid, includeArrowsFromIt)
     local destroyKeys = {}
     for key, ray in pairs(m_targetLineOfSightRays) do
-        if string.ends_with(key, tokenid) then
+        if string.ends_with(key, tokenid) or (includeArrowsFromIt and string.starts_with(key, tokenid .. "-")) then
             ray:DestroyLineOfSight()
             destroyKeys[#destroyKeys + 1] = key
         end
@@ -10295,6 +10316,61 @@ local function RemoveLineOfSightRaysTargetingToken(tokenid)
 
     for _, key in ipairs(destroyKeys) do
         m_targetLineOfSightRays[key] = nil
+    end
+end
+
+--- Draws the current ability's arrow to targetToken from where the target is measured:
+--- the caster (or a casting-origin relay closer to the target), or under proximity
+--- targeting the earlier target it is measured from, at the proximity range.
+--- Defined on DrawSteelActionBar rather than as a local because this file has hit
+--- Lua's limit of 200 locals.
+--- @param targetToken CharacterToken
+--- @param range number the ability's range, used when the arrow starts at the caster
+--- @return nil|LuaTargetingMarkers ray
+--- @return CharacterToken originToken where the arrow starts
+function DrawSteelActionBar.MarkTargetArrow(targetToken, range)
+    local originToken = ResolveArrowOrigin(g_currentAbility, g_token, targetToken)
+    local proximityOrigin, proximityRange = DrawSteelActionBar.ProximityTargetingOrigin(g_currentAbility, g_token, targetToken)
+    if proximityOrigin ~= nil then
+        originToken = proximityOrigin
+        range = proximityRange or range
+    end
+    local ray = dmhub.MarkLineOfSight(originToken, targetToken, originToken.properties:GetPierceWalls(), GetArrowColor(g_currentAbility, g_token, targetToken), EffectiveArrowRange(originToken, targetToken, range, g_currentAbility))
+    if ray ~= nil then
+        AddModifierLabelsToMarker(ray, g_token, targetToken, g_currentAbility, range, originToken, proximityOrigin ~= nil)
+    end
+    return ray, originToken
+end
+
+--After a proximity target is deselected, the targets that were measured from it are
+--measured from another one and have lost their arrow. This draws a new arrow, from
+--where each is now measured, for every chosen target left without one.
+--Defined on DrawSteelActionBar rather than as a local because this file has hit
+--Lua's limit of 200 locals.
+function DrawSteelActionBar.RedrawProximityArrows()
+    if g_token == nil or not g_token.valid or g_currentAbility == nil then
+        return
+    end
+    local range = g_currentAbility:GetRange(g_token.properties, g_currentSymbols)
+    for _, tokenid in ipairs(g_targetsChosen) do
+        local hasArrow = false
+        for key, _ in pairs(m_targetLineOfSightRays) do
+            if string.ends_with(key, "-" .. tokenid) then
+                hasArrow = true
+                break
+            end
+        end
+        local targetToken = dmhub.GetTokenById(tokenid)
+        if not hasArrow and targetToken ~= nil and targetToken.valid then
+            --The caster as the first target is measured from itself: there is no arrow to draw.
+            local measuredFromItself = tokenid == g_token.charid and DrawSteelActionBar.ProximityTargetingOrigin(g_currentAbility, g_token, targetToken) == nil
+            if not measuredFromItself then
+                local ray, originToken = DrawSteelActionBar.MarkTargetArrow(targetToken, range)
+                if ray ~= nil then
+                    SetTargetLineOfSightRayForKey(string.format("%s-%s", originToken.charid, tokenid), ray)
+                end
+            end
+        end
     end
 end
 
@@ -11106,7 +11182,9 @@ local function CreateTargetInfo(spell)
                         effect:SetClass('three', ntargets >= 3)
                     end
                 else
-                    RemoveLineOfSightRaysTargetingToken(targetToken.id)
+                    --A proximity target's arrows to later picks start at it, so they go too.
+                    --RedrawProximityArrows below gives the remaining targets new arrows.
+                    RemoveLineOfSightRaysForToken(targetToken.id, spell.proximityTargeting)
                     local newTargetsChosen = {}
                     for _, tokenid in ipairs(g_targetsChosen) do
                         if tokenid ~= targetToken.id then
@@ -11117,6 +11195,14 @@ local function CreateTargetInfo(spell)
 
                     if g_firstTarget == targetToken.id then
                         g_firstTarget = g_targetsChosen[1]
+                    end
+                    if spell.proximityTargeting then
+                        DrawSteelActionBar.RedrawProximityArrows()
+                        --The hover arrow on this token was drawn from its old origin. Draw it
+                        --again, or clicking the token once more would keep the wrong arrow.
+                        if m_markLineOfSightToken == targetToken and g_abilityController ~= nil then
+                            g_abilityController:FireEvent("highlightTargetToken", targetToken)
+                        end
                     end
                     for i, effect in ipairs(info.targetEffect or {}) do
                         effect:SetClass('target-selected', false)
@@ -14554,20 +14640,11 @@ CreateAbilityController = function()
                 end
             end
             if rays == nil or not rayCoversTarget then
-                --either no squad rays at all, or the hovered target wasn't
-                --reachable by any squad member -- draw from the caster, or from
-                --a casting-origin relay if one is closer to the target. Proximity
-                --targeting draws from the first target instead (or the last one,
-                --for a chain).
-                local originToken = ResolveArrowOrigin(g_currentAbility, g_token, targetToken)
-                local proximityOrigin, proximityRange = DrawSteelActionBar.ProximityTargetingOrigin(g_currentAbility, g_token, targetToken)
-                if proximityOrigin ~= nil then
-                    originToken = proximityOrigin
-                    range = proximityRange
-                end
-                m_markLineOfSight = dmhub.MarkLineOfSight(originToken, targetToken, originToken.properties:GetPierceWalls(), GetArrowColor(g_currentAbility, g_token, targetToken), EffectiveArrowRange(originToken, targetToken, range, g_currentAbility))
-                if m_markLineOfSight ~= nil then
-                    AddModifierLabelsToMarker(m_markLineOfSight, g_token, targetToken, g_currentAbility, range, originToken, proximityOrigin ~= nil)
+                --No squad rays, or no squad member reaches the hovered target: draw from
+                --wherever this target is measured from.
+                local ray, originToken = DrawSteelActionBar.MarkTargetArrow(targetToken, range)
+                m_markLineOfSight = ray
+                if ray ~= nil then
                     m_markLineOfSightToken = targetToken
                     m_markLineOfSightSourceToken = originToken
                 end
@@ -16629,15 +16706,17 @@ local function CalculateSpellTargetFocusing(symbols)
                 local casterLocOverride = g_currentAbility:try_get("casterLocOverride")
                 local rangeSource = g_currentAbility:GetRangeSource(g_token)
                 local directRangeSource = casterLocOverride or rangeSource
-                --Proximity targeting: once a target is chosen, the rest are measured
-                --from it (or from the last one chosen, for a chain), at the proximity range.
+                --Proximity targeting: a target not yet picked is measured from an earlier target at the
+                --proximity range. A picked one is measured by its place in the pick order (the first from the caster).
                 local targetRange = range
-                local targetProximityOrigin = nil
-                if proximityOrigin ~= nil and not list_contains(g_targetsChosen, targetToken.charid) then
-                    targetProximityOrigin = proximityOrigin
-                    rangeSource = proximityOrigin
-                    directRangeSource = proximityOrigin
-                    targetRange = proximityRange
+                local targetProximityOrigin, targetProximityRange = proximityOrigin, proximityRange
+                if list_contains(g_targetsChosen, targetToken.charid) then
+                    targetProximityOrigin, targetProximityRange = DrawSteelActionBar.ProximityTargetingOrigin(g_currentAbility, g_token, targetToken)
+                end
+                if targetProximityOrigin ~= nil then
+                    rangeSource = targetProximityOrigin
+                    directRangeSource = targetProximityOrigin
+                    targetRange = targetProximityRange
                 end
                 local checkStrictRange = (not g_token.properties.minion) or rangeSource ~= g_token
 

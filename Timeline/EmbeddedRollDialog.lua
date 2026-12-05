@@ -8612,6 +8612,8 @@ function GameHud.CreateEmbeddedRollDialog()
                     resultPanel:SetClassTree("rolling", true)
                     resultPanel:SetClassTree("finishedRolling", false)
                     ClearDiceFaces()
+                    --the dice are thrown: a cost warning ("or 2 with an edge") no longer applies.
+                    m_costGate.Recompute()
                     g_rollHolders[resultPanel] = true
                     BroadcastDialogState()
 

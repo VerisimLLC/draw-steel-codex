@@ -14100,8 +14100,8 @@ CreateAbilityController = function()
                     end
                 end,
                 --Fired when a new cast or prompt takes the bar, or when every candidate
-                --has left the map. Tears down now, not at end of frame, where it would
-                --wipe the newcomer's prompt UI.
+                --has left the map. Tears down now, not at end of frame, so a new prompt
+                --that replaced this one keeps its UI.
                 abandon = function(element, reason)
                     print("TARGETPROMPT:: abandoned (" .. tostring(reason) .. "):", promptText)
                     TeardownPrompt()

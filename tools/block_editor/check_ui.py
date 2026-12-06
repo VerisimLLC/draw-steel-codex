@@ -21,6 +21,10 @@ FRAMEWORK = ROOT / "DMHub Utils" / "Block.lua"
 #game types that are engine services the UI is meant to use, not content.
 ALLOWED_TYPES = {"ThemeEngine"}
 SKIPPED = {"BlockEditorText.lua"}
+#folders that are not the codex's own code: stale worktree copies, content, stubs and tests.
+SKIPPED_DIRS = {".claude", ".git", "data", "Definitions", "tests"}
+#a string literal in either quote style, with no escapes inside.
+LITERAL = r"\"([^\"\\]*)\"|'([^'\\]*)'"
 
 
 def code_only(line):
@@ -52,7 +56,7 @@ def strip_block_comments(text):
 def main():
     type_names, ids = set(), set()
     for path in ROOT.rglob("*.lua"):
-        if UI in path.parents or "Definitions" in path.parts or "tests" in path.parts:
+        if UI in path.parents or SKIPPED_DIRS.intersection(path.relative_to(ROOT).parts):
             continue
         text = path.read_text(encoding="latin-1")
         type_names.update(re.findall(r'RegisterGameType\(\s*"([A-Za-z_][A-Za-z0-9_]*)"', text))
@@ -72,12 +76,13 @@ def main():
         lines = strip_block_comments(path.read_text(encoding="latin-1")).split("\n")
         for number, line in enumerate(lines, 1):
             code = code_only(line)
-            for literal in re.findall(r'"([^"\\]*)"', code):
+            literals = [double or single for double, single in re.findall(LITERAL, code)]
+            for literal in literals:
                 if literal in ids:
                     problems.append(f'{path.relative_to(ROOT)}:{number}: names the registered id "{literal}"')
-            for name in type_pattern.findall(re.sub(r'"[^"\\]*"', '""', code)):
+            for name in type_pattern.findall(re.sub(LITERAL, '""', code)):
                 problems.append(f"{path.relative_to(ROOT)}:{number}: names the game type {name}")
-            for literal in re.findall(r'"([^"\\]*)"', code):
+            for literal in literals:
                 if literal in type_names:
                     problems.append(f'{path.relative_to(ROOT)}:{number}: names the game type "{literal}"')
     for problem in problems:

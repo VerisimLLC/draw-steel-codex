@@ -1,35 +1,18 @@
 local mod = dmhub.GetModLoading()
 
 --[[
-    BERecordCache: opens a record into the editor's model, and saves a model
-    back into a record. The contract (ported from the design prototype, and
-    what /blockroundtrip checks):
+    BERecordCache: opens a record into the editor's model (Open), and saves a
+    model back into a copy of the record (Save).
 
-      * Open: each header slot reads its value through the host's field codec
-        (host.fields), and each step is offered to the block declarations that
-        claim its typeName. A block's read gives its values and, for a block
-        that holds others, the lists in its bodies (a power roll's tiers, the
-        steps of a nested ability). A step no block reads opens as an Advanced
-        block. Every piece remembers what it was when opened (openSignature).
-      * Wrappers (Block.RegisterWrapper: Only if, Strained, modes, ...) group
-        steps by a field every behaviour has; neighbours with the same key
-        share one wrapper block. Advanced blocks are never wrapped.
-      * Save: starts from a copy of the record. A header slot writes only when
-        its value changed; a step that did not change writes back the saved
-        behaviour as it was; a changed step is written by its block from a
-        copy of the saved behaviour, so fields the block does not claim stay.
-        A step moved into or out of a wrapper has only that wrapper's field
-        set. An Advanced block always writes back its saved behaviour.
-      * Split blocks (BlockDecl.split: Choose one when used) gather their
-        options' steps after a list is opened, and save them flat into the
-        list again, tagged through a wrapper; the options save as record fields.
-      * So an untouched record saves back identical, by construction.
-
-    "forced" (for /blockroundtrip) treats every piece as changed: a header slot
-    is written with no opened value to compare against, and a block writes
-    every slot it claims. So it tests that each writer reproduces the saved
-    form and keeps what it does not claim.
+    The rule that keeps saved abilities safe: a piece the author did not change
+    is written back exactly as it was saved, and a changed step is written into
+    a copy of its saved behaviour, so fields no block shows are kept. An
+    untouched record therefore saves back identical; /blockroundtrip checks it.
 ]]
+
+--- What this file adds to a placed block (the class is declared with the registries).
+--- @class BlockInstance
+--- @field srcList? string the id of the saved list it was read from; src is its position there
 
 --- @class BERecordCache
 BERecordCache = {}
@@ -38,18 +21,28 @@ BERecordCache = {}
 --it is given (the lock probe, a forced save): equal to no value.
 local NOT_OPENED = {}
 
+--The saved lists of steps opened so far, by id. A placed block remembers the id
+--of the list it was read from beside its position there, so saving still finds
+--its saved step after the author moves it to another list. Weak: a list goes
+--when its record does.
+--- @type table<string, table[]>
+local g_openLists = setmetatable({}, { __mode = "v" })
+local g_nextListId = 0
+
+--Set while saving when a block the author added could not be written. Save
+--reports it, so the record stays unsaved instead of quietly losing the block.
+--- @type string|nil
+local g_saveFailure = nil
+
 --- Whether two plain values are the same (nil-safe; tables compared deeply).
---- @param a any
---- @param b any
+--- @param first any
+--- @param second any
 --- @return boolean
-local function _same(a, b)
-    if a == nil or b == nil then
-        return a == b
+local function _same(first, second)
+    if type(first) == "table" and type(second) == "table" then
+        return dmhub.DeepEqual(first, second)
     end
-    if type(a) == "table" and type(b) == "table" then
-        return dmhub.DeepEqual(a, b)
-    end
-    return a == b
+    return first == second
 end
 
 --- A readable name for a step no block reads: the host's stepName, or the
@@ -69,35 +62,10 @@ function BERecordCache.BehaviorName(behavior, host)
     return (string.gsub(tostring(typeName), "(%l)(%u)", "%1 %2"))
 end
 
---- Whether a list holds a value.
---- @param list string[]|nil
---- @param value string
---- @return boolean
-local function _contains(list, value)
-    for _, item in ipairs(list or {}) do
-        if item == value then
-            return true
-        end
-    end
-    return false
-end
-
 --- The registered wrappers, outer first.
 --- @return BlockWrapper[]
 local function _wrappers()
     return Block.All("wrapper") --[[@as BlockWrapper[] ]]
-end
-
---- The wrapper a placed block stands for, or nil for an ordinary block.
---- @param blockId string
---- @return BlockWrapper|nil
-local function _wrapperFor(blockId)
-    for _, wrapper in ipairs(_wrappers()) do
-        if wrapper.block == blockId then
-            return wrapper
-        end
-    end
-    return nil
 end
 
 --- The split part of a placed block, when it is one (options holding steps).
@@ -144,7 +112,7 @@ local function _openStep(behavior, host, ctx)
     if typeName ~= nil then
         for _, decl in ipairs(Block.All("block")) do
             --- @cast decl BlockDecl
-            if decl.read ~= nil and _contains(decl.claims, typeName) then
+            if decl.read ~= nil and table.contains(decl.claims or {}, typeName) then
                 local ok, values, bodies = pcall(decl.read, behavior, ctx)
                 if not ok then
                     dmhub.Error(string.format("BlockEditor: block '%s' failed to read a %s: %s", decl.id, typeName, tostring(values)))
@@ -195,9 +163,16 @@ function BERecordCache.OpenSteps(behaviors, host, ctx)
     local top = {}
     --the wrapper blocks the last step went into, outer first: {wrapper, key, list}.
     local chain = {}
+    local listId = nil
+    if behaviors ~= nil and #behaviors > 0 then
+        g_nextListId = g_nextListId + 1
+        listId = "list" .. g_nextListId
+        g_openLists[listId] = behaviors
+    end
     for index, behavior in ipairs(behaviors or {}) do
         local instance = _openStep(behavior, host, ctx)
         instance.src = index
+        instance.srcList = listId
         local keys = {}
         local context = {}
         if instance.block ~= host.advancedBlock then
@@ -245,6 +220,7 @@ function BERecordCache.OpenSteps(behaviors, host, ctx)
     end
     --the list remembers a block that failed to open, so saving does not take its
     --absence for the author removing it (that would clear the record's fields).
+    --Kept on the list itself, so it follows the list through undo's copies.
     if next(failed) ~= nil then
         rawset(top, "splitFailed", failed)
     end
@@ -280,13 +256,45 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
         end
     end
 
-    --- Writes one placed step: the behaviour, and whether it is the saved one as it was.
+    --- @type table<string, boolean> per opened list id, whether it is the list being written
+    local isThisList = {}
+
+    --- The saved step a placed block was read from, and whether it was read from
+    --- the list being written. A block moved here from another list keeps the step
+    --- it was saved as, not whatever sits at that position in this list.
+    --- @param instance BlockInstance
+    --- @return table|nil saved, boolean here
+    local function SavedStep(instance)
+        if instance.src == nil then
+            return nil, false
+        end
+        local listId = instance.srcList
+        local origin = nil
+        if listId ~= nil then
+            origin = g_openLists[listId]
+        end
+        if listId == nil or origin == nil then
+            --no list to look in (a block placed by code, with only a position).
+            return source[instance.src], true
+        end
+        local here = isThisList[listId]
+        if here == nil then
+            --a nested list is written from a copy of its record, so compare by content.
+            here = origin == source or dmhub.DeepEqual(origin, source)
+            isThisList[listId] = here
+        end
+        return origin[instance.src], here
+    end
+
+    --- Writes one placed step.
     --- @param instance BlockInstance
     --- @param context table<string, string>
-    --- @return table|nil, boolean
+    --- @return table|nil behavior
+    --- @return boolean same it is the saved step as it was, still in this list
+    --- @return integer|nil src its position in this saved list; nil when new or moved in
     local function WriteStep(instance, context)
         local decl = Block.GetBlock(instance.block)
-        local saved = instance.src ~= nil and source[instance.src] or nil
+        local saved, here = SavedStep(instance)
         local unchanged = saved ~= nil and not ctx.forced and Block.InstanceUnchanged(instance)
         local behavior = nil
         local same = false
@@ -298,9 +306,13 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
             if ok then
                 behavior = written
             else
-                --a writer that fails keeps the step as saved (a new one is left out), and says why.
+                --a writer that fails keeps the step as saved, and says why. A new step
+                --has nothing to keep, so the save is refused rather than lose it.
                 dmhub.Error(string.format("BlockEditor: block '%s' failed to write: %s", decl.id, tostring(written)))
                 behavior = saved ~= nil and DeepCopy(saved) or nil
+                if saved == nil and g_saveFailure == nil then
+                    g_saveFailure = string.format("the new block '%s' could not be written", decl.label or decl.id)
+                end
             end
         end
         if behavior ~= nil then
@@ -319,7 +331,10 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
                 end
             end
         end
-        return behavior, same
+        if not here then
+            return behavior, false, nil
+        end
+        return behavior, same, instance.src
     end
 
     --- Collects {behavior, src, same} for a list, flattening wrappers and split blocks.
@@ -329,7 +344,7 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
     --- @param inSplit boolean
     local function Walk(list, context, into, inSplit)
         for _, instance in ipairs(list or {}) do
-            local wrapper = _wrapperFor(instance.block)
+            local wrapper = Block.WrapperFor(instance.block)
             local split = _splitFor(instance.block)
             if wrapper ~= nil then
                 local inner = {}
@@ -369,7 +384,7 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
                     --only one option runs, so steps saved before, still in their saved
                     --order within each option, go back in the saved order overall.
                     if ordered then
-                        table.sort(parts, function(a, b) return a.src < b.src end)
+                        table.sort(parts, function(first, second) return first.src < second.src end)
                     end
                     for _, part in ipairs(parts) do
                         into[#into + 1] = part
@@ -380,9 +395,9 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
                     end
                 end
             else
-                local behavior, same = WriteStep(instance, context)
+                local behavior, same, src = WriteStep(instance, context)
                 if behavior ~= nil then
-                    into[#into + 1] = { behavior = behavior, src = instance.src, same = same }
+                    into[#into + 1] = { behavior = behavior, src = src, same = same }
                 end
             end
         end
@@ -431,7 +446,7 @@ local function _countUnsaveable(list, inSplit)
                 count = count + _countUnsaveable((option.bodies or {})[split.steps], true)
             end
         else
-            local writable = decl ~= nil and (decl.write ~= nil or decl.tier ~= nil or _wrapperFor(instance.block) ~= nil)
+            local writable = decl ~= nil and (decl.write ~= nil or decl.tier ~= nil or Block.WrapperFor(instance.block) ~= nil)
             if not writable and instance.src == nil and instance.saved == nil then
                 count = count + 1
             end
@@ -650,7 +665,9 @@ end
 --- @param host BlockHost
 --- @param forced? boolean treat every piece as changed (the round-trip test of the writers)
 --- @return table saved the new record
+--- @return string|nil failure why a block the author added is missing from it; the caller should not keep this save
 function BERecordCache.Save(model, record, host, forced)
+    g_saveFailure = nil
     local result = DeepCopy(record)
     local locked = model.locked or {}
     local openValues = model.openValues or {}
@@ -659,13 +676,13 @@ function BERecordCache.Save(model, record, host, forced)
     for slotId, _ in pairs(host.fields or {}) do
         slotIds[#slotIds + 1] = slotId
     end
-    table.sort(slotIds, function(a, b)
+    table.sort(slotIds, function(first, second)
         --a field that rebuilds the record as another kind goes first, so the rest land in the new shape.
-        local reshapesA, reshapesB = host.fields[a].reshapes == true, host.fields[b].reshapes == true
-        if reshapesA ~= reshapesB then
-            return reshapesA
+        local reshapesFirst, reshapesSecond = host.fields[first].reshapes == true, host.fields[second].reshapes == true
+        if reshapesFirst ~= reshapesSecond then
+            return reshapesFirst
         end
-        return a < b
+        return first < second
     end)
     --once the record is rebuilt, every value is written into it afresh: the opened values
     --describe the old shape, so comparing against them would skip what the new one needs.
@@ -752,7 +769,9 @@ function BERecordCache.Save(model, record, host, forced)
             end
         end
     end
-    return result
+    local failure = g_saveFailure
+    g_saveFailure = nil
+    return result, failure
 end
 
 --- Whether a model saves back to exactly the record it was opened from.

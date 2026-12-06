@@ -39,7 +39,7 @@ local function Check(condition, what)
 end
 
 dofile("DMHub Utils/Block.lua")
-dofile("DMHub Utils/BlockStubs.lua")
+dofile("tests/fixtures/block_stubs.lua")
 Check(#g_errors == 0, "the shared groups and the stubs register without a report: " .. tostring(g_errors[1]))
 
 ----------------------------------------------------------------------------
@@ -144,7 +144,7 @@ Check(#demoChecks == 1 and demoChecks[1].severity == "warning", "the checks are 
 ----------------------------------------------------------------------------
 --State: undo, redo and uploads
 
-rawset(_G, "BlockEditor", { UNDO_LIMIT = 100, UPLOAD_DELAY = 2 })
+rawset(_G, "BlockEditor", { UNDO_LIMIT = 100 })
 dofile("Block Editor/State.lua")
 
 local uploads = {}
@@ -209,15 +209,15 @@ for _ = 1, 120 do
 end
 Check(#state.undoStack == 100, "the undo stack is limited to 100")
 
---saving: nothing is written as the author goes; Save writes (ledger 2026-11-30).
+--saving: nothing is written as the author goes; Save writes.
 uploads = {}
 state.dirty = {}
 Add()
 g_now = g_now + 10
-Check(state:Think() == true and #uploads == 0 and state:HasUnsaved(), "nothing is written on a timer: the change waits for Save")
+Check(#uploads == 0 and state:HasUnsaved(), "nothing is written on a timer: the change waits for Save")
 Check(state:Save() == 1 and #uploads == 1 and not state:IsDirty() and state.saves == 1, "Save writes it")
 Add()
-Check(state:UploadDirty(true) == 1 and #uploads == 2 and not state:IsDirty(), "a forced write (a close that cannot ask) sends at once")
+Check(state:UploadDirty() == 1 and #uploads == 2 and not state:IsDirty(), "a close that cannot ask writes at once")
 state:Undo()
 Check(state:IsDirty(), "undo marks the record unsaved, so the next Save writes the earlier state")
 g_failUpload = true
@@ -228,9 +228,12 @@ Add()
 state:Discard()
 Check(not state:HasUnsaved() and not state:IsDirty() and state.discarded, "Discard drops what is unsaved, so the close writes nothing")
 Add()
-Check(state:HasUnsaved() == false, "after Discard nothing more counts as unsaved (the editor is closing)")
+Check(state:HasUnsaved() and state.discarded == nil, "an edit after Discard counts as unsaved again")
+state:Discard()
+state:Undo()
+Check(state:HasUnsaved() and state.discarded == nil, "so does an undo after Discard")
 state:Save()
-Check(state.discarded == nil, "a later Save clears the discard")
+Check(not state:HasUnsaved(), "and Save writes it")
 
 --a record held for "Use theirs / Keep mine" uploads nothing until released,
 --whatever happens meanwhile: edits, undo, redo or a forced upload (closing).
@@ -242,21 +245,21 @@ Add()
 state:Undo()
 state:Redo()
 g_now = g_now + 10
-Check(state:Think() == true and state:UploadDirty(true) == 0 and #uploads == 0 and state:AnyHeld(),
-    "a held record stays unsent through edits, undo, redo and a forced upload")
+Check(state:IsDirty() and state:UploadDirty() == 0 and #uploads == 0 and state:AnyHeld(),
+    "a held record stays unsent through edits, undo, redo and an upload (closing)")
 state:Release("a")
-Check(state:UploadDirty(true) == 1 and #uploads == 1 and not state:AnyHeld(), "released, it uploads")
+Check(state:UploadDirty() == 1 and #uploads == 1 and not state:AnyHeld(), "released, it uploads")
 
 --an upload that fails the same way twice will not fix itself (no row to save
---into): it stops retrying and is shown once, until a later save works.
+--into): it is shown as a check, and the record stays unsaved so a close still asks.
 g_failWith = "no row to save into"
 Add()
-Check(state:UploadDirty(true) == 0 and state:IsDirty() and state.cannotSave.a == nil, "a first failure is retried")
-Check(state:UploadDirty(true) == 0 and not state:IsDirty() and state.cannotSave.a == "no row to save into",
-    "the same failure twice stops retrying and says why")
+Check(state:UploadDirty() == 0 and state:IsDirty() and state.cannotSave.a == nil, "a first failure stays unsaved")
+Check(state:SaveError() == "no row to save into", "and the editor can say why")
+Check(state:UploadDirty() == 0 and state:IsDirty() and state:HasUnsaved() and state.cannotSave.a == "no row to save into",
+    "the same failure twice says why and still counts as unsaved")
 g_failWith = nil
-Add()
-Check(state:UploadDirty(true) == 1 and state.cannotSave.a == nil, "a save that works clears it")
+Check(state:UploadDirty() == 1 and not state:IsDirty() and state.cannotSave.a == nil and state:SaveError() == nil, "a save that works clears it")
 uploads = {}
 
 --someone else's version replaces a record: its pending change and its undo

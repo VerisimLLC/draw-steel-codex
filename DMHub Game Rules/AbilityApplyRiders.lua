@@ -169,14 +169,15 @@ Block.RegisterBehaviorBlock{
     desc = "Add a rider to a condition, such as prone \"and cannot stand\".",
     sentence = { "Add ", { slot = "rider" }, " to ", { slot = "condition" } },
     slots = {
-        rider = { kind = "choice", default = "", options = Block.TableOptions("conditionRiders") },
-        condition = { kind = "choice", default = "", options = Block.TableOptions("charConditions") },
+        --"none" is what the Advanced editor saves while nothing is picked.
+        rider = { kind = "choice", default = "none", options = Block.TableOptions("conditionRiders", { id = "none", text = "a rider" }) },
+        condition = { kind = "choice", default = "none", options = Block.TableOptions("charConditions", { id = "none", text = "a condition" }) },
     },
     fits = { "step" },
     order = 135,
     claims = { "ActivatedAbilityApplyRidersBehavior" },
     fields = {
-        rider = { field = "riderid", default = "" },
-        condition = { field = "conditionid", default = "" },
+        rider = { field = "riderid", default = "none" },
+        condition = { field = "conditionid", default = "none" },
     },
 }

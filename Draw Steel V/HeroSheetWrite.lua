@@ -342,8 +342,12 @@ function HeroSheetWrite.Bridge(args)
             return
         end
         if not final then
+            --set from the edited tables, not read back from the Hero: after an update
+            --from another player the Hero just written may be a different object from
+            --the one this editor holds, which would still have the old copies.
             for _, field in ipairs(args.fields) do
-                snapshot[field] = dmhub.DeepCopy(props:try_get(field))
+                props[field] = edited[field]
+                snapshot[field] = dmhub.DeepCopy(edited[field])
             end
         end
     end

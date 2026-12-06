@@ -1,22 +1,15 @@
 local mod = dmhub.GetModLoading()
 
---[[
-    BEPage: a host's page, the detail column of the editor. Everything on it
-    comes from the host's declaration (Block.RegisterHost): the "This is"
-    switch, then each section in order with its header, its fixed rows (one
-    coloured group), the line that sums them up, its add row and its stack of
-    blocks, and last the "Quick start" buttons.
-
-    Fixed rows edit the record's own fields (model.values); a stack edits a
-    list of blocks (model[section.stack]).
-]]
+--BEPage: the editor's middle column, built from what the host declares: its
+--sections in order, each with fixed rows and a list of blocks. Fixed rows edit
+--the record's own fields; a list edits the blocks in it.
 
 local T = UIText.T
 
 --- @class BEPage
 BEPage = {}
 
---- The id the detail column is found by (drag auto-scroll, the section strip).
+--- The id the detail column is found by (a drag scrolls it near its edges).
 BEPage.DETAIL_ID = "beDetailScroll"
 
 --- Changes one of the record's own fields, as one undo step.
@@ -40,38 +33,6 @@ local function _setField(source, field, value, description)
             end
         end
     end)
-end
-
---- "This is [an ability | a triggered ability]".
---- @param choice {label: string, field: string, options: {id: string, text: string}[]}
---- @return Panel
-local function _kindRow(choice)
-    return gui.Panel{
-        classes = {"beIsRow"},
-        gui.Label{ classes = {"beIsLabel"}, text = choice.label, interactable = false },
-        gui.EnumeratedSliderControl{
-            width = 300,
-            halign = "left",
-            options = choice.options,
-            value = choice.options[1].id,
-            change = function(element)
-                local value = element.value
-                for _, option in ipairs(choice.options) do
-                    if option.id == value then
-                        _setField(element, choice.field, value, T("blockeditor.change.set", { what = option.text }))
-                    end
-                end
-            end,
-            [BlockEditor.REFRESH_EVENT] = function(element, state)
-                --- @cast state BEState
-                local model = state:Model()
-                local value = model ~= nil and (model.values or {})[choice.field] or nil
-                if value ~= nil and element.value ~= value then
-                    element.value = value
-                end
-            end,
-        },
-    }
 end
 
 --- The kind switch, first in the page's first section ("This is [an ability | a
@@ -126,6 +87,14 @@ end
 local function _inputRow(row, rule)
     local spec = row.input
     --- @cast spec -nil
+    --- Sets the field from the box, unless the box still holds what the field does.
+    local function Commit(element)
+        local state = BlockEditor._getState(element)
+        local model = state ~= nil and state:Model() or nil
+        if model ~= nil and tostring((model.values or {})[spec.field] or "") ~= element.text then
+            _setField(element, spec.field, element.text, T("blockeditor.change.edit", { what = spec.what or spec.field }))
+        end
+    end
     local input = gui.Input{
         classes = {"beHeaderInput"},
         --set here: a style's alignment does not reach an input's own text.
@@ -135,8 +104,14 @@ local function _inputRow(row, rule)
         lineType = "MultiLineNewLine",
         characterLimit = 2048,
         text = "",
-        change = function(element)
-            _setField(element, spec.field, element.text, T("blockeditor.change.edit", { what = spec.what or spec.field }))
+        change = Commit,
+        --Escape keeps what was typed and leaves the box. Without this it reached
+        --the editor window, which closed and dropped the text.
+        captureEscape = true,
+        escapePriority = EscapePriority.DMHUB_DROPDOWN,
+        escape = function(element)
+            Commit(element)
+            element.hasInputFocus = false
         end,
     }
     return gui.Panel{
@@ -177,43 +152,43 @@ local function _headerGroup(rows)
         if row.input ~= nil then
             children[#children + 1] = _inputRow(row, rule)
         else
-        children[#children + 1] = gui.Panel{
-            classes = {"beHeaderRow"},
-            [BlockEditor.REFRESH_EVENT] = function(element, state)
-                --- @cast state BEState
-                local model = state:Model()
-                if model == nil then
-                    return
-                end
-                local shown = row.when == nil or row.when(model.values or {}) == true
-                element:SetClass("collapsed", not shown)
-                if rule ~= nil then
-                    rule:SetClass("collapsed", not shown)
-                end
-                if not shown then
-                    element.children = {}
-                    return
-                end
-                element.children = {
-                    BESlots.SentenceRow{
-                        decl = row,
-                        values = model.values or {},
-                        --room for the "i" (20 wide, 10 margin) inside the row.
-                        width = row.hint ~= nil and "100%-32" or nil,
-                        onChange = function(slotId, value, description, source)
-                            _setField(source, slotId, value, description)
-                        end,
-                    },
-                    --what the row means, behind an "i" so it does not take a line of its own.
-                    row.hint ~= nil and gui.Panel{
-                        classes = {"beInfoIcon"},
-                        linger = function(icon)
-                            BlockEditor.Tooltip(row.hint)(icon)
-                        end,
-                    } or nil,
-                }
-            end,
-        }
+            children[#children + 1] = gui.Panel{
+                classes = {"beHeaderRow"},
+                [BlockEditor.REFRESH_EVENT] = function(element, state)
+                    --- @cast state BEState
+                    local model = state:Model()
+                    if model == nil then
+                        return
+                    end
+                    local shown = row.when == nil or row.when(model.values or {}) == true
+                    element:SetClass("collapsed", not shown)
+                    if rule ~= nil then
+                        rule:SetClass("collapsed", not shown)
+                    end
+                    if not shown then
+                        element.children = {}
+                        return
+                    end
+                    element.children = {
+                        BESlots.SentenceRow{
+                            decl = row,
+                            values = model.values or {},
+                            --room for the "i" (20 wide, 10 margin) inside the row.
+                            width = row.hint ~= nil and "100%-32" or nil,
+                            onChange = function(slotId, value, description, source)
+                                _setField(source, slotId, value, description)
+                            end,
+                        },
+                        --what the row means, behind an "i" so it does not take a line of its own.
+                        row.hint ~= nil and gui.Panel{
+                            classes = {"beInfoIcon"},
+                            linger = function(icon)
+                                BlockEditor.Tooltip(row.hint)(icon)
+                            end,
+                        } or nil,
+                    }
+                end,
+            }
         end
     end
     return gui.Panel{
@@ -222,56 +197,19 @@ local function _headerGroup(rows)
     }
 end
 
---- A dashed "add" row, for a list that is empty until the author adds to it.
+--- The "+ add step" row under a section's list: a menu of the blocks that fit
+--- it, adding to the end of that list. An optional section's row is the small
+--- dashed one.
 --- @param text string
---- @return Panel
-local function _addRequirementRow(text)
-    return gui.Panel{
-        classes = {"beAddReq"},
-        linger = function(element)
-            BlockEditor.Tooltip(T("blockeditor.not_yet"))(element)
-        end,
-        gui.Panel{ classes = {"beAddIcon"}, interactable = false },
-        gui.Label{ classes = {"beAddText", "beAddReqText"}, text = text, interactable = false },
-    }
-end
-
---- The "+ add step" row under a stack: a menu of the blocks that fit it.
---- An optional section's row is the small dashed one, as in the prototype.
---- @param text string
+--- @param field string the model field holding the section's list
 --- @param fits string
 --- @param dashed? boolean
 --- @return Panel
-local function _addStepRow(text, fits, dashed)
+local function _addStepRow(text, field, fits, dashed)
     return gui.Panel{
         classes = {dashed and "beAddReq" or "beAddRow"},
         press = function(element)
-            local entries = {}
-            for _, decl in ipairs(Block.All("block")) do
-                --- @cast decl BlockDecl
-                if decl.shelf ~= false then
-                    for _, kind in ipairs(decl.fits or {}) do
-                        if kind == fits then
-                            entries[#entries + 1] = {
-                                text = decl.label,
-                                --drawn as the block it adds, as on the shelf.
-                                block = decl.group,
-                                click = function()
-                                    element.popup = nil
-                                    BEStack.Append(element, decl.id)
-                                end,
-                            }
-                            break
-                        end
-                    end
-                end
-            end
-            --only one kind of block fits ("add a requirement"): add it, no menu.
-            if #entries == 1 then
-                entries[1].click()
-                return
-            end
-            BESlots.Menu(element, BESlots.MenuEntries(entries))
+            BEStack.AddPressed(element, { field = field }, fits)
         end,
         gui.Panel{ classes = {"beAddIcon"}, interactable = false },
         gui.Label{ classes = {"beAddText", dashed and "beAddReqText" or nil}, text = text, interactable = false },
@@ -281,7 +219,7 @@ end
 --- One section: its header, then its body, on a plate of its own.
 --- @param section BlockHostSection
 --- @param lead? Panel drawn first in the body (the kind switch, in the first section)
---- @return Panel[]
+--- @return Panel
 local function _section(section, lead)
     local body = {}
     if lead ~= nil then
@@ -303,9 +241,6 @@ local function _section(section, lead)
             end,
         }
     end
-    if section.addText ~= nil then
-        body[#body + 1] = _addRequirementRow(section.addText)
-    end
     if section.stack ~= nil then
         local field = section.stack --[[@as string]]
         local stack = BEStack.Create{ ref = { field = field }, fits = section.fits or "step" }
@@ -322,31 +257,25 @@ local function _section(section, lead)
             stack,
         }
         if section.stackAddText ~= nil then
-            body[#body + 1] = _addStepRow(section.stackAddText, section.fits or "step", section.optional)
+            body[#body + 1] = _addStepRow(section.stackAddText, field, section.fits or "step", section.optional)
         end
     end
 
     local countFn = nil
     local emptyFn = nil
     if section.stack ~= nil then
-        local listField = section.stack
+        local field = section.stack
         emptyFn = function(state)
             local model = state:Model()
-            return model == nil or #(model[listField] or {}) == 0
+            return model == nil or #(model[field] or {}) == 0
         end
-    end
-    if section.stack ~= nil then
-        local field = section.stack
         countFn = function(state)
             local model = state:Model()
-            local count = model ~= nil and #(model[field] or {}) or 0
-            return count == 1 and T("blockeditor.count.one_step") or T("blockeditor.count.steps", { count = count })
+            return UIText.Plural("blockeditor.count.steps", model ~= nil and #(model[field] or {}) or 0)
         end
     end
 
-    --- @type Panel
-    local content
-    content = gui.Panel{
+    local content = gui.Panel{
         width = "100%",
         height = "auto",
         flow = "vertical",
@@ -366,25 +295,20 @@ local function _section(section, lead)
             local caret = element.children[1]
             caret.selfStyle.rotate = folded and 90 or 0
         end,
-        data = { sectionId = section.id },
     }
     header:SetClass("beSecHeadPlate", true)
     --the section on its own plate; the plate's edge does the rule's work.
     local when = section.when
-    return {
-        gui.Panel{
-            classes = {"bePlate"},
-            --ScrollTo finds a section by this.
-            data = { sectionId = section.id },
-            --a section shown only for some records hides whole.
-            [BlockEditor.REFRESH_EVENT] = when ~= nil and function(element, state)
-                local model = state:Model()
-                local ok, shown = pcall(when, model ~= nil and model.values or {})
-                element:SetClass("collapsed", ok and shown == false)
-            end or nil,
-            header,
-            content,
-        },
+    return gui.Panel{
+        classes = {"bePlate"},
+        --a section shown only for some records hides whole, unless its test says true.
+        [BlockEditor.REFRESH_EVENT] = when ~= nil and function(element, state)
+            local model = state:Model()
+            local ok, shown = pcall(when, model ~= nil and model.values or {})
+            element:SetClass("collapsed", not (ok and shown == true))
+        end or nil,
+        header,
+        content,
     }
 end
 
@@ -393,35 +317,28 @@ end
 --- @param pill Panel the pill clicked (the box opens from it)
 --- @param paste fun(model: table, text: string): string
 local function _openPasteBox(pill, paste)
-    --- @type Input
-    local input
-    --- @type Label
-    local status
+    local input = gui.Input{
+        classes = {"bePasteInput"},
+        lineType = "MultiLineNewLine",
+        placeholderText = T("blockeditor.paste.placeholder"),
+        text = "",
+    }
+    local status = gui.Label{ classes = {"bePasteHelp"}, text = "", interactable = false }
     local box = gui.Panel{
         classes = {"framedPanel", "bePasteBox"},
         interactable = true,
         swallowPress = true,
         gui.Label{ classes = {"beAmountTitle"}, text = T("blockeditor.paste.title"), interactable = false },
         gui.Label{ classes = {"bePasteHelp"}, text = T("blockeditor.paste.help"), interactable = false },
-        (function()
-            input = gui.Input{
-                classes = {"bePasteInput"},
-                lineType = "MultiLineNewLine",
-                placeholderText = T("blockeditor.paste.placeholder"),
-                text = "",
-            }
-            return input
-        end)(),
-        (function()
-            status = gui.Label{ classes = {"bePasteHelp"}, text = "", interactable = false }
-            return status
-        end)(),
+        input,
+        status,
         gui.Panel{
             classes = {"bePasteRow"},
             gui.Button{
                 classes = {"sizeS"},
                 width = "auto",
                 hpad = 12,
+                borderBox = true,
                 halign = "left",
                 text = T("blockeditor.paste.build"),
                 click = function(element)
@@ -443,6 +360,7 @@ local function _openPasteBox(pill, paste)
                 classes = {"sizeS"},
                 width = "auto",
                 hpad = 12,
+                borderBox = true,
                 lmargin = 8,
                 halign = "left",
                 text = T("blockeditor.paste.close"),
@@ -457,8 +375,6 @@ local function _openPasteBox(pill, paste)
     pill.popup = box
 end
 
---For the title bar's "Paste text" button: the same box.
-BEPage.OpenPasteBox = _openPasteBox
 --the side panel draws a host's card rows with the same rows the page uses.
 BEPage.HeaderGroup = _headerGroup
 
@@ -476,6 +392,7 @@ local function _templates(templates)
             classes = {"sizeS"},
             width = "auto",
             hpad = 12,
+            borderBox = true,
             rmargin = 8,
             vmargin = 4,
             halign = "left",
@@ -496,16 +413,16 @@ local function _templates(templates)
     local limited = {}
     for _, item in ipairs(templates.items) do
         local apply = item.apply
-        Button(item.text, apply ~= nil and function(element)
+        Button(item.text, function(element)
             BlockEditor._fireControllerEvent(element, "editorChange", T("blockeditor.change.start", { name = item.text }), function(state)
                 --- @cast state BEState
                 local model = state:Model()
-                if model ~= nil then
+                if model ~= nil and apply ~= nil then
                     apply(model)
                     BEState.AssignUids(model)
                 end
             end)
-        end or nil, apply == nil and T("blockeditor.not_yet") or nil)
+        end)
         if item.when ~= nil then
             limited[#limited + 1] = { button = buttons[#buttons], when = item.when }
         end
@@ -561,17 +478,12 @@ function BEPage.Create(host, extra)
         children[#children + 1] = gui.Panel{ classes = {"bePlate"}, switchRow }
         switchRow = nil
     end
-    if host.kindChoice ~= nil then
-        children[#children + 1] = gui.Panel{ classes = {"bePlate"}, _kindRow(host.kindChoice) }
-    end
     --"Quick start" first, so a new record reads it before anything else.
     if host.templates ~= nil then
         children[#children + 1] = _templates(host.templates)
     end
     for index, section in ipairs(host.sections or {}) do
-        for _, panel in ipairs(_section(section, index == 1 and switchRow or nil)) do
-            children[#children + 1] = panel
-        end
+        children[#children + 1] = _section(section, index == 1 and switchRow or nil)
     end
     return gui.Panel{
         id = BEPage.DETAIL_ID,
@@ -580,30 +492,4 @@ function BEPage.Create(host, extra)
         vscroll = true,
         children = children,
     }
-end
-
---- Scrolls the detail column so a section's header is at the top.
---- @param detail Panel the detail column
---- @param sectionId string
-function BEPage.ScrollTo(detail, sectionId)
-    local children = detail.children
-    if #children == 0 then
-        return
-    end
-    local function Top(panel)
-        return panel.positionInScreenSpace.y + panel.renderedHeight / 2
-    end
-    local first, last = children[1], children[#children]
-    local contentHeight = Top(first) - (Top(last) - last.renderedHeight) + 36
-    local scrollable = contentHeight - detail.renderedHeight
-    if scrollable <= 1 then
-        return
-    end
-    for _, child in ipairs(children) do
-        if child.data ~= nil and child.data.sectionId == sectionId then
-            local offset = Top(first) - Top(child)
-            detail.vscrollPosition = math.max(0, math.min(1, 1 - offset / scrollable))
-            return
-        end
-    end
 end

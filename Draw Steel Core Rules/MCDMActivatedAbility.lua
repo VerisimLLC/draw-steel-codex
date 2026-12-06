@@ -3851,6 +3851,14 @@ function ActivatedAbility:DescribeRange(castingCreature, sys)
 
     local result = MeasurementSystem.NativeToDisplayString(range, sys)
 
+    --with nobody casting it (compendium, editor) a formula range has no number yet:
+    --show the formula itself, as the override text does, not a made-up 1.
+    local formula = self.range
+    if castingCreature == nil and self:try_get("_tmp_boundCaster") == nil and type(formula) == "string"
+        and tonumber(formula) == nil and string.find(formula, "^%d") == nil and string.lower(formula) ~= "touch" then
+        result = formula
+    end
+
     if self:HasKeyword("Melee") and self:HasKeyword("Ranged") then
         local melee = self:try_get("meleeRange", 1)
         result = string.format("Melee %d or ranged %s", tonumber(melee) or 1, result)

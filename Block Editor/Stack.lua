@@ -1,24 +1,8 @@
 local mod = dmhub.GetModLoading()
 
---[[
-    BEStack: a list of placed blocks with a drop sliver before, between and
-    after them, and the drag that fills those slivers.
-
-    A stack keeps one panel per block (by uid) and only builds panels for
-    blocks it has not seen; "refreshStack" re-orders them and hands each its
-    current instance.
-
-    Dragging (from a shelf row, or a block's grip):
-      * The engine finds drop targets under the DRAGGED panel, so the source
-        stays put and hands its drag to a small floating ghost
-        (transferDragTo), as proven in Proofs.lua.
-      * Every sliver of the matching kind ("step" or "tier") turns into a
-        dashed slot; the others stay 2px. The innermost list under the pointer
-        that the block fits takes the drop, and the gap is chosen by which half
-        of a block the pointer is over (before it in the top half, after it in
-        the bottom half). That gap opens to "Drop here".
-      * Letting go inserts the block there as one undo step.
-]]
+--BEStack: a list of placed blocks with a drop gap ("sliver") before, between
+--and after them, and the drag that fills those gaps. Send a stack
+--"refreshStack" with its list; it keeps one panel per block and reorders them.
 
 local T = UIText.T
 
@@ -66,15 +50,7 @@ end
 --- @param kind string
 --- @return boolean
 local function _fitsKind(fits, kind)
-    if #fits == 0 then
-        return true
-    end
-    for _, candidate in ipairs(fits) do
-        if candidate == kind then
-            return true
-        end
-    end
-    return false
+    return #fits == 0 or table.contains(fits, kind)
 end
 
 --- Whether a drag that just ended should swallow the click that follows it.
@@ -128,11 +104,46 @@ local function _fittingBlocks(kind)
 end
 
 --- Whether two list refs name the same list.
---- @param a BEListRef|nil
---- @param b BEListRef|nil
+--- @param first BEListRef|nil
+--- @param second BEListRef|nil
 --- @return boolean
-function BEStack.SameRef(a, b)
-    return a ~= nil and b ~= nil and a.field == b.field and a.owner == b.owner and a.body == b.body
+function BEStack.SameRef(first, second)
+    return first ~= nil and second ~= nil and first.field == second.field and first.owner == second.owner and first.body == second.body
+end
+
+--- Puts a block into a list, or raises so the change it is part of is undone.
+--- A list can be gone by the time a drop lands (it was inside the block being moved).
+--- @param model BERecordModel
+--- @param ref BEListRef
+--- @param index integer
+--- @param instance BlockInstance
+--- @return string|nil uid the placed block's uid
+local function _insert(model, ref, index, instance)
+    if not BEState.Insert(model, ref, index, instance) then
+        error("the list to add to is gone")
+    end
+    return instance.uid
+end
+
+--- Runs one change that places a block, as one undo step, then flashes the block.
+--- @param element Panel inside the editor
+--- @param description string the undo step's name
+--- @param place fun(model: BERecordModel): string|nil changes the model; returns the placed block's uid
+--- @return string|nil placedUid nil when nothing was placed
+local function _place(element, description, place)
+    local placedUid = nil
+    BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
+        --- @cast state BEState
+        local model = state:Model()
+        if model ~= nil then
+            placedUid = place(model)
+        end
+    end)
+    if placedUid ~= nil then
+        --the controller passes it down the tree to the block's panel.
+        BlockEditor._fireControllerEvent(element, "flashRequest", placedUid)
+    end
+    return placedUid
 end
 
 --- Adds a block at the insertion cursor (after its block, or at the end of
@@ -147,32 +158,26 @@ function BEStack.AppendAtCursor(element, blockId, cursor)
     if decl == nil then
         return false
     end
-    local placedUid = nil
-    BlockEditor._fireControllerEvent(element, "editorChange", T("blockeditor.change.add", { block = decl.label }), function(state)
-        --- @cast state BEState
-        local model = state:Model()
-        local list = model ~= nil and BEState.GetList(model, cursor.ref) or nil
-        if model == nil or list == nil then
-            return
+    local placedUid = _place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
+        local list = BEState.GetList(model, cursor.ref)
+        if list == nil then
+            return nil
         end
         local index = #list + 1
         if cursor.afterUid ~= nil then
             local _, foundList, foundIndex = BEState.FindInstance(model, cursor.afterUid)
             if foundList ~= list or foundIndex == nil then
-                return
+                return nil
             end
             index = foundIndex + 1
         end
         local instance = Block.Instantiate(Block.ForKind(blockId, cursor.kind))
-        if instance ~= nil and BEState.Insert(model, cursor.ref, index, instance) then
-            placedUid = instance.uid
-        end
+        return instance ~= nil and _insert(model, cursor.ref, index, instance) or nil
     end)
     if placedUid == nil then
         return false
     end
     BlockEditor._fireControllerEvent(element, "editorCursor", { ref = cursor.ref, kind = cursor.kind, afterUid = placedUid, label = decl.label })
-    BlockEditor._fireControllerEvent(element, "flashRequest", placedUid)
     return true
 end
 
@@ -185,22 +190,14 @@ function BEStack.AppendTo(element, blockId, ref)
     if decl == nil then
         return
     end
-    local placedUid = nil
-    BlockEditor._fireControllerEvent(element, "editorChange", T("blockeditor.change.add", { block = decl.label }), function(state)
-        --- @cast state BEState
-        local model = state:Model()
-        local instance = model ~= nil and Block.Instantiate(blockId) or nil
-        if model == nil or instance == nil then
-            return
+    _place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
+        local instance = Block.Instantiate(blockId)
+        if instance == nil then
+            return nil
         end
         local list = BEState.GetList(model, ref) or {}
-        if BEState.Insert(model, ref, #list + 1, instance) then
-            placedUid = instance.uid
-        end
+        return _insert(model, ref, #list + 1, instance)
     end)
-    if placedUid ~= nil then
-        BlockEditor._fireControllerEvent(element, "flashRequest", placedUid)
-    end
 end
 
 --- Adds to the end of a list from an "+ add ..." control: a menu of the blocks
@@ -218,40 +215,35 @@ function BEStack.AddPressed(element, ref, kind)
     for _, decl in ipairs(decls) do
         entries[#entries + 1] = {
             text = decl.label,
+            search = decl.search,
             click = function()
-                element.popup = nil
                 BEStack.AppendTo(element, decl.id, ref)
             end,
         }
     end
-    element.popupsInheritStyles = true
-    element.popupPositioning = "mouse"
-    element.popup = gui.ContextMenu{
-        entries = entries,
-        click = function()
-            element.popup = nil
-        end,
-    }
+    BESlots.Menu(element, BESlots.MenuEntries(entries))
 end
 
 --- The "+ add ..." row at the end of a list inside a block.
 --- @param ref BEListRef
 --- @param kind string
---- @return Panel
+--- @return Panel row, Panel label the row and the label holding its words
 local function _addRow(ref, kind)
-    return gui.Panel{
+    local label = gui.Label{ classes = {"beAddText"}, text = T("blockeditor.add_here"), interactable = false }
+    local row = gui.Panel{
         classes = {"beAddRow", "beAddRowInner"},
         press = function(element)
             BEStack.AddPressed(element, ref, kind)
         end,
         gui.Panel{ classes = {"beAddIcon"}, interactable = false },
-        gui.Label{ classes = {"beAddText"}, text = T("blockeditor.add_here"), interactable = false },
+        label,
     }
+    return row, label
 end
 
---- The add row words of the last host a list could reach. A list inside a new
---- block is built before it joins the editor; the page's own lists, refreshed
---- first, always reach the host.
+--- The add row words of the host seen most recently. A list inside a brand
+--- new block is built before the block joins the editor and cannot ask the
+--- host itself, so it uses these until its next refresh.
 --- @type table<string, string>|nil
 local g_addTexts = nil
 
@@ -303,6 +295,7 @@ function BEStack.Create(args)
         refreshStack = function(element, list)
             --the add row stays the last child; it is kept, not rebuilt.
             local addRow = element.data.addRow
+            local addLabel = element.data.addLabel
             local host = BlockEditor._getHost(element)
             if host ~= nil and host.decl ~= nil then
                 g_addTexts = host.decl.addTexts
@@ -336,12 +329,13 @@ function BEStack.Create(args)
             --a list inside a block ends with "+ add ..." (a section's own list has its row below it).
             if args.addRow and ref.owner ~= nil then
                 if addRow == nil or not addRow.valid then
-                    addRow = _addRow(ref, kind)
+                    addRow, addLabel = _addRow(ref, kind)
                     element.data.addRow = addRow
+                    element.data.addLabel = addLabel
                 end
                 addRow:SetClass("collapsed", full or (args.addRow == "empty" and #(list or {}) > 0))
                 --the host is only reachable once the list is inside the editor.
-                addRow.children[2].text = _addText(kind)
+                addLabel.text = _addText(kind)
                 children[#children + 1] = addRow
             end
             element.children = children
@@ -368,15 +362,17 @@ local function _open(drag, sliver)
     end
 end
 
---- The pointer, in the same screen units as _rect (y runs up). Read from the
---- window itself: the ghost does not sit exactly under the pointer.
---- @param controller Panel
+--- The pointer, in the same screen units as _rect (y runs up), worked out
+--- from any panel. A drag reads it from the window: the ghost does not sit
+--- exactly under the pointer.
+--- @param panel Panel
 --- @return number x, number y
-local function _pointer(controller)
-    local pos = controller.positionInScreenSpace
-    local mouse = controller.mousePoint
-    return pos.x - controller.renderedWidth / 2 + mouse.x * controller.renderedWidth,
-        pos.y - controller.renderedHeight / 2 + mouse.y * controller.renderedHeight
+local function _pointer(panel)
+    local pos = panel.positionInScreenSpace
+    --mousePoint runs 0-1 from the panel's bottom-left corner.
+    local mouse = panel.mousePoint
+    return pos.x - panel.renderedWidth / 2 + mouse.x * panel.renderedWidth,
+        pos.y - panel.renderedHeight / 2 + mouse.y * panel.renderedHeight
 end
 
 --- The gap in the innermost list under the pointer that the block fits: before
@@ -457,7 +453,7 @@ local function _holdStill(drag, detail)
     local moved = top - drag.contentTop
     if math.abs(moved) >= 0.5 and scrollable > 1 then
         --content that moved up needs a smaller offset from the top: a larger position.
-        detail.vscrollPosition = math.max(0, math.min(1, detail.vscrollPosition + moved / scrollable))
+        detail.vscrollPosition = math.clamp(detail.vscrollPosition + moved / scrollable, 0, 1)
     end
 end
 
@@ -561,13 +557,7 @@ local function _drop(ghost)
         return
     end
     local description = source.moveUid ~= nil and T("blockeditor.change.move", { block = decl.label }) or T("blockeditor.change.add", { block = decl.label })
-    local placedUid = nil
-    controller:FireEvent("editorChange", description, function(state)
-        --- @cast state BEState
-        local model = state:Model()
-        if model == nil then
-            return
-        end
+    _place(controller, description, function(model)
         local instance
         if source.moveUid ~= nil then
             --moving down its own list: the gap it leaves shifts the target up one.
@@ -580,14 +570,9 @@ local function _drop(ghost)
         else
             instance = Block.Instantiate(Block.ForKind(source.blockId, target.data.kind))
         end
-        if instance ~= nil then
-            BEState.Insert(model, ref, index, instance)
-            placedUid = instance.uid
-        end
+        --a failed insert raises, which puts a moved block back where it was.
+        return instance ~= nil and _insert(model, ref, index, instance) or nil
     end)
-    if placedUid ~= nil then
-        controller:FireEventTree("flashBlock", placedUid)
-    end
 end
 
 --- Starts a drag from a shelf row or a block's grip: makes the ghost at the
@@ -606,13 +591,11 @@ function BEStack.BeginDrag(row, source)
     end
     g_drag = nil
 
-    --the pointer in the window's own units, from its top-left corner
-    --(mousePoint runs 0-1 from the row's bottom-left).
-    local rowPos = row.positionInScreenSpace
+    --the pointer in the window's own units, measured from its top-left corner.
+    local screenX, screenY = _pointer(row)
     local rootPos = controller.positionInScreenSpace
-    local mouse = row.mousePoint
-    local pointerX = (rowPos.x - row.renderedWidth / 2 + mouse.x * row.renderedWidth) - (rootPos.x - controller.renderedWidth / 2)
-    local pointerY = (rootPos.y + controller.renderedHeight / 2) - (rowPos.y - row.renderedHeight / 2 + mouse.y * row.renderedHeight)
+    local pointerX = screenX - (rootPos.x - controller.renderedWidth / 2)
+    local pointerY = (rootPos.y + controller.renderedHeight / 2) - screenY
 
     --- @type Panel
     local ghost
@@ -655,15 +638,34 @@ function BEStack.BeginDrag(row, source)
     local fits = source.moveUid == nil and Block.AllFits(decl) or (decl.fits or {})
     local slivers = {}
     controller:FireEventTree("collectSlivers", slivers, fits)
-    --a block never drops into its own bodies.
+    --a block never drops into a list inside itself, however deep: the list
+    --would be taken out along with the block.
     if source.moveUid ~= nil then
-        local own = {}
-        for _, sliver in ipairs(slivers) do
-            if sliver.data.ref.owner ~= source.moveUid then
-                own[#own + 1] = sliver
+        local inside = { [source.moveUid] = true }
+        local function Collect(instance)
+            for _, body in pairs(instance.bodies or {}) do
+                for _, placed in ipairs(body) do
+                    if placed.uid ~= nil then
+                        inside[placed.uid] = true
+                    end
+                    Collect(placed)
+                end
             end
         end
-        slivers = own
+        local state = BlockEditor._getState(controller)
+        local model = state ~= nil and state:Model() or nil
+        local moved = model ~= nil and BEState.FindInstance(model, source.moveUid) or nil
+        if moved ~= nil then
+            Collect(moved)
+        end
+        local allowed = {}
+        for _, sliver in ipairs(slivers) do
+            local owner = sliver.data.ref.owner
+            if owner == nil or not inside[owner] then
+                allowed[#allowed + 1] = sliver
+            end
+        end
+        slivers = allowed
     end
 
     --the slivers grouped by the stack they are in, which is what _gapUnder searches.
@@ -715,13 +717,7 @@ function BEStack.Append(element, blockId)
     if cursor ~= nil and _fitsKind(fits, cursor.kind) and BEStack.AppendAtCursor(element, blockId, cursor) then
         return
     end
-    local placedUid = nil
-    BlockEditor._fireControllerEvent(element, "editorChange", T("blockeditor.change.add", { block = decl.label }), function(state)
-        --- @cast state BEState
-        local model = state:Model()
-        if model == nil then
-            return
-        end
+    _place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
         --the block, or its variant for the kind of list it goes in.
         local function Make(kind)
             return Block.Instantiate(Block.ForKind(blockId, kind))
@@ -733,15 +729,14 @@ function BEStack.Append(element, blockId)
             if section.stack ~= nil and _fitsKind(fits, section.fits or "") then
                 local instance = Make(section.fits)
                 if instance == nil then
-                    return
+                    return nil
                 end
                 local ref = { field = section.stack }
-                BEState.Insert(model, ref, #(BEState.GetList(model, ref) or {}) + 1, instance)
-                placedUid = instance.uid
-                return
+                return _insert(model, ref, #(BEState.GetList(model, ref) or {}) + 1, instance)
             end
         end
         --a block for an inner list: the first body of that kind with room, in order.
+        --- @return string|nil uid the placed block's uid
         local function Search(list, field)
             for _, placed in ipairs(list) do
                 local placedDecl = Block.GetBlock(placed.block)
@@ -751,28 +746,27 @@ function BEStack.Append(element, blockId)
                         local target = BEState.GetList(model, ref) or {}
                         local instance = (body.max == nil or #target < body.max) and Make(body.fits) or nil
                         if instance ~= nil then
-                            BEState.Insert(model, ref, #target + 1, instance)
-                            placedUid = instance.uid
-                            return true
+                            return _insert(model, ref, #target + 1, instance)
                         end
                     end
                 end
                 for _, inner in pairs(placed.bodies or {}) do
-                    if Search(inner, field) then
-                        return true
+                    local placedUid = Search(inner, field)
+                    if placedUid ~= nil then
+                        return placedUid
                     end
                 end
             end
-            return false
+            return nil
         end
         for _, section in ipairs(sections) do
-            if section.stack ~= nil and Search(model[section.stack] or {}, section.stack) then
-                return
+            if section.stack ~= nil then
+                local placedUid = Search(model[section.stack] or {}, section.stack)
+                if placedUid ~= nil then
+                    return placedUid
+                end
             end
         end
+        return nil
     end)
-    if placedUid ~= nil then
-        --the controller passes it down the tree (see MainPanel's flashRequest).
-        BlockEditor._fireControllerEvent(element, "flashRequest", placedUid)
-    end
 end

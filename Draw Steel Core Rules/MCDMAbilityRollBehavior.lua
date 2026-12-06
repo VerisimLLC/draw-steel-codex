@@ -4845,42 +4845,10 @@ end
 --Tier blocks. Their values are the tier grammar's, except damage, whose
 --amount reads as one formula ("3 + M") and is written back as words.
 
---- The amount of a damage segment as one formula: "3 + M", "{2*Reason}", "5 + M or A".
---- @param values table damage, formulaDamage or kitDamage values
---- @return string
-local function _damageAmount(values)
-    if values.formula ~= nil then
-        return "{" .. tostring(values.formula) .. "}"
-    end
-    local amount = tostring(values.base or "0")
-    if type(values.characteristics) == "table" then
-        local letters = values.characteristics
-        if #letters <= 2 then
-            amount = amount .. " + " .. table.concat(letters, " or ")
-        else
-            amount = amount .. " + " .. table.concat(letters, ", ", 1, #letters - 1) .. ", or " .. letters[#letters]
-        end
-    elseif values.characteristic ~= nil then
-        amount = amount .. " + " .. tostring(values.characteristic)
-    end
-    return amount
-end
-
 --- @param values table
 --- @return table
 local function _damageFrom(values)
-    return { amount = _damageAmount(values), damageType = values.damageType or "untyped" }
-end
-
---- @param values table
---- @param added boolean
---- @return string
-local function _damageWords(values, added)
-    local typeWords = ""
-    if values.damageType ~= nil and values.damageType ~= "untyped" then
-        typeWords = values.damageType .. " "
-    end
-    return tostring(values.amount) .. " " .. typeWords .. "damage" .. (added and " (added)" or "")
+    return { amount = Block.TierDamageAmount(values), damageType = values.damageType or "untyped" }
 end
 
 --- The damage types, as slot options; untyped reads as nothing.
@@ -4921,7 +4889,7 @@ Block.RegisterBlock{
         kinds = DAMAGE_KINDS,
         accepts = function(values) return not values.added end,
         from = _damageFrom,
-        words = function(values) return _damageWords(values, false) end,
+        words = function(values) return Block.TierDamageWords(values, false) end,
     },
 }
 
@@ -4942,7 +4910,7 @@ Block.RegisterBlock{
         kinds = DAMAGE_KINDS,
         accepts = function(values) return values.added == true end,
         from = _damageFrom,
-        words = function(values) return _damageWords(values, true) end,
+        words = function(values) return Block.TierDamageWords(values, true) end,
     },
 }
 
@@ -5029,7 +4997,23 @@ Block.RegisterBlock{
     slots = {
         condition = { kind = "choice", default = "", options = _lookupOptions("conditions") },
         rider = { kind = "choice", default = "none", options = _lookupOptions("riders", { id = "none", text = "" }), empty = "+ rider" },
-        duration = { kind = "choice", default = "save ends", options = TIER_DURATIONS, empty = "+ duration" },
+        duration = {
+            kind = "choice",
+            default = "save ends",
+            --no duration only suits a condition that lasts until removed (grabbed), or one with a rider.
+            options = function(_, values)
+                local needsDuration = values ~= nil and (values.rider == nil or values.rider == "none") and Block.TierConditionNeedsDuration(values.condition)
+                if not needsDuration then
+                    return TIER_DURATIONS
+                end
+                local result = { { id = "none", text = "", disabled = "This condition needs a duration: the game does not apply it without one." } }
+                for i = 2, #TIER_DURATIONS do
+                    result[#result + 1] = TIER_DURATIONS[i]
+                end
+                return result
+            end,
+            empty = "+ duration",
+        },
     },
     fits = { "tier" },
     order = 130,
@@ -5082,6 +5066,18 @@ Block.RegisterBlock{
             kind = "choice",
             default = "weak",
             options = { { id = "weak", text = "weak" }, { id = "average", text = "average" }, { id = "strong", text = "strong" } },
+            --a hero's potency is a word; a monster's is a fixed number ("I < 2"), typed in.
+            typed = {
+                text = "Number...",
+                start = "2",
+                accept = function(text)
+                    local number = math.tointeger(tonumber(text))
+                    if number == nil or number < 0 then
+                        return nil
+                    end
+                    return tostring(number)
+                end,
+            },
         },
     },
     bodies = { { id = "inner", fits = "tier", max = 1 } },

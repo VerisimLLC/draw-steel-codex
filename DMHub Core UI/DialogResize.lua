@@ -521,14 +521,14 @@ end
 --- @param window Panel
 --- @return number width, number height
 function gui.WindowSize(window)
-    local w, h = window.selfStyle.width, window.selfStyle.height
-    if type(w) ~= "number" then
-        w = window.renderedWidth
+    local width, height = window.selfStyle.width, window.selfStyle.height
+    if type(width) ~= "number" then
+        width = window.renderedWidth
     end
-    if type(h) ~= "number" then
-        h = window.renderedHeight
+    if type(height) ~= "number" then
+        height = window.renderedHeight
     end
-    return w, h
+    return width, height
 end
 
 --- Where the pointer is over a panel, in its screen units (y runs up).
@@ -560,7 +560,7 @@ function gui.WindowMoveEvents(getWindow, options)
     options = options or {}
     local keep = options.keep or 120
     local barHeight = options.barHeight or 44
-    --- @type {x: number, y: number, px: number, py: number}|nil the window and pointer when the move began
+    --- @type {x: number, y: number, pointerX: number, pointerY: number}|nil the window and pointer when the move began
     local start = nil
 
     local function Follow(element)
@@ -568,14 +568,14 @@ function gui.WindowMoveEvents(getWindow, options)
         if start == nil or window == nil or not window.valid then
             return
         end
-        local px, py = _pointerAt(element)
-        local w = gui.WindowSize(window)
+        local pointerX, pointerY = _pointerAt(element)
+        local width = gui.WindowSize(window)
         local parent = window.parent
         local areaWidth = parent ~= nil and parent.renderedWidth or 1920
         local areaHeight = parent ~= nil and parent.renderedHeight or 1080
-        window.x = math.floor(clamp(start.x + (px - start.px), keep - w, areaWidth - keep))
+        window.x = math.floor(clamp(start.x + (pointerX - start.pointerX), keep - width, areaWidth - keep))
         --screen y runs up, the window's y runs down.
-        window.y = math.floor(clamp(start.y - (py - start.py), 0, math.max(0, areaHeight - barHeight)))
+        window.y = math.floor(clamp(start.y - (pointerY - start.pointerY), 0, math.max(0, areaHeight - barHeight)))
     end
 
     return {
@@ -584,8 +584,8 @@ function gui.WindowMoveEvents(getWindow, options)
             if window == nil or not window.valid then
                 return
             end
-            local px, py = _pointerAt(element)
-            start = { x = window.x, y = window.y, px = px, py = py }
+            local pointerX, pointerY = _pointerAt(element)
+            start = { x = window.x, y = window.y, pointerX = pointerX, pointerY = pointerY }
             window:SetAsLastSibling()
         end,
         dragging = function(element)
@@ -621,8 +621,8 @@ function gui.WindowMinimizer(getWindow, options)
                 return
             end
             if on then
-                local w, h = gui.WindowSize(window)
-                restore = { x = window.x, y = window.y, width = w, height = h }
+                local width, height = gui.WindowSize(window)
+                restore = { x = window.x, y = window.y, width = width, height = height }
                 local parent = window.parent
                 local areaHeight = parent ~= nil and parent.renderedHeight or 1080
                 window.selfStyle.width = options.width

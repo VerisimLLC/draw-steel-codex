@@ -1442,6 +1442,7 @@ Block.RegisterBehaviorBlock{
     group = "movement",
     label = "Move a creature",
     desc = "Shift, move, jump or teleport to the chosen space; can target the creatures it moves through.",
+    search = "relocate swap place fly",
     sentence = { "You ", { slot = "how" }, " ", { slot = "where" }, " ", { slot = "then" } },
     slots = {
         how = {

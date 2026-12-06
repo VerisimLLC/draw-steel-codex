@@ -2855,27 +2855,28 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "help",
     label = "End conditions or effects",
-    desc = "Remove conditions, effects, or both.",
+    desc = "Remove conditions, effects, or both. To end one named ongoing effect, use End one ongoing effect.",
+    search = "remove purge cleanse cure lose",
     sentence = { "End ", { slot = "purgeType" }, " (", { slot = "mode" }, ") on ", { slot = "who" } },
     slots = {
         purgeType = {
             kind = "choice",
             default = "all",
-            options = {
-                { id = "all", text = "every effect" },
-                { id = "chosen", text = "the chosen effects" },
-                { id = "one", text = "one chosen effect" },
-                { id = "replace", text = "and replace effects" },
-            },
+            options = Block.WordedOptions(ActivatedAbilityPurgeEffectsBehavior.purgeTypeOptions, {
+                all = "every effect",
+                chosen = "the chosen effects",
+                one = "one chosen effect",
+                replace = "and replace effects",
+            }),
         },
         mode = {
             kind = "choice",
             default = "conditions",
-            options = {
-                { id = "conditions", text = "conditions" },
-                { id = "conditions_and_effects", text = "conditions and effects" },
-                { id = "effect", text = "a specific effect" },
-            },
+            options = Block.WordedOptions(ActivatedAbilityPurgeEffectsBehavior.modeOptions, {
+                conditions = "conditions",
+                conditions_and_effects = "conditions and effects",
+                effect = "a specific effect",
+            }),
         },
         who = Block.WhoSlot(),
     },

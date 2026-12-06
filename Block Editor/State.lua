@@ -1,25 +1,12 @@
 local mod = dmhub.GetModLoading()
 
 --[[
- BEState: what one open editor is editing, its undo and redo, and what still
- has to be uploaded.
+ BEState: what one open editor is editing, its undo and redo, and which
+ records still have unsaved changes.
 
- The rule: undo works on the editor's MODEL (small plain tables, one per
- record); the server only ever receives whole records, through the host.
-
-  * Every author action goes through state:Change(description, fn). It copies
-    the model of each record the action touches, runs fn, and pushes ONE undo
-    entry. Typing in a field is one step when it is committed, not per key.
-  * One undo stack and one redo stack for the whole editor, across records
-    (a class and its subclasses are separate records). Limit: 100 entries.
-  * A changed record is "dirty" (unsaved) until the author saves: the Save
-    button or Ctrl+S (state:Save), or a close that cannot ask first. Nothing
-    is written as the author goes (ledger 2026-11-30, the Save model).
-  * Discard drops what is unsaved; the close that follows writes nothing.
-  * Undo and redo are ordinary changes: they restore the model and mark the
-    records dirty; the next Save writes the earlier state.
-
- Not saved anywhere: the stacks are dropped when the editor closes.
+ Every author action goes through state:Change, which makes one undo step.
+ Nothing is written as the author goes: a changed record stays unsaved until
+ state:Save (the Save button, Ctrl+S) or a close that cannot ask first.
 ]]
 
 --- The editor's model of one record: plain tables only, never panels or
@@ -62,10 +49,11 @@ local mod = dmhub.GetModLoading()
 --- @field held table<string, boolean> records whose uploads wait for the author to choose (BEState:Hold)
 --- @field uploads number how many uploads this editor has sent, for the debug readout
 --- @field saves? number how many times the author has saved
---- @field discarded? boolean the author chose Discard: closing writes nothing
---- @field failedUploads? integer how many uploads failed (each is retried)
+--- @field discarded? boolean the author chose Discard: closing writes nothing, until the next edit
+--- @field failedUploads? integer how many uploads failed (the record stays unsaved)
 --- @field lastUploadError table<string, string> record id -> why its last upload failed
---- @field cannotSave table<string, string> record id -> why it cannot be saved: an upload that failed the same way twice, which is not retried until the record changes again
+--- @field cannotSave table<string, string> record id -> why it cannot be saved: an upload that failed the same way twice. Shown as a check; the record stays unsaved
+--- @field lastChangeFailed? boolean the last Change raised and was rolled back
 BEState = {}
 BEState.__index = BEState
 
@@ -133,6 +121,8 @@ function BEState:ReplaceRecord(model, source)
     self.models[id] = model
     self.sources[id] = source
     self.dirty[id] = nil
+    self.cannotSave[id] = nil
+    self.lastUploadError[id] = nil
     for _, stack in ipairs({ self.undoStack, self.redoStack }) do
         for i = #stack, 1, -1 do
             local entry = stack[i]
@@ -155,15 +145,6 @@ function BEState:Model(recordId)
     return self.models[recordId]
 end
 
---- Shows another record. Pending changes upload first (plan 12.3).
---- @param recordId string
-function BEState:SetCurrent(recordId)
-    if recordId ~= self.current then
-        self:UploadDirty(true)
-        self.current = recordId
-    end
-end
-
 --- Copies the models of some records, for an undo entry.
 --- @param recordIds string[]
 --- @return table<string, BERecordModel|false>
@@ -180,6 +161,8 @@ end
 --- @param snapshot table<string, BERecordModel|false>
 function BEState:_restore(snapshot)
     local now = dmhub.Time()
+    --an undo or redo after Discard is a new edit: it counts as unsaved again.
+    self.discarded = nil
     for id, model in pairs(snapshot) do
         if model == false then
             --the step created this record: undoing it is a soft delete, so the
@@ -239,6 +222,8 @@ function BEState:Change(description, fn, recordIds)
         table.remove(self.undoStack, 1)
     end
     self.redoStack = {}
+    --an edit after Discard counts as unsaved again.
+    self.discarded = nil
 
     local now = dmhub.Time()
     for _, id in ipairs(recordIds) do
@@ -309,15 +294,13 @@ function BEState:IsDirty()
     return next(self.dirty) ~= nil
 end
 
---- Uploads dirty records through the host: those whose last change is at
---- least UPLOAD_DELAY old, or all of them with force (tab switch, close, Save).
---- @param force? boolean
---- @return number count how many records were uploaded (a failed one stays dirty)
-function BEState:UploadDirty(force)
-    local now = dmhub.Time()
+--- Uploads every unsaved record through the host, except those held for the
+--- author's choice. A record whose upload fails stays unsaved.
+--- @return number count how many records were uploaded
+function BEState:UploadDirty()
     local due = {}
-    for id, changedAt in pairs(self.dirty) do
-        if not self.held[id] and (force or now - changedAt >= BlockEditor.UPLOAD_DELAY) then
+    for id, _ in pairs(self.dirty) do
+        if not self.held[id] then
             due[#due + 1] = id
         end
     end
@@ -326,13 +309,14 @@ function BEState:UploadDirty(force)
     local canWrite = self.host.canWrite()
     local uploaded = 0
     for _, id in ipairs(due) do
-        self.dirty[id] = nil
         local model = self.models[id]
-        if canWrite and model ~= nil then
-            --an upload that raises or returns false stays dirty and is tried
-            --again after the delay, so a failed save never loses the change.
+        if model == nil then
+            --nothing left to write for this record.
+            self.dirty[id] = nil
+        elseif canWrite then
             local ok, result = pcall(self.host.upload, self.sources[id], model)
             if ok and result ~= false then
+                self.dirty[id] = nil
                 self.uploads = self.uploads + 1
                 uploaded = uploaded + 1
                 self.lastUploadError[id] = nil
@@ -342,15 +326,12 @@ function BEState:UploadDirty(force)
                 local reason = string.gsub(tostring(result), "^%[string [^%]]*%]:%d+: ", "")
                 self.failedUploads = (self.failedUploads or 0) + 1
                 if self.lastUploadError[id] == reason then
-                    --the same failure twice will not fix itself (a record with no row
-                    --to save into): stop retrying and show it as a check instead.
+                    --the same failure twice will not fix itself (a record with no
+                    --row to save into): show it as a check until a save works.
                     self.cannotSave[id] = reason
-                else
-                    self.dirty[id] = now
-                    self.lastUploadError[id] = reason
-                    --a log line, not an error: a failure that repeats shows as a check.
-                    dmhub.Log(string.format("BlockEditor: uploading '%s' failed, trying again: %s", id, reason))
                 end
+                self.lastUploadError[id] = reason
+                dmhub.Log(string.format("BlockEditor: saving '%s' failed: %s", id, reason))
             end
         end
     end
@@ -362,10 +343,22 @@ end
 function BEState:Save()
     self.discarded = nil
     self.saves = (self.saves or 0) + 1
-    return self:UploadDirty(true)
+    return self:UploadDirty()
 end
 
---- Drops what is unsaved, so the close that follows writes nothing.
+--- Why the last Save could not write a record, or nil when nothing failed.
+--- @return string|nil
+function BEState:SaveError()
+    for id, _ in pairs(self.dirty) do
+        if self.lastUploadError[id] ~= nil then
+            return self.lastUploadError[id]
+        end
+    end
+    return nil
+end
+
+--- Drops what is unsaved, so the close that follows writes nothing. The models
+--- keep the edits, so the editor should close; a later edit counts as unsaved again.
 function BEState:Discard()
     self.dirty = {}
     self.discarded = true
@@ -375,16 +368,6 @@ end
 --- @return boolean
 function BEState:HasUnsaved()
     return self:IsDirty() and not self.discarded
-end
-
---- The controller's think handler. Nothing is written on a timer any more
---- (the author saves), so it only reports whether anything is unsaved.
---- @return boolean stillDirty
-function BEState:Think()
-    if mod.unloaded then
-        return false
-    end
-    return self:IsDirty()
 end
 
 ----------------------------------------------------------------------------

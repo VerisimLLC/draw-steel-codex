@@ -379,6 +379,9 @@ local function NewAbility(from)
                             return
                         end
                     end
+                    --not on the Hero any more (the add was undone while this window
+                    --was open): add it again, so Save never reports a save it skipped.
+                    props:AddInnateActivatedAbility(DeepCopy(ability))
                 end,
             }
             HeroSheet.Saved()

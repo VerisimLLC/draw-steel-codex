@@ -37,7 +37,7 @@ rawset(_G, "UIText", {
         return text
     end,
 })
-for _, path in ipairs({ "DMHub Utils/Block.lua", "DMHub Utils/BlockFormula.lua", "DMHub Utils/BlockStubs.lua", "Block Editor/BlockEditorText.lua", "Block Editor/Slots.lua" }) do
+for _, path in ipairs({ "DMHub Utils/Block.lua", "DMHub Utils/BlockFormula.lua", "tests/fixtures/block_stubs.lua", "Block Editor/BlockEditorText.lua", "Block Editor/Slots.lua" }) do
     assert(load(readSource(path), path))()
 end
 

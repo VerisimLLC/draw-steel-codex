@@ -8,7 +8,6 @@ local mod = dmhub.GetModLoading()
      local ast, err = Block.ParseFormula("Self.Stamina <= 5 and not Target is Ally")
      local text = Block.PrintFormula(ast)  -- the same text again
 
- A port of the parser in the design prototype (ui-mockup/ability-blocks-stack.html).
  Precedence, loosest first: + - ; when ... else ; and / or ; not and comparisons ;
  * / ; has / is [not] ; unary minus ; names, numbers, strings, ( ).
 

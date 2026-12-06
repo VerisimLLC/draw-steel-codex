@@ -1,13 +1,12 @@
 local mod = dmhub.GetModLoading()
 
 --[[
- Stub registrations for the block editor's UI (build phases 0 and 1).
+ Sample registrations for the block editor's tests. The game never loads this file.
 
  Every entry here is marked `stub = true`: it has a sentence and slots so the
  shelf, the stack and the slot controls have something to draw, but it reads
- and writes no record. In phase 2 each is replaced by a real declaration
- beside its game type (registering the same id replaces the stub), and this
- file is removed. Nothing outside the block editor should read these.
+ and writes no record. A real declaration beside a game type with the same id
+ replaces the stub. Nothing outside the block editor should read these.
 
  The blocks, the ability host and its demo record model the Fury's
  "Out of the Way!".
@@ -481,14 +480,6 @@ Block.RegisterHost{
             { id = "tactician", text = "Tactician" },
         },
     },
-    kindChoice = {
-        label = "This is",
-        field = "kind",
-        options = {
-            { id = "ability", text = "an ability" },
-            { id = "trigger", text = "a triggered ability" },
-        },
-    },
     sections = {
         {
             id = "what",
@@ -516,7 +507,7 @@ Block.RegisterHost{
                 return string.format("%s within %s square%s of you.", who, range, range == "1" and "" or "s")
             end,
         },
-        { id = "req", title = "Only usable if", optional = true, addText = "add requirement" },
+        { id = "req", title = "Only usable if", optional = true },
         { id = "used", title = "When it's used", stack = "blocks", fits = "step", stackAddText = "add block" },
     },
     shelfSections = {

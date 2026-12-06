@@ -4,8 +4,7 @@ local mod = dmhub.GetModLoading()
  BlockBehaviors: helpers for declaring the Block Editor's blocks beside the
  ability behaviours they read (an ActivatedAbility's steps). Loads after
  Block.lua, before the game rules, so a behaviour's file can declare its
- block right under the type. Nothing here is Draw Steel's: power roll tiers
- as blocks are in Draw Steel Core Rules/BlockTiers.lua.
+ block right under the type.
 
      Block.RegisterBehaviorBlock{
          id = "ability.heal", family = "step", group = "help", label = "Heal",
@@ -33,7 +32,7 @@ local mod = dmhub.GetModLoading()
 --- @class BlockBehaviorSpec: BlockDecl
 --- @field fields table<string, BlockFieldCodec> by slot id
 --- @field accept? fun(behavior: table, ctx: BlockContext): boolean whether this block can show a behaviour (otherwise it opens as an Advanced block)
---- @field new? fun(): table a new behaviour for a block dragged from the shelf; the claimed type's new{} when absent
+--- @field new? fun(): table a new behaviour for a block dragged from the shelf; when absent, the claimed type's own creator (the one the Advanced editor's "add behavior" uses)
 --- @field readBodies? fun(behavior: table, ctx: BlockContext): table<string, BlockInstance[]>|nil the lists in its bodies
 --- @field writeBodies? fun(behavior: table, bodies: table<string, BlockInstance[]>, ctx: BlockContext) writes its bodies back into the behaviour
 
@@ -85,7 +84,8 @@ end
 --- @param behavior table
 --- @param codec BlockFieldCodec
 --- @param value any
-local function _writeField(behavior, codec, value)
+--- @param always? boolean write a plain field even when the value is what it reads as unsaved
+local function _writeField(behavior, codec, value, always)
     if codec.write ~= nil then
         --what is saved already reads as this value: keep its own spelling
         --("2d10 +Agility") instead of the writer's rebuilt form.
@@ -99,11 +99,45 @@ local function _writeField(behavior, codec, value)
     elseif codec.field ~= nil then
         --nothing saved and the value is what an unsaved field reads as (the type's
         --default, else the block's): leave it unsaved.
-        if rawget(behavior, codec.field) == nil and _same(value, _readField(behavior, codec)) then
+        if not always and rawget(behavior, codec.field) == nil and _same(value, _readField(behavior, codec)) then
             return
         end
         behavior[codec.field] = type(value) == "table" and DeepCopy(value) or value
     end
+end
+
+--- @type table<string, fun(): table>|nil each behaviour type name -> the creator registered for it
+local g_creators = nil
+
+--- A new behaviour of a type, with the defaults the Advanced editor gives one.
+--- A bare Type.new{} leaves out fields the game reads when the ability is
+--- used (a float text's colour), and reading a field that was never set raises.
+--- @param typeName string
+--- @return table
+local function _newBehavior(typeName)
+    local abilityType = rawget(_G, "ActivatedAbility")
+    --gathered again when a type is missing: a mod that loads later may have registered it since.
+    if abilityType ~= nil and (g_creators == nil or g_creators[typeName] == nil) then
+        g_creators = {}
+        for _, entry in ipairs(abilityType.Types or {}) do
+            if entry.createBehavior ~= nil then
+                local ok, sample = pcall(entry.createBehavior)
+                local name = ok and type(sample) == "table" and rawget(sample, "typeName") or nil
+                if type(name) ~= "string" and ok and type(sample) == "table" then
+                    pcall(function() name = sample.typeName end)
+                end
+                --the first type registered for a game type wins: later ones are variants of it.
+                if type(name) == "string" and g_creators[name] == nil then
+                    g_creators[name] = entry.createBehavior
+                end
+            end
+        end
+    end
+    local creator = g_creators ~= nil and g_creators[typeName] or nil
+    if creator ~= nil then
+        return creator()
+    end
+    return rawget(_G, typeName).new{}
 end
 
 --- Registers a block that reads and writes a behaviour's fields slot by slot.
@@ -126,12 +160,12 @@ function Block.RegisterBehaviorBlock(spec)
     end
     spec.write = function(values, saved, ctx, bodies)
         local behavior = saved
+        local isNew = saved == nil
         if behavior == nil then
             if spec.new ~= nil then
                 behavior = spec.new()
             else
-                local typeTable = rawget(_G, (spec.claims or {})[1] or "")
-                behavior = typeTable.new{}
+                behavior = _newBehavior((spec.claims or {})[1] or "")
             end
         end
         --forced (the round-trip test) writes every slot, to prove each codec
@@ -139,8 +173,11 @@ function Block.RegisterBehaviorBlock(spec)
         local forced = ctx ~= nil and ctx.forced
         for slotId, codec in pairs(fields) do
             local value = values[slotId]
-            if forced or not _sameSlotValue((spec.slots or {})[slotId], value, _readField(behavior, codec)) then
-                _writeField(behavior, codec, value)
+            --a new step saves every field it shows, even at its default: the game
+            --reads these when the ability is used, and an unset field raises.
+            local unset = isNew and codec.field ~= nil and codec.write == nil and value ~= nil and rawget(behavior, codec.field) == nil
+            if forced or unset or not _sameSlotValue((spec.slots or {})[slotId], value, _readField(behavior, codec)) then
+                _writeField(behavior, codec, value, unset)
             end
         end
         if spec.writeBodies ~= nil then
@@ -155,6 +192,8 @@ end
 -- Who a step applies to (ActivatedAbilityBehavior.applyto).
 ----------------------------------------------------------------------------
 
+--How each choice reads in a sentence. The choices themselves come from the
+--Advanced editor's own list when it has loaded; this order is used until then.
 local WHO_OPTIONS = {
     { id = "targets", text = "the targets" },
     { id = "caster", text = "you" },
@@ -175,6 +214,24 @@ local WHO_OPTIONS = {
     { id = "none", text = "no one" },
 }
 
+--- Options for a choice slot, taken from a type's own option list and reworded
+--- for a sentence. An option with no words shows its own text in lower case, so
+--- a choice added to the type later reads as words and never as a bare id.
+--- @param list {id: string, text: string}[]
+--- @param words table<string, string> option id -> how it reads in the sentence
+--- @return fun(): {id: string, text: string}[]
+function Block.WordedOptions(list, words)
+    return function()
+        local result = {}
+        for _, option in ipairs(list) do
+            if type(option.id) == "string" then
+                result[#result + 1] = { id = option.id, text = words[option.id] or string.lower(tostring(option.text or option.id)) }
+            end
+        end
+        return result
+    end
+end
+
 --- The "who" slot: the creatures a step applies to.
 --- @return BlockSlot
 function Block.WhoSlot()
@@ -182,10 +239,14 @@ function Block.WhoSlot()
         kind = "choice",
         default = "targets",
         options = function()
-            local result = {}
-            for i, option in ipairs(WHO_OPTIONS) do
-                result[i] = option
+            local words = {}
+            for _, option in ipairs(WHO_OPTIONS) do
+                words[option.id] = option.text
             end
+            --the Advanced editor's own list, so a choice added there shows here too.
+            local list = nil
+            pcall(function() list = rawget(_G, "ActivatedAbilityBehavior").ApplyToBaseOptions end)
+            local result = Block.WordedOptions(list or WHO_OPTIONS, words)()
             --roll groups and other targets the rules add (hit targets, ...).
             for _, applyto in ipairs((GameSystem ~= nil and GameSystem.ApplyToTargetsList) or {}) do
                 if type(applyto.id) == "string" and type(applyto.text) == "string" then
@@ -238,9 +299,9 @@ function Block.TableOptions(tableName, none, groups)
             end
         end
         table.sort(result, function(a, b)
-            local ra, rb = rank[a] or 0, rank[b] or 0
-            if ra ~= rb then
-                return ra < rb
+            local rankA, rankB = rank[a] or 0, rank[b] or 0
+            if rankA ~= rankB then
+                return rankA < rankB
             end
             return a.text < b.text
         end)

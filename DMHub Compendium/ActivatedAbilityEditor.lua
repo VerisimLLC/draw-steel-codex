@@ -1959,6 +1959,80 @@ function ActivatedAbility:BehaviorEditor(options)
 	return resultPanel
 end
 
+--- The fixed "apply to" choices every behaviour offers, before the ones the
+--- game system adds. The Block Editor's "who" slot lists these too.
+--- @type DropdownOption[]
+ActivatedAbilityBehavior.ApplyToBaseOptions = {
+	{
+		id = "targets",
+		text = "Targets",
+	},
+	{
+		id = "caster",
+		text = "Caster",
+	},
+	{
+		id = "caster_and_targets",
+		text = "Caster and Targets",
+	},
+	{
+		id = "caster_riders",
+		text = "Caster's Riders",
+	},
+	{
+		id = "caster_mount",
+		text = "Caster's Mount",
+	},
+	{
+		id = "caster_summoner",
+		text = "Caster's Summoner",
+	},
+	{
+		id = "caster_companion",
+		text = "Caster's Companion",
+	},
+	{
+		id = "caster_including_squad",
+		text = "Caster (including Squad)",
+	},
+	{
+		id = "caster_minions",
+		text = "Caster's Minions",
+	},
+	{
+		id = "first_target",
+		text = "First Target",
+	},
+	{
+		id = "other_than_first_target",
+		text = "Targets Other than First",
+	},
+	{
+		id = "target_proximity",
+		text = "Targets and Proximity",
+	},
+	{
+		id = "proximity_only",
+		text = "Proximity Only",
+	},
+    {
+        id = "original_targets",
+        text = "Original Targets",
+    },
+    {
+        id = "subject",
+        text = "Trigger Subject",
+    },
+	{
+		id = "winner_opposed",
+		text = "Winner of Opposed Roll",
+	},
+    {
+        id = "none",
+        text = "None",
+    },
+}
+
 function ActivatedAbilityBehavior:ApplyToEditor(parentPanel, list)
 
 	local ability = parentPanel.data.parentAbility
@@ -1966,76 +2040,7 @@ function ActivatedAbilityBehavior:ApplyToEditor(parentPanel, list)
 
 	local firstBehavior = (behaviors ~= nil and behaviors[1] == self) and ability.abilityModification == false
 
-	local dropdownOptions = {
-		{
-			id = "targets",
-			text = "Targets",
-		},
-		{
-			id = "caster",
-			text = "Caster",
-		},
-		{
-			id = "caster_and_targets",
-			text = "Caster and Targets",
-		},
-		{
-			id = "caster_riders",
-			text = "Caster's Riders",
-		},
-		{
-			id = "caster_mount",
-			text = "Caster's Mount",
-		},
-		{
-			id = "caster_summoner",
-			text = "Caster's Summoner",
-		},
-		{
-			id = "caster_companion",
-			text = "Caster's Companion",
-		},
-		{
-			id = "caster_including_squad",
-			text = "Caster (including Squad)",
-		},
-		{
-			id = "caster_minions",
-			text = "Caster's Minions",
-		},
-		{
-			id = "first_target",
-			text = "First Target",
-		},
-		{
-			id = "other_than_first_target",
-			text = "Targets Other than First",
-		},
-		{
-			id = "target_proximity",
-			text = "Targets and Proximity",
-		},
-		{
-			id = "proximity_only",
-			text = "Proximity Only",
-		},
-        {
-            id = "original_targets",
-            text = "Original Targets",
-        },
-        {
-            id = "subject",
-            text = "Trigger Subject",
-        },
-		{
-			id = "winner_opposed",
-			text = "Winner of Opposed Roll",
-		},
-        {
-            id = "none",
-            text = "None",
-        },
-	}
+	local dropdownOptions = table.shallow_copy(ActivatedAbilityBehavior.ApplyToBaseOptions)
 
 	for _,applyto in ipairs(GameSystem.ApplyToTargetsList) do
 		--roll-group options depend on an earlier roll, so they are hidden on the
@@ -3973,7 +3978,7 @@ local ABILITY_WINDOW = {
 
 --The Font Size setting as a zoom on the floating window, while the icon rail is on:
 --the engine then holds text magnification at 1 and rail windows scale themselves
---instead (PanelDocument.WindowUIScale, DocumentSystem.lua). 1 when off or unknown.
+--instead. 1 when off or unknown.
 --- @return number
 local function _abilityWindowScale()
 	local panelDocument = rawget(_G, "PanelDocument")
@@ -3998,18 +4003,17 @@ local function _tokenHex(token)
 	return string.sub(hex, 1, 7)
 end
 
---- Frosts a floating window's backdrop, or makes it nearly solid, for the
---- current settings (see the constants above). With on = false the window goes
---- back to its framed surface (the Advanced editor's look).
+--- Gives a floating window a plain solid background, for the Simple tab.
+--- With on = false the window goes back to its framed look (the Advanced editor's).
 --- @param panel Panel
 --- @param on? boolean false to undo it
 local function _applyBackdrop(panel, on)
 	--frost and frostShared are engine fields the stubs do not list.
-	local any = panel --[[@as any]]
+	local untyped = panel --[[@as any]]
 	if on == false then
 		pcall(function()
-			any.frost = 0
-			any.frostShared = false
+			untyped.frost = 0
+			untyped.frostShared = false
 		end)
 		panel:SetClass("framedPanel", true)
 		panel.selfStyle.bgimage = nil
@@ -4021,8 +4025,8 @@ local function _applyBackdrop(panel, on)
 	--a plain solid backdrop for the Simple editor's plates, in place of the framed surface.
 	panel:SetClass("framedPanel", false)
 	pcall(function()
-		any.frost = 0
-		any.frostShared = false
+		untyped.frost = 0
+		untyped.frostShared = false
 	end)
 	--set on the panel itself: in its `style` table these would pass down to everything inside.
 	panel.selfStyle.bgimage = true
@@ -4031,6 +4035,14 @@ local function _applyBackdrop(panel, on)
 	panel.selfStyle.borderColor = _tokenHex("@borderSolid") or "#313134"
 end
 
+--- Opens the ability editor dialog on this ability. options also takes the
+--- dialog's event handlers (add, saved, close, delete, ...) and these:
+---  owner: the record holding this ability (a trigger's modifier), for the Simple tab.
+---  onKindChanged: called with that modifier after the Simple tab switched it between
+---    an ability and a triggered ability.
+---  saved: fired on each Save after the first, so the opener can upload at once.
+--- @param options? {owner?: table, onKindChanged?: fun(modifier: table), saved?: fun(element: Panel), add?: fun(element: Panel), [string]: any}
+--- @return Panel
 function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	options = options or {}
 
@@ -4056,7 +4068,8 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--Editor's developer setting); otherwise it fills the screen.
 	local floating = false
 	local blockEditor = rawget(_G, "BlockEditor")
-	if themed and blockEditor ~= nil then
+	--the floating window's title bar buttons are the map window's, so it needs those loaded.
+	if themed and blockEditor ~= nil and rawget(_G, "Tabletop") ~= nil then
 		pcall(function() floating = blockEditor.SimpleEnabled() == true end)
 	end
 	local dialogX, dialogY = nil, nil
@@ -4071,7 +4084,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		if root ~= nil and root.valid then
 			areaWidth, areaHeight = root.renderedWidth / windowScale, root.renderedHeight / windowScale
 		end
-		local loc = g_abilityWindowPlacement:try_get("_tmp_location")
+		local placement = g_abilityWindowPlacement:try_get("_tmp_location")
 		local maxWidth = math.max(1, areaWidth - 2 * ABILITY_WINDOW.MARGIN)
 		local maxHeight = math.max(1, areaHeight - 2 * ABILITY_WINDOW.MARGIN)
 		--the area is in UI units, so the share scales with resolution and UI scale alike.
@@ -4093,14 +4106,14 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		minWidth = math.min(maxWidth, minWidth)
 		minHeight = math.min(maxHeight, math.floor(areaHeight * ABILITY_WINDOW.MIN_SCREEN_SHARE))
 		--a size remembered from a smaller screen (or an older minimum) grows to fit.
-		dialogWidth = math.floor(clamp(loc ~= nil and loc.width or ABILITY_WINDOW.WIDTH, minWidth, maxWidth))
-		dialogHeight = math.floor(clamp(loc ~= nil and loc.height or ABILITY_WINDOW.HEIGHT, minHeight, maxHeight))
+		dialogWidth = math.floor(clamp(placement ~= nil and placement.width or ABILITY_WINDOW.WIDTH, minWidth, maxWidth))
+		dialogHeight = math.floor(clamp(placement ~= nil and placement.height or ABILITY_WINDOW.HEIGHT, minHeight, maxHeight))
 		--the window takes (size x zoom) of the screen.
 		local screenWidth, screenHeight = areaWidth * windowScale, areaHeight * windowScale
 		local shownWidth, shownHeight = dialogWidth * windowScale, dialogHeight * windowScale
-		if loc ~= nil and loc.x ~= nil and loc.y ~= nil then
-			dialogX = math.floor(clamp(loc.x, 0, math.max(0, screenWidth - shownWidth)))
-			dialogY = math.floor(clamp(loc.y, 0, math.max(0, screenHeight - shownHeight)))
+		if placement ~= nil and placement.x ~= nil and placement.y ~= nil then
+			dialogX = math.floor(clamp(placement.x, 0, math.max(0, screenWidth - shownWidth)))
+			dialogY = math.floor(clamp(placement.y, 0, math.max(0, screenHeight - shownHeight)))
 		else
 			dialogX = math.floor((screenWidth - shownWidth) / 2)
 			dialogY = math.floor((screenHeight - shownHeight) / 2)
@@ -4186,6 +4199,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			text = floating and "Delete" or "DELETE",
 			width = floating and "auto" or nil,
 			hpad = floating and 14 or nil,
+			borderBox = floating or nil,
 			rmargin = floating and 8 or nil,
 			halign = "right",
 			valign = "center",
@@ -4324,6 +4338,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--the name the editor gave the title bar (adoptEditor), in place of the dialog's title.
 	--- @type string|nil
 	local headerTitle = nil
+	--asks the editor shown for the name as typed, before it is saved (adoptEditor); nil when it has none.
+	--- @type (fun(): string|nil)|nil
+	local liveName = nil
 	--beside the window buttons: the tab's Undo, Redo and Save.
 	--- @type Panel|nil
 	local toolsSlot = nil
@@ -4362,29 +4379,23 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		end,
 	})
 
-	--- @param on boolean
-	local function SetMinimized(on)
-		minimizer.Set(on)
-	end
-
 	local function SavePlacement()
 		if minimizer.IsMinimized() then
 			return
 		end
-		local w, h = gui.WindowSize(resultPanel)
+		local width, height = gui.WindowSize(resultPanel)
 		g_abilityWindowPlacement._tmp_location = {
 			x = resultPanel.x,
 			y = resultPanel.y,
-			width = w,
-			height = h,
+			width = width,
+			height = height,
 			moved = true,
 		}
 	end
 
-	--Floating, the window wears the map and character windows' title bar
-	--(Tabletop.lua's titlebar and WindowControl): the title on the left, then
-	--minimize, maximize and close cells on the right. The bar drags the window;
-	--a double-click minimizes it.
+	--Floating, the window wears the map and character windows' title bar: the
+	--title on the left, then minimize, maximize and close cells on the right.
+	--The bar drags the window; a double-click minimizes it.
 	local titleBar = titleLabel
 	if floating then
 		--the large centred title is not used here; drop it so it is not left unattached.
@@ -4403,6 +4414,13 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			refreshName = function(element)
 				local name = nil
 				pcall(function() name = shownItem.name end)
+				--a name typed but not saved yet wins, so the bar follows the typing.
+				if liveName ~= nil then
+					local ok, typed = pcall(liveName)
+					if ok and type(typed) == "string" and typed ~= "" then
+						name = typed
+					end
+				end
 				local useName = (headerTitle ~= nil or minimizer.IsMinimized()) and type(name) == "string" and name ~= ""
 				local text = useName and name or title
 				if element.text ~= text then
@@ -4414,30 +4432,24 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				element:FireEvent("refreshName")
 			end,
 		}
-		--- A caption cell, as the map window's: a glyph in a full-height cell
-		--- that lights under the pointer (red for close).
+		--- A title bar button, the same one the map and scene windows use.
+		--- @param icon string the glyph's image
+		--- @param tip string|(fun(): string) the tooltip, or a function for one that changes
+		--- @param press fun(element: Panel) what a click does
+		--- @param danger? boolean true for the close button, which lights red
 		--- @return Panel
 		local function Control(icon, tip, press, danger)
-			return gui.Panel{
-				classes = {"abilityWindowControl", danger and "abilityWindowControlDanger" or nil},
-				bgimage = true,
-				width = 36,
-				height = "100%",
-				valign = "center",
-				swallowPress = true,
-				press = press,
-				linger = function(element)
-					gui.Tooltip(type(tip) == "function" and tip() or tip)(element)
+			return Tabletop.WindowControl{
+				icon = icon,
+				danger = danger,
+				click = press,
+				hover = function(element)
+					local text = tip
+					if type(text) == "function" then
+						text = text()
+					end
+					gui.Tooltip(text)(element)
 				end,
-				gui.Panel{
-					classes = {"abilityWindowControlIcon", danger and "abilityWindowControlIconDanger" or nil},
-					bgimage = icon,
-					width = 14,
-					height = 14,
-					halign = "center",
-					valign = "center",
-					interactable = false,
-				},
 			}
 		end
 
@@ -4448,10 +4460,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			if minimizer.IsMinimized() then
 				minimizer.Set(false)
 			end
-			local w, h = gui.WindowSize(resultPanel)
+			local width, height = gui.WindowSize(resultPanel)
 			local rect
 			if maximizedFrom == nil then
-				maximizedFrom = { x = resultPanel.x, y = resultPanel.y, width = w, height = h }
+				maximizedFrom = { x = resultPanel.x, y = resultPanel.y, width = width, height = height }
 				rect = { x = 0, y = 0, width = areaWidth, height = areaHeight }
 			else
 				rect = maximizedFrom
@@ -4463,7 +4475,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			resultPanel.y = rect.y
 			--the resize handles follow size changes only through this event.
 			if resizeOverlay ~= nil and resizeOverlay.valid then
-				resizeOverlay:FireEventTree("resize", nil, { deltax = rect.width - w, deltay = rect.height - h })
+				resizeOverlay:FireEventTree("resize", nil, { deltax = rect.width - width, deltay = rect.height - height })
 			end
 		end
 
@@ -4496,9 +4508,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				minimizer.Toggle()
 			end,
 			--the theme's own rules first (the Simple / Advanced toggle needs them: a panel's
-			--styles replace what it inherits), then the map window's title bar colours
-			--(Tabletop.lua g_titleStyles).
-			styles = { ThemeEngine.GetStyles(), ThemeEngine.MergeTokens({
+			--styles replace what it inherits), then the map window's title bar button
+			--colours, then this bar's own.
+			styles = { ThemeEngine.GetStyles(), Tabletop.CaptionStyles(), ThemeEngine.MergeTokens({
 				{
 					selectors = {"abilityWindowHeader"},
 					bgcolor = "@bgAlt",
@@ -4514,30 +4526,6 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					fontSize = 14,
 					italics = true,
 					color = "@fgMuted",
-				},
-				{
-					selectors = {"abilityWindowControl"},
-					bgcolor = "clear",
-				},
-				{
-					selectors = {"abilityWindowControl", "hover"},
-					bgcolor = "#ffffff1f",
-				},
-				{
-					selectors = {"abilityWindowControl", "press"},
-					bgcolor = "#ffffff33",
-				},
-				{
-					selectors = {"abilityWindowControlDanger", "hover"},
-					bgcolor = "#c42b1c",
-				},
-				{
-					selectors = {"abilityWindowControlIcon"},
-					bgcolor = "#d4d4d4",
-				},
-				{
-					selectors = {"abilityWindowControlIconDanger", "parent:hover"},
-					bgcolor = "#ffffff",
 				},
 			}) --[[@as table[] ]] },
 			titleLabel,
@@ -4643,10 +4631,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 
 		floating = true,
 
-		--the Font Size zoom in rail mode, kept current while the window is open (as rail
-		--document windows do: DocumentSystem.lua setWindowScale). Applied on the attached
-		--window, pinned at its top-left corner so it grows down and right.
-		thinkTime = 0.2,
+		--the Font Size zoom in rail mode, kept current while the window is open. Applied on
+		--the attached window, pinned at its top-left corner so it grows down and right.
+		thinkTime = floating and 0.2 or nil,
 		think = function(element)
 			if not floating then
 				return
@@ -4678,7 +4665,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				-- Other GenerateEditor variants ignore the field.
 				local editorPanel = editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner, kindChanged = kindChanged})
 				mainFormPanel.children = { editorPanel }
-				SetMinimized(false)
+				minimizer.Set(false)
 				resultPanel.data.adoptEditor(editorPanel)
 
 			end,
@@ -4727,6 +4714,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				if type(data) == "table" and data.headerParts ~= nil then
 					parts = data.headerParts()
 				end
+				liveName = parts ~= nil and parts.liveName or nil
 				if parts == nil then
 					headerSlot.children = {}
 					return
@@ -4760,6 +4748,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 								classes = {"sizeS"},
 								width = "auto",
 								hpad = 14,
+								borderBox = true,
 								valign = "center",
 								text = "Save",
 								click = function(element)

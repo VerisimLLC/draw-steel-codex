@@ -4254,7 +4254,7 @@ function ShowVillainActionPicker(token, slot)
                             CharacterSheet.instance:FireEvent("refreshAll")
                         end,
                         --a Save after the first (which adds it) shows on the sheet at once.
-                        saved = function(el)
+                        saved = function(element)
                             CharacterSheet.instance:FireEvent("refreshAll")
                         end,
                         cancel = function(el)

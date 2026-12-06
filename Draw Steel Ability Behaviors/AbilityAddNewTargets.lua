@@ -287,15 +287,6 @@ Block.RegisterBehaviorBlock{
         return ADD_TARGET_SHAPES[Block.FieldValue(targeting, "targetType") or "target"] == true
             and (steps == nil or #steps == 0)
     end,
-    new = function()
-        local targetingAbility = ActivatedAbility.Create()
-        targetingAbility.name = "Choose Additional Targets"
-        targetingAbility.targetType = "target"
-        targetingAbility.range = "5"
-        targetingAbility.numTargets = "1"
-        targetingAbility.behaviors = {}
-        return ActivatedAbilityAddNewTargetsBehavior.new{ targetingAbility = targetingAbility }
-    end,
     fields = {
         mode = { field = "targetMode", default = "add" },
         count = _targetingField("numTargets", "1"),

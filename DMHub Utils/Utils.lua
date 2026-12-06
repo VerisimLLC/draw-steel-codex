@@ -1483,15 +1483,15 @@ end
 --- @param out table[] the paths found are added here
 local function CollectPathsByGuid(guid, obj, path, out)
     if rawget(obj, "guid") == guid or rawget(obj, "id") == guid then
-        out[#out + 1] = { table.unpack(path) }
+        out[#out + 1] = table.shallow_copy(path)
     end
     if #path >= 16 then
         return
     end
-    for k, v in pairs(obj) do
-        if k ~= "_luaTable" and type(v) == "table" and not string.starts_with(tostring(k), "_tmp") then
-            path[#path + 1] = k
-            CollectPathsByGuid(guid, v, path, out)
+    for key, child in pairs(obj) do
+        if key ~= "_luaTable" and type(child) == "table" and not string.starts_with(tostring(key), "_tmp") then
+            path[#path + 1] = key
+            CollectPathsByGuid(guid, child, path, out)
             path[#path] = nil
         end
     end
@@ -1508,8 +1508,8 @@ function FindCompendiumSourceByGuidAndName(guid, name)
         return nil
     end
     for _, tableid in ipairs(dmhub.GetTableTypes()) do
-        local t = dmhub.GetTable(tableid)
-        for key, obj in unhidden_pairs(t or {}) do
+        local dataTable = dmhub.GetTable(tableid)
+        for key, obj in unhidden_pairs(dataTable or {}) do
             if type(obj) == "table" and not string.starts_with(tostring(key), "_tmp") then
                 local found = {}
                 CollectPathsByGuid(guid, obj, {}, found)

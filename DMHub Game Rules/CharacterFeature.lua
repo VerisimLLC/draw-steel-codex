@@ -591,6 +591,12 @@ function CharacterFeature:EditorPanel(editorPanelOptions)
 							local typeInfo = CharacterModifier.TypeInfo[mod.behavior] or {}
 							local createEditor = typeInfo.createEditor
 							if createEditor ~= nil then
+								--Tells the trigger editor which list this modifier is in, so it edits the
+								--trigger's tooltip card in the same feature rather than a stored copy.
+								local triggerBlocks = rawget(_G, "TriggerBlocks")
+								if triggerBlocks ~= nil then
+									triggerBlocks.RememberList(mod, self.modifiers)
+								end
 								createEditor(mod, element)
 							end
 						end,

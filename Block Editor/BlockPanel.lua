@@ -1,16 +1,8 @@
 local mod = dmhub.GetModLoading()
 
---[[
-    BEBlockPanel: one placed block. A head row (grip, group glyph, optional
-    tag, the sentence, a "..." menu) and, for a block that holds others, its
-    bodies: a tier row (a label beside an inner list) for each labelled body,
-    or one inset list.
-
-    A block panel is built once and kept while its block stays in the record;
-    "refreshBlock" redraws only its sentence and passes its bodies' lists on
-    to their stacks. It finds its block again by uid, so undo (which swaps
-    the model for a copy) never leaves it holding a stale table.
-]]
+--BEBlockPanel: one placed block: a head row (grip, glyph, the sentence, a
+--"..." menu) and the lists of any blocks it holds. A panel is built once and
+--finds its block again by uid, so an undo never leaves it with stale data.
 
 local T = UIText.T
 
@@ -23,6 +15,12 @@ BEBlockPanel = {}
 --- @param description string
 --- @param fn fun(instance: BlockInstance, model: BERecordModel)
 function BEBlockPanel.ChangeBlock(element, uid, description, fn)
+    --a block that is gone (an undo took it) gets no change, so no empty undo step.
+    local current = BlockEditor._getState(element)
+    local shown = current ~= nil and current:Model() or nil
+    if shown == nil or BEState.FindInstance(shown, uid) == nil then
+        return
+    end
     BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
         --- @cast state BEState
         local model = state:Model()
@@ -45,6 +43,7 @@ local function _freshCopy(instance)
     local function Clear(item)
         item.uid = nil
         item.src = nil
+        item.srcList = nil
         item.openSignature = nil
         item.openContext = nil
         for _, list in pairs(item.bodies or {}) do
@@ -55,19 +54,6 @@ local function _freshCopy(instance)
     end
     Clear(copy)
     return copy
-end
-
---- The wrapper whose block this is ("Only if"), or nil.
---- @param blockId string
---- @return BlockWrapper|nil
-local function _wrapperOf(blockId)
-    for _, wrapper in ipairs(Block.All("wrapper")) do
-        --- @cast wrapper BlockWrapper
-        if wrapper.block == blockId then
-            return wrapper
-        end
-    end
-    return nil
 end
 
 --- Every other list on the page this block could move into, for "Move to": the
@@ -81,12 +67,7 @@ end
 --- @return {label: string, ref: BEListRef}[]
 local function _moveTargets(model, hostDecl, uid, fits, current)
     local function Fits(kind)
-        for _, fit in ipairs(fits) do
-            if fit == kind then
-                return true
-            end
-        end
-        return false
+        return table.contains(fits, kind)
     end
     local result = {}
     for _, section in ipairs(hostDecl ~= nil and hostDecl.sections or {}) do
@@ -125,19 +106,51 @@ local function _moveTargets(model, hostDecl, uid, fits, current)
     return result
 end
 
---- Whether two blocks share a kind of list they fit in.
---- @param a string[]|nil
---- @param b string[]|nil
---- @return boolean
-local function _shareFits(a, b)
-    for _, kind in ipairs(a or {}) do
-        for _, other in ipairs(b or {}) do
-            if kind == other then
-                return true
-            end
+--- The kind of list a placed block is in, and the most blocks that list holds.
+--- @param model BERecordModel
+--- @param hostDecl BlockHost|nil
+--- @param list BlockInstance[] the list the block is in
+--- @return string|nil kind nil when the list was not found
+--- @return integer|nil max nil when the list has no limit
+local function _listLimits(model, hostDecl, list)
+    for _, section in ipairs(hostDecl ~= nil and hostDecl.sections or {}) do
+        if section.stack ~= nil and model[section.stack] == list then
+            return section.fits or "step", nil
         end
     end
-    return false
+    local function Walk(items)
+        for _, other in ipairs(items or {}) do
+            local otherDecl = Block.GetBlock(other.block)
+            for _, body in ipairs(otherDecl ~= nil and otherDecl.bodies or {}) do
+                local inner = (other.bodies or {})[body.id]
+                if inner == list then
+                    return body.fits, body.max
+                end
+                local kind, max = Walk(inner)
+                if kind ~= nil then
+                    return kind, max
+                end
+            end
+        end
+        return nil, nil
+    end
+    local kind, max = Walk(model.blocks)
+    for _, field in ipairs(model.lists or {}) do
+        if kind ~= nil then
+            break
+        end
+        kind, max = Walk(model[field])
+    end
+    return kind, max
+end
+
+--- Whether a block may go in a list of a kind. A block that names no kinds goes anywhere.
+--- @param decl BlockDecl|nil
+--- @param kind string|nil nil (the list's kind is not known) allows it
+--- @return boolean
+local function _goesIn(decl, kind)
+    local fits = decl ~= nil and decl.fits or {}
+    return kind == nil or #fits == 0 or table.contains(fits, kind)
 end
 
 --- The "..." menu: move up and down (greyed at the ends), duplicate, wrap in
@@ -173,31 +186,38 @@ local function _openBlockMenu(element, uid, label)
     local decl = Block.GetBlock(instance.block)
     local host = BlockEditor._getHost(element)
     local advancedBlock = host ~= nil and host.decl ~= nil and host.decl.advancedBlock or nil
+    --what the block's own list takes, so the menu offers nothing the list cannot hold.
+    local listKind, listMax = nil, nil
+    if model ~= nil then
+        listKind, listMax = _listLimits(model, host ~= nil and host.decl or nil, list)
+    end
+    local listFull = listMax ~= nil and #list >= listMax
 
     local entries = {
         {
             text = T("blockeditor.menu.move_up"),
             disabled = index <= 1,
             click = function()
-                Run(T("blockeditor.change.move", { block = label }), function(m) BEState.Move(m, uid, -1) end)
+                Run(T("blockeditor.change.move", { block = label }), function(changed) BEState.Move(changed, uid, -1) end)
             end,
         },
         {
             text = T("blockeditor.menu.move_down"),
             disabled = index >= #list,
             click = function()
-                Run(T("blockeditor.change.move", { block = label }), function(m) BEState.Move(m, uid, 1) end)
+                Run(T("blockeditor.change.move", { block = label }), function(changed) BEState.Move(changed, uid, 1) end)
             end,
         },
         --then "Move to" each other list it fits (added below), then the edits.
         {
             text = T("blockeditor.menu.duplicate"),
             group = "edit",
-            --a copy of a step no block reads, or of a block that holds options, cannot be saved.
-            disabled = instance.block == advancedBlock or (decl ~= nil and decl.split ~= nil),
+            --a copy of a step no block reads, or of a block that holds options, cannot be
+            --saved; and a list that is full has no room for a copy.
+            disabled = instance.block == advancedBlock or (decl ~= nil and decl.split ~= nil) or listFull,
             click = function()
-                Run(T("blockeditor.change.duplicate", { block = label }), function(m)
-                    local found, foundList, foundIndex = BEState.FindInstance(m, uid)
+                Run(T("blockeditor.change.duplicate", { block = label }), function(changed)
+                    local found, foundList, foundIndex = BEState.FindInstance(changed, uid)
                     if found ~= nil and foundList ~= nil and foundIndex ~= nil then
                         table.insert(foundList, foundIndex + 1, _freshCopy(found))
                     end
@@ -217,11 +237,14 @@ local function _openBlockMenu(element, uid, label)
                 text = T("blockeditor.menu.move_to", { list = target.label }),
                 group = "moveto",
                 click = function()
-                    Run(T("blockeditor.change.move", { block = label }), function(m)
-                        local moved = BEState.Remove(m, uid)
+                    Run(T("blockeditor.change.move", { block = label }), function(changed)
+                        local moved = BEState.Remove(changed, uid)
                         if moved ~= nil then
-                            local destination = BEState.GetList(m, target.ref)
-                            BEState.Insert(m, target.ref, #(destination or {}) + 1, moved)
+                            local destination = BEState.GetList(changed, target.ref)
+                            --raising undoes the whole step, so the block goes back where it was.
+                            if not BEState.Insert(changed, target.ref, #(destination or {}) + 1, moved) then
+                                error("the list to move to is gone")
+                            end
                         end
                     end)
                     if controller ~= nil and controller.valid then
@@ -233,18 +256,25 @@ local function _openBlockMenu(element, uid, label)
         end
     end
 
-    --wrap in any wrapper block on the shelf that goes where this block goes.
+    --wrap in any wrapper block on the shelf that goes in this block's list and
+    --whose inside takes this block.
     if decl ~= nil and instance.block ~= advancedBlock then
         for _, wrapper in ipairs(Block.All("wrapper")) do
             --- @cast wrapper BlockWrapper
             local wrapDecl = Block.GetBlock(wrapper.block)
-            if wrapDecl ~= nil and wrapDecl.shelf ~= false and _shareFits(decl.fits, wrapDecl.fits) then
+            local insideKind = nil
+            for _, body in ipairs(wrapDecl ~= nil and wrapDecl.bodies or {}) do
+                if body.id == (wrapper.body or "steps") then
+                    insideKind = body.fits
+                end
+            end
+            if wrapDecl ~= nil and wrapDecl.shelf ~= false and _goesIn(wrapDecl, listKind) and _goesIn(decl, insideKind) then
                 entries[#entries + 1] = {
                     text = T("blockeditor.menu.wrap", { block = wrapDecl.label }),
                     group = "wrap",
                     click = function()
-                        Run(T("blockeditor.change.wrap", { block = wrapDecl.label }), function(m)
-                            local found, foundList, foundIndex = BEState.FindInstance(m, uid)
+                        Run(T("blockeditor.change.wrap", { block = wrapDecl.label }), function(changed)
+                            local found, foundList, foundIndex = BEState.FindInstance(changed, uid)
                             local holder = Block.Instantiate(wrapper.block)
                             if found ~= nil and foundList ~= nil and foundIndex ~= nil and holder ~= nil then
                                 holder.bodies = holder.bodies or {}
@@ -258,15 +288,22 @@ local function _openBlockMenu(element, uid, label)
         end
     end
 
-    --a wrapper unwraps: its steps take its place.
-    local ownWrapper = _wrapperOf(instance.block)
+    --a wrapper unwraps: its steps take its place, when the list around it has
+    --room for them and takes each one.
+    local ownWrapper = Block.WrapperFor(instance.block)
     if ownWrapper ~= nil then
+        local inside = (instance.bodies or {})[ownWrapper.body or "steps"] or {}
+        local room = listMax == nil or #list - 1 + #inside <= listMax
+        for _, step in ipairs(inside) do
+            room = room and _goesIn(Block.GetBlock(step.block), listKind)
+        end
         entries[#entries + 1] = {
             text = T("blockeditor.menu.unwrap"),
             group = "wrap",
+            disabled = not room,
             click = function()
-                Run(T("blockeditor.change.unwrap", { block = label }), function(m)
-                    local found, foundList, foundIndex = BEState.FindInstance(m, uid)
+                Run(T("blockeditor.change.unwrap", { block = label }), function(changed)
+                    local found, foundList, foundIndex = BEState.FindInstance(changed, uid)
                     if found == nil or foundList == nil or foundIndex == nil then
                         return
                     end
@@ -292,7 +329,7 @@ local function _openBlockMenu(element, uid, label)
                     controller:FireEvent("editorCursor", nil)
                 end
             end
-            Run(description, function(m) BEState.Remove(m, uid) end)
+            Run(description, function(changed) BEState.Remove(changed, uid) end)
             --no confirmation: a short notice says what went, with Undo beside it.
             if controller ~= nil and controller.valid and state ~= nil and state:UndoDescription() == description then
                 controller:FireEventTree("editorNotice", "deleted", nil, label)
@@ -300,7 +337,8 @@ local function _openBlockMenu(element, uid, label)
         end,
     }
 
-    BESlots.Menu(element, BESlots.MenuEntries(entries))
+    --no search box and a taller list: Delete, the last entry, stays in view.
+    BESlots.Menu(element, BESlots.MenuEntries(entries), { search = false, maxHeight = 600 })
 end
 
 --- The sentence for a block's current values.
@@ -346,8 +384,6 @@ function BEBlockPanel.Create(instance)
     local inset = SIZES.SENTENCE_INSET + (decl.tag ~= nil and (SIZES.TAG_INSET + 10 * math.max(0, #decl.tag - 4)) or 0)
     local sentenceWidth = "100%-" .. inset
 
-    --- @type Panel
-    local head
     local headChildren = {
         gui.Panel{
             classes = {"beGrip"},
@@ -404,7 +440,7 @@ function BEBlockPanel.Create(instance)
     --the whole block, declared first so the head's click can find its list.
     --- @type Panel
     local panel
-    head = gui.Panel{
+    local head = gui.Panel{
         classes = {"beBlockHead"},
         children = headChildren,
         --a click on the block (not on a word) makes it the insertion cursor:
@@ -431,8 +467,8 @@ function BEBlockPanel.Create(instance)
     for _, body in ipairs(decl.bodies or {}) do
         local ref = { field = "blocks", owner = uid, body = body.id }
         if body.label ~= nil then
-            --a tier with steps adds from a small "+ add result" under its label, as the
-            --prototype has no add row inside a tier; an empty tier keeps its add row.
+            --a tier with steps adds from a small "+ add result" under its label, so no
+            --add row sits inside the tier; an empty tier keeps its add row.
             --- @type Label
             local addLink
             addLink = gui.Label{

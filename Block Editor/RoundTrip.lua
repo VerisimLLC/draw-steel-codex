@@ -1,17 +1,14 @@
 local mod = dmhub.GetModLoading()
 
 --[[
-    BERoundTrip: the Block Editor's round-trip check (/blockroundtrip), the
-    gate for build phase 2. It opens every record a host lists (host.records:
-    the ability host lists the class and subclass abilities) as blocks and
-    saves it back without an edit; each must come back identical
-    (dmhub.DeepEqual, so a number saved as a string still counts as changed).
+    BERoundTrip: the Block Editor's round-trip check (/blockroundtrip). It
+    opens every record a host lists as blocks and saves it back without an
+    edit; each must come back identical. "/blockroundtrip forced" saves every
+    piece through its writer as if edited, to test that writers keep the
+    fields they do not show.
 
-    "/blockroundtrip forced" saves every piece through its writer as if it had
-    been edited, to test that writers keep what they do not claim.
-
-    The report also counts how many abilities open with no Advanced block
-    (every step read by a real block), which rises as phase 2 adds blocks.
+    The report also counts how many records open with every step read by a
+    real block (no Advanced block).
 ]]
 
 --- @class BERoundTrip
@@ -211,8 +208,8 @@ end
 
 Commands.RegisterMacro{
     name = "blockroundtrip",
-    summary = "check every class ability saves back unchanged (developers)",
-    doc = "Usage: /blockroundtrip [forced]\nOpens every class and subclass ability as blocks and saves it back without an edit, and reports how many come back identical and how many open with every step as a block. \"forced\" saves every piece through its writer as if edited. Developer mode only.",
+    summary = "check every ability and trigger the Block Editor lists saves back unchanged (developers)",
+    doc = "Usage: /blockroundtrip [forced]\nOpens every ability and triggered ability the Block Editor lists as blocks and saves it back without an edit, and reports how many come back identical and how many open with every step as a block. \"forced\" saves every piece through its writer as if edited. Developer mode only.",
     command = function(str)
         if not BlockEditor._isDeveloper() then
             dmhub.Log("The Block Editor is in development: turn on developer mode and the Block Editor setting (developer settings) to run its checks.")

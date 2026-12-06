@@ -7626,7 +7626,7 @@ end
 -- declared in this file. Fields a block does not show are kept as saved.
 ----------------------------------------------------------------------------
 
---- The effect slot of the "Apply an effect" and "End an effect" blocks. Over a
+--- The effect slot of the "Apply an effect" and "End one ongoing effect" blocks. Over a
 --- thousand effects, so a search with a scrolling list, status effects first, as
 --- the character panel's Add Condition menu groups them.
 --- @return BlockSlot
@@ -7709,8 +7709,9 @@ Block.RegisterBehaviorBlock{
     id = "ability.removeeffect",
     family = "step",
     group = "effects",
-    label = "End an effect",
-    desc = "Remove one ongoing effect from the targets.",
+    label = "End one ongoing effect",
+    desc = "Remove one named ongoing effect from the targets. To end conditions, or every effect, use End conditions or effects.",
+    search = "remove lose dispel",
     sentence = { "End ", { slot = "effect" }, " on ", { slot = "who" } },
     slots = {
         effect = _blockEffectSlot(),
@@ -7736,10 +7737,11 @@ Block.RegisterBehaviorBlock{
     group = "help",
     label = "Heal",
     desc = "The target regains Stamina.",
+    search = "stamina regain recover restore healing",
     sentence = { "Heal ", { slot = "who" }, " for ", { slot = "amount" }, "." },
     slots = {
         who = Block.WhoSlot(),
-        amount = { kind = "formula", style = "formula", default = "1", amount = true, dice = true, names = { "Recovery Value" }, title = "Healing", help = "How much Stamina each target regains.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        amount = { kind = "formula", style = "formula", default = "1", amount = true, dice = true, names = { "Recovery Value", "Cast.Damage Dealt" }, title = "Healing", help = "How much Stamina each target regains.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
     },
     fits = { "step" },
     order = 200,

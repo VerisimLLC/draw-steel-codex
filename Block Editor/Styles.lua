@@ -1,42 +1,20 @@
 local mod = dmhub.GetModLoading()
 
---[[
-    Styles for the Block Editor: sizes, the chrome's rules (from theme tokens)
-    and the blocks' rules (fixed colours from the Block groups; plan section 13).
-
-    Two kinds of colour live here, on purpose:
-      * Chrome (window, columns, tabs, slots) uses @tokens and theme classes,
-        so a colour scheme recolours it.
-      * Blocks, the book card's paper and ink, and text on blocks are FIXED:
-        a block's colour says what kind of block it is, so no scheme changes
-        it (ledger 2026-11-25).
-]]
+--Styles for the Block Editor. Two kinds of colour live here, on purpose:
+--chrome (window, columns, menus) uses @tokens, so a colour scheme recolours it;
+--blocks, the book card and text on blocks are FIXED, because a block's colour
+--says what kind of block it is.
 
 --- @class BEStyles
 BEStyles = {}
 
---Prefix for the fixed block colours. Plain hexes already match the web
---prototype in the app; "srgb:" converted them a second time and washed them out.
-BEStyles.COLOR_PREFIX = ""
-
 BEStyles.SIZES = {
-    -- The editor window
-    WINDOW_WIDTH = 1320,
-    WINDOW_HEIGHT = 860,
-    WINDOW_MAX_WIDTH = "96%",
-    WINDOW_MAX_HEIGHT = "94%",
-    WINDOW_PAD = 10,
-
     -- Columns: the detail column takes what the other two leave
-    SHELF_WIDTH = 250,
-    SIDE_WIDTH = 330,
     COLUMN_GAP = 8,
     COLUMN_PAD = 8,
 
     -- Blocks. "sp" scales with the Font Size setting; "em" also with the font.
     BLOCK_FONT_SIZE = 15,
-    BLOCK_HPAD = 8,
-    BLOCK_VPAD = 6,
     BLOCK_RADIUS = 5,
     BLOCK_GAP = 4,
     GLYPH = "14sp",
@@ -46,19 +24,13 @@ BEStyles.SIZES = {
     --auto-height block measures itself and wraps one letter per line.
     BLOCK_TEXT_INSET = 30,
 
-    -- Drop slots between blocks: hidden, hinted during a drag, open under the pointer
-    SLOT_REST = 2,
-    SLOT_HINT = 12,
-    SLOT_OPEN = "2.3em",
-    SLOT_MARGIN = 3,
-
     -- The ring round a selected block
     SELECTED_RING = 2,
 
     -- The editor window
     EDITOR_WIDTH = 1480,
     EDITOR_HEIGHT = 900,
-    EDITOR_SHELF_WIDTH = 330,  -- wider than the prototype's 250, so long block names fit and the page is narrower
+    EDITOR_SHELF_WIDTH = 330,  -- wide enough for long block names
     EDITOR_SIDE_WIDTH = 420,   -- room for the Codex ability tooltip (crowds below about 350) on its plate
     WORD_FONT = 16,          -- a block's sentence
     WORD_GAP = 4,            -- the space between two words
@@ -75,10 +47,14 @@ BEStyles.SIZES = {
     SLIVER_OPEN = 34,
 }
 
---Colours that never follow the theme (without COLOR_PREFIX; see BEStyles.Fixed).
+--Colours that never follow the theme: plain hexes, used as they are.
 BEStyles.FIXED = {
     BLOCK_TEXT = "#ffffff",
     BLOCK_EDGE = "#00000059",
+    -- A block whose group has no colour of its own.
+    BLOCK_PLAIN = "#5b564e",
+    -- The shadow under the copy of a block that follows the pointer.
+    GHOST_SHADOW = "#000000a0",
     NO_FIT_EDGE = "#ffffffcc",
     -- The book-style ability card
     PAPER = "#fdfcf8",
@@ -95,19 +71,18 @@ BEStyles.FIXED = {
     WORD_FILL_REST = "#00000030",
     WORD_FILL_HOT = "#ffffff2e",
     WORD_EDGE_HOT = "#ffffffb3",
-    -- A dark inset of the block's own colour (keyword chips).
-    WORD_FILL = "#0000004d",
     -- A word being typed over: a dark inset with white text, as the app's own
     -- inputs are (the engine's dark selection highlight is unreadable on white).
     INPUT_FILL = "#00000080",
     INPUT_TEXT = "#ffffff",
     INPUT_EDGE = "#ffffffcc",
     ASIDE_TEXT = "#ffffffc7",
-    CHIP_EDGE = "#ffffff59",
     TAG_EDGE = "#ffffff8c",
     GRIP_REST = "#ffffff8c",
     ROW_RULE = "#00000047",
     CARD_HOVER = "#8c6a2426",
+    -- A card line that can be typed over, under the pointer.
+    CARD_LINE_HOVER = "#ffffff1a",
     -- Words of a card line the author typed over that differ from the generated wording.
     CARD_CHANGED = "#e4b45a52",
     SLIVER_HINT_FILL = "#ffffff12",
@@ -133,28 +108,21 @@ function BEStyles.ColumnWidth(name)
     return math.floor(width * scale)
 end
 
---- A fixed colour as the engine should read it.
---- @param hex string "#rrggbb" or "#rrggbbaa"
---- @return string
-function BEStyles.Fixed(hex)
-    return BEStyles.COLOR_PREFIX .. hex
-end
-
 --- A hex colour moved towards white, for a block's hover state. An inline
 --- bgcolor would beat a hover rule, so hover colours are worked out up front.
 --- @param hex string "#rrggbb"
 --- @param amount number 0 (unchanged) to 1 (white)
 --- @return string "#rrggbb"
 function BEStyles._lighten(hex, amount)
-    local r, g, b = string.match(hex, "^#(%x%x)(%x%x)(%x%x)")
-    if r == nil then
+    local red, green, blue = string.match(hex, "^#(%x%x)(%x%x)(%x%x)")
+    if red == nil then
         return hex
     end
     local function Channel(text)
         local value = tonumber(text, 16) or 0
         return math.floor(value + (255 - value) * amount + 0.5)
     end
-    return string.format("#%02x%02x%02x", Channel(r), Channel(g), Channel(b))
+    return string.format("#%02x%02x%02x", Channel(red), Channel(green), Channel(blue))
 end
 
 --- The class that gives a panel a group's colour (with "beBlock").
@@ -190,115 +158,7 @@ end
 local function _chromeStyles()
     local SIZES = BEStyles.SIZES
     return {
-        {
-            selectors = {"beTitleBar"},
-            width = "100%",
-            height = "auto",
-            flow = "horizontal",
-            bmargin = SIZES.COLUMN_GAP,
-        },
-        {
-            selectors = {"beSectionStrip"},
-            width = "100%",
-            height = "auto",
-            flow = "horizontal",
-            wrap = true,
-            bmargin = SIZES.COLUMN_GAP,
-        },
-        {
-            selectors = {"beColumn"},
-            height = "100%",
-            flow = "vertical",
-            bgimage = true,
-            bgcolor = "@bgAlt",
-            border = 1,
-            borderColor = "@border",
-            cornerRadius = 6,
-            pad = SIZES.COLUMN_PAD,
-            borderBox = true,
-        },
-        {
-            selectors = {"beScroll"},
-            width = "100%",
-            height = "100% available",
-            flow = "vertical",
-        },
-        {
-            selectors = {"label", "beHeading"},
-            width = "100%",
-            height = "auto",
-            valign = "top",
-            fontSize = 16,
-            bold = true,
-            color = "@fgStrong",
-            bmargin = 4,
-        },
-        {
-            selectors = {"label", "beNote"},
-            width = "100%",
-            height = "auto",
-            valign = "top",
-            fontSize = 13,
-            color = "@fgMuted",
-            textWrap = true,
-            bmargin = 6,
-        },
-        {
-            selectors = {"label", "beGroupHeading"},
-            width = "100%",
-            height = "auto",
-            valign = "top",
-            fontSize = 12,
-            color = "@fgMuted",
-            tmargin = 8,
-            bmargin = 2,
-        },
 
-        -- Drop slots. Rest: a 2px sliver (a zero-height panel cannot be found).
-        {
-            selectors = {"beSlot"},
-            width = "100%",
-            height = SIZES.SLOT_REST,
-            vmargin = SIZES.SLOT_MARGIN,
-            bgimage = true,
-            bgcolor = "clear",
-            cornerRadius = 4,
-            flow = "none",
-        },
-        -- While something is dragged every slot shows as a dashed hint.
-        {
-            selectors = {"beSlot", "beSlotHint"},
-            height = SIZES.SLOT_HINT,
-            border = 1,
-            borderStyle = "dashed",
-            borderColor = "@fgMuted",
-        },
-        -- The slot the block would land in opens to the size of a block.
-        {
-            selectors = {"beSlot", "beSlotOpen"},
-            fontSize = SIZES.BLOCK_FONT_SIZE,
-            height = SIZES.SLOT_OPEN,
-            border = 2,
-            borderStyle = "solid",
-            borderColor = "@accentHover",
-            bgcolor = "@bg",
-            priority = 10,
-        },
-        {
-            selectors = {"label", "beSlotLabel"},
-            width = "auto",
-            height = "auto",
-            halign = "center",
-            valign = "center",
-            fontSize = 13,
-            bold = true,
-            color = "@fgStrong",
-            collapsed = 1,
-        },
-        {
-            selectors = {"label", "beSlotLabel", "parent:beSlotOpen"},
-            collapsed = 0,
-        },
 
         -- A list that takes drops. The engine adds drag-target classes to it
         -- (DefaultStyles paints those accent at priority 5); these keep its
@@ -348,13 +208,12 @@ local function _plateColor()
     return string.sub(bg, 1, 7) .. string.format("%02X", math.floor(alpha * 255 + 0.5))
 end
 
---- The editor's chrome, following the mockup: window, title bar, section
+--- The editor's chrome: window, title bar, section
 --- columns, section headers, add rows, slivers, shelf and checks.
 --- @return table[]
 local function _editorChromeStyles()
     local SIZES = BEStyles.SIZES
     local FIXED = BEStyles.FIXED
-    local Fixed = BEStyles.Fixed
     local plateColor = _plateColor()
     return {
         {
@@ -480,6 +339,7 @@ local function _editorChromeStyles()
             selectors = {"beEditorTitleBar", "beEmbeddedBar"},
             tpad = 4,
             bpad = 4,
+            borderBox = true,
         },
         {
             selectors = {"label", "beEditorTitle"},
@@ -503,17 +363,6 @@ local function _editorChromeStyles()
             rmargin = 8,
         },
 
-        {
-            selectors = {"label", "beCount"},
-            halign = "left",
-            width = "auto",
-            height = "auto",
-            valign = "center",
-            fontFace = "@input",
-            fontSize = 11,
-            color = "@fgMuted",
-            lmargin = 8,
-        },
 
         -- The three columns.
         --clear: the window's own backdrop (frosted in the ability dialog) shows between the plates.
@@ -590,6 +439,7 @@ local function _editorChromeStyles()
             lpad = 32,
             rpad = 8,
             vpad = 8,
+            borderBox = true,
         },
         --a section's header at the top of its plate: the plate's edge sets it apart.
         --(a priority over beSecHead, which comes later in this list.)
@@ -611,11 +461,11 @@ local function _editorChromeStyles()
             valign = "center",
             lmargin = 10,
             bgimage = "phosphor/info.png",
-            bgcolor = Fixed(FIXED.WORD_EDGE),
+            bgcolor = FIXED.WORD_EDGE,
         },
         {
             selectors = {"beInfoIcon", "hover"},
-            bgcolor = "#ffffff",
+            bgcolor = FIXED.BLOCK_TEXT,
         },
         -- "This is [an ability | a triggered ability]"
         {
@@ -638,9 +488,7 @@ local function _editorChromeStyles()
             rmargin = 10,
         },
 
-        -- Section headers: caret, small uppercase title, count, and a rule under.
-        -- Section headers as the Lua mockup draws them (ledger 2026-11-29, readable
-        -- again after 2026-11-28 made them too light): bold capitals over a rule.
+        -- Section headers: caret, bold capitals, count, and a rule under.
         {
             selectors = {"beSecHead"},
             width = "100%",
@@ -834,39 +682,6 @@ local function _editorChromeStyles()
             valign = "top",
             vmargin = 6,
         },
-        {
-            selectors = {"label", "beStartLabel"},
-            halign = "left",
-            width = "auto",
-            height = "auto",
-            valign = "center",
-            fontSize = 15,
-            color = "@fgMuted",
-            rmargin = 6,
-        },
-        {
-            selectors = {"label", "bePill"},
-            halign = "left",
-            width = "auto",
-            height = "auto",
-            valign = "center",
-            fontFace = "@input",
-            fontSize = 14,
-            color = "@fg",
-            hpad = 10,
-            vpad = 3,
-            rmargin = 6,
-            bgimage = true,
-            bgcolor = "@bg",
-            border = 1,
-            borderColor = "@borderSolid",
-            cornerRadius = 12,
-        },
-        {
-            selectors = {"label", "bePill", "hover"},
-            bgcolor = "@bgAlt",
-            color = "@fgStrong",
-        },
 
         -- Drop slivers: 2px at rest; during a drag the ones the block fits are
         -- dashed slots, and the one under the pointer opens to "Drop here".
@@ -885,16 +700,15 @@ local function _editorChromeStyles()
             selectors = {"beSliver", "beSliverHint"},
             height = SIZES.SLIVER_HINT,
             vmargin = 4,
-            bgcolor = Fixed(FIXED.SLIVER_HINT_FILL),
+            bgcolor = FIXED.SLIVER_HINT_FILL,
             border = 1,
             borderStyle = "dashed",
-            --the accent, as the prototype's gold slots.
             borderColor = "@accent",
         },
         {
             selectors = {"beSliver", "beSliverOpen"},
             height = SIZES.SLIVER_OPEN,
-            bgcolor = Fixed(FIXED.SLIVER_OPEN_FILL),
+            bgcolor = FIXED.SLIVER_OPEN_FILL,
             border = 2,
             borderStyle = "solid",
             borderColor = "@accentHover",
@@ -946,8 +760,8 @@ local function _editorChromeStyles()
             valign = "top",
         },
 
-        -- The editor's menus inherit these rules: their entries sit left, as
-        -- in the mockup (the shared menu leaves a label centred in its row).
+        -- The editor's menus inherit these rules: their entries sit left
+        -- (the shared menu leaves a label centred in its row).
         {
             selectors = {"label", "contextMenuLabel"},
             halign = "left",
@@ -962,6 +776,7 @@ local function _editorChromeStyles()
             flow = "horizontal",
             valign = "top",
             vpad = 4,
+            borderBox = true,
         },
         {
             selectors = {"beIssueDot"},
@@ -1050,7 +865,7 @@ local function _editorChromeStyles()
         },
         {
             selectors = {"beCardEditable", "hover"},
-            bgcolor = "#ffffff1a",
+            bgcolor = FIXED.CARD_LINE_HOVER,
         },
         {
             selectors = {"beCardEmpty"},
@@ -1247,7 +1062,7 @@ local function _editorChromeStyles()
             bgimage = true,
             bgcolor = "clear",
             border = 1,
-            borderColor = Fixed(FIXED.INK),
+            borderColor = FIXED.INK,
             cornerRadius = 2,
         },
         -- The status sentence above the checks: a bordered box, red when something must be fixed.
@@ -1309,11 +1124,8 @@ local function _editorChromeStyles()
             textWrap = true,
         },
 
-        -- The amount picker (Slots.lua): a title, what the slot is now, a
-        -- search, then one row per kind of amount with its example.
-        -- The editor's menu (Slots.lua BESlots.Menu): one dark frame for every list the
-        -- editor opens, rows with a hover fill, a check on the current choice, grey
-        -- group headings, a quiet second line, and a list that scrolls past a cap.
+        -- The editor's menu (BESlots.Menu): one frame for every list the editor
+        -- opens, with a hover fill, a check on the current choice and group headings.
         {
             selectors = {"beMenu"},
             width = 340,
@@ -1360,18 +1172,18 @@ local function _editorChromeStyles()
         },
         {
             selectors = {"beMenuRow", "hover"},
-            bgcolor = "#ffffff18",
+            bgcolor = "@bgRaised",
         },
-        -- The row the arrow keys are on (Slots.lua _menuKeys): a fill like hover, and a
-        -- white outline on a block-coloured row, so it shows on any colour.
+        -- The row the arrow keys are on: the same lift as hover, and a white
+        -- outline on a block-coloured row, so it shows on any colour.
         {
             selectors = {"beMenuRow", "beMenuActive"},
-            bgcolor = "#ffffff26",
+            bgcolor = "@bgRaised",
         },
         {
             selectors = {"beMenuBlockRow", "beMenuActive"},
             border = 2,
-            borderColor = "#ffffff",
+            borderColor = FIXED.BLOCK_TEXT,
             priority = 12,
         },
         {
@@ -1468,8 +1280,7 @@ local function _editorChromeStyles()
             flow = "vertical",
             borderBox = true,
         },
-        -- The pickers' parts, as the prototype draws them (Slots.lua _pickerHead,
-        -- _pickerRow, _formulaFoot): a header over a rule, chip rows, a folded footer.
+        -- The pickers' parts: a header over a rule, chip rows, a folded footer.
         {
             selectors = {"bePickHead"},
             width = "100%",
@@ -1527,7 +1338,7 @@ local function _editorChromeStyles()
             textWrap = true,
             bmargin = 6,
         },
-        -- "Who:": whose numbers a plain name reads, boxed as the prototype draws it.
+        -- "Who:": whose numbers a plain name reads, in a box.
         {
             selectors = {"label", "bePickWho"},
             halign = "left",
@@ -1666,48 +1477,6 @@ local function _editorChromeStyles()
             height = "auto",
             flow = "vertical",
         },
-        {
-            selectors = {"beAmountRow"},
-            width = "100%",
-            height = "auto",
-            flow = "vertical",
-            hpad = 8,
-            vpad = 5,
-            borderBox = true,
-            bgimage = true,
-            bgcolor = "clear",
-            cornerRadius = 4,
-        },
-        -- The searchable picker's list scrolls inside a fixed height.
-        {
-            selectors = {"beAmountList", "beSearchList"},
-            height = 360,
-        },
-        {
-            selectors = {"beAmountRow", "selected"},
-            bgcolor = "@bgAlt",
-        },
-        {
-            selectors = {"beAmountRow", "hover"},
-            bgcolor = "@bgAlt",
-        },
-        {
-            selectors = {"label", "beAmountName"},
-            width = "100%",
-            height = "auto",
-            fontSize = 14,
-            bold = true,
-            color = "@fg",
-        },
-        {
-            selectors = {"label", "beAmountExample"},
-            width = "100%",
-            height = "auto",
-            fontFace = "@input",
-            fontSize = 13,
-            color = "@fgMuted",
-            textWrap = true,
-        },
     }
 end
 
@@ -1716,7 +1485,6 @@ end
 local function _editorBlockStyles()
     local SIZES = BEStyles.SIZES
     local FIXED = BEStyles.FIXED
-    local Fixed = BEStyles.Fixed
     return {
         -- A block's head row (grip, glyph, sentence, gear) and its bodies.
         {
@@ -1735,7 +1503,7 @@ local function _editorBlockStyles()
             tmargin = 3,
             rmargin = 8,
             bgimage = "phosphor/dots-six-vertical-bold.png",
-            bgcolor = Fixed(FIXED.GRIP_REST),
+            bgcolor = FIXED.GRIP_REST,
             priority = 10,
         },
         {
@@ -1751,7 +1519,7 @@ local function _editorBlockStyles()
             valign = "top",
             tmargin = 3,
             bgimage = "phosphor/dots-three-bold.png",
-            bgcolor = Fixed(FIXED.GRIP_REST),
+            bgcolor = FIXED.GRIP_REST,
             priority = 10,
         },
         {
@@ -1778,13 +1546,13 @@ local function _editorBlockStyles()
             fontSize = 10,
             bold = true,
             uppercase = true,
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             hpad = 5,
             vpad = 2,
             bgimage = true,
             bgcolor = "clear",
             border = 1,
-            borderColor = Fixed(FIXED.TAG_EDGE),
+            borderColor = FIXED.TAG_EDGE,
             cornerRadius = 3,
             priority = 10,
         },
@@ -1806,14 +1574,14 @@ local function _editorBlockStyles()
             height = "auto",
             valign = "center",
             fontSize = SIZES.WORD_FONT,
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             vmargin = 2,
             priority = 10,
         },
         {
             selectors = {"label", "beWordAside"},
             fontSize = 14,
-            color = Fixed(FIXED.ASIDE_TEXT),
+            color = FIXED.ASIDE_TEXT,
             priority = 11,
         },
         {
@@ -1823,19 +1591,19 @@ local function _editorBlockStyles()
             height = "auto",
             valign = "center",
             fontSize = SIZES.WORD_FONT,
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             vmargin = 1,
             bgimage = true,
-            bgcolor = Fixed(FIXED.WORD_FILL_REST),
+            bgcolor = FIXED.WORD_FILL_REST,
             border = {x1 = 0, x2 = 0, y1 = 2, y2 = 0},
             borderStyle = "solid",
-            borderColor = Fixed(FIXED.WORD_EDGE),
+            borderColor = FIXED.WORD_EDGE,
             cornerRadius = 0,
             priority = 10,
         },
         {
             selectors = {"label", "beWordFormula"},
-            --bold sans, as the prototype draws "2 + M": Courier read small beside the words.
+            --bold sans: Courier read small beside the words.
             fontFace = "@input",
             fontSize = 15,
             bold = true,
@@ -1879,10 +1647,10 @@ local function _editorBlockStyles()
         },
         {
             selectors = {"label", "beWord", "beWordHot"},
-            bgcolor = Fixed(FIXED.WORD_FILL_HOT),
+            bgcolor = FIXED.WORD_FILL_HOT,
             border = 1,
             borderStyle = "solid",
-            borderColor = Fixed(FIXED.WORD_EDGE_HOT),
+            borderColor = FIXED.WORD_EDGE_HOT,
             cornerRadius = 4,
             opacity = 1,
             priority = 12,
@@ -1914,11 +1682,11 @@ local function _editorBlockStyles()
             --the words' own face (labels use @label, inputs default to @input).
             fontFace = "@label",
             fontSize = SIZES.WORD_FONT,
-            color = Fixed(FIXED.INPUT_TEXT),
+            color = FIXED.INPUT_TEXT,
             bgimage = true,
-            bgcolor = Fixed(FIXED.INPUT_FILL),
+            bgcolor = FIXED.INPUT_FILL,
             border = 1,
-            borderColor = Fixed(FIXED.INPUT_EDGE),
+            borderColor = FIXED.INPUT_EDGE,
             cornerRadius = 3,
             vmargin = 1,
             hpad = 4,
@@ -1964,7 +1732,7 @@ local function _editorBlockStyles()
             fontFace = "@input",
             fontSize = 14,
             bold = true,
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             textWrap = true,
             priority = 10,
         },
@@ -1975,7 +1743,7 @@ local function _editorBlockStyles()
             height = "auto",
             fontFace = "@input",
             fontSize = 13,
-            color = Fixed(FIXED.ASIDE_TEXT),
+            color = FIXED.ASIDE_TEXT,
             priority = 10,
         },
         -- "+ add result" under a tier's label: readable at rest, full white under the pointer.
@@ -1987,12 +1755,12 @@ local function _editorBlockStyles()
             tmargin = 6,
             fontFace = "@input",
             fontSize = 13,
-            color = Fixed(FIXED.ASIDE_TEXT),
+            color = FIXED.ASIDE_TEXT,
             priority = 10,
         },
         {
             selectors = {"label", "beTierAdd", "hover"},
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             underline = true,
             priority = 10,
         },
@@ -2029,7 +1797,7 @@ local function _editorBlockStyles()
             valign = "top",
             bgimage = true,
             border = 1,
-            borderColor = Fixed(FIXED.BLOCK_EDGE),
+            borderColor = FIXED.BLOCK_EDGE,
             cornerRadius = SIZES.BLOCK_RADIUS,
             priority = 10,
         },
@@ -2063,7 +1831,7 @@ local function _editorBlockStyles()
             height = 1,
             valign = "top",
             bgimage = true,
-            bgcolor = Fixed(FIXED.ROW_RULE),
+            bgcolor = FIXED.ROW_RULE,
             priority = 10,
         },
 
@@ -2081,7 +1849,7 @@ local function _editorBlockStyles()
             borderBox = true,
             bgimage = true,
             border = 1,
-            borderColor = Fixed(FIXED.BLOCK_EDGE),
+            borderColor = FIXED.BLOCK_EDGE,
             cornerRadius = SIZES.BLOCK_RADIUS,
             priority = 10,
         },
@@ -2106,6 +1874,7 @@ local function _editorBlockStyles()
             height = "auto",
             vmargin = 2,
             vpad = 6,
+            borderBox = true,
             priority = 11,
         },
         {
@@ -2122,7 +1891,7 @@ local function _editorBlockStyles()
             textWrap = true,
             fontSize = 13,
             italics = true,
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             opacity = 0.75,
             tmargin = 1,
             priority = 10,
@@ -2134,7 +1903,7 @@ local function _editorBlockStyles()
             height = "auto",
             valign = "center",
             fontSize = 15,
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             priority = 10,
         },
 
@@ -2148,7 +1917,7 @@ local function _editorBlockStyles()
         },
         {
             selectors = {"beCardLine", "hover"},
-            bgcolor = Fixed(FIXED.CARD_HOVER),
+            bgcolor = FIXED.CARD_HOVER,
             priority = 10,
         },
         {
@@ -2159,7 +1928,7 @@ local function _editorBlockStyles()
             hpad = 4,
             vpad = 1,
             bgimage = true,
-            bgcolor = Fixed(FIXED.INK),
+            bgcolor = FIXED.INK,
             cornerRadius = 2,
             priority = 10,
         },
@@ -2170,7 +1939,7 @@ local function _editorBlockStyles()
             height = 17,
             valign = "center",
             rmargin = 6,
-            bgcolor = Fixed(FIXED.INK),
+            bgcolor = FIXED.INK,
             priority = 10,
         },
     }
@@ -2181,7 +1950,6 @@ end
 local function _blockStyles()
     local SIZES = BEStyles.SIZES
     local FIXED = BEStyles.FIXED
-    local Fixed = BEStyles.Fixed
 
     local styles = {
         {
@@ -2190,9 +1958,9 @@ local function _blockStyles()
             height = "auto",
             flow = "horizontal",
             bgimage = true,
-            bgcolor = Fixed("#5b564e"),
+            bgcolor = FIXED.BLOCK_PLAIN,
             border = 1,
-            borderColor = Fixed(FIXED.BLOCK_EDGE),
+            borderColor = FIXED.BLOCK_EDGE,
             cornerRadius = SIZES.BLOCK_RADIUS,
             tpad = 8,
             bpad = 8,
@@ -2212,14 +1980,14 @@ local function _blockStyles()
         {
             selectors = {"beBlock", "beNoFit"},
             borderStyle = "dashed",
-            borderColor = Fixed(FIXED.NO_FIT_EDGE),
+            borderColor = FIXED.NO_FIT_EDGE,
             priority = 10,
         },
         -- The copy of a block that follows the pointer during a drag.
         {
             selectors = {"beBlock", "beGhost"},
             width = "auto",
-            boxShadow = {x = 0, y = 6, blur = 16, color = "#000000a0"},
+            boxShadow = {x = 0, y = 6, blur = 16, color = FIXED.GHOST_SHADOW},
             priority = 10,
         },
         {
@@ -2228,7 +1996,7 @@ local function _blockStyles()
             height = "auto",
             valign = "center",
             fontSize = SIZES.BLOCK_FONT_SIZE,
-            color = Fixed(FIXED.BLOCK_TEXT),
+            color = FIXED.BLOCK_TEXT,
             textWrap = true,
             priority = 10,
         },
@@ -2257,29 +2025,23 @@ local function _blockStyles()
             height = "auto",
             flow = "vertical",
             bgimage = true,
-            bgcolor = Fixed(FIXED.PAPER),
+            bgcolor = FIXED.PAPER,
             cornerRadius = 4,
             pad = 14,
             borderBox = true,
             priority = 10,
         },
         {
-            selectors = {"beCardRule"},
-            border = {x1 = 0, y1 = 1, x2 = 0, y2 = 0},
-            borderColor = Fixed(FIXED.INK),
-            priority = 10,
-        },
-        {
             selectors = {"label", "beCardText"},
             height = "auto",
             fontSize = 14,
-            color = Fixed(FIXED.INK),
+            color = FIXED.INK,
             textWrap = true,
             priority = 10,
         },
         {
             selectors = {"beCardMark"},
-            bgcolor = Fixed(FIXED.INK),
+            bgcolor = FIXED.INK,
             priority = 10,
         },
     }
@@ -2289,32 +2051,32 @@ local function _blockStyles()
         local groupClass = BEStyles.GroupClass(groupId)
         styles[#styles + 1] = {
             selectors = {"beBlock", groupClass},
-            bgcolor = Fixed(entry.color),
+            bgcolor = entry.color,
             priority = 10,
         }
         styles[#styles + 1] = {
             selectors = {"beBlock", groupClass, "hover"},
-            bgcolor = Fixed(entry.hover),
+            bgcolor = entry.hover,
             priority = 10,
         }
         styles[#styles + 1] = {
             selectors = {"beShelfRow", groupClass},
-            bgcolor = Fixed(entry.color),
+            bgcolor = entry.color,
             priority = 10,
         }
         styles[#styles + 1] = {
             selectors = {"beShelfSwatch", groupClass},
-            bgcolor = Fixed(entry.color),
+            bgcolor = entry.color,
             priority = 10,
         }
         styles[#styles + 1] = {
             selectors = {"beShelfRow", groupClass, "hover"},
-            bgcolor = Fixed(entry.hover),
+            bgcolor = entry.hover,
             priority = 10,
         }
         styles[#styles + 1] = {
             selectors = {"beHeaderGroup", groupClass},
-            bgcolor = Fixed(entry.color),
+            bgcolor = entry.color,
             priority = 10,
         }
     end
@@ -2340,18 +2102,6 @@ function BEStyles.GetStyles()
     return styles
 end
 
---- A copy of a gui args table one level deep. Not DeepCopy: args may hold
---- panels and handlers, which must stay the same objects.
---- @param args? table
---- @return table
-local function _shallowCopy(args)
-    local result = {}
-    for k, v in pairs(args or {}) do
-        result[k] = v
-    end
-    return result
-end
-
 --- A group's glyph: a small white Phosphor mask, drawn on every block and
 --- shelf row so colour is never the only cue. Returns nil for a group with no
 --- glyph (header lines), which a children list skips.
@@ -2363,20 +2113,19 @@ function BEStyles.Glyph(groupId, args)
     if group == nil or group.glyph == nil then
         return nil
     end
-    local options = _shallowCopy(args)
+    local options = table.shallow_copy(args or {})
     options.classes = {"beGlyph"}
     options.bgimage = "phosphor/" .. group.glyph .. ".png"
     options.interactable = false
     return gui.Panel(options)
 end
 
---- A plain block: its group's colour and glyph, and one line of text. This is
---- the phase 0 stand-in for BlockPanel.lua (grip, link words, menu), used by
---- the empty editor's shelf and the proofs.
+--- A plain block: its group's colour and glyph, and one line of text. Used
+--- where a block is only shown, not edited (shelf rows, the developer checks).
 --- @param args table gui.Panel fields, plus: group (a Block group id), text (string), textClasses (string[], extra classes for the label)
 --- @return Panel
 function BEStyles.BlockPanel(args)
-    local options = _shallowCopy(args)
+    local options = table.shallow_copy(args or {})
     local groupId = options.group
     local text = options.text or ""
     local textClasses = options.textClasses or {}
@@ -2412,7 +2161,7 @@ function BEStyles.BlockPanel(args)
     return gui.Panel(options)
 end
 
---- A section header as the mockup draws it: a caret, a small uppercase title,
+--- A section header: a caret, a small uppercase title,
 --- an optional "optional" tag and a count on the right, with a rule under it.
 --- Returns the header and its rule as two panels, for a vertical list; with
 --- rule = false (a header on a plate), no rule is made and the second is nil.

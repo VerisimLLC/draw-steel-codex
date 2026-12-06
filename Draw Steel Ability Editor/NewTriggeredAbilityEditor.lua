@@ -7063,8 +7063,12 @@ function TriggeredAbility:GenerateEditor(options)
     --such as the Simple tab, can offer to edit the whole trigger beside this editor.
     local owner = options.owner
     if type(owner) == "table" and AbilityEditor.WrapWithViews ~= nil then
+        local title = ability.name
+        if title == nil or title == "" then
+            title = "(unnamed trigger)"
+        end
         return AbilityEditor.WrapWithViews(owner, {
-            title = ability.name or "(unnamed trigger)",
+            title = title,
             subtitle = "Triggered Ability Editor",
             regenerate = function()
                 local panel = ability:GenerateEditor(options) --[[@as Panel]]

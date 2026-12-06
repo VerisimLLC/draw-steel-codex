@@ -36,8 +36,7 @@ local CARD = {
     TIER_MARK_WIDTH = 46,
 }
 
---- One line of card text in the book font. A card line lights under the
---- pointer, where rewording will open in phase 2.
+--- One line of card text in the book font.
 --- @param args table gui.Label fields
 --- @return Panel
 local function _cardText(args)
@@ -62,8 +61,8 @@ local function _line(children, args)
         valign = "top",
         children = children,
     }
-    for k, v in pairs(args or {}) do
-        options[k] = v
+    for field, value in pairs(args or {}) do
+        options[field] = value
     end
     return gui.Panel(options)
 end
@@ -133,7 +132,7 @@ local function _tierText(parts)
                     fontFace = CARD.FONT,
                     fontSize = 11,
                     bold = true,
-                    color = BEStyles.Fixed(BEStyles.FIXED.PAPER),
+                    color = BEStyles.FIXED.PAPER,
                     width = "auto",
                     text = part.chip,
                     interactable = false,
@@ -165,7 +164,7 @@ end
 --- @param card BlockCard
 --- @return Panel
 function BESidePanel.Card(card)
-    local ink = BEStyles.Fixed(BEStyles.FIXED.INK)
+    local ink = BEStyles.FIXED.INK
 
     local marks = {}
     for i, icon in ipairs({ "diamond-fill", "diamond", "diamond-fill" }) do
@@ -187,6 +186,7 @@ function BESidePanel.Card(card)
             border = {x1 = 0, x2 = 0, y1 = 1, y2 = 0},
             borderColor = ink,
             bpad = 3,
+            borderBox = true,
             bmargin = 2,
         })
     end
@@ -389,6 +389,12 @@ local function _editCardLine(line, entry)
     if entry.multiline then
         --as wide as the line it replaces (the card's text column), and tall enough for the text.
         local width = line.renderedWidth
+        --an empty line is only as wide as its "+ effect text" words: use the card's column
+        --then, less the line's indent so the box stays inside the card.
+        local column = parent.renderedWidth
+        if type(width) == "number" and type(column) == "number" and width < column * 0.6 then
+            width = column - 48
+        end
         if type(width) == "number" and width > 40 then
             input.selfStyle.width = width
         end
@@ -498,7 +504,7 @@ local function _editableCard(card, entries)
             local text = label.text
             local at = string.find(text, entry.value, 1, true)
             if at ~= nil then
-                local marked = BESidePanel.MarkChangedWords(entry.value, entry.generated, BEStyles.Fixed(BEStyles.FIXED.CARD_CHANGED))
+                local marked = BESidePanel.MarkChangedWords(entry.value, entry.generated, BEStyles.FIXED.CARD_CHANGED)
                 label.text = string.sub(text, 1, at - 1) .. marked .. string.sub(text, at + #entry.value)
             end
         end
@@ -629,7 +635,7 @@ function BESidePanel.Create(host)
                 checks = ok and checks or {}
                 local unsaveable = BERecordCache.CountUnsaveable(model.blocks)
                 if unsaveable > 0 then
-                    table.insert(checks, 1, { severity = "danger", text = T("blockeditor.check.unsaveable", { count = unsaveable }) })
+                    table.insert(checks, 1, { severity = "danger", text = UIText.Plural("blockeditor.check.unsaveable", unsaveable) })
                 end
                 local cannotSave = state.cannotSave[model.id]
                 if cannotSave ~= nil then
@@ -656,7 +662,7 @@ function BESidePanel.Create(host)
                 else
                     plate[#plate + 1] = gui.Label{
                         classes = {"beStatusLine", "danger"},
-                        text = toFix == 1 and T("blockeditor.check.to_fix_one") or T("blockeditor.check.to_fix", { count = toFix }),
+                        text = UIText.Plural("blockeditor.check.to_fix", toFix),
                         interactable = false,
                     }
                 end

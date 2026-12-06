@@ -1,122 +1,55 @@
 --[[
- Block Editor: the "Simple" editors for abilities, triggered abilities,
- classes and (later) titles, perks, kits, items and monsters. A record is
- shown as a stack of coloured blocks, each one sentence with words the author
- can change, instead of a form.
+ Block Editor: the "Simple" editors. A record (an ability, a triggered
+ ability) is shown as a stack of coloured blocks, each one sentence with words
+ the author can change, instead of a form. Today's form editor is called the
+ Advanced editor everywhere.
 
- - Overall Design
- - Where Things Live
- - Responding to Events
- - Managing State, Undo and Saving
- - Helper Functions
- - Files
- - What Is Built So Far
+ HOW IT FITS TOGETHER
 
- OVERALL DESIGN
+ One controller panel (MainPanel.lua) holds the editing state (State.lua) and
+ a host. Panels below it never change data themselves: they fire an event on
+ the controller with _fireControllerEvent, the controller changes the state,
+ and one refresh event (BlockEditor.REFRESH_EVENT) goes back down the tree.
+ On a refresh, redraw only the block that changed, never a whole stack.
 
- The module is organised like the Character Builder beside it
- (Draw Steel Character Builder/CharacterBuilder.lua): one controller panel
- holds a state object and a host; panels below it never write data
- themselves. They fire an event on the controller, the controller changes the
- state, and one refresh event goes back down the tree.
+ What blocks exist is not decided here. Blocks, hosts, colour groups and the
+ rest are registered on the Block global (DMHub Utils/Block.lua), beside the
+ game rules they describe. This folder only reads them, so it must never name
+ a behaviour or modifier type id (tools/block_editor/check_ui.py checks).
 
- Blocks are a view over the engine's own records. Nothing is migrated: a
- record the editor cannot show stays with today's editor, which is called
- the Advanced editor everywhere (BlockEditor.CanOpen decides).
+ SAVING
 
- WHERE THINGS LIVE
+ Nothing is written while the author edits. Save (or Ctrl+S) writes every
+ changed record through the host's upload. A record whose save fails stays
+ unsaved. Undo and redo work on the editor's own model, not on the record.
 
- Every registry is data on the Block global (DMHub Utils/Block.lua), declared
- beside the game types in the rules files: blocks, colour groups, hosts, gain
- events, stats, tests, triggers, wrappers and recipes. This module only READS
- them. Adding a block or a whole host never edits a file in this folder.
+ FILES (BlockEditor.lua must load first)
 
- Two rules follow from that, and a CI grep checks the first:
-
-  * No file in this folder may name a modifier, behaviour or choice type id.
-  * The module's only registration point is BlockEditor.RegisterSlotWidget,
-    for a new kind of slot control.
-
- There are no host-specific UI files. A host's page is built from its
- Block.RegisterHost declaration.
-
- RESPONDING TO EVENTS
-
- Any change: a panel calls _fireControllerEvent(element, "editorChange", ...)
- (or another controller event). The controller runs BEState:Change and then
- fires __refreshEditorState__ on its whole tree with (state, changedIds).
-
- When responding to refreshEditorState, a panel that is hidden (another tab,
- a collapsed section) should return early and halt the event. Only the block
- that changed should redraw; never rebuild a whole stack for one edit.
-
- Big panels (a section's features, the shelf, the proofs) are built on first
- use. Deferred work (uploads, drag auto-scroll) checks mod.unloaded first.
-
- MANAGING STATE, UNDO AND SAVING
-
- BEState (State.lua) holds one small plain-table model per record, the undo
- and redo stacks, and the set of records with unsaved changes. Undo works on
- the model; the server only ever receives whole records, through the host's
- upload function, two seconds after the last change, on tab switch and on
- close. See plan section 12.
-
- HELPER FUNCTIONS
-
- Helpers live on BlockEditor in this file and are aliased as locals where
- they are used. Private names start with an underscore.
-
- _getController(element)
- The controller panel above a panel (or the panel itself). Editors can be
- nested (the ability editor opens inside the class builder), so the
- controller is found from the element, never from a global.
-
- _fireControllerEvent(element, eventName, ...)
- Fires an event on that controller.
-
- _getState(element) / _getHost(element)
- The controller's BEState and BlockEditorHost.
-
- FILES (load order)
-
- BlockEditor.lua      this file: design, constants, helpers, RegisterSlotWidget (load first)
- State.lua            BEState: the editing model, undo/redo, uploads
- BlockEditorText.lua  every string the UI shows (UIText)
- Styles.lua           BEStyles: sizes, chrome styles, block colours and glyphs
+ BlockEditor.lua      this file: constants, helpers, RegisterSlotWidget
+ State.lua            BEState: the editing model, undo and redo, saving
+ BlockEditorText.lua  every string the UI shows
+ Styles.lua           BEStyles: sizes, styles, block colours and glyphs
  RecordCache.lua      BERecordCache: a record opened into blocks and saved back
  Slots.lua            BESlots: a block's sentence, one word panel per word
- BlockPanel.lua       BEBlockPanel: one placed block and its bodies
+ BlockPanel.lua       BEBlockPanel: one placed block and the lists inside it
  Stack.lua            BEStack: a list of blocks, drop slots, dragging
  Shelf.lua            BEShelf: the column of blocks to add
  Page.lua             BEPage: the host's sections
  SidePanel.lua        BESidePanel: the checks and the book-style card
- MainPanel.lua        the controller: BlockEditor.Open / Routes, /blockeditor
+ MainPanel.lua        the controller and window, /blockeditor
  RoundTrip.lua        /blockroundtrip: every listed record saves back unchanged
- Proofs.lua           /blockproofs: developer-only checks of what the engine can draw
  Main.lua             empty placeholder in the mod's file list
-
- Only BlockEditor.lua must load first; the others reach each other only when
- the editor opens.
-
- WHAT IS BUILT SO FAR (phase 2)
-
- The ability host (Draw Steel Core Rules/MCDMAbilityBlocks.lua) reads every
- class ability into blocks and saves it back; blocks are declared beside the
- behaviour types. The window saves through the class or subclass row the
- ability was listed from; the Simple tab writes into the ability and the
- Advanced editor's dialog uploads it.
 ]]
 
 local mod = dmhub.GetModLoading()
 
 --- What the editor needs from where a record lives. The editor never writes
---- data itself: every save goes through upload. (Plan section 4.)
+--- data itself: every save goes through upload.
 --- @class BlockEditorHost
 --- @field id string the Block host id, or "demo" for the developer window
 --- @field canWrite fun(): boolean whether this user may change the record
---- @field upload fun(record: table|nil, model: BERecordModel): boolean|nil saves one model; record is the private copy it was opened from. False (or an error) keeps it dirty to try again
+--- @field upload fun(record: table|nil, model: BERecordModel): boolean|nil saves one model; record is the private copy it was opened from. False (or an error) leaves it unsaved
 --- @field decl nil|BlockHost the Block.RegisterHost declaration the page is built from
---- @field immediate? boolean save after every change instead of after a pause (an editor inside another, which uploads)
 --- @field track? fun(model: BERecordModel, record: table) names the live record a model saves into
 --- @field changedElsewhere? fun(id: string): table|nil the record's newer version when someone else changed it since this editor last saw or wrote it
 --- @field changedInPlace? fun(id: string): table|nil the live record when another editor changed it in place since this one last saw or wrote it (checked on Save)
@@ -163,14 +96,8 @@ BlockEditor.UNDO_LIMIT = 100
 --The setting itself is declared in MainPanel.lua, after the text file its words are in.
 BlockEditor.SETTING_ID = "blockeditor:enabled"
 
---Seconds after the last change to a record before it uploads.
-BlockEditor.UPLOAD_DELAY = 2
-
 --Seconds the "updated by someone else" note stays under the title bar.
 BlockEditor.NOTICE_SECONDS = 6
-
---How often the controller checks for uploads that are due, while any are.
-BlockEditor.UPLOAD_THINK_TIME = 0.5
 
 --[[
     Slot widgets: the module's one registration point

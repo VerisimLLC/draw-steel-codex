@@ -1,16 +1,8 @@
 local mod = dmhub.GetModLoading()
 
---[[
-    BEShelf: the column of blocks that can be added, beside the page.
-
-    A host with shelfCategories gets the shelf the design describes (Common,
-    then every block by category; see _categoryShelf). Otherwise the host's
-    shelfSections say what the shelf holds: each section lists the
-    blocks that fit one kind of list ("Common" are steps, "Inside a power roll
-    tier" fit a tier). Rows are small blocks in the colour of the block they
-    add. Drag a row onto a slot, or click it to add the block at the end of
-    the first list it fits. The search box filters rows by name.
-]]
+--BEShelf: the column of blocks that can be added, beside the page. Drag a
+--row onto the page, or click it to add the block where it fits. The host
+--decides what the shelf lists: by category, or by the kind of list.
 
 local T = UIText.T
 
@@ -22,12 +14,40 @@ BEShelf = {}
 --- @param kind string
 --- @return boolean
 local function _fitsKind(decl, kind)
-    for _, fit in ipairs(Block.AllFits(decl)) do
-        if fit == kind then
-            return true
-        end
-    end
-    return false
+    return table.contains(Block.AllFits(decl), kind)
+end
+
+--- The line under the search box that says where a clicked block will go.
+--- @return Panel
+local function _hintLabel()
+    return gui.Label{
+        classes = {"beShelfHint"},
+        text = T("blockeditor.shelf.hint"),
+        interactable = false,
+        cursorChanged = function(element, cursor)
+            if cursor == nil then
+                element.text = T("blockeditor.shelf.hint")
+            elseif cursor.afterUid ~= nil then
+                element.text = T("blockeditor.shelf.hint_after", { block = cursor.label or "" })
+            else
+                element.text = T("blockeditor.shelf.hint_end", { list = cursor.label or "" })
+            end
+        end,
+    }
+end
+
+--- The shelf's search box.
+--- @param search fun(text: string) told the words typed, lower case and trimmed
+--- @return Panel
+local function _searchBox(search)
+    return gui.SearchInput{
+        --the options replace SearchInput's own classes, so it is named again.
+        classes = {"searchInput", "beShelfSearch"},
+        placeholderText = T("blockeditor.search"),
+        search = function(element, text)
+            search(text or "")
+        end,
+    }
 end
 
 --- The blocks a shelf section lists: those that fit its kind of list (any
@@ -101,12 +121,9 @@ local function _row(decl)
 end
 
 ----------------------------------------------------------------------------
--- The shelf with categories (a host with shelfCategories, design ledger
--- 2026-11-21): a search; then "Common" (the host's most-used blocks), or,
--- while the insertion cursor is in another kind of list, "Adding to <list>"
--- with only what fits there; then every category as a compact row that opens
--- in place. The shelf redraws itself when the search, the cursor or the open
--- category changes.
+-- The shelf with categories: a search, then "Common" (the host's most-used
+-- blocks) or, while adding into another kind of list, only what fits there,
+-- then every category as a row that opens in place.
 ----------------------------------------------------------------------------
 
 --- The host's categories with their blocks found. A shelf block the host does
@@ -193,19 +210,23 @@ local function _categoryShelf(host)
         local children = {}
         local kind = cursor ~= nil and cursor.kind or "step"
         if query ~= "" then
-            --a search lists every block whose name (first) or hover text has the words.
+            --a search lists every block whose name (first), hover text or search words match.
             local named, described = {}, {}
             for _, category in ipairs(categories) do
                 for _, decl in ipairs(category.decls) do
                     if string.find(string.lower(decl.label), query, 1, true) ~= nil then
                         named[#named + 1] = decl
-                    elseif decl.desc ~= nil and string.find(string.lower(decl.desc), query, 1, true) ~= nil then
+                    elseif string.find(string.lower((decl.desc or "") .. " " .. (decl.search or "")), query, 1, true) ~= nil then
                         described[#described + 1] = decl
                     end
                 end
             end
             local count = #named + #described
-            Header(children, T(count > 0 and "blockeditor.shelf.results" or "blockeditor.shelf.no_results"), tostring(count))
+            local title = T("blockeditor.shelf.no_results")
+            if count > 0 then
+                title = T("blockeditor.shelf.results")
+            end
+            Header(children, title, tostring(count))
             for _, decl in ipairs(named) do
                 children[#children + 1] = Row(decl, kind)
             end
@@ -238,21 +259,31 @@ local function _categoryShelf(host)
                 --"Only inside a power roll" when they all go in one kind of list the host names.
                 local where = nil
                 for _, decl in ipairs(elsewhere) do
-                    local kind = (decl.fits or {})[1]
-                    local name = kind ~= nil and (host.listNames or {})[kind] or nil
+                    local listKind = (decl.fits or {})[1]
+                    local name = listKind ~= nil and (host.listNames or {})[listKind] or nil
                     if name == nil or (where ~= nil and where ~= name) then
                         where = false
                         break
                     end
                     where = where or name
                 end
-                local key = showElsewhere and "blockeditor.shelf.elsewhere_open" or "blockeditor.shelf.elsewhere"
+                local moreText
                 if type(where) == "string" then
-                    key = showElsewhere and "blockeditor.shelf.only_in_open" or "blockeditor.shelf.only_in"
+                    local words = { count = #elsewhere, list = where }
+                    moreText = T("blockeditor.shelf.only_in", words)
+                    if showElsewhere then
+                        moreText = T("blockeditor.shelf.only_in_open", words)
+                    end
+                else
+                    local words = { count = #elsewhere }
+                    moreText = T("blockeditor.shelf.elsewhere", words)
+                    if showElsewhere then
+                        moreText = T("blockeditor.shelf.elsewhere_open", words)
+                    end
                 end
                 children[#children + 1] = gui.Label{
                     classes = {"beShelfMore"},
-                    text = T(key, { count = #elsewhere, list = type(where) == "string" and where or "" }),
+                    text = moreText,
                     press = function(element)
                         showElsewhere = not showElsewhere
                         Rebuild()
@@ -322,29 +353,11 @@ local function _categoryShelf(host)
             cursor = newCursor
             Rebuild()
         end,
-        gui.SearchInput{
-            --the options replace SearchInput's own classes, so it is named again.
-            classes = {"searchInput", "beShelfSearch"},
-            placeholderText = T("blockeditor.search"),
-            search = function(element, text)
-                query = string.lower(trim(text or ""))
-                Rebuild()
-            end,
-        },
-        gui.Label{
-            classes = {"beShelfHint"},
-            text = T("blockeditor.shelf.hint"),
-            interactable = false,
-            cursorChanged = function(element, newCursor)
-                if newCursor == nil then
-                    element.text = T("blockeditor.shelf.hint")
-                elseif newCursor.afterUid ~= nil then
-                    element.text = T("blockeditor.shelf.hint_after", { block = newCursor.label or "" })
-                else
-                    element.text = T("blockeditor.shelf.hint_end", { list = newCursor.label or "" })
-                end
-            end,
-        },
+        _searchBox(function(text)
+            query = text
+            Rebuild()
+        end),
+        _hintLabel(),
         list,
     }
 end
@@ -391,9 +404,7 @@ function BEShelf.Create(host)
         children[#children + 1] = body
     end
 
-    --- @type Panel
-    local list
-    list = gui.Panel{
+    local list = gui.Panel{
         classes = {"beShelfList"},
         vscroll = true,
         children = children,
@@ -401,28 +412,10 @@ function BEShelf.Create(host)
 
     return gui.Panel{
         classes = {"beShelfColumn"},
-        gui.SearchInput{
-            --the options replace SearchInput's own classes, so it is named again.
-            classes = {"searchInput", "beShelfSearch"},
-            placeholderText = T("blockeditor.search"),
-            search = function(element, text)
-                list:FireEventTree("shelfSearch", text)
-            end,
-        },
-        gui.Label{
-            classes = {"beShelfHint"},
-            text = T("blockeditor.shelf.hint"),
-            interactable = false,
-            cursorChanged = function(element, cursor)
-                if cursor == nil then
-                    element.text = T("blockeditor.shelf.hint")
-                elseif cursor.afterUid ~= nil then
-                    element.text = T("blockeditor.shelf.hint_after", { block = cursor.label or "" })
-                else
-                    element.text = T("blockeditor.shelf.hint_end", { list = cursor.label or "" })
-                end
-            end,
-        },
+        _searchBox(function(text)
+            list:FireEventTree("shelfSearch", text)
+        end),
+        _hintLabel(),
         list,
     }
 end

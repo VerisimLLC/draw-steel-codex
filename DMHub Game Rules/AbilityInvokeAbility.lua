@@ -3426,7 +3426,7 @@ Block.RegisterBehaviorBlock{
         return _invokeType(behavior) == "named"
     end,
     new = function()
-        local behavior = ActivatedAbilityInvokeAbilityBehavior.new{ customAbility = ActivatedAbility.Create() }
+        local behavior = ActivatedAbility.TypesById["invoke_ability"].createBehavior()
         behavior.abilityType = "named"
         return behavior
     end,
@@ -3454,7 +3454,7 @@ Block.RegisterBehaviorBlock{
         return _invokeType(behavior) == "standard"
     end,
     new = function()
-        local behavior = ActivatedAbilityInvokeAbilityBehavior.new{ customAbility = ActivatedAbility.Create() }
+        local behavior = ActivatedAbility.TypesById["invoke_ability"].createBehavior()
         behavior.abilityType = "standard"
         return behavior
     end,
@@ -3481,11 +3481,6 @@ Block.RegisterBehaviorBlock{
     claims = { "ActivatedAbilityInvokeAbilityBehavior" },
     accept = function(behavior)
         return _invokeType(behavior) == "custom" and type(rawget(behavior, "customAbility")) == "table"
-    end,
-    new = function()
-        local customAbility = ActivatedAbility.Create()
-        customAbility.name = "Invoked Ability"
-        return ActivatedAbilityInvokeAbilityBehavior.new{ customAbility = customAbility }
     end,
     fields = {
         who = Block.WhoField(),

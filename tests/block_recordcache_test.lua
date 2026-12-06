@@ -52,6 +52,15 @@ rawset(_G, "dmhub", {
 })
 rawset(_G, "DeepCopy", Copy)
 rawset(_G, "json", function() return "{}" end)
+--the engine adds table.contains (DMHub Utils/Utils.lua); plain Lua does not have it.
+rawset(table, "contains", function(list, element)
+    for _, value in pairs(list) do
+        if value == element then
+            return true
+        end
+    end
+    return false
+end)
 
 local function readSource(path)
     local f = assert(io.open(path, "rb"))
@@ -539,4 +548,81 @@ model = BERecordCache.Open(record, host)
 table.insert(model.blocks, fresh)
 fresh.bodies.options[1].bodies.steps[1] = { block = "t.choose", values = {}, bodies = { options = {} } }
 Check(BERecordCache.CountUnsaveable(model.blocks) == 1, "a split block inside another's options is counted as unsaveable")
+
+--a block that holds its own saved list of steps (an ability used by this one).
+local Invoke = FakeType("FakeInvokeBehavior", {})
+Block.RegisterBlock{
+    id = "t.invoke", family = "step", group = "harm", label = "Use an ability",
+    sentence = { "Use an ability" },
+    bodies = { { id = "steps", fits = "step" } }, fits = { "step" },
+    claims = { "FakeInvokeBehavior" },
+    read = function(behavior, ctx)
+        return {}, { steps = ctx.OpenSteps(behavior.inner.behaviors, behavior.inner) }
+    end,
+    write = function(values, savedStep, ctx, bodies)
+        local behavior = savedStep or Invoke.new{ inner = { behaviors = {} } }
+        local out, untouched = ctx.SaveSteps(bodies.steps or {}, behavior.inner.behaviors, behavior.inner)
+        if not untouched then
+            behavior.inner.behaviors = out
+        end
+        return behavior
+    end,
+}
+local function Nested()
+    return {
+        name = "Nested",
+        behaviors = {
+            Damage.new{ roll = "1", extra = { keep = true } },
+            Invoke.new{ inner = { behaviors = { Heal.new{ roll = "8", extra = { keep = true } } } } },
+        },
+    }
+end
+local errorsBefore = #g_errors
+
+--a step moved out of a nested list keeps its own saved step: the step at the
+--same position in the list it lands in is not written in its place.
+local nested = Nested()
+model = BERecordCache.Open(nested, host)
+Check(model.blocks[2].block == "t.invoke" and #model.blocks[2].bodies.steps == 1, "a nested list opens inside its block")
+Check(BERecordCache.SavesUnchanged(model, nested, host), "an untouched nested list saves back identical")
+local movedOut = table.remove(model.blocks[2].bodies.steps, 1)
+table.insert(model.blocks, movedOut)
+saved = BERecordCache.Save(model, nested, host)
+Check(#saved.behaviors == 3 and Equal(saved.behaviors[1], nested.behaviors[1]), "moving a step out of a nested list leaves the top steps as they were")
+Check(#saved.behaviors[2].inner.behaviors == 0, "the nested list no longer holds the moved step")
+Check(Equal(saved.behaviors[3], nested.behaviors[2].inner.behaviors[1]), "the moved step is saved as itself, fields no block shows included")
+
+--moved out and edited: written into its own saved step.
+model = BERecordCache.Open(nested, host)
+movedOut = table.remove(model.blocks[2].bodies.steps, 1)
+movedOut.values.amount = "9"
+table.insert(model.blocks, 1, movedOut)
+saved = BERecordCache.Save(model, nested, host)
+Check(saved.behaviors[1].typeName == "FakeHealBehavior" and saved.behaviors[1].roll == "9" and Equal(saved.behaviors[1].extra, { keep = true }),
+    "a moved and edited step is written into its own saved step")
+Check(Equal(saved.behaviors[2], nested.behaviors[1]), "and the step it was put before is untouched")
+
+--a step moved from the top list into a nested one.
+model = BERecordCache.Open(nested, host)
+local movedIn = table.remove(model.blocks, 1)
+table.insert(model.blocks[1].bodies.steps, movedIn)
+saved = BERecordCache.Save(model, nested, host)
+Check(#saved.behaviors == 1 and #saved.behaviors[1].inner.behaviors == 2, "a step moved into a nested list is saved there")
+Check(Equal(saved.behaviors[1].inner.behaviors[1], nested.behaviors[2].inner.behaviors[1])
+    and Equal(saved.behaviors[1].inner.behaviors[2], nested.behaviors[1]), "both steps in the nested list are saved as themselves")
+Check(#g_errors == errorsBefore, "moving steps between lists reports no errors")
+
+--a new block whose writer fails cannot be kept as saved, so the save says so
+--and the editor leaves the record unsaved instead of losing the block.
+heal.write = function() error("broken") end
+model = BERecordCache.Open(record, host)
+model.blocks[#model.blocks + 1] = { block = "t.heal", values = { amount = "2" } }
+local _, failure = BERecordCache.Save(model, record, host)
+Check(type(failure) == "string", "a new block that cannot be written fails the save")
+heal.write = realWrite
+model = BERecordCache.Open(record, host)
+model.blocks[#model.blocks + 1] = { block = "t.heal", values = { amount = "2" } }
+_, failure = BERecordCache.Save(model, record, host)
+Check(failure == nil, "and a save that writes every block reports no failure")
+
 print("block_recordcache_test: " .. g_checks .. " checks passed")

@@ -4030,15 +4030,15 @@ Block.RegisterBehaviorBlock{
         applyto = {
             kind = "choice",
             default = "all",
-            options = {
-                { id = "all", text = "all creatures" },
-                { id = "allother", text = "all other creatures" },
-                { id = "selfandfriends", text = "you and your allies" },
-                { id = "friends", text = "your allies" },
-                { id = "enemies", text = "enemies" },
-                { id = "sametype", text = "creatures of the same type" },
-                { id = "othertype", text = "creatures of another type" },
-            },
+            options = Block.WordedOptions(Aura.ApplyOptions, {
+                all = "all creatures",
+                allother = "all other creatures",
+                selfandfriends = "you and your allies",
+                friends = "your allies",
+                enemies = "enemies",
+                sametype = "creatures of the same type",
+                othertype = "creatures of another type",
+            }),
         },
         duration = {
             kind = "choice",

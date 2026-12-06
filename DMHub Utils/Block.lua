@@ -12,16 +12,9 @@ local mod = dmhub.GetModLoading()
                           sentence = { "Deal ", { slot = "amount" }, " damage." },
                           slots = { amount = { kind = "number", default = 2 } } }
 
- The editor UI (the Block Editor mod) only reads these. Three rules hold for
- every registry:
-
-  * Entries are keyed by id, and registering an id again replaces the entry,
-    so reloading a file is safe.
-  * Lists are built when asked for (Block.All), not at load, so entries from
-    mods that load later are included. The editor calls Block.Gather() when
-    it opens.
-  * A bad registration is reported with dmhub.Error and skipped; it never
-    throws, so one mistake cannot stop a rules file loading.
+ The editor UI (the Block Editor mod) only reads these. Registering an id
+ again replaces the entry, lists are built when asked for (so later mods are
+ included), and a bad registration is logged and skipped, never thrown.
 ]]
 
 --- One part of a block's sentence: plain text, a slot the author can change, or
@@ -34,6 +27,7 @@ local mod = dmhub.GetModLoading()
 --- @field default any the value a new block starts with; a list of option ids for "many"
 --- @field options? {id: string, text: string, group?: integer|string, disabled?: string}[]|fun(value?: any, values?: table): {id: string, text: string, group?: integer|string, disabled?: string}[] the choices of a "choice" or "many" slot, or the suggestions of a "formula" (disabled: why a choice can't be picked now, shown faded under it); a function is asked each time with the slot's value and the row's other values, for lists read from data tables or choices that build on the value or depend on another slot. A change of group draws a line in the menu, or a heading in a searchable picker when the group is words
 --- @field style? string how its word looks: "formula" draws it in the mono font
+--- @field typed? {text: string, start: string, accept: fun(text: string): any} a "choice" slot that also takes a typed value: the menu entry's words ("Number..."), what the box starts with, and accept, which returns the value to keep or nil when the text is not one
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
 --- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
 --- @field help? string one line in the amount picker on what this box is for
@@ -62,6 +56,7 @@ local mod = dmhub.GetModLoading()
 --- @field group string a BlockGroup id
 --- @field label string its name on the shelf
 --- @field desc? string hover text on the shelf
+--- @field search? string other words a search finds it by ("stamina recover" for Heal)
 --- @field sentence BlockSentencePart[]
 --- @field slots? table<string, BlockSlot> by the slot ids the sentence names
 --- @field fits? string[] the kinds of list it may go in ("step", "tier"); any list when absent
@@ -107,7 +102,6 @@ local mod = dmhub.GetModLoading()
 --- @field optional? boolean marked "optional" in its header
 --- @field rows? BlockHeaderRow[] fixed rows, drawn as one coloured group
 --- @field summary? fun(model: table): string|nil a line under the rows that says what they add up to
---- @field addText? string a dashed "add" row, for a list that is empty until the author adds to it
 --- @field stack? string the model field holding this section's list of blocks ("blocks")
 --- @field fits? string the kind of list the stack is ("step")
 --- @field stackAddText? string the "add" row under the stack
@@ -144,7 +138,6 @@ local mod = dmhub.GetModLoading()
 --- @field title? string the window's title ("Edit Ability")
 --- @field header? string[] the fixed "what it is" rows
 --- @field sections? BlockHostSection[] the page's sections, in order
---- @field kindChoice? {label: string, field: string, options: {id: string, text: string}[]} a switch at the top of the page ("This is an ability / a triggered ability")
 --- @field toolbar? {label: string, field: string, options: {id: string, text: string}[]} a dropdown in the title bar ("Belongs to")
 --- @field shelfSections? {title: string, fits: string, folded?: boolean}[] the shelf's sections when it has no categories: each lists the blocks that fit one kind of list; folded ones start closed
 --- @field shelfCommon? string[] block ids shown first on the shelf, most-used first by category ("Common")
@@ -156,7 +149,7 @@ local mod = dmhub.GetModLoading()
 --- @field card? fun(model: table, record?: table): BlockCard the book-style card for the side panel; record is the one opened, when there is one
 --- @field cardLines? fun(saved: table, model?: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
 --- @field checks? fun(model: table, record?: table): BlockCheck[] problems and notes about the record
---- @field demo? table a ready-made model, opened when the editor has no record (developers)
+--- @field demo? table a ready-made model, used by the tests' sample host
 --- @field fields? table<string, BlockField> the record's own fields, by the header slot that shows them
 --- @field stepsField? string the record field holding its list of steps ("behaviors")
 --- @field partner? BlockPartner a second record edited with this one (a trigger's card)
@@ -435,11 +428,7 @@ end
 --- The names of the registries, for tools and tests.
 --- @return string[]
 function Block.Kinds()
-    local result = {}
-    for i, kind in ipairs(KINDS) do
-        result[i] = kind
-    end
-    return result
+    return DeepCopy(KINDS)
 end
 
 --- @param entry BlockGroup
@@ -665,7 +654,7 @@ end
 
 --Registries whose entries are alternatives in one list (a stat menu): once a
 --real entry is declared, the stub entries leave the list (Block.Get still
---finds them, for the stub demo).
+--finds them by id).
 local STUBS_GIVE_WAY = { stat = true, test = true }
 
 --- Every entry of a registry, ordered by `order` (absent = 1000) and then by
@@ -724,16 +713,16 @@ function Block.Get(kind, id)
         return nil
     end
     local entry = entries[id]
-    if entry ~= nil then
+    if entry ~= nil and not entry.stub then
         return entry
     end
-    --not registered directly: it may come from a source.
+    --a stub, or not registered directly: a source may declare the real one.
     for _, candidate in ipairs(Block.All(kind)) do
         if candidate.id == id then
             return candidate
         end
     end
-    return nil
+    return entry
 end
 
 --- @param id string
@@ -746,6 +735,19 @@ end
 --- @return BlockDecl|nil
 function Block.GetBlock(id)
     return Block.Get("block", id) --[[@as BlockDecl|nil]]
+end
+
+--- The wrapper a block stands for (such as "Only if"), or nil for an ordinary block.
+--- @param blockId string
+--- @return BlockWrapper|nil
+function Block.WrapperFor(blockId)
+    for _, wrapper in ipairs(Block.All("wrapper")) do
+        --- @cast wrapper BlockWrapper
+        if wrapper.block == blockId then
+            return wrapper
+        end
+    end
+    return nil
 end
 
 --- Whether a block's own fits take a kind of list (none listed takes any).
@@ -835,13 +837,9 @@ function Block.Instantiate(blockId)
     end
     local values = {}
     for slotId, slot in pairs(decl.slots or {}) do
-        --a list default is copied, so two blocks never share one table.
+        --a table default is copied, so two blocks never share one table.
         if type(slot.default) == "table" then
-            local copy = {}
-            for i, item in ipairs(slot.default) do
-                copy[i] = item
-            end
-            values[slotId] = copy
+            values[slotId] = DeepCopy(slot.default)
         else
             values[slotId] = slot.default
         end
@@ -863,21 +861,29 @@ function Block.Instantiate(blockId)
 end
 
 --- A stable string for a plain value: tables by sorted keys, so two equal
---- values always give the same string.
+--- values always give the same string. Strings are quoted, so a string that
+--- contains "," or "=" can never read as two entries.
 --- @param value any
 --- @return string
 local function Signature(value)
+    if type(value) == "string" then
+        return string.format("%q", value)
+    end
     if type(value) ~= "table" then
         return type(value) .. ":" .. tostring(value)
     end
+    --- @type table<string, any> each key's own signature -> its value
+    local byKey = {}
     local keys = {}
-    for key in pairs(value) do
-        keys[#keys + 1] = key
+    for key, item in pairs(value) do
+        local keySignature = Signature(key)
+        byKey[keySignature] = item
+        keys[#keys + 1] = keySignature
     end
-    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    table.sort(keys)
     local parts = {}
-    for i, key in ipairs(keys) do
-        parts[i] = tostring(key) .. "=" .. Signature(value[key])
+    for i, keySignature in ipairs(keys) do
+        parts[i] = keySignature .. "=" .. Signature(byKey[keySignature])
     end
     return "{" .. table.concat(parts, ",") .. "}"
 end
@@ -1053,7 +1059,6 @@ end
 ----------------------------------------------------------------------------
 -- The shared colour groups: literal hex, each at least 5:1
 -- under white text, with a Phosphor glyph the codex ships (phosphor/<glyph>.png).
--- A meaning the plan gives two glyphs or colours is two groups here.
 ----------------------------------------------------------------------------
 
 Block.RegisterGroup{ id = "stats", text = "Stats", color = "#3c5fa8", glyph = "gauge", order = 10, desc = "Change a stat, characteristics, speed." }

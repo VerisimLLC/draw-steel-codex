@@ -5429,8 +5429,32 @@ local function _rebuildInPlace(root, regenerate)
     end
 end
 
---- The tab choice as a two-way toggle, for the ability dialog's title bar. As
---- the tabs do, it asks first when the tab being left has unsaved changes.
+--- Switches the editor to another tab. The tab being left is asked first: if
+--- it has unsaved changes it shows "Save your changes?" and the switch waits
+--- for the author's answer.
+--- @param record table the tab chosen is remembered for it
+--- @param id string the tab to show
+--- @param getRoot fun(): Panel|nil
+--- @param regenerate fun(): Panel builds the whole editor again, on the newly chosen tab
+--- @return boolean waiting true when the switch waits for that answer
+local function _switchTab(record, id, getRoot, regenerate)
+    local root = getRoot()
+    local ask = { handled = false, proceed = function()
+        g_chosenView[record] = id
+        if root ~= nil and root.valid then
+            _rebuildInPlace(root, regenerate)
+        end
+    end }
+    if root ~= nil and root.valid then
+        root:FireEventTree("beforeClose", ask)
+    end
+    if not ask.handled then
+        ask.proceed()
+    end
+    return ask.handled
+end
+
+--- The tab choice as a two-way toggle, for the ability dialog's title bar.
 --- @param record table
 --- @param views AbilityEditorView[]
 --- @param currentId string
@@ -5442,9 +5466,9 @@ local function _viewToggle(record, views, currentId, getRoot, regenerate)
     for _, view in ipairs(views) do
         options[#options + 1] = { id = view.id, text = view.label }
     end
-    options[#options + 1] = { id = "advanced", text = "Advanced" }
+    options[#options + 1] = { id = "advanced", text = "Advanced editor" }
     return gui.EnumeratedSliderControl{
-        width = 110 * #options,
+        width = 130 * #options,
         valign = "center",
         options = options,
         value = currentId,
@@ -5453,21 +5477,9 @@ local function _viewToggle(record, views, currentId, getRoot, regenerate)
             if id == currentId then
                 return
             end
-            local root = getRoot()
-            local ask = { handled = false, proceed = function()
-                g_chosenView[record] = id
-                if root ~= nil and root.valid then
-                    _rebuildInPlace(root, regenerate)
-                end
-            end }
-            if root ~= nil and root.valid then
-                root:FireEventTree("beforeClose", ask)
-            end
-            if ask.handled then
-                --it waits for "Save your changes?": the toggle shows the open tab until then.
+            if _switchTab(record, id, getRoot, regenerate) then
+                --the toggle shows the open tab until the author answers.
                 element.value = currentId
-            else
-                ask.proceed()
             end
         end,
     }
@@ -5492,6 +5504,8 @@ local function _headerParts(hide, grow, title, subtitle, makeToggle)
         --the tab's own buttons for the title bar (the Simple editor's Undo, Redo and
         --Save), found now: switching the record's kind replaces that editor.
         local tools = nil
+        --asks that editor for the name as typed so far, so the title follows it before a Save.
+        local liveName = nil
         if grow.valid then
             grow.selfStyle.height = "100%"
             for _, child in ipairs(grow.children) do
@@ -5499,9 +5513,12 @@ local function _headerParts(hide, grow, title, subtitle, makeToggle)
                 if type(data) == "table" and data.headerTools ~= nil then
                     tools = data.headerTools()
                 end
+                if type(data) == "table" and data.headerName ~= nil then
+                    liveName = data.headerName
+                end
             end
         end
-        return { title = title, subtitle = subtitle, toggle = makeToggle ~= nil and makeToggle() or nil, tools = tools }
+        return { title = title, subtitle = subtitle, toggle = makeToggle ~= nil and makeToggle() or nil, tools = tools, liveName = liveName }
     end
 end
 
@@ -5526,6 +5543,7 @@ local function _viewTabs(record, views, currentId, getRoot, regenerate)
             --as wide as its words, so "Advanced editor" stays on one line.
             width = "auto",
             hpad = 16,
+            borderBox = true,
             textWrap = false,
             linger = entry.tooltip ~= nil and function(element)
                 gui.Tooltip(entry.tooltip)(element)
@@ -5542,20 +5560,7 @@ local function _viewTabs(record, views, currentId, getRoot, regenerate)
                 if entry.id == currentId then
                     return
                 end
-                local root = getRoot()
-                --the tab being left may have unsaved changes: it asks before the switch.
-                local ask = { handled = false, proceed = function()
-                    g_chosenView[record] = entry.id
-                    if root ~= nil and root.valid then
-                        _rebuildInPlace(root, regenerate)
-                    end
-                end }
-                if root ~= nil and root.valid then
-                    root:FireEventTree("beforeClose", ask)
-                end
-                if not ask.handled then
-                    ask.proceed()
-                end
+                _switchTab(record, entry.id, getRoot, regenerate)
             end,
         }
     end
@@ -5567,6 +5572,22 @@ local function _viewTabs(record, views, currentId, getRoot, regenerate)
         lmargin = 16,
         children = tabs,
     }
+end
+
+--- What a view calls to send the author to the Advanced editor tab (for a
+--- step it cannot show). It switches at once, without asking to save.
+--- @param record table
+--- @param getRoot fun(): Panel|nil
+--- @param regenerate fun(): Panel
+--- @return fun()
+local function _showAdvanced(record, getRoot, regenerate)
+    return function()
+        g_chosenView[record] = "advanced"
+        local root = getRoot()
+        if root ~= nil and root.valid then
+            _rebuildInPlace(root, regenerate)
+        end
+    end
 end
 
 --- The editor around a set of tabs.
@@ -5689,14 +5710,7 @@ local function _viewRoot(ability, opts, views, view)
         subtitle = "Ability Editor",
         regenerate = regenerate,
     }, function(getRoot)
-        --showAdvanced lets the view send the author to this editor's tab (a step it cannot show).
-        return _viewBody(ability, view, function()
-            g_chosenView[ability] = "advanced"
-            local root = getRoot()
-            if root ~= nil and root.valid then
-                _rebuildInPlace(root, regenerate)
-            end
-        end, { owner = opts.owner, kindChanged = opts.kindChanged }, getRoot)
+        return _viewBody(ability, view, _showAdvanced(ability, getRoot, regenerate), { owner = opts.owner, kindChanged = opts.kindChanged }, getRoot)
     end)
 end
 
@@ -5726,13 +5740,7 @@ function AbilityEditor.WrapWithViews(record, args)
         if chosen == nil then
             return buildAdvanced()
         end
-        return _viewBody(record, chosen, function()
-            g_chosenView[record] = "advanced"
-            local root = getRoot()
-            if root ~= nil and root.valid then
-                _rebuildInPlace(root, args.regenerate)
-            end
-        end, args.viewOptions, getRoot)
+        return _viewBody(record, chosen, _showAdvanced(record, getRoot, args.regenerate), args.viewOptions, getRoot)
     end)
 end
 

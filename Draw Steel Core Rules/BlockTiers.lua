@@ -4,29 +4,12 @@ local mod = dmhub.GetModLoading()
  BlockTiers: reads a power roll tier ("3 + M damage; M < weak, slowed (save ends)")
  into segments the Block Editor shows as blocks, and writes segments back to text.
 
- A tier is split on ";". Each part is offered to the tier rules in order; the
- first whose match returns values wins. A part no rule reads becomes a "todo"
- segment holding its words, so nothing is ever lost:
-
-     local segments = Block.ParseTier("3 + M damage; slide 2")
-     -- { {kind = "damage", values = {base = "3", characteristic = "M", ...}, text = "3 + M damage"},
-     --   {kind = "forced", values = {movement = "slide", distance = "2"}, text = " slide 2"} }
+     local segments = Block.ParseTier("3 + M damage; slide 2")  -- one segment per part
      Block.CompileTier(segments) --> "3 + M damage; slide 2" (exactly what was read)
 
- A segment whose values were not changed writes back its original text, so an
- unedited tier always saves byte-identical. A changed one is written by its
- rule's compile, keeping the spaces and period that were around it.
-
- The second half shows the segments as tier blocks (Block.TierInstances and
- Block.TierText), for the power roll block and any block that holds tiers.
-
- It is Draw Steel's grammar, so it lives in Draw Steel Core Rules and loads
- before the files that declare tier blocks (MCDMAbilityBehavior.lua,
- MCDMAbilityRollBehavior.lua).
-
- Rules are data: a rules file can add or replace one (by id) with
- Block.RegisterTierRule. The grammar here is ported from the design prototype
- (ui-mockup/ability-blocks-stack.html, parseTierText and compileTier).
+ A part no rule reads becomes a "todo" segment holding its words, and a segment
+ nobody changed writes back its saved text, so an unedited tier saves identical.
+ Rules are data: Block.RegisterTierRule adds one, or replaces the one with its id.
 ]]
 
 --- One part of a tier, between semicolons.
@@ -37,6 +20,7 @@ local mod = dmhub.GetModLoading()
 --- @field lead? string the spaces before the part's words ("" for a new segment)
 --- @field trail? string the period and spaces after its words
 --- @field openSignature? string the values as read, so an unchanged segment writes back its text
+--- @field valuesSignature? string the values its tier block showed when opened (set on a block's saved copy)
 
 --- A way to read one kind of tier part.
 --- @class BlockTierRule
@@ -120,11 +104,12 @@ end
 --- @class BlockTierName
 --- @field id string
 --- @field name string
+--- @field indefinite? boolean a condition that needs no duration (grabbed); nil when not known
 
 --- @class BlockTierRider
 --- @field id string
 --- @field condition string the condition id it belongs to
---- @field words string how it reads after the condition ("and cannot stand")
+--- @field words string how it reads after the condition ("and can't stand")
 
 --- @class BlockTierLookups
 --- @field conditions fun(): BlockTierName[]
@@ -136,18 +121,18 @@ Block.TierLookups = {
     conditions = function()
         local result = {}
         for id, row in unhidden_pairs(dmhub.GetTable(CharacterCondition.tableName) or {}) do
-            result[#result + 1] = { id = id, name = row.name }
+            result[#result + 1] = { id = id, name = row.name, indefinite = row:try_get("indefiniteDuration", false) == true }
         end
         return result
     end,
     riders = function()
         local result = {}
         for id, row in unhidden_pairs(dmhub.GetTable(CharacterCondition.ridersTableName) or {}) do
+            --the game only finds a rider in tier text by these words, so one without them is left out.
             local text = row:try_get("powerTableText")
-            if text == nil or text == "" then
-                text = row.name
+            if type(text) == "string" and text ~= "" then
+                result[#result + 1] = { id = id, condition = row:try_get("condition") or "", words = text }
             end
-            result[#result + 1] = { id = id, condition = row:try_get("condition") or "", words = text }
         end
         return result
     end,
@@ -177,16 +162,15 @@ if dmhub.RegisterEventHandler ~= nil then
     end)
 end
 
---- How a rider reads after its condition: lower case, starting "and " or "with ",
---- and "can't" spelled "cannot" (the spelling both sides are compared in).
+--- A rider's words in the form two spellings are compared in, never written:
+--- lower case, letters, digits and spaces only, "cannot" as "cant", and without
+--- a leading "and " or "with ".
 --- @param words string
 --- @return string
 local function RiderWords(words)
     local text = string.lower(words or "")
-    text = text:gsub("can't", "cannot"):gsub("can not", "cannot")
-    if text:find("^and ") == nil and text:find("^with ") == nil then
-        text = "and " .. text
-    end
+    text = text:gsub("can not", "cannot"):gsub("cannot", "cant"):gsub("[^a-z0-9 ]", "")
+    text = text:gsub("^and ", ""):gsub("^with ", "")
     return text
 end
 
@@ -232,6 +216,13 @@ end
 -- Parsing and compiling.
 ----------------------------------------------------------------------------
 
+--- Whether a value is a nested tier segment.
+--- @param value any
+--- @return boolean
+local function _isSegment(value)
+    return type(value) == "table" and type(value.kind) == "string" and type(value.values) == "table"
+end
+
 --- A stable string for a value, so "were these values changed?" is one compare.
 --- A nested segment counts by its kind and values only.
 --- @param value any
@@ -240,7 +231,7 @@ local function Signature(value)
     if type(value) ~= "table" then
         return type(value) .. ":" .. tostring(value)
     end
-    if type(value.kind) == "string" and type(value.values) == "table" then
+    if _isSegment(value) then
         return "seg(" .. value.kind .. "|" .. Signature(value.values) .. ")"
     end
     local keys = {}
@@ -285,16 +276,25 @@ function Block.ParseTierSegment(words)
     return segment
 end
 
---- A tier's text as segments, one per part between semicolons.
+--- A tier's text as segments, one per part between semicolons. The game stops
+--- reading a tier at a "#" that starts it or follows a space, so the part holding
+--- that "#" runs to the end of the tier, later semicolons included.
 --- @param text string
 --- @return BlockTierSegment[]
 function Block.ParseTier(text)
     local segments = {}
     text = text or ""
+    local stopMark = nil
+    if text:sub(1, 1) == "#" then
+        stopMark = 1
+    else
+        local space = text:find(" #", 1, true)
+        stopMark = space ~= nil and space + 1 or nil
+    end
     local start = 1
     while true do
         local stop = text:find(";", start, true)
-        if stop == nil then
+        if stop == nil or (stopMark ~= nil and stop > stopMark) then
             segments[#segments + 1] = Block.ParseTierSegment(text:sub(start))
             break
         end
@@ -354,10 +354,8 @@ function Block.TierSegmentHasTodo(segment)
         return true
     end
     for _, value in pairs(segment.values or {}) do
-        if type(value) == "table" and type(value.kind) == "string" and type(value.values) == "table" then
-            if Block.TierSegmentHasTodo(value) then
-                return true
-            end
+        if _isSegment(value) and Block.TierSegmentHasTodo(value) then
+            return true
         end
     end
     return false
@@ -389,17 +387,6 @@ function Block.DamageTypes()
     return result
 end
 
---- @param word string lower case
---- @return boolean
-local function IsDamageType(word)
-    for _, damageType in ipairs(Block.DamageTypes()) do
-        if damageType == word then
-            return true
-        end
-    end
-    return false
-end
-
 --- Reads what follows a damage amount: "[type] damage [(added)]".
 --- @param rest string lower case
 --- @return {damageType: string, added: boolean}|nil
@@ -409,7 +396,7 @@ local function ReadDamageTail(rest)
     if after == nil then
         local word
         word, after = rest:match("^%s*(%a+)%s+damage(.*)$")
-        if word == nil or not IsDamageType(word) then
+        if word == nil or not table.contains(Block.DamageTypes(), word) then
             return nil
         end
         damageType = word
@@ -527,6 +514,16 @@ local function ReadCharacteristicChoice(text)
     return letters
 end
 
+--- "M or A", "M, R, I, or P": a choice of characteristic letters as the book writes it.
+--- @param letters string[]
+--- @return string
+local function CharacteristicChoice(letters)
+    if #letters <= 2 then
+        return table.concat(letters, " or ")
+    end
+    return table.concat(letters, ", ", 1, #letters - 1) .. ", or " .. letters[#letters]
+end
+
 --Kit damage: "5 + M or A damage", "3 + M, R, I, or P holy damage" (the
 --characteristic the roll used).
 Block.RegisterTierRule{
@@ -550,14 +547,7 @@ Block.RegisterTierRule{
         return { base = base, characteristics = letters, damageType = tail.damageType }
     end,
     compile = function(values)
-        local letters = values.characteristics or {}
-        local choice
-        if #letters <= 2 then
-            choice = table.concat(letters, " or ")
-        else
-            choice = table.concat(letters, ", ", 1, #letters - 1) .. ", or " .. letters[#letters]
-        end
-        return tostring(values.base) .. " + " .. choice .. DamageTail(values)
+        return tostring(values.base) .. " + " .. CharacteristicChoice(values.characteristics or {}) .. DamageTail(values)
     end,
 }
 
@@ -590,6 +580,53 @@ Block.RegisterTierRule{
     end,
 }
 
+--- The amount of a damage segment as the one formula its block shows: "3 + M",
+--- "{2*Reason}", "5 + M or A".
+--- @param values table damage, formulaDamage or kitDamage values
+--- @return string
+function Block.TierDamageAmount(values)
+    if values.formula ~= nil then
+        return "{" .. tostring(values.formula) .. "}"
+    end
+    local amount = tostring(values.base or "0")
+    if type(values.characteristics) == "table" then
+        return amount .. " + " .. CharacteristicChoice(values.characteristics)
+    elseif values.characteristic ~= nil then
+        return amount .. " + " .. tostring(values.characteristic)
+    end
+    return amount
+end
+
+--- Whether the game reads a damage amount as written: a number, a number plus a
+--- characteristic letter or a choice of letters, or a formula already in braces.
+--- @param amount string
+--- @return boolean
+local function IsPlainAmount(amount)
+    if amount:match("^%d+$") ~= nil or amount:match("^%b{}$") ~= nil then
+        return true
+    end
+    local letters = amount:match("^%d+%s*%+%s*(.+)$")
+    if letters == nil then
+        return false
+    end
+    return letters:match("^[MARIPmarip]$") ~= nil or ReadCharacteristicChoice(letters) ~= nil
+end
+
+--- The tier words for a damage block: "3 + M fire damage", "{2 * Reason} damage (added)".
+--- Any other formula the author typed is put in braces, the only way the game reads one.
+--- @param values {amount?: any, damageType?: string}
+--- @param added boolean damage added to the ability's own, written "(added)"
+--- @return string
+function Block.TierDamageWords(values, added)
+    local amount = string.match(tostring(values.amount or ""), "^%s*(.-)%s*$")
+    if amount == "" then
+        amount = "0"
+    elseif not IsPlainAmount(amount) then
+        amount = "{" .. amount .. "}"
+    end
+    return amount .. DamageTail{ damageType = values.damageType, added = added }
+end
+
 --Longest first, so "vertical push straight up" is not read as "vertical push".
 local g_forcedMovements = { "vertical push straight up", "vertical push", "vertical pull", "vertical slide", "push", "pull", "slide" }
 
@@ -617,8 +654,10 @@ Block.RegisterTierRule{
     end,
 }
 
-local g_numberWords = { one = 1, two = 2, three = 3, four = 4 }
-local g_surgeWords = { [1] = "one surge", [2] = "two surges", [3] = "three surges" }
+--The game reads a surge count as a word up to six, or as one digit.
+local g_numberWords = { one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
+local g_surgeWords = { "one surge", "two surges", "three surges", "four surges", "five surges", "six surges" }
+local MAX_SURGES = 9
 
 --"the target gains two surges".
 Block.RegisterTierRule{
@@ -630,18 +669,22 @@ Block.RegisterTierRule{
         if count == nil then
             return nil
         end
-        local number = g_numberWords[count] or tonumber(count:match("^%d+$") or "")
+        local number = g_numberWords[count] or tonumber(count:match("^%d$") or "")
         if number == nil then
             return nil
         end
         return { count = number }
     end,
     compile = function(values)
-        return "the target gains " .. (g_surgeWords[values.count] or (tostring(values.count) .. " surges"))
+        --a count the game cannot read (ten or more, or not a number) is brought into what it can.
+        local count = math.floor(tonumber(values.count) or 1)
+        count = math.max(1, math.min(MAX_SURGES, count))
+        return "the target gains " .. (g_surgeWords[count] or (tostring(count) .. " surges"))
     end,
 }
 
---Card text the game does not apply: "#Director loses 2 Malice".
+--Card text the game does not apply: "#Director loses 2 Malice". It holds the
+--rest of the tier, since the game reads nothing after the "#".
 Block.RegisterTierRule{
     id = "note",
     order = 70,
@@ -671,7 +714,8 @@ local function SplitDuration(text)
 end
 
 --A condition, with an optional rider and duration: "slowed (save ends)",
---"prone and can't stand (EoT)", "taunted".
+--"prone and can't stand (EoT)", "grabbed". A condition alone needs a duration
+--unless it is one that lasts until removed, as in the game.
 Block.RegisterTierRule{
     id = "condition",
     order = 80,
@@ -681,23 +725,19 @@ Block.RegisterTierRule{
         local index = Index()
         local condition = index.conditionsByName[lower]
         if condition ~= nil then
+            if duration == nil and condition.indefinite == false then
+                return nil
+            end
             return { condition = condition.id, duration = duration }
         end
-        --"<condition> and/with <rider>": a rider must belong to that condition.
-        local wanted = lower:gsub("can't", "cannot"):gsub("can not", "cannot")
+        --"<condition> <rider>": a rider must belong to that condition.
         for _, candidate in ipairs(index.conditionList) do
             local name = string.lower(candidate.name)
-            if wanted:sub(1, #name + 1) == name .. " " then
-                local riderWords = wanted:sub(#name + 2)
-                if riderWords:find("^and ") ~= nil or riderWords:find("^with ") ~= nil then
-                    local bare = "and " .. riderWords:gsub("^and ", ""):gsub("^with ", "")
-                    for _, rider in ipairs(index.riders) do
-                        if rider.condition == candidate.id then
-                            local known = RiderWords(rider.words)
-                            if known == riderWords or known == bare then
-                                return { condition = candidate.id, rider = rider.id, duration = duration }
-                            end
-                        end
+            if lower:sub(1, #name + 1) == name .. " " then
+                local wanted = RiderWords(lower:sub(#name + 2))
+                for _, rider in ipairs(index.riders) do
+                    if rider.condition == candidate.id and RiderWords(rider.words) == wanted then
+                        return { condition = candidate.id, rider = rider.id, duration = duration }
                     end
                 end
             end
@@ -710,14 +750,25 @@ Block.RegisterTierRule{
         local words = string.lower(condition ~= nil and condition.name or tostring(values.condition))
         local rider = values.rider ~= nil and index.ridersById[values.rider] or nil
         if rider ~= nil then
-            words = words .. " " .. RiderWords(rider.words)
+            --the rider's own words: the game finds it by them, so they are not respelled.
+            words = words .. " " .. string.lower(rider.words)
         end
-        if values.duration ~= nil then
+        --a duration shared with the condition after it ("bleeding and slowed (save ends)") is written there.
+        if values.duration ~= nil and not values.sharedDuration then
             words = words .. " (" .. values.duration .. ")"
         end
         return words
     end,
 }
+
+--- Whether the game ignores a condition written with no duration and no rider
+--- ("slowed"): true unless it is one that lasts until removed ("grabbed").
+--- @param conditionId any
+--- @return boolean
+function Block.TierConditionNeedsDuration(conditionId)
+    local condition = Index().conditionsById[conditionId]
+    return condition ~= nil and condition.indefinite == false
+end
 
 --An ongoing effect from the compendium, by name, with a duration:
 --"jaws of death (save ends)".
@@ -753,6 +804,16 @@ Block.RegisterTierRule{
         end
         local firstSegment = Block.ParseTierSegment(first)
         local secondSegment = Block.ParseTierSegment(second)
+        --"bleeding and slowed (save ends)": one duration for both conditions.
+        if firstSegment.kind == "todo" and secondSegment.kind == "condition" and secondSegment.values.duration ~= nil then
+            local shared = Block.ParseTierSegment(first .. " (" .. secondSegment.values.duration .. ")")
+            if shared.kind == "condition" then
+                shared.values.sharedDuration = true
+                shared.text, shared.lead, shared.trail = firstSegment.text, firstSegment.lead, firstSegment.trail
+                shared.openSignature = Signature(shared)
+                firstSegment = shared
+            end
+        end
         if Block.TierSegmentHasTodo(firstSegment) or Block.TierSegmentHasTodo(secondSegment)
             or firstSegment.kind == "empty" or secondSegment.kind == "empty" then
             return nil
@@ -771,25 +832,6 @@ Block.RegisterTierRule{
 -- after the value they came from.
 ----------------------------------------------------------------------------
 
---- Whether a value is a nested tier segment.
---- @param value any
---- @return boolean
-local function _isSegment(value)
-    return type(value) == "table" and type(value.kind) == "string" and type(value.values) == "table"
-end
-
---- @param list string[]
---- @param value string
---- @return boolean
-local function _has(list, value)
-    for _, item in ipairs(list or {}) do
-        if item == value then
-            return true
-        end
-    end
-    return false
-end
-
 --- The tier block for a segment: the first whose tier info takes its kind.
 --- @param segment BlockTierSegment
 --- @return BlockDecl|nil
@@ -797,7 +839,7 @@ local function _tierBlockFor(segment)
     for _, decl in ipairs(Block.All("block")) do
         --- @cast decl BlockDecl
         local info = decl.tier
-        if info ~= nil and _has(info.kinds, segment.kind) then
+        if info ~= nil and table.contains(info.kinds or {}, segment.kind) then
             local ok, accepted = true, true
             if info.accepts ~= nil then
                 ok, accepted = pcall(info.accepts, segment.values)
@@ -884,7 +926,7 @@ function Block.TierSegmentOf(instance)
         end
     end
     local kind = info.kinds[1]
-    if saved ~= nil and _has(info.kinds, saved.kind) then
+    if saved ~= nil and table.contains(info.kinds or {}, saved.kind) then
         kind = saved.kind
     end
     --an empty part the author typed words into is words now.

@@ -1,24 +1,13 @@
 local mod = dmhub.GetModLoading()
 
 --[[
-    The Block Editor's window and controller: BlockEditor.Open / Routes.
+    The Block Editor's window and its controller panel (BlockEditor.CreatePanel
+    and BlockEditor.Open). The controller holds the editing state, runs every
+    change through it, and tells the panels below to redraw.
 
-    The root panel is the controller (see the design notes at the top of
-    BlockEditor.lua). It holds data = { state, host }, runs every change
-    through BEState, and fires refreshEditorState down its tree.
-
-    The window has a title bar
-    (title, Simple / Advanced editor tabs, the host's dropdown, Paste text,
-    Undo), a strip of section names, then three columns: the page (BEPage),
-    the shelf (BEShelf) and the checks and card (BESidePanel).
-
-    With no record it opens the first host's demo record (the stub ability).
-    A record is read into blocks by BERecordCache from a private copy, so
-    every save starts from the record as it was opened (undo after a save
-    still works). Each save writes a fresh copy into the live record; the
-    window then uploads it through its host's upload, while an embedded
-    editor (the ability editor's Simple tab) leaves uploading to the editor
-    around it.
+    A record is read into blocks from a private copy. Nothing is written until
+    the author saves; a Save writes into the live record and uploads it through
+    the host, or leaves the upload to the editor around it (the Simple tab).
 ]]
 
 local T = UIText.T
@@ -55,31 +44,12 @@ if abilityEditor ~= nil and abilityEditor.RegisterView ~= nil then
     }
 end
 
---the "Save your changes?" prompt (defined below CanOpen) and the open editors.
---- @type fun(controller: Panel, proceed: fun())
-local _askToSave
---- @type table<Panel, {state: BEState, record: table|nil}>
-local g_open
-
 local _fireControllerEvent = BlockEditor._fireControllerEvent
 local _getState = BlockEditor._getState
 
 --The event the controller fires for cheap updates (button states) that must
 --not redraw blocks: after an upload, for one.
 local STATUS_EVENT = "refreshEditorStatus"
-
---- The host the developer window opens when it is given no record: the
---- first that declares a demo record (the stub ability host).
---- @return BlockHost|nil
-local function _demoDecl()
-    for _, host in ipairs(Block.All("host")) do
-        --- @cast host BlockHost
-        if host.demo ~= nil then
-            return host
-        end
-    end
-    return nil
-end
 
 --- Copies a saved record into the live one in place, so everything that
 --- holds the live record (its class row, an open editor) sees the change.
@@ -113,10 +83,9 @@ _writeInto = function(live, saved)
     end
 end
 
---- The host an editor saves through. Its records are tracked by model id;
---- the demo (no record) has nothing to save and only logs.
+--- The host an editor saves through. Its records are tracked by model id.
 --- @param decl BlockHost
---- @param options {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table), switch?: table, kindChanged?: fun(container: table)}
+--- @param options {embedded?: boolean, changed?: fun(record: table), switch?: table, kindChanged?: fun(container: table)}
 --- @return BlockEditorHost
 local function _recordHost(decl, options)
     --- @type table<string, table> the live record of each model, by model id
@@ -127,7 +96,6 @@ local function _recordHost(decl, options)
     return {
         id = decl.id,
         decl = decl,
-        immediate = options.embedded == true or options.inPlace == true,
         canWrite = function()
             return true
         end,
@@ -173,21 +141,29 @@ local function _recordHost(decl, options)
         upload = function(source, model)
             local record = live[model.id]
             if source == nil or record == nil then
-                dmhub.Debug(string.format("BLOCKEDITOR:: demo '%s' has %d blocks (nothing to save)", model.name, #model.blocks))
+                --a model with no live record behind it has nothing to write.
                 return true
             end
             --a card that is wanted but cannot be added refuses the whole Save before
             --anything changes, so the edit stays unsaved and shows as a check.
             local partnerSpec = decl.partner
+            --found before the record is written: a renamed record no longer matches its card by name.
+            local partnerBefore = BERecordCache.FindPartner(record, decl)
             if partnerSpec ~= nil and partnerSpec.canCreate ~= nil
                 and BERecordCache.WantsPartner(model, decl)
-                and BERecordCache.FindPartner(record, decl) == nil then
+                and partnerBefore == nil then
                 local reason = partnerSpec.canCreate(record)
                 if reason ~= nil then
-                    error(reason)
+                    error(reason, 0)
                 end
             end
-            local saved = BERecordCache.Save(model, source, decl)
+            if not options.embedded and decl.upload == nil then
+                error("records of this kind cannot be saved from the Block Editor yet", 0)
+            end
+            local saved, failure = BERecordCache.Save(model, source, decl)
+            if failure ~= nil then
+                error(failure, 0)
+            end
             --a field that rebuilds the record as another kind (a trigger's timing) is about to
             --change it: the opener then shows the new kind, as after the kind switch.
             local reshaped = false
@@ -197,24 +173,96 @@ local function _recordHost(decl, options)
                     reshaped = reshaped or (ok and current ~= (model.values or {})[slotId])
                 end
             end
-            local sw = options.switch
+            local switched = options.switch
             local kindSwitch = Block.KindSwitch()
             local kindSaved = false
-            if sw ~= nil and kindSwitch ~= nil then
-                --a switched copy: put the saved record back in its container and write that.
-                local full = kindSwitch.wrap(DeepCopy(sw.base), saved, sw.kind)
-                _writeInto(record, full)
-                sw.base = DeepCopy(full)
-                if sw.kind ~= sw.startKind then
-                    if kindSwitch.afterSave ~= nil then
-                        pcall(kindSwitch.afterSave, record, sw.startKind, sw.kind, sw.stash, sw.start)
+
+            --What the live records were, so a save that fails puts them back: the
+            --live record must never keep edits that were not uploaded.
+            local recordBefore = DeepCopy(record)
+            local partnerCopy = partnerBefore ~= nil and DeepCopy(partnerBefore) or nil
+            local switchedBefore = switched ~= nil and { base = switched.base, startKind = switched.startKind } or nil
+            --- @type table|nil the card this save added
+            local partnerAdded = nil
+            local partnerRemoved = false
+
+            local ok, result = pcall(function()
+                if switched ~= nil and kindSwitch ~= nil then
+                    --a switched copy: put the saved record back in its container and write that.
+                    local full = kindSwitch.wrap(DeepCopy(switched.base), saved, switched.kind)
+                    _writeInto(record, full)
+                    switched.base = DeepCopy(full)
+                    if switched.kind ~= switched.startKind then
+                        if kindSwitch.afterSave ~= nil then
+                            pcall(kindSwitch.afterSave, record, switched.startKind, switched.kind, switched.stash, switched.start)
+                        end
+                        switched.startKind = switched.kind
+                        kindSaved = true
                     end
-                    sw.startKind = sw.kind
-                    kindSaved = true
+                else
+                    _writeInto(record, saved)
                 end
-            else
-                _writeInto(record, saved)
+                --the partner record beside it (a trigger's card): written, added or taken away.
+                if partnerSpec ~= nil then
+                    --a switched copy's card can sit inside the container just rewritten, so look again.
+                    local partner = switched == nil and partnerBefore or BERecordCache.FindPartner(record, decl)
+                    local wanted = BERecordCache.WantsPartner(model, decl)
+                    if wanted and partner == nil and partnerSpec.create ~= nil then
+                        partner = partnerSpec.create(record)
+                        partnerAdded = partner
+                    elseif not wanted and partner ~= nil and partnerSpec.remove ~= nil then
+                        partnerSpec.remove(record, partner)
+                        partnerRemoved = true
+                        partner = nil
+                    end
+                    if partner ~= nil then
+                        local added = partnerAdded ~= nil
+                        local base = (not added and model.partnerSource ~= nil) and model.partnerSource or DeepCopy(partner)
+                        _writeInto(partner, BERecordCache.SavePartner(model, base, decl, added))
+                    end
+                end
+                if options.embedded then
+                    --a changed kind is uploaded now, so sheets and the action bar follow at once;
+                    --where it cannot be (a monster), the editor around still uploads it later.
+                    if kindSaved and decl.upload ~= nil then
+                        local uploaded, err = pcall(decl.upload, record)
+                        if not uploaded then
+                            dmhub.Debug(string.format("BLOCKEDITOR:: kind change not uploaded yet: %s", tostring(err)))
+                        end
+                    end
+                    --the editor around (or behind) this one uploads the record.
+                    if options.changed ~= nil then
+                        options.changed(record)
+                    end
+                    return true
+                end
+                return decl.upload(record) ~= false
+            end)
+
+            if not ok or result == false then
+                _writeInto(record, recordBefore)
+                if switched ~= nil and switchedBefore ~= nil then
+                    switched.base = switchedBefore.base
+                    switched.startKind = switchedBefore.startKind
+                end
+                if partnerSpec ~= nil then
+                    if partnerAdded ~= nil and partnerSpec.remove ~= nil then
+                        pcall(partnerSpec.remove, record, partnerAdded)
+                    elseif partnerRemoved and partnerCopy ~= nil and partnerSpec.create ~= nil then
+                        local madeAgain, again = pcall(partnerSpec.create, record)
+                        if madeAgain and type(again) == "table" then
+                            _writeInto(again, partnerCopy)
+                        end
+                    elseif partnerBefore ~= nil and partnerCopy ~= nil and not partnerRemoved then
+                        _writeInto(partnerBefore, partnerCopy)
+                    end
+                end
+                if not ok then
+                    error(result, 0)
+                end
+                return false
             end
+
             known[model.id] = DeepCopy(record)
             model.savedValues = DeepCopy(model.values)
             --the opener reopens on the new kind (the dialog, the modifier's form): after this save returns.
@@ -227,43 +275,7 @@ local function _recordHost(decl, options)
                     kindChanged(record)
                 end)
             end
-            --the partner record beside it (a trigger's card): written, added or taken away.
-            local spec = decl.partner
-            if spec ~= nil then
-                local live = BERecordCache.FindPartner(record, decl)
-                local wanted = BERecordCache.WantsPartner(model, decl)
-                local added = false
-                if wanted and live == nil and spec.create ~= nil then
-                    live = spec.create(record)
-                    added = live ~= nil
-                elseif not wanted and live ~= nil and spec.remove ~= nil then
-                    spec.remove(record, live)
-                    live = nil
-                end
-                if live ~= nil then
-                    local base = (not added and model.partnerSource ~= nil) and model.partnerSource or DeepCopy(live)
-                    _writeInto(live, BERecordCache.SavePartner(model, base, decl, added))
-                end
-            end
-            if options.embedded or options.inPlace then
-                --a changed kind is uploaded now, so sheets and the action bar follow at once;
-                --where it cannot be (a monster), the editor around still uploads it later.
-                if kindSaved and decl.upload ~= nil then
-                    local ok, err = pcall(decl.upload, record)
-                    if not ok then
-                        dmhub.Debug(string.format("BLOCKEDITOR:: kind change not uploaded yet: %s", tostring(err)))
-                    end
-                end
-                --the editor around (or behind) this one uploads the record.
-                if options.changed ~= nil then
-                    options.changed(record)
-                end
-                return true
-            end
-            if decl.upload == nil then
-                error("records of this kind cannot be saved from the Block Editor yet")
-            end
-            return decl.upload(record) ~= false
+            return true
         end,
     }
 end
@@ -306,11 +318,11 @@ local g_windowPlacement = {
 --- Remembers where the window was moved to (not while it is minimized).
 --- @param window Panel
 function BlockEditor._saveWindowPlacement(window)
-    local w, h = gui.WindowSize(window)
-    if h < WINDOW.MIN_HEIGHT then
+    local width, height = gui.WindowSize(window)
+    if height < WINDOW.MIN_HEIGHT then
         return
     end
-    g_windowPlacement._tmp_location = { x = window.x, y = window.y, width = w, height = h, moved = true }
+    g_windowPlacement._tmp_location = { x = window.x, y = window.y, width = width, height = height, moved = true }
 end
 
 --- Where a new window opens: the last one's place and size, kept on screen,
@@ -323,13 +335,13 @@ local function _windowRect()
     if root ~= nil and root.valid then
         areaWidth, areaHeight = root.renderedWidth, root.renderedHeight
     end
-    local loc = g_windowPlacement:try_get("_tmp_location")
-    local width = math.floor(clamp(loc ~= nil and loc.width or SIZES.EDITOR_WIDTH, WINDOW.MIN_WIDTH, math.max(WINDOW.MIN_WIDTH, areaWidth - 2 * WINDOW.MARGIN)))
-    local height = math.floor(clamp(loc ~= nil and loc.height or SIZES.EDITOR_HEIGHT, WINDOW.MIN_HEIGHT, math.max(WINDOW.MIN_HEIGHT, areaHeight - 2 * WINDOW.MARGIN)))
-    if loc ~= nil and loc.x ~= nil and loc.y ~= nil then
+    local placement = g_windowPlacement:try_get("_tmp_location")
+    local width = math.floor(clamp(placement ~= nil and placement.width or SIZES.EDITOR_WIDTH, WINDOW.MIN_WIDTH, math.max(WINDOW.MIN_WIDTH, areaWidth - 2 * WINDOW.MARGIN)))
+    local height = math.floor(clamp(placement ~= nil and placement.height or SIZES.EDITOR_HEIGHT, WINDOW.MIN_HEIGHT, math.max(WINDOW.MIN_HEIGHT, areaHeight - 2 * WINDOW.MARGIN)))
+    if placement ~= nil and placement.x ~= nil and placement.y ~= nil then
         return {
-            x = math.floor(clamp(loc.x, 0, math.max(0, areaWidth - width))),
-            y = math.floor(clamp(loc.y, 0, math.max(0, areaHeight - height))),
+            x = math.floor(clamp(placement.x, 0, math.max(0, areaWidth - width))),
+            y = math.floor(clamp(placement.y, 0, math.max(0, areaHeight - height))),
             width = width,
             height = height,
         }
@@ -349,6 +361,7 @@ local function _editTools(fire, getState)
         classes = {"sizeS"},
         width = "auto",
         hpad = 12,
+        borderBox = true,
         valign = "center",
         rmargin = 4,
         text = T("blockeditor.undo"),
@@ -373,6 +386,7 @@ local function _editTools(fire, getState)
         classes = {"sizeS"},
         width = "auto",
         hpad = 12,
+        borderBox = true,
         valign = "center",
         rmargin = 12,
         text = T("blockeditor.redo"),
@@ -415,6 +429,7 @@ local function _editTools(fire, getState)
         classes = {"sizeS", "beSaveButton"},
         width = "auto",
         hpad = 14,
+        borderBox = true,
         valign = "center",
         rmargin = 12,
         text = T("blockeditor.save"),
@@ -490,7 +505,11 @@ local function _titleBar(decl, embedded)
                 _fireControllerEvent(element, "editorMinimize")
             end,
             linger = function(element)
-                BlockEditor.Tooltip(T(element:HasClass("beMinimized") and "blockeditor.restore" or "blockeditor.minimize"))(element)
+                local tip = T("blockeditor.minimize")
+                if element:HasClass("beMinimized") then
+                    tip = T("blockeditor.restore")
+                end
+                BlockEditor.Tooltip(tip)(element)
             end,
         }
         tools[#tools + 1] = gui.Button{
@@ -582,6 +601,7 @@ local function _noticeBar()
             classes = {"sizeS", "beNoticeChoice"},
             width = "auto",
             hpad = 12,
+            borderBox = true,
             text = T("blockeditor.notice.reload_theirs"),
             click = function(element)
                 _fireControllerEvent(element, "editorReloadTheirs", bar.data.recordId)
@@ -591,6 +611,7 @@ local function _noticeBar()
             classes = {"sizeS", "beNoticeChoice"},
             width = "auto",
             hpad = 12,
+            borderBox = true,
             text = T("blockeditor.notice.keep_mine"),
             click = function(element)
                 _fireControllerEvent(element, "editorKeepMine", bar.data.recordId)
@@ -601,6 +622,7 @@ local function _noticeBar()
             classes = {"sizeS", "beNoticeUndo", "collapsed"},
             width = "auto",
             hpad = 12,
+            borderBox = true,
             text = T("blockeditor.notice.undo"),
             click = function(element)
                 _fireControllerEvent(element, "editorUndo")
@@ -608,23 +630,31 @@ local function _noticeBar()
             end,
         },
         --- @param kind string|nil "updated", "conflict", "closing" (a close waiting on a conflict),
-        --- "failed" (a change could not be made), "undoReset" (after the kind switch), "deleted"; nil hides it
+        --- "failed" (a change could not be made), "saveFailed", "undoReset" (after the kind switch), "deleted"; nil hides it
         --- @param recordId string|nil
-        --- @param name string|nil the record's name (the step's, for "deleted")
+        --- @param name string|nil the record's name (the step's, for "deleted"; the reason, for "saveFailed")
         editorNotice = function(element, kind, recordId, name)
+            local choosing = kind == "conflict" or kind == "closing"
+            local state = _getState(element)
+            --A short note never replaces the "theirs or mine" choice: with the choice
+            --hidden, Save would write nothing and the author could not tell why.
+            if not choosing and state ~= nil and state:AnyHeld() then
+                return
+            end
             element.data.serial = element.data.serial + 1
             element.data.recordId = recordId
             element:SetClass("collapsed", kind == nil)
             if kind == nil then
                 return
             end
-            local choosing = kind == "conflict" or kind == "closing"
             if kind == "conflict" then
                 element.children[1].text = T("blockeditor.notice.conflict", { name = name or "" })
             elseif kind == "closing" then
                 element.children[1].text = T("blockeditor.notice.close_conflict", { name = name or "" })
             elseif kind == "failed" then
                 element.children[1].text = T("blockeditor.notice.failed")
+            elseif kind == "saveFailed" then
+                element.children[1].text = T("blockeditor.check.cannot_save", { reason = name or "" })
             elseif kind == "undoReset" then
                 element.children[1].text = T("blockeditor.notice.undo_reset")
             elseif kind == "deleted" then
@@ -688,7 +718,7 @@ end
 
 --- The editors open now, with what each edits (weak keys: a closed one goes).
 --- @type table<Panel, {state: BEState, record: table|nil}>
-g_open = setmetatable({}, { __mode = "k" })
+local g_open = setmetatable({}, { __mode = "k" })
 
 --- Whether an open Simple editor on this record has unsaved changes (the
 --- Simple tab's label says so).
@@ -707,10 +737,22 @@ end
 --- changes, or Keep editing (Escape). Enter saves.
 --- @param controller Panel the editor's controller
 --- @param proceed fun() closes (or switches) once the author has saved or discarded
-_askToSave = function(controller, proceed)
+local function _askToSave(controller, proceed)
     local dialog = nil
+    --The prompt closes the topmost dialog after a button's click. Carrying on a
+    --frame later lets it close itself first, not a dialog that proceed opens.
+    local function ProceedLater()
+        dmhub.Schedule(0.01, function()
+            if mod.unloaded then
+                return
+            end
+            proceed()
+        end)
+    end
     local function Save()
-        controller:FireEvent("editorSave", proceed)
+        if controller.valid then
+            controller:FireEvent("editorSave", ProceedLater)
+        end
     end
     dialog = gamehud:ModalDialog{
         title = T("blockeditor.ask.title"),
@@ -736,7 +778,7 @@ _askToSave = function(controller, proceed)
                     if state ~= nil then
                         state:Discard()
                     end
-                    proceed()
+                    ProceedLater()
                 end,
             },
             { text = T("blockeditor.ask.keep"), escapeActivates = true },
@@ -767,11 +809,10 @@ function BlockEditor.CanOpen(record)
     return decl ~= nil and decl.fields ~= nil
 end
 
---- Builds the editor for a record: its root panel is the controller. With no
---- record (the developer command) it opens the stub ability host's demo.
+--- Builds the editor for a record: its root panel is the controller.
 --- The record is read from a copy; every save writes into the record itself.
 --- @param record? table the record to edit (class, feature, ability, ...)
---- @param options? {embedded?: boolean, inPlace?: boolean, changed?: fun(record: table), showAdvanced?: fun(), owner?: table, kindChanged?: fun(container: table), switch?: table} embedded: a panel inside another editor, which uploads the record itself; inPlace: a window that writes into the record and leaves uploading to the editor that opened it; changed: called after each write into the record; showAdvanced: switches that editor to its Advanced tab; owner: the container the record sits in (an ability's modifier), for the kind switch; kindChanged: called after a Save that changed the record's kind, with the live container; switch: set by the kind switch itself (the converted copy and the live container it saves into)
+--- @param options? {embedded?: boolean, changed?: fun(record: table), showAdvanced?: fun(), owner?: table, kindChanged?: fun(container: table), switch?: table} embedded: a panel inside another editor, which uploads the record itself; changed: called after each write into the record; showAdvanced: switches that editor to its Advanced tab; owner: the container the record sits in (an ability's modifier), for the kind switch; kindChanged: called after a Save that changed the record's kind, with the live container; switch: set by the kind switch itself (the converted copy and the live container it saves into)
 --- @return Panel|nil controller the editor's root panel
 function BlockEditor.CreatePanel(record, options)
     options = options or {}
@@ -796,11 +837,6 @@ function BlockEditor.CreatePanel(record, options)
             end
         else
             model = _emptyModel(record)
-        end
-    else
-        decl = _demoDecl()
-        if decl ~= nil and decl.demo ~= nil then
-            model = DeepCopy(decl.demo)
         end
     end
     if decl == nil or model == nil then
@@ -829,26 +865,25 @@ function BlockEditor.CreatePanel(record, options)
     local switchSpec = nil
     local kindSwitch = Block.KindSwitch()
     if kindSwitch ~= nil and record ~= nil and source ~= nil then
-        local sw = options.switch
-        local container = sw ~= nil and sw.live or kindSwitch.ownerOf(record, options.owner)
-        local kind = sw ~= nil and sw.kind or (container ~= nil and kindSwitch.kindOf(container) or nil)
-        local options_ = {}
+        local switched = options.switch
+        local container = switched ~= nil and switched.live or kindSwitch.ownerOf(record, options.owner)
+        local kind = switched ~= nil and switched.kind or (container ~= nil and kindSwitch.kindOf(container) or nil)
+        local kindOptions = {}
         for _, entry in ipairs(kindSwitch.kinds) do
-            options_[#options_ + 1] = { id = entry.id, text = entry.text }
+            kindOptions[#kindOptions + 1] = { id = entry.id, text = entry.text }
         end
         if container ~= nil and kind ~= nil then
             switchInfo = {
                 live = container,
                 kind = kind,
-                startKind = sw ~= nil and sw.startKind or kind,
-                stash = sw ~= nil and sw.stash or {},
-                start = sw ~= nil and sw.start or DeepCopy(container),
+                startKind = switched ~= nil and switched.startKind or kind,
+                stash = switched ~= nil and switched.stash or {},
+                start = switched ~= nil and switched.start or DeepCopy(container),
             }
-            local info = switchInfo
             switchSpec = {
                 label = kindSwitch.label,
                 hint = kindSwitch.hint,
-                options = options_,
+                options = kindOptions,
                 current = kind,
                 onPick = function(element, id)
                     _fireControllerEvent(element, "editorSwitchKind", id)
@@ -857,7 +892,7 @@ function BlockEditor.CreatePanel(record, options)
         elseif kindSwitch.disabledReason ~= nil then
             local ok, reason = pcall(kindSwitch.disabledReason, record)
             if ok and type(reason) == "string" then
-                switchSpec = { label = kindSwitch.label, options = options_, current = options_[1].id, disabled = reason, onPick = function() end }
+                switchSpec = { label = kindSwitch.label, options = kindOptions, current = kindOptions[1].id, disabled = reason, onPick = function() end }
             end
         end
     end
@@ -887,6 +922,14 @@ function BlockEditor.CreatePanel(record, options)
             --everything but the title, its minimize and close buttons hides;
             --restoring shows only what minimizing hid (the notice bar stays as it was).
             onChange = function(on)
+                --A minimized window leaves the keyboard alone: Ctrl+Z, Ctrl+S and
+                --Escape go to the game, not to an editor the author cannot see.
+                if on then
+                    controller.inputEvents = {}
+                else
+                    controller.inputEvents = {"undo", "redo", "save"}
+                end
+                controller.captureEscape = not on
                 --minimized, the title names the ability, so several minimized windows can be told apart.
                 local titleLabel = controller.children[1].children[1]
                 local model = state:Model()
@@ -949,6 +992,14 @@ function BlockEditor.CreatePanel(record, options)
             --For the ability dialog's title bar (AbilityEditor.lua's header): Undo, Redo
             --and Save, told this editor directly; its own bar then goes. They follow the
             --editor's state by checking it a few times a second.
+            --the name as typed so far, for a window around this editor to show before a Save.
+            headerName = function()
+                local model = state:Model()
+                if model == nil then
+                    return nil
+                end
+                return (model.values or {}).name or model.name
+            end,
             headerTools = embedded and function()
                 titleBar:SetClass("collapsed", true)
                 local tools = _editTools(function(element, eventName)
@@ -989,8 +1040,7 @@ function BlockEditor.CreatePanel(record, options)
             element:FireEvent("editorClose")
         end,
 
-        --Ctrl+Z / Ctrl+Y while the editor is open, as the initiative bar's
-        --Turn History takes them (MCDMInitiativeBar.lua, CreateUndoListener); Ctrl+S saves.
+        --Ctrl+Z / Ctrl+Y undo and redo in the editor while it is open; Ctrl+S saves.
         inputEvents = {"undo", "redo", "save"},
         undo = function(element)
             element:FireEvent("editorUndo")
@@ -1017,7 +1067,7 @@ function BlockEditor.CreatePanel(record, options)
             --A record held for a conflict is not written: their version stays.
             g_open[element] = nil
             if not state.discarded then
-                state:UploadDirty(true)
+                state:UploadDirty()
             end
             element.inputEvents = nil
             if themeSub ~= nil then
@@ -1057,10 +1107,9 @@ function BlockEditor.CreatePanel(record, options)
             end
         end,
 
-        --- Redraws after a change and starts the upload timer if needed.
+        --- Redraws after a change. Nothing is written here: the author saves.
         --- @param changedIds? string[] the records that changed; everything when absent
         editorRefresh = function(element, changedIds)
-            --nothing is written here: the author saves (ledger 2026-11-30).
             element:FireEventTree(BlockEditor.REFRESH_EVENT, state, changedIds)
             element:FireEventTree(STATUS_EVENT, state)
         end,
@@ -1085,6 +1134,18 @@ function BlockEditor.CreatePanel(record, options)
             element:FireEventTree(STATUS_EVENT, state)
             --a record that just turned out unsaveable shows as a check.
             element:FireEventTree(BlockEditor.REFRESH_EVENT, state)
+            if state:AnyHeld() then
+                --a record still waiting on "theirs or mine" was not written: show the choice again.
+                element:FireEvent("editorNextConflict")
+                return
+            end
+            local saveError = state:SaveError()
+            if saveError ~= nil then
+                --the editor stays open and unsaved, and says why.
+                element:FireEventTree("editorNotice", "saveFailed", nil, saveError)
+                return
+            end
+            --a record that failed to save stays unsaved, so the close never runs with edits unwritten.
             if after ~= nil and not state:IsDirty() then
                 after()
             end
@@ -1096,8 +1157,8 @@ function BlockEditor.CreatePanel(record, options)
         --- @param toKind string
         editorSwitchKind = function(element, toKind)
             local info = switchInfo
-            local ks = Block.KindSwitch()
-            if info == nil or ks == nil or toKind == info.kind then
+            local switcher = Block.KindSwitch()
+            if info == nil or switcher == nil or toKind == info.kind then
                 return
             end
             BESlots.CancelEdit()
@@ -1106,11 +1167,16 @@ function BlockEditor.CreatePanel(record, options)
                 return
             end
             --the container as edited so far, then converted.
-            local saved = BERecordCache.Save(current, state.sources[current.id], decl)
+            local saved, failure = BERecordCache.Save(current, state.sources[current.id], decl)
+            if failure ~= nil then
+                --a block that cannot be written would be lost in the converted copy.
+                element:FireEventTree("editorNotice", "saveFailed", nil, failure)
+                return
+            end
             local base = options.switch ~= nil and options.switch.base or info.live
-            local container = ks.wrap(DeepCopy(base), saved, info.kind)
-            local converted = ks.convert(container, toKind, info.stash, info.live)
-            local newRecord = ks.recordFor(converted, toKind)
+            local container = switcher.wrap(DeepCopy(base), saved, info.kind)
+            local converted = switcher.convert(container, toKind, info.stash, info.live)
+            local newRecord = switcher.recordFor(converted, toKind)
             --a record this switch cannot convert (changed in another way first) stays as it is.
             if newRecord == nil then
                 return
@@ -1198,27 +1264,7 @@ function BlockEditor.CreatePanel(record, options)
             element:FireEventTree("flashBlock", uid)
         end,
 
-        --Runs only while a record is dirty: uploads what is due, then stops.
-        think = function(element)
-            if mod.unloaded then
-                return
-            end
-            local before = state.uploads
-            local stuckBefore = next(state.cannotSave)
-            if not state:Think() then
-                element.thinkTime = nil
-            end
-            if state.uploads ~= before or not state:IsDirty() then
-                element:FireEventTree(STATUS_EVENT, state)
-            end
-            --a record that just turned out unsaveable shows as a check.
-            if next(state.cannotSave) ~= stuckBefore then
-                element:FireEventTree(BlockEditor.REFRESH_EVENT, state)
-            end
-        end,
-
-        --- A conflict still waiting stops the close and says so (ledger 2026-11-28);
-        --- unsaved changes ask first.
+        --- A conflict still waiting stops the close and says so; unsaved changes ask first.
         editorClose = function(element)
             local held = next(state.held)
             if held ~= nil then
@@ -1255,9 +1301,9 @@ function BlockEditor.CreatePanel(record, options)
             element:FireEventTree("editorNotice", "conflict", held, model ~= nil and model.name or "")
         end,
 
-        --Other people's changes (plan 12.6). The window watches the game's
-        --tables; inside another editor, that editor owns the record.
-        monitorAssets = (not embedded and not options.inPlace) and decl.locate ~= nil or nil,
+        --Other people's changes. The window watches the game's tables; inside
+        --another editor, that editor owns the record.
+        monitorAssets = (not embedded) and decl.locate ~= nil or nil,
         refreshAssets = function(element)
             if mod.unloaded then
                 return
@@ -1345,10 +1391,9 @@ function BlockEditor.CreatePanel(record, options)
     return controller
 end
 
---- Opens the editor on a record, as a modal window. With no record (the
---- developer command) it opens the stub ability host's demo record.
+--- Opens the editor on a record, as a window floating over the game.
 --- @param record? table the record to edit (class, feature, ability, ...)
---- @param options? {inPlace?: boolean, changed?: fun(record: table)} inPlace: write into the record and let the editor that opened this window save it
+--- @param options? {changed?: fun(record: table)} changed: called after each write into the record
 --- @return Panel|nil controller the editor's root panel
 function BlockEditor.Open(record, options)
     local controller = BlockEditor.CreatePanel(record, options)
@@ -1361,7 +1406,7 @@ end
 Commands.RegisterMacro{
     name = "blockeditor",
     summary = "open an ability in the Block Editor (developers)",
-    doc = "Usage: /blockeditor [ability name]\nWith a name, opens that class or subclass ability as blocks; blocks the Simple editor cannot read yet open as Advanced blocks. Without one, opens the stub demo (\"Out of the Way!\"). Edits save into the ability's class or subclass two seconds after the last change. Developer mode only.",
+    doc = "Usage: /blockeditor [ability name]\nWith a name, opens that class or subclass ability as blocks; blocks the Simple editor cannot read yet open as Advanced blocks. Nothing is written until you press Save. Developer mode only.",
     command = function(str)
         if not BlockEditor._isDeveloper() then
             dmhub.Log("The Block Editor is in development: turn on developer mode and the Block Editor setting (developer settings) to open it.")
@@ -1369,7 +1414,7 @@ Commands.RegisterMacro{
         end
         local name = trim(str or "")
         if name == "" then
-            BlockEditor.Open()
+            dmhub.Log("Usage: /blockeditor [ability name]")
             return
         end
         local record = BERoundTrip.Find(name)

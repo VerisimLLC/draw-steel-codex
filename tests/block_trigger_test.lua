@@ -60,11 +60,34 @@ rawset(_G, "unhidden_pairs", pairs)
 rawset(_G, "assets", { monsters = {} })
 rawset(_G, "CharacterModifier", {
     new = function(fields) return fields end,
-    TypeInfo = { triggerdisplay = { init = function(modifier) modifier.ability = { name = "", type = "trigger", trigger = "", effect = "" } end } },
+    TypeInfo = {
+        powertabletrigger = { init = function(modifier) modifier.powerRollModifier = { modtype = "none", keywords = {} } end },
+        trigger = { init = function(modifier) modifier.triggeredAbility = { trigger = "losehitpoints" } end },
+        triggerdisplay = { init = function(modifier) modifier.ability = { name = "", type = "trigger", trigger = "", effect = "" } end },
+    },
 })
 rawset(_G, "CharacterResource", { triggerResourceId = "res-trigger", freeTriggeredActionResourceId = "res-free" })
 --the engine adds string.starts_with; plain Lua does not have it.
 rawset(string, "starts_with", function(text, prefix) return string.sub(text, 1, #prefix) == prefix end)
+--more of the engine's helpers (DMHub Utils/Utils.lua) that plain Lua does not have.
+rawset(string, "upper_first", function(text) return (string.gsub(text, "^%l", string.upper)) end)
+rawset(string, "split", function(text, separator)
+    local result = {}
+    for part in string.gmatch(text, "[^" .. (separator or " ") .. "]+") do
+        result[#result + 1] = part
+    end
+    return result
+end)
+if table.contains == nil then
+    rawset(table, "contains", function(list, element)
+        for _, entry in ipairs(list) do
+            if entry == element then
+                return true
+            end
+        end
+        return false
+    end)
+end
 --the engine's Create marks the ability brand new, which opens the template picker.
 rawset(_G, "ActivatedAbility", { Create = function() return { _tmp_isNewAbility = true } end })
 rawset(_G, "TriggeredAbility", {
@@ -78,6 +101,7 @@ rawset(_G, "TriggeredAbility", {
             keywords = { name = "Keywords", type = "set", prose = "the damage keywords" },
         } },
         { id = "beginturn", text = "Start of Turn" },
+        { id = "retired", text = "Retired Event", hide = function() return true end },
         { id = "brandnew", text = "Brand New Event" },
     },
 })
@@ -143,6 +167,16 @@ local KEYWORDS = {
 }
 rawset(_G, "AbilityBlocks", {
     Set = Set,
+    UnwrapNot = function(node)
+        if node.k == "not" and node.a ~= nil then
+            return node.a, true
+        end
+        return node, false
+    end,
+    COMPARE_OPS = {
+        { id = "<", text = "is less than" }, { id = "<=", text = "is at most" }, { id = ">", text = "is more than" },
+        { id = ">=", text = "is at least" }, { id = "=", text = "is" }, { id = "~=", text = "is not" },
+    },
     PlainField = PlainField,
     Fields = {
         cost = PlainField("resourceNumber", 0), resource = PlainField("resourceCost", "none"), automation = PlainField("implementation", 1),
@@ -193,6 +227,9 @@ end
 --a step block, so the inner ability's steps open as blocks.
 local Damage = { typeName = "FakeDamageBehavior" }
 Damage.__index = Damage
+--a new step block makes its behaviour with the game type's new{}.
+Damage.new = function(fields) return setmetatable(fields, Damage) end
+rawset(_G, "FakeDamageBehavior", Damage)
 Block.RegisterBlock{
     id = "ability.advanced", family = "step", group = "advanced", label = "Advanced",
     sentence = { { slot = "summary" } }, slots = { summary = { kind = "fixed", default = "" } },
@@ -227,6 +264,8 @@ Check(byId.damaged.symbols ~= nil and byId.damaged.symbols.attacker.type == "cre
 Check(byId["ta:brandnew"] ~= nil and byId["ta:brandnew"].you == "brand new event", "an engine event the list does not name appears with its own name")
 Check(events[1].common == true and not events[#events].common, "the common events come first")
 Check(TriggerBlocks.EventFor("prt", "strike").id == "struck", "a power roll trigger's event id finds its entry")
+Check(byId.struck.ta == nil and byId.targeted.ta == "targetwithability" and byId.targeted.prt == nil,
+    "being targeted and being struck are different events, one per kind")
 
 -- A triggered ability and a power roll trigger read into the same values.
 local ta = {
@@ -240,7 +279,7 @@ local ta = {
 local prt = {
     behavior = "powertabletrigger", name = "Deflect", guid = "g-prt",
     trigger = "takedamage", targetType = "selforally", range = "5", type = "trigger", targetFilter = "",
-    powerRollModifier = { customTrigger = { name = "Deflect", targetType = "self", behaviors = { setmetatable({ roll = "1" }, Damage) } } },
+    powerRollModifier = { hasCustomTrigger = true, customTrigger = { name = "Deflect", targetType = "self", behaviors = { setmetatable({ roll = "1" }, Damage) } } },
 }
 local mta = BERecordCache.Open(ta, host)
 local mprt = BERecordCache.Open(prt, host)
@@ -290,6 +329,22 @@ local bare = { behavior = "powertabletrigger", name = "Bare", trigger = "strike"
 local mbare = BERecordCache.Open(bare, host)
 Check(#mbare.blocks == 0 and BERecordCache.SavesUnchanged(mbare, bare, host), "a power roll trigger with no follow-up opens with no steps")
 
+-- A follow-up that is switched off is not opened; adding steps switches it on and reuses it.
+local switchedOff = Copy(prt)
+switchedOff.powerRollModifier.hasCustomTrigger = false
+switchedOff.powerRollModifier.hasTriggerBefore = false
+switchedOff.powerRollModifier.triggerBefore = { name = "Old", behaviors = { setmetatable({ roll = "9" }, Damage) } }
+Check(TriggerBlocks.Inner(switchedOff) == nil and TriggerBlocks.BeforeInner(switchedOff) == nil, "a follow-up that is switched off is not the trigger's")
+local moff = BERecordCache.Open(switchedOff, host)
+Check(#moff.blocks == 0 and BERecordCache.SavesUnchanged(moff, switchedOff, host), "it opens with no steps and saves back identical")
+moff.blocks[1] = Block.Instantiate("t.damage") --[[@as BlockInstance]]
+local soff = BERecordCache.Save(moff, switchedOff, host)
+Check(soff.powerRollModifier.hasCustomTrigger == true and soff.powerRollModifier.customTrigger.name == "Deflect",
+    "adding a step switches the follow-up on and reuses the one that was there")
+Check(#soff.powerRollModifier.customTrigger.behaviors == 1 and soff.powerRollModifier.customTrigger.behaviors[1].roll == "2",
+    "it holds the new step, not the ones it had while off")
+Check(soff.powerRollModifier.hasTriggerBefore == false, "the other follow-up stays off")
+
 -- The kind, cost and keywords, per kind.
 local withCost = Copy(prt)
 withCost.powerRollModifier.resourceCostType = "cost"
@@ -336,6 +391,20 @@ for _, slotId in ipairs({ "event", "eventYou", "eventPrt", "eventPrtYou", "who",
     local options = Block.SlotOptions(TriggerBlocks.Slots[slotId], nil)
     Check(#options > 0, slotId .. " has choices")
 end
+--- Whether a list of choices offers this id.
+--- @param options table[]
+--- @param id string
+--- @return boolean
+local function Offers(options, id)
+    for _, option in ipairs(options) do
+        if option.id == id then
+            return true
+        end
+    end
+    return false
+end
+Check(not Offers(Block.SlotOptions(TriggerBlocks.Slots.event, nil), "ta:retired"), "an event the engine hides is not offered")
+Check(Offers(Block.SlotOptions(TriggerBlocks.Slots.event, "ta:retired"), "ta:retired"), "unless it is the saved one")
 local prtEvents = Block.SlotOptions(TriggerBlocks.Slots.eventPrt, nil)
 Check(#prtEvents == 7, "a power roll trigger offers its 7 events")
 local whoPrt = Block.SlotOptions(TriggerBlocks.Slots.whoPrt, nil)
@@ -394,6 +463,33 @@ mcard.values.name = "Riposte"
 local savedCard = BERecordCache.SavePartner(mcard, mcard.partnerSource, host)
 Check(savedCard.ability.effect == "Halve the damage, then shift 1." and savedCard.ability.trigger == "A creature hits you.", "an edited line saves into the card, the rest kept")
 Check(savedCard.ability.name == "Riposte", "renaming the trigger renames its card, so they stay linked")
+--Save renames the trigger before it looks for the card, which still has the old name.
+local renamed = Copy(ta)
+local oldCard = Copy(display)
+rawset(_G, "g_testRows", { tactician = { features = { { modifiers = { renamed, oldCard } } } } })
+Check(BERecordCache.FindPartner(renamed, host) == oldCard, "the card is found before the rename")
+renamed.name = "Riposte"
+renamed.triggeredAbility.name = "Riposte"
+Check(BERecordCache.FindPartner(renamed, host) == oldCard, "and still found once the trigger has its new name")
+local taker = Copy(ta)
+table.insert(g_testRows.tactician.features[1].modifiers, taker)
+Check(BERecordCache.FindPartner(renamed, host) == nil, "but not when another trigger now has the old name: the card is that one's")
+rawset(_G, "g_testRows", { tactician = { features = { { modifiers = { carded, display } } } } })
+
+-- The card's type and keywords follow the trigger's while they matched.
+local synced = BERecordCache.Open(Copy(carded), host, display) --[[@as table]]
+Check(synced.values.cardType == "trigger", "the card's type opens into the model")
+local before = synced.values.action
+synced.values.action = "free"
+TriggerBlocks.Fields.action.changed(synced.values, before)
+Check(synced.values.cardType == "free", "changing the action changes the card's type with it")
+Check(BERecordCache.SavePartner(synced, synced.partnerSource, host).ability.type == "free", "and it is saved into the card")
+local ownType = Copy(display)
+ownType.ability.type = "passive"
+local mown = BERecordCache.Open(Copy(carded), host, ownType) --[[@as table]]
+mown.values.action = "free"
+TriggerBlocks.Fields.action.changed(mown.values, before)
+Check(mown.values.cardType == "passive", "a card type the author set by hand is left alone")
 Check(display.ability.effect == "Halve the damage.", "saving leaves the opened card alone")
 mcard.values.card = "off"
 Check(not BERecordCache.WantsPartner(mcard, host), "turning the card off asks for it to be taken away")
@@ -414,7 +510,8 @@ local rolled = Copy(prt)
 rolled.powerRollModifier.damageMultiplier = "half"
 rolled.powerRollModifier.modtype = "bane"
 rolled.powerRollModifier.changeTarget = true
-rolled.powerRollModifier.changeTargetRange = "5"
+rolled.powerRollModifier.changeTargetRange = "distance"
+rolled.powerRollModifier.changeTargetDistance = 5
 rolled.powerRollModifier.changeTargetFilter = "Enemy"
 rolled.powerRollModifier.potencymod = "-1"
 local mroll = BERecordCache.Open(rolled, host) --[[@as table]]
@@ -431,19 +528,80 @@ mroll.rollChanges[#mroll.rollChanges + 1] = surge
 local sroll = BERecordCache.Save(mroll, rolled, host)
 local prm = sroll.powerRollModifier
 Check(prm.damageMultiplier == nil and prm.modtype == "tier3" and prm.surges == "1", "a change taken away is cleared, a changed one rewritten, a new one written")
-Check(prm.changeTarget == true and prm.changeTargetRange == "5" and prm.changeTargetFilter == "Enemy" and prm.potencymod == "-1", "the rest, and fields no block reads, are kept")
+Check(prm.changeTarget == true and prm.changeTargetRange == "distance" and prm.changeTargetDistance == 5 and prm.changeTargetFilter == "Enemy" and prm.potencymod == "-1", "the rest, and fields no block reads, are kept")
+
+-- "Change the target": where the new target may be is one of three settings, plus a distance.
+--- The first roll change of this block in a model.
+--- @param model table
+--- @param blockId string
+--- @return BlockInstance
+local function RollChange(model, blockId)
+    for _, instance in ipairs(model.rollChanges) do
+        if instance.block == blockId then
+            return instance
+        end
+    end
+    error("no roll change " .. blockId)
+end
+local retarget = RollChange(mroll, "trigger.roll.target")
+Check(retarget.values.from == "distance" and retarget.values.range == "5", "a saved distance reads as its setting and its number")
 local unlimited = Copy(prt)
 unlimited.powerRollModifier.changeTarget = true
-unlimited.powerRollModifier.changeTargetRange = "none"
+unlimited.powerRollModifier.changeTargetRange = "ability"
 local munl = BERecordCache.Open(unlimited, host) --[[@as table]]
-Check(munl.rollChanges[1].values.range == "", "a saved \"none\" range reads as no limit")
+Check(munl.rollChanges[1].values.from == "ability" and munl.rollChanges[1].values.range == "", "the triggering ability's range reads as that setting, with no number")
 munl.rollChanges[2] = Block.Instantiate("trigger.roll.surges") --[[@as BlockInstance]]
-Check(BERecordCache.Save(munl, unlimited, host).powerRollModifier.changeTargetRange == "none", "and is saved back as written when another change is made")
+local sunl = BERecordCache.Save(munl, unlimited, host).powerRollModifier
+Check(sunl.changeTargetRange == "ability" and sunl.changeTargetDistance == nil, "and is saved back as written when another change is made")
+munl.rollChanges[1].values.from = "distance"
+munl.rollChanges[1].values.range = "3"
+sunl = BERecordCache.Save(munl, unlimited, host).powerRollModifier
+Check(sunl.changeTargetRange == "distance" and sunl.changeTargetDistance == 3, "a distance saves the setting and the number, never the number as the setting")
+local fresh = Copy(prt)
+local mfresh = BERecordCache.Open(fresh, host) --[[@as table]]
+mfresh.rollChanges[1] = Block.Instantiate("trigger.roll.target") --[[@as BlockInstance]]
+local sfresh = BERecordCache.Save(mfresh, fresh, host).powerRollModifier
+Check(sfresh.changeTarget == true and (sfresh.changeTargetRange or "none") == "none", "a new change-the-target block saves a setting the engine knows")
+local targetBlock = Block.GetBlock("trigger.roll.target") --[[@as BlockDecl]]
+local typed = { block = "trigger.roll.target", values = { from = "none", range = "4" } }
+targetBlock.changed(typed, "range")
+Check(typed.values.from == "distance", "typing a number of squares picks the distance setting")
+typed.values.from = "ability"
+targetBlock.changed(typed, "from")
+Check(typed.values.range == "", "choosing another setting clears the number")
+local wordy = BERecordCache.Open(Copy(unlimited), host) --[[@as table]]
+wordy.rollChanges[1].values.from = "distance"
+wordy.rollChanges[1].values.range = "Victories"
+local said = false
+for _, check in ipairs(host.checks(wordy)) do
+    said = said or string.find(check.text, "must be a number", 1, true) ~= nil
+end
+Check(said, "a distance that is not a number is named by the checks")
+
+-- "Change the potency": the engine's five settings, or a formula of the author's.
+local function Potency(setting, formula)
+    local record = Copy(prt)
+    record.powerRollModifier.potencymod = setting
+    record.powerRollModifier.customPotency = formula
+    return record
+end
+Check(#(BERecordCache.Open(Potency("none"), host) --[[@as table]]).rollChanges == 0, "a potency of \"none\" is no change to the roll")
+local custom = Potency("custom", "Victories")
+local mcustom = BERecordCache.Open(custom, host) --[[@as table]]
+local potency = RollChange(mcustom, "trigger.roll.potency")
+Check(potency.values.amount == "Victories", "a custom potency reads as its formula, not the word custom")
+Check(BERecordCache.SavesUnchanged(mcustom, custom, host) and BERecordCache.SavesUnchanged(mcustom, custom, host, true), "and saves back identical")
+potency.values.amount = "+2"
+local spot = BERecordCache.Save(mcustom, custom, host).powerRollModifier
+Check(spot.potencymod == "2", "one of the engine's amounts saves as that setting")
+potency.values.amount = "3"
+spot = BERecordCache.Save(mcustom, custom, host).powerRollModifier
+Check(spot.potencymod == "custom" and spot.customPotency == "3", "any other amount saves as a custom formula")
 local mta2 = BERecordCache.Open(Copy(ta), host) --[[@as table]]
 Check(#mta2.rollChanges == 0, "a triggered ability has no roll changes")
 mta2.rollChanges[1] = Block.Instantiate("trigger.roll.damage") --[[@as BlockInstance]]
 --a triggered ability holds roll changes only while it is being switched from a power roll
---trigger (step 9): Checks names them among what Save drops.
+--trigger: Checks names them among what Save drops.
 mta2.savedValues = { kind = "prt" }
 mta2.values.kind = "ta"
 local checks = host.checks(mta2)
@@ -521,8 +679,8 @@ local inner = asTrigger.triggeredAbility
 Check(asTrigger.behavior == "trigger" and asTrigger.activatedAbility == nil and asTrigger.guid == "g-mod" and inner.guid == "g-abil",
     "an ability becomes a trigger modifier, keeping both guids")
 Check(inner.range == 5 and inner.targetFilter == "Enemy" and inner.keywords.Strike and #inner.behaviors == 1 and inner.trigger == "losehitpoints",
-    "it keeps distance, targets, its filter, keywords and steps (R1)")
-Check(inner.categorization == nil and inner.mandatory == false, "its category goes (a trigger's is always Triggered Ability) and it asks the player first (R2)")
+    "it keeps distance, targets, its filter, keywords and steps")
+Check(inner.categorization == nil and inner.mandatory == false, "its category goes (a trigger's is always Triggered Ability) and it asks the player first")
 Check(asTrigger.resourceRefreshType == "round" and asTrigger.numCharges == "1", "its usage limit is copied to the modifier's own fields")
 Check(inner.actionResourceId == nil, "the ability's action (a maneuver) is not carried: a new trigger starts on no action")
 inner.trigger = "beginturn"
@@ -543,6 +701,24 @@ local plain = ks.convert(Copy(ta), "ability", {}, ta)
 Check(plain.activatedAbility.categorization == "Ability", "a trigger that was never an ability becomes a plain Ability")
 Check(plain.activatedAbility.actionResourceId == rawget(ta.triggeredAbility, "actionResourceId"), "and keeps its triggered action (used by hand)")
 Check(ks.recordFor(asTrigger, "triggered") == asTrigger and ks.recordFor(abilityMod, "ability") == abilityMod.activatedAbility, "each kind's host edits its own record")
+
+-- Switching a triggered ability to a power roll trigger: its steps become the follow-up,
+-- without the cost, action and usage limit the trigger itself now holds.
+local costly = Copy(ta)
+costly.resourceRefreshType = "round"
+costly.triggeredAbility.usageLimitOptions = { resourceRefreshType = "round", charges = "1" }
+costly.triggeredAbility.resourceCost = "res-heroic"
+costly.triggeredAbility.resourceNumber = "2"
+TriggerBlocks.ConvertTiming(costly, "prt")
+local followUp = costly.powerRollModifier.customTrigger
+Check(costly.behavior == "powertabletrigger" and costly.triggeredAbility == nil and costly.powerRollModifier.hasCustomTrigger == true and #followUp.behaviors == 1,
+    "a triggered ability's steps become a switched-on follow-up")
+Check(followUp.usageLimitOptions == nil and followUp.resourceCost == nil and followUp.resourceNumber == nil and followUp.actionResourceId == nil and costly.resourceRefreshType == nil,
+    "the follow-up keeps no usage limit, cost or action of its own")
+local unticked = Copy(prt)
+unticked.powerRollModifier.hasCustomTrigger = false
+TriggerBlocks.ConvertTiming(unticked, "ta")
+Check(unticked.behavior == "trigger" and #(unticked.triggeredAbility.behaviors or {}) == 0, "a switched-off follow-up's steps do not become the triggered ability's")
 
 -- A timing switch that would leave the trigger with nothing to do says so before Save.
 local function SaysNothing(lines)

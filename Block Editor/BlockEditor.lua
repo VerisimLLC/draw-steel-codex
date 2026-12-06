@@ -158,15 +158,10 @@ BlockEditor.REFRESH_EVENT = "refreshEditorState"
 --How many undo steps are kept.
 BlockEditor.UNDO_LIMIT = 100
 
---The developer setting the editor sat behind until a record type round-tripped;
---then it became the Simple tab beside the Advanced editor.
+--The one switch for the whole editor (the Simple tab, the floating Edit Ability
+--window, the commands). It only works in developer mode while the editor is a preview.
 --The setting itself is declared in MainPanel.lua, after the text file its words are in.
 BlockEditor.SETTING_ID = "blockeditor:enabled"
-
---The player-facing switch for the Simple editor: the Simple tab beside the
---Advanced editor, and the Edit Ability window that moves and minimizes.
---Off by default while it is a preview; developers with the setting above get it too.
-BlockEditor.SIMPLE_SETTING_ID = "blockeditor:simple"
 
 --Seconds after the last change to a record before it uploads.
 BlockEditor.UPLOAD_DELAY = 2
@@ -252,14 +247,14 @@ function BlockEditor._getHost(element)
     return controller.data.host
 end
 
---- Whether the developer-only parts (the commands, the proofs) are available.
+--- Whether the editor's setting is on, in developer mode.
 --- @return boolean
 function BlockEditor._isDeveloper()
     return devmode() == true and dmhub.GetSettingValue(BlockEditor.SETTING_ID) == true
 end
 
---- Whether the Simple editor is on: its own setting, or the developer setting.
+--- Whether the Simple editor is on: only for developers while it is a preview.
 --- @return boolean
 function BlockEditor.SimpleEnabled()
-    return dmhub.GetSettingValue(BlockEditor.SIMPLE_SETTING_ID) == true or BlockEditor._isDeveloper()
+    return BlockEditor._isDeveloper()
 end

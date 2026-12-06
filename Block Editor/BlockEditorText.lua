@@ -54,9 +54,7 @@ text("blockeditor.tab.advanced", [[Advanced editor]])
 text("blockeditor.tab.advanced_tooltip", [[Opens today's editor on the same record. Not connected yet.]])
 --The two settings: the developer one (Settings > Developer) and the player one (Settings > General).
 text("blockeditor.setting.dev", [[Block Editor (in development)]])
-text("blockeditor.setting.dev_help", [[Turns on the Block Editor's developer commands: /blockeditor, /blockroundtrip and /blockproofs. Needs developer mode.]])
-text("blockeditor.setting.simple", [[Simple ability editor (preview)]])
-text("blockeditor.setting.simple_help", [[Adds a Simple tab to Edit Ability, where an ability is edited as blocks, and makes the Edit Ability window movable, resizable and minimizable.]])
+text("blockeditor.setting.dev_help", [[Adds a Simple tab to Edit Ability, where an ability is edited as blocks, makes the Edit Ability window movable, resizable and minimizable, and turns on /blockeditor, /blockroundtrip and /blockproofs. Needs developer mode.]])
 --The words joining the parts of a test ("prone and winded"). Short: they sit between the parts.
 text("blockeditor.join.and", [[and]])
 text("blockeditor.join.or", [[or]])

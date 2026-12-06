@@ -4053,7 +4053,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 
 	--The sectioned editor can be a window you move, resize and minimize, opening
 	--where the last one was left. It comes with the Simple editor (the Block
-	--Editor's "Simple ability editor" setting); otherwise it fills the screen.
+	--Editor's developer setting); otherwise it fills the screen.
 	local floating = false
 	local blockEditor = rawget(_G, "BlockEditor")
 	if themed and blockEditor ~= nil then

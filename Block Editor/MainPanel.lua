@@ -23,22 +23,13 @@ local mod = dmhub.GetModLoading()
 
 local T = UIText.T
 
---The two settings (ids and meaning in BlockEditor.lua). Declared here because
---their words come from BlockEditorText.lua, which loads after BlockEditor.lua.
+--The editor's setting (id and meaning in BlockEditor.lua). Declared here because
+--its words come from BlockEditorText.lua, which loads after BlockEditor.lua.
 setting{
     id = BlockEditor.SETTING_ID,
     section = "dev",
     text = T("blockeditor.setting.dev"),
     description = T("blockeditor.setting.dev_help"),
-    storage = "preference",
-    editor = "check",
-    default = false,
-}
-setting{
-    id = BlockEditor.SIMPLE_SETTING_ID,
-    section = "General",
-    description = T("blockeditor.setting.simple"),
-    help = T("blockeditor.setting.simple_help"),
     storage = "preference",
     editor = "check",
     default = false,

@@ -3220,12 +3220,39 @@ function creature:CannotBeForceMoved()
     return self:CalculateNamedCustomAttribute("Cannot Be Force Moved") > 0
 end
 
+--- True if no ability can teleport this creature or object, its own included. It can't swap
+--- places either, since a swap moves both creatures the way a teleport does. A Director's
+--- drag still moves it.
+--- @return boolean
+function creature:CannotBeTeleported()
+    return self:CalculateNamedCustomAttribute("Cannot Be Teleported") > 0
+end
+
+--- Floats "Cannot be teleported" over the token and returns true when it can't be teleported.
+--- Call it just before a teleport or swap moves a token, and stop if it returns true.
+--- @param token CharacterToken
+--- @return boolean
+function creature.RefuseTeleport(token)
+    if not token.properties:CannotBeTeleported() then
+        return false
+    end
+    token:ModifyProperties{
+        description = "Cannot be teleported",
+        undoable = false,
+        execute = function()
+            token.properties:FloatLabel("Cannot be teleported", "#ff0000")
+        end,
+    }
+    return true
+end
+
 --- If the creature can teleport. The engine asks this when a token drag begins to decide
 --- whether holding Ctrl may turn the move into a teleport for a non-Director, so it must
 --- count teleport granted by features (Cinder Step, Translation) as well as an innate speed.
+--- A creature that can't be teleported never gets the Ctrl-drag teleport.
 --- @return boolean
 function creature:CanTeleport()
-    return self:GetSpeed("teleport") > 0
+    return self:GetSpeed("teleport") > 0 and not self:CannotBeTeleported()
 end
 
 --- Whether the creature can fly up or down under its own power. False for a creature

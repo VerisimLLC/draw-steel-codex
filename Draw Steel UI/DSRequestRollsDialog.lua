@@ -2333,7 +2333,8 @@ local g_groupRollDismissed = {}
 local g_groupRollLayer = nil
 
 --The board's check for a request, or nil if the request does not go on the
---board. Silent abilities ask for no UI, so they stay off it.
+--board. Silent abilities ask for no UI, so they stay off it. The engine keeps
+--a request's own `silent` flag out of request.info, so read it from the check.
 --- @param info table|nil the request's info (a RollRequest)
 --- @return RollCheck|nil
 local function GroupRollCheck(info)
@@ -2341,7 +2342,7 @@ local function GroupRollCheck(info)
 		return nil
 	end
 	local check = info.checks ~= nil and info.checks[1] or nil
-	if check == nil or not g_groupRollCheckIds[check.id] then
+	if check == nil or not g_groupRollCheckIds[check.id] or check:try_get("silent", false) then
 		return nil
 	end
 	local checkInfo = check:try_get("info")

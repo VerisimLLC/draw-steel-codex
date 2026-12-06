@@ -102,23 +102,33 @@ creature.RegisterSymbol{
 -- Teleport departure symbols (Trail of Cinders: bring an adjacent ally along)
 ----------------------------------------------------------------------
 
---Living creatures adjacent to the square c teleported away from on its latest
---teleport: its allies (friends = true) or its enemies. 0 if it has not teleported.
---- @param c creature
+--Living creatures adjacent to the space the teleporter left on its latest teleport:
+--its allies (friends = true) or its enemies. 0 if it has not teleported.
+--- @param teleporter creature
 --- @param friends boolean
 --- @return integer
-local function CountAdjacentToTeleportOrigin(c, friends)
-    local token = dmhub.LookupToken(c)
-    if token == nil or c:TeleportOriginFootprint() == nil then
+local function CountAdjacentToTeleportOrigin(teleporter, friends)
+    local token = dmhub.LookupToken(teleporter)
+    if token == nil or teleporter:TeleportOriginFootprint() == nil then
         return 0
     end
 
     local count = 0
     for _,other in ipairs(dmhub.allTokens) do
         if other.valid and other.charid ~= token.charid and (not other.isObject)
-            and other.properties ~= nil and other:IsFriend(token) == friends and (not other.properties:IsDead())
-            and c:DistanceToTeleportOrigin(other.properties) <= 1 then
-            count = count + 1
+            and other.properties ~= nil and (not other.properties:IsDead())
+            and teleporter:DistanceToTeleportOrigin(other.properties) <= 1 then
+            local matches
+            if friends then
+                matches = other:IsFriend(token)
+            else
+                --Judged as Count Nearby Enemies judges them, so effects that change who counts
+                --as an enemy apply the same way to both halves of Burning Ash's condition.
+                matches = IsFriendForTargeting(token, other) == false
+            end
+            if matches then
+                count = count + 1
+            end
         end
     end
     return count
@@ -149,7 +159,7 @@ creature.RegisterSymbol{
         name = "AlliesAdjacentToTeleportOrigin",
         type = "number",
         desc = UIText.T("symbol.alliesadjacenttoteleportorigin.desc"),
-        seealso = {"TeleportOriginDistance", "UnoccupiedAdjacentSpaces"},
+        seealso = {"TeleportOriginDistance", "EnemiesAdjacentToTeleportOrigin", "UnoccupiedAdjacentSpaces"},
     },
 
     lookup = function(c)

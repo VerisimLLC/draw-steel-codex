@@ -12161,10 +12161,11 @@ local function StampEventCause(info)
     end
 end
 
---waiter: optional {pending = 0}. Each of this creature's triggers that the event
---reaches adds 1 and takes it off when it has resolved, so a caller can yield until
---pending is 0. Those triggers then run inside the caller's cast, not after it.
---- @param waiter? {pending: integer}
+--waiter: optional {pending = 0, promptIds = {}}. Each automatic trigger of this creature
+--that the event reaches adds 1 and takes it off when it has resolved, so a caller can yield
+--until pending is 0; those run inside the caller's cast. A trigger that raises a prompt adds
+--the prompt's id to promptIds instead, and its ability runs after the cast as usual.
+--- @param waiter? {pending: integer, promptIds: string[]}
 function creature:TriggerEvent(eventName, info, alreadyTriggeredOnOthers, localFilter, waiter)
     StampEventCause(info)
     --every other creature hears this event too, with subject set; the copy with no subject

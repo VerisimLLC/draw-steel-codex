@@ -4077,7 +4077,7 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
     --Forced movement clones use movementType "move"; teleports and jumps are not
     --forced movement and never count.
     local movementType = self.movementType
-    --Same rule as the relocate's own Cast: "Not Shifting" only turns a shift into a move.
+    --"Not Shifting" only turns a shift into a move; a teleport or jump keeps its type.
     if options.symbols ~= nil and options.symbols.shiftingOverride == false and movementType == "shift" then
         movementType = "move"
     end

@@ -72,23 +72,32 @@ local function FindTriggerById(token, id)
     return nil
 end
 
---Hold the casting coroutine until the trigger fired on another creature has been
+--Hold the casting coroutine until the trigger fired on a creature has been
 --resolved, by watching that creature's trigger panel. A mandatory trigger never
---shows there, so this only waits for prompted ones. Mastermind's Overwatch calls
---it too (AbilityMidMoveTriggers.lua).
-function ActivatedAbilityCustomTriggerBehavior:WaitForTriggerResolution(token)
+--shows there, so this only waits for prompted ones. The Mastermind's Overwatch
+--also uses it.
+--- @param token CharacterToken
+--- @param promptid? string The prompt to watch when the caller knows it; otherwise the prompt is found by this behavior's trigger name.
+function ActivatedAbilityCustomTriggerBehavior:WaitForTriggerResolution(token, promptid)
     local name = self.triggerName
-    if name == nil or name == "" then
+    if promptid == nil and (name == nil or name == "") then
         return
     end
 
     local snapshot = ActivatedAbility.GetActiveCastSnapshot()
 
+    local function FindPrompt()
+        if promptid ~= nil then
+            return FindTriggerById(token, promptid)
+        end
+        return FindTriggerByName(token, name)
+    end
+
     local deadline = dmhub.Time() + g_triggerAppearTimeout
-    local trigger = FindTriggerByName(token, name)
+    local trigger = FindPrompt()
     while trigger == nil and dmhub.Time() < deadline do
         coroutine.yield(0.1)
-        trigger = FindTriggerByName(token, name)
+        trigger = FindPrompt()
     end
 
     if trigger == nil then
@@ -131,9 +140,10 @@ function ActivatedAbilityCustomTriggerBehavior:WaitForTriggerResolution(token)
     end
 end
 
---Fire the trigger on the caster's own triggers and run them inside this cast, so
---behaviors after it wait for it (Black Ash Teleport's Burning Ash must land before
---the Hide). Other creatures still hear the event the usual way.
+--Fire the trigger on the caster's own triggers and run the automatic ones inside this
+--cast, so behaviors after it wait for them (Black Ash Teleport's Burning Ash must land
+--before the Hide). A prompt it raises is waited for until answered, and its ability runs
+--after this cast. Other creatures still hear the event the usual way.
 --- @param token CharacterToken
 --- @param info table
 function ActivatedAbilityCustomTriggerBehavior:FireOnCasterAndWait(token, info)
@@ -143,12 +153,20 @@ function ActivatedAbilityCustomTriggerBehavior:FireOnCasterAndWait(token, info)
 
     token.properties:DispatchEventOnOthers("custom", info)
 
-    local waiter = {pending = 0}
+    local waiter = {pending = 0, promptIds = {}}
     token.properties:TriggerEvent("custom", info, true, nil, waiter)
 
     local deadline = dmhub.Time() + g_triggerResolveTimeout
     while waiter.pending > 0 and dmhub.Time() < deadline and not mod.unloaded do
         coroutine.yield(0.1)
+    end
+
+    if mod.unloaded then
+        return
+    end
+
+    for _, promptid in ipairs(waiter.promptIds) do
+        self:WaitForTriggerResolution(token, promptid)
     end
 end
 

@@ -4172,7 +4172,7 @@ end
 --modContext is a 'mod context' as returned by creature.GetActiveModifiers(). We use it to affect the ongoing effect or other context.
 --localFilter: nil = all triggers, "localOnly" = only local-only triggers, "skipLocal" = skip local-only triggers
 --waiter: see creature:TriggerEvent.
---- @param waiter? {pending: integer}
+--- @param waiter? {pending: integer, promptIds: string[]}
 function CharacterModifier:TriggerEvent(creature, eventName, info, modContext, debugLog, localFilter, waiter)
 	--See HasTriggeredEvent: a stale triggeredAbility left behind by a
 	--behavior switch must never auto-fire.
@@ -4203,13 +4203,20 @@ function CharacterModifier:TriggerEvent(creature, eventName, info, modContext, d
 		--respects the same modifications as the manual-cast / display version
 		--(GetActivatedAbilities{manualTriggers=true} already does this).
 		local ability = creature:ApplyAbilityModifiers(self.triggeredAbility, nil, "triggered") or self.triggeredAbility
+		--A prompt's ability needs the action bar, which the waiting cast still holds, so
+		--a trigger that may prompt runs after that cast as usual; only automatic ones are waited on.
 		local complete = nil
-		if waiter ~= nil then
+		if waiter ~= nil and not ability:MayBePrompted() then
 			--Trigger calls complete exactly once, whatever happens to the trigger.
 			waiter.pending = waiter.pending + 1
 			complete = function() waiter.pending = waiter.pending - 1 end
 		end
-		ability:Trigger(self, creature, info, nil, modContext, {debugLog = debugLog, remote = (localFilter == "skipLocal"), gatedByModifier = true, complete = complete})
+		local triggerOptions = {debugLog = debugLog, remote = (localFilter == "skipLocal"), gatedByModifier = true, complete = complete}
+		ability:Trigger(self, creature, info, nil, modContext, triggerOptions)
+		--Only a trigger whose condition passed raises a prompt, so the caller waits for that one.
+		if waiter ~= nil and triggerOptions.triggerPrompting and triggerOptions.promptId ~= nil then
+			waiter.promptIds[#waiter.promptIds+1] = triggerOptions.promptId
+		end
 		return true
 	end
 

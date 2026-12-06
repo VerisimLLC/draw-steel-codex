@@ -1521,7 +1521,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 		--A dismissed trigger only executes its On Dismiss behaviors; it does
 		--not count as "using" the ability, so skip the finishability event.
 		if not remoteExecution.dismiss then
-			creature:DispatchEvent("finishability", {usedability = self})
+			creature:DispatchEvent("finishability", {usedability = self, partofanotherability = false, outerability = ActivatedAbility.NoOuterAbility()})
 		end
 
 		return
@@ -2043,7 +2043,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 		end
 		executeTrigger()
 		if self:ActionResource() == CharacterResource.triggerResourceId then
-			casterToken.properties:DispatchEvent("finishability", {usedability = self})
+			casterToken.properties:DispatchEvent("finishability", {usedability = self, partofanotherability = false, outerability = ActivatedAbility.NoOuterAbility()})
 		end
 	else
 		local guid = aiReactionId or dmhub.GenerateGuid()
@@ -2522,7 +2522,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 						--it does not count as "using" the ability, so skip the
 						--finishability event (which can chain other triggers).
 						if not isDismiss then
-							casterToken.properties:DispatchEvent("finishability", {usedability = self})
+							casterToken.properties:DispatchEvent("finishability", {usedability = self, partofanotherability = false, outerability = ActivatedAbility.NoOuterAbility()})
 						end
 					end)
 				end
@@ -2607,7 +2607,7 @@ function TriggeredAbility:ExecuteTriggerCast(args)
 	--Skipped on dismiss (the reaction was declined, not used).
 	--Gate on the normal trigger resource so free triggered actions don't count.
 	if not isDismissExec and self:ActionResource() == CharacterResource.triggerResourceId then
-		casterToken.properties:DispatchEvent("usetriggeredaction", {usedability = self, cast = symbols and symbols.cast})
+		casterToken.properties:DispatchEvent("usetriggeredaction", {usedability = self, cast = symbols and symbols.cast, partofanotherability = false, outerability = ActivatedAbility.NoOuterAbility()})
 	end
 	local options = { symbols = symbols, alreadyPaid = argOptions.alreadyPaid, dismiss = isDismissExec, modContext = args.modContext }
 	local needCoroutine = self:CastInstantPortion(casterToken, targets, options)

@@ -2193,6 +2193,11 @@ function CreateTokenHud(token)
 			end,
 
             speech = function(element, entry)
+                --a hidden creature must not give away where it is by talking.
+                if (token.invisibleToPlayers and not dmhub.isDM) or token.hiddenFromLocalViewer or not token.canSee then
+                    return
+                end
+
                 if element.data.lastSpeechTime ~= nil and dmhub.Time() - element.data.lastSpeechTime < 3 then
                     --limit speech to one per three seconds.
                     element:ScheduleEvent("speech", 3 - (dmhub.Time() - element.data.lastSpeechTime), entry)

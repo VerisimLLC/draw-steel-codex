@@ -7500,6 +7500,10 @@ local function HeroSheetTraits(props)
     return out
 end
 
+--- A hero's traits as the sheet prints them, for code outside the panel (the
+--- Encounter of the Week replay). { {name=, text=, live=}, ... }
+TacPanel.HeroSheetTraits = HeroSheetTraits
+
 --- Every trait shown in print: group traits, the creature's own features and
 --- its notes. Entries with no body are dropped -- monster:Render prints a bare
 --- "Monster Notes:" heading for those, which reads as a bug.

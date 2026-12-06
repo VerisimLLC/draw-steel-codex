@@ -1199,8 +1199,10 @@ local function SlipAwayPrompt(ai, invokerToken, casterToken, abilityClone, symbo
     local enemies = HostileCreatures(casterToken)
     local range = abilityClone:GetRange(casterToken.properties, symbols)
     local profile = StrikeProfile(casterToken)
-    --A melee demon still to act this round stays in the fight, unseen.
-    if profile.melee and StillToActThisRound(casterToken) and NearestDistance(casterToken.loc, enemies) <= profile.range then
+    --A melee demon still to act this round stays in the fight, unseen. Not when
+    --an enemy is next to it: that enemy would see it, so it slips away instead.
+    if profile.melee and StillToActThisRound(casterToken) and NearestDistance(casterToken.loc, enemies) <= profile.range
+        and AdjacentEnemiesAt(enemies, casterToken.loc) == 0 then
         return {targets = {}}
     end
     local predicate = abilityClone:TargetLocPassesFilterPredicate(casterToken, symbols) or function(_) return true end
@@ -1249,6 +1251,9 @@ MonsterAI:RegisterPrompt{
     handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
         if casterToken.playerControlled then
             return nil
+        end
+        if AdjacentEnemiesAt(HostileCreatures(casterToken), casterToken.loc) > 0 then
+            return {decline = true, reason = "an enemy is adjacent, so hiding would not stick"}
         end
         return {targets = {{token = casterToken}}}
     end,

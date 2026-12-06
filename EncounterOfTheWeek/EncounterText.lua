@@ -153,6 +153,18 @@ text("encounter.series_next.host_went_home", [[{host} has returned to Blackbotto
 --When the host's name is not known.
 text("encounter.series_next.host_fallback", [[The host]])
 
+--The victory and defeat screen's replay panel: a web page that steps through
+--the whole game, move by move. The title, then the line under it while the
+--replay is being saved, once it is ready, and if saving it failed.
+text("encounter.replay.title", [[Match Replay]])
+text("encounter.replay.saving", [[Saving the replay...]])
+text("encounter.replay.ready", [[Step through every move of this game on the web.]])
+text("encounter.replay.failed", [[The replay could not be saved.]])
+--The two buttons, and the note shown after Copy Link is pressed.
+text("encounter.replay.view", [[View Replay]])
+text("encounter.replay.copy", [[Copy Link]])
+text("encounter.replay.copied", [[Link copied]])
+
 ----------------------------------------------------------------------------
 -- FOR ENCOUNTER AUTHORS: testing an encounter (Game menu > Test Encounter)
 ----------------------------------------------------------------------------

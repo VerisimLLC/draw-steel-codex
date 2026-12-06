@@ -223,11 +223,43 @@ while g_mcdmMaxHitpointsWrapped[g_creatureSingleMaxHitpoints] ~= nil do
     g_creatureSingleMaxHitpoints = g_mcdmMaxHitpointsWrapped[g_creatureSingleMaxHitpoints]
 end
 
+--Minions being relinked to their squad right now (see EnsureMinionSquadLinked), so a
+--Stamina read made during the relink cannot start a second one for the same minion.
+--- @type table<creature, boolean>
+local g_relinkingMinionSquad = setmetatable({}, { __mode = "k" })
+
+--- A minion's Stamina is its squad's pool, found through _tmp_minionSquad. The engine nils
+--- every _tmp_ field (each checkpoint restore, aura rebuilds) and the link only comes back
+--- in the minion's own RefreshToken. A read in between counted the squad's whole damage
+--- against one minion's Stamina, so a damaged squad read as dead and conditions it
+--- sustained ended: a rewind dropped the heroes it had grabbed (ZXZK8PTU). Relinks now.
+--- Only minions on the board: the engine never refreshes an off-map or killed one, so
+--- those keep reading as they always have.
+--- @param self creature
+local function EnsureMinionSquadLinked(self)
+    if self:has_key("_tmp_minionSquad") or g_relinkingMinionSquad[self] then
+        return
+    end
+    local token = dmhub.LookupToken(self)
+    if token == nil or (not token.valid) or (not token.onBoard) then
+        return
+    end
+    g_relinkingMinionSquad[self] = true
+    local ok, err = pcall(self.RefreshSquadInfo, self, token, true)
+    g_relinkingMinionSquad[self] = nil
+    if not ok then
+        error(err, 0)
+    end
+end
+
 --- The work behind creature:MaxHitpointsWithoutHooks below.
 --- @param self creature
 --- @param modifiers nil|CharacterModifier[]
 --- @return number
 local function MaxHitpointsWithoutHooks(self, modifiers)
+    if (not mod.unloaded) and self.minion then
+        EnsureMinionSquadLinked(self)
+    end
     if (not mod.unloaded) and self.minion and self:has_key("_tmp_minionSquad") then
         local squad = self:MinionSquad()
         if squad ~= nil then
@@ -1448,7 +1480,8 @@ end
 
 --- Refresh info about the squad.
 --- @param token CharacterToken
-function creature:RefreshSquadInfo(token)
+--- @param skipHud? boolean true to leave the squad HUD alone (a relink from a Stamina read).
+function creature:RefreshSquadInfo(token, skipHud)
     if not self.minion then
         return
     end
@@ -1568,7 +1601,7 @@ function creature:RefreshSquadInfo(token)
                         --done, returns straight away, and leaves squad.tokens half-built.
                         --Every squad-wide count reads that table, so the squad collapses.
                         self._tmp_minionSquad.updateid = nil
-                        self:RefreshSquadInfo(token)
+                        self:RefreshSquadInfo(token, skipHud)
                         return
                     end
 
@@ -1640,7 +1673,7 @@ function creature:RefreshSquadInfo(token)
         end
     end
 
-    if self._tmp_minionSquad.tokens[1] ~= nil and self._tmp_minionSquad.tokens[1].charid == token.charid then
+    if (not skipHud) and self._tmp_minionSquad.tokens[1] ~= nil and self._tmp_minionSquad.tokens[1].charid == token.charid then
         local onCurrentFloor = false
         local curFloor = dmhub.floorid
         for _, tok in ipairs(self._tmp_minionSquad.tokens) do
@@ -6085,6 +6118,9 @@ end
 --hitpoints handling overridden. We include handling of minions.
 local g_creatureCurrentHitpoints = creature.CurrentHitpoints
 function creature.CurrentHitpoints(self)
+    if (not mod.unloaded) and self.minion then
+        EnsureMinionSquadLinked(self)
+    end
     if (not mod.unloaded) and self.minion and self:has_key("_tmp_minionSquad") then
         local damage_taken = self._tmp_minionSquad.damage_taken or 0
         local maxhp = self:MaxHitpoints()
@@ -6104,6 +6140,10 @@ function creature.SetCurrentHitpoints(self, amount, note)
         return
     end
 
+    --without the link this would write one minion's damage instead of the squad's.
+    if (not mod.unloaded) and self.minion then
+        EnsureMinionSquadLinked(self)
+    end
     if (not mod.unloaded) and self.minion and self:has_key("_tmp_minionSquad") then
         local token = dmhub.LookupToken(self)
         if token ~= nil then
@@ -9256,6 +9296,9 @@ function creature:EndCombat()
     self:RemoveMatchingOngoingEffects(function(ongoingEffect)
         return ongoingEffect.removeOnEoEOrDying or ongoingEffect.removeOnEoE
     end, "endofencounter")
+
+    --the combat's round timers are over now the queue is hidden.
+    self:ClearLapsedOngoingEffects("endofencounter")
 
     self:RemoveMatchingCondition(function(condition)
         return condition.duration == "eoe"

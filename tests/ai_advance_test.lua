@@ -23,6 +23,9 @@ MonsterAI.CameraFixesOn = function() return false end
 MonsterAI.BeatPreviewsOn = function() return false end
 --No hero takes the turn mid-move in these tests.
 MonsterAI.TurnTakenBeforeMove = function() return false end
+--Hero AI hooks (MonsterAI.lua defaults): no AI-played heroes here.
+MonsterAI.IsAIHero = function() return false end
+MonsterAI.KeepsPositionAfterActing = function() return false end
 function RunYieldingFunction(fn)
     local ok, err = pcall(fn)
     if not ok then return false, err end

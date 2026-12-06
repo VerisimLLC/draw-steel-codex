@@ -21,8 +21,8 @@ function MapExportCameraLua:ExportVideo(options) end
 --- CancelVideoExport
 function MapExportCameraLua:CancelVideoExport() end
 
---- Render the current map -- every visible floor, lit, no tokens, no grid or selection overlay -- and save it as a JPEG in the local map-preview cache (see previewDirectory). The image is at most maxDimension pixels on its largest side (default 1024). Asynchronous: complete(path) is called with the saved file path, error(message) if the capture could not run. Only one capture runs at a time.
---- @param options {maxDimension: number|nil, quality: number|nil, complete: (fun(path: string): nil)|nil, error: (fun(message: string): nil)|nil}
+--- Render the current map -- every visible floor, lit, no tokens, no grid or selection overlay -- and save it as a JPEG in the local map-preview cache (see previewDirectory). The image is at most maxDimension pixels on its largest side (default 1024). Asynchronous: complete(path, bounds) is called with the saved file path and the area of the map the image shows, in floor-space units (a square's centre is at its whole-number loc, so square x spans x - 0.5 to x + 0.5; y is up): bounds = {x1, y1, x2, y2}, the image's left, bottom, right and top edges. error(message) is called if the capture could not run. Only one capture runs at a time.
+--- @param options {maxDimension: number|nil, quality: number|nil, complete: (fun(path: string, bounds: {x1: number, y1: number, x2: number, y2: number}): nil)|nil, error: (fun(message: string): nil)|nil}
 function MapExportCameraLua:CapturePreview(options) end
 
 --- Path of the cached preview JPEG for the given map id (current map if nil), or nil if no preview has been captured for it.

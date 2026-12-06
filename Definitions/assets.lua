@@ -256,6 +256,10 @@ function assets:LoadImageFileLocallyResized(path, maxDimension) end
 --- @return nil|{data: LuaByteArray, width: number, height: number, bytes: number, format: 'jpeg'|'png'}
 function assets:ResizeCachedImage(imageid, width, height) end
 
+--- ResizeCachedImage without stalling the app: the image is read here, then decoded, scaled (an area average) and re-encoded on a worker thread. done(result) is called on the main thread with the same {data, width, height, bytes, format} ResizeCachedImage returns; error(message) instead when the image is not cached on this machine, cannot be decoded, or the size is not smaller than the original. Use it for large images, such as map art, while a game is being played.
+--- @param options {imageid: string, width: number, height: number, done: fun(result: {data: LuaByteArray, width: number, height: number, bytes: number, format: 'jpeg'|'png'}), error: nil|fun(message: string)}
+function assets:ResizeCachedImageAsync(options) end
+
 --- Plays a local MP4 or WebM file silently and captures its first frame as an opaque PNG, ready for assets:UploadImageAsset{data = result.data} -- a poster image for the video. Nothing is uploaded. Pass maxWidth/maxHeight to scale the frame down to fit inside them (never up; scaled sizes are rounded to multiples of 4). done(result) is called with result = {data, imageid, width, height, videoWidth, videoHeight, duration}, imageid being the PNG stored in the local cache (showable at once, not uploaded), width/height being the PNG's size and duration the video's length in seconds (0 if unknown); error(message) is called instead if the file cannot be played. The file is converted first if needed, as an upload would be, so this can take a few seconds.
 --- @param options {path: string, maxWidth: nil|number, maxHeight: nil|number, done: fun(result: {data: LuaByteArray, imageid: string, width: number, height: number, videoWidth: number, videoHeight: number, duration: number}), error: nil|fun(message: string)}
 function assets:ExtractVideoFrame(options) end

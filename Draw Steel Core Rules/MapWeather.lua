@@ -8,7 +8,9 @@ local mod = dmhub.GetModLoading()
 -- on every client viewing the map, and is visual only. It covers the floor
 -- being viewed except its Sheltered zones (dmhub.CreateWeatherShelter): the
 -- atmosphere always fades out there, and particles do when created with
--- shelterMask = true, which the shared prelude below sets.
+-- shelterMask = true, which the shared prelude below sets. Those particles
+-- also fade out under the nearest roof above; the prelude draws a second copy
+-- of each on the roof itself (followViewRoof, coverageOnly).
 --
 -- Each one draws with three client-local engine effects:
 --   * dmhub.CreateParticleSystem{ followView = true, ... }: particles over
@@ -261,19 +263,41 @@ local function Apply(ctx)
     if particles ~= nil and particles[1] == nil then
         layers = { particles }
     end
+    --Each layer is drawn twice. Systems 1..n are on the floor being viewed; the
+    --engine fades them out in Sheltered zones and under the nearest roof above.
+    --Systems n+1..2n are on top of that roof, drawn only over its art, so the
+    --roof's cutaway takes them away with it and nothing falls indoors.
     state.particles = state.particles or {}
-    state.layerCount = #layers
-    for i, options in ipairs(layers) do
-        local system = state.particles[i]
-        if system ~= nil and system.alive then
-            system:Set(options)
-        else
-            --over whatever is on screen, but not over the empty space around the map,
-            --and not inside Sheltered zones.
-            options.followView = true
-            options.onMapOnly = true
-            options.shelterMask = true
-            state.particles[i] = dmhub.CreateParticleSystem(options)
+    state.layerCount = #layers * 2
+    for pass = 1, 2 do
+        local onRoof = pass == 2
+        for i, layer in ipairs(layers) do
+            local index = i
+            local options = layer
+            if onRoof then
+                index = #layers + i
+                options = {}
+                for k, v in pairs(layer) do
+                    options[k] = v
+                end
+            end
+
+            local system = state.particles[index]
+            if system ~= nil and system.alive then
+                system:Set(options)
+            else
+                options.followView = true
+                if onRoof then
+                    options.followViewRoof = true
+                    options.coverageOnly = true
+                    options.shelterMask = false
+                else
+                    --not over the empty space around the map.
+                    options.onMapOnly = true
+                    options.shelterMask = true
+                end
+                state.particles[index] = dmhub.CreateParticleSystem(options)
+            end
         end
     end
 
@@ -345,7 +369,8 @@ local function FadeParticles(ctx, systems)
         elapsed = elapsed + FADE_STEP
         local left = math.max(0, 1 - elapsed / FADE_SECONDS)
         for i, system in ipairs(systems) do
-            local options = layers[i]
+            --the roof systems (n+1..2n) fade with the layer they copy.
+            local options = layers[(i - 1) % math.max(#layers, 1) + 1]
             if system.alive and options ~= nil and type(options.rate) == "number" then
                 system:Set{ rate = options.rate * left }
             end

@@ -246,6 +246,31 @@ function EncounterOfTheWeekGame.IsEotwGame()
     return EncounterOfTheWeekGame.IsTestPlayer()
 end
 
+--Settings > General > Encounter of the Week. Each player's own choice. Off,
+--nothing moves this machine's camera on its own during EotW: the Monster AI's
+--turn focus and end-of-turn recentre (published per machine in EotW games,
+--never SyncCamera, so each player can opt out), its villain-action pan, and
+--the framing of the heroes when combat starts. Arrival on a new part still
+--frames the heroes. (A field, not a local: this file's main chunk is at
+--Lua's 200-local limit.)
+EncounterOfTheWeekGame.cameraPansSetting = setting{
+    id = "eotw:camerapans",
+    description = "Camera Pans to the Action",
+    help = "Move your camera to whoever is acting.",
+    storage = "preference",
+    section = "EncounterOfTheWeek",
+    editor = "check",
+    default = true,
+}
+
+--- True in an EotW game when this player turned "Camera Pans to the Action"
+--- off: automatic camera moves are skipped on this machine.
+--- @return boolean
+function EncounterOfTheWeekGame.CameraPansOff()
+    return EncounterOfTheWeekGame.cameraPansSetting:Get() == false
+        and EncounterOfTheWeekGame.IsEotwGame()
+end
+
 --- the authoring test: shared state ---------------------------------------
 --The Director of an authoring game can play the encounter on the current map
 --as its players will (Game menu > Test Encounter, the rest of it is under
@@ -2786,6 +2811,21 @@ function EncounterOfTheWeekGame.DeathFacts(tok)
     return facts
 end
 
+--The id of this fight's match replay (EncounterReplay stamps it in the state
+--document when it starts recording), or nil. The town links to /r/<id> from
+--the Hall of Heroes and the Guild's Past Encounters while it is kept.
+--- @return string|nil
+function EncounterOfTheWeekGame.MatchReplayId()
+    local id = nil
+    pcall(function()
+        local replay = mod:GetDocumentSnapshot(STATE_DOC_ID).data.replay
+        if type(replay) == "table" and type(replay.id) == "string" and not replay.failed then
+            id = replay.id
+        end
+    end)
+    return id
+end
+
 --What this decided encounter means for each of a player's town heroes:
 --{ { heroid, outcome }, ... } (heroid = the town roster id), for the town to
 --apply once the player is home (see eotw:pendingOutcomes). `result` is
@@ -2891,6 +2931,12 @@ local function OutcomesFor(userid, encounter, result)
             entries[#entries].outcome.relativeSummoned = relative.resourceid
         end
         ::continue::
+    end
+    local replay = EncounterOfTheWeekGame.MatchReplayId()
+    if replay ~= nil then
+        for _, e in ipairs(entries) do
+            e.outcome.replay = replay
+        end
     end
     return entries
 end
@@ -3285,7 +3331,7 @@ RecordHallOfHeroes = function(live)
         seconds = math.max(0, math.floor(EncounterOfTheWeekGame.PlaySeconds() - partStart)),
         rounds = GameRounds(),
         deaths = deaths,
-        summary = { title = title, heroes = heroes, players = players },
+        summary = { title = title, heroes = heroes, players = players, replay = EncounterOfTheWeekGame.MatchReplayId() },
         snapshot = snapshot,
     }
     SetPendingHall(entry.gameid, entry)
@@ -4220,8 +4266,27 @@ local function ArrangeVoterKey()
     return key
 end
 
---Every voter has pressed Ready, or the time is up.
+--Every voter has pressed Ready (or is played by the AI), or the time is up.
 local function ArrangeComplete(state)
+    --True when the Hero AI plays every one of this voter's heroes: nobody is
+    --there to press Ready for them, so they count as ready.
+    local function VoterIsAIOnly(voter)
+        local monsterAI = rawget(_G, "MonsterAI")
+        if monsterAI == nil or #(voter.heroids or {}) == 0 then
+            return false
+        end
+        local allAI = true
+        local ok = pcall(function()
+            for _, charid in ipairs(voter.heroids) do
+                if not monsterAI.IsAIHeroAssigned(dmhub.GetCharacterById(charid)) then
+                    allAI = false
+                    return
+                end
+            end
+        end)
+        return ok and allAI
+    end
+
     if state.deadline ~= nil and dmhub.serverTime >= state.deadline then
         return true
     end
@@ -4230,7 +4295,7 @@ local function ArrangeComplete(state)
         return true
     end
     for _, voter in ipairs(voters) do
-        if (state.ready or {})[voter.key] == nil then
+        if (state.ready or {})[voter.key] == nil and not VoterIsAIOnly(voter) then
             return false
         end
     end
@@ -4579,9 +4644,11 @@ local function UpdateArrangePanel()
             GameHud.instance.parentPanel:AddChild(m_arrangePanel)
             --bring the heroes into view: that is where the moving happens.
             --Usually already there from the Draw Steel banner's glide.
-            pcall(function()
-                EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor(), 1)
-            end)
+            if not EncounterOfTheWeekGame.CameraPansOff() then
+                pcall(function()
+                    EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor(), 1)
+                end)
+            end
         end
     elseif not want and shown then
         ---@cast m_arrangePanel -nil
@@ -4609,7 +4676,8 @@ dmhub.Coroutine(function()
         if active and not wasActive then
             local queue = dmhub.initiativeQueue
             if (EncounterOfTheWeekGame.IsEotwGame() or m_devEncounter)
-                and (queue == nil or queue.hidden) then
+                and (queue == nil or queue.hidden)
+                and not EncounterOfTheWeekGame.CameraPansOff() then
                 pcall(function()
                     EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor(), EncounterOfTheWeekGame.BANNER_GLIDE)
                 end)
@@ -10629,6 +10697,8 @@ local function TestTeardown()
     WriteTest(function(data)
         ClearTestArrival(data)
         data.test = nil
+        --the next test records a replay of its own (EncounterReplay).
+        data.replay = nil
     end, "Encounter test: ended")
 
     --this client's own end-of-encounter bookkeeping, in case no refresh

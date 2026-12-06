@@ -291,7 +291,11 @@ function ActivatedAbilityRemoveCreatureBehavior:Cast(ability, casterToken, targe
                 --invoke queued behind it (ActivatedAbility.HasCoroutinesNotInSnapshot)
                 --would never start, and this would sit out the full 120s (3DPN6VF2).
                 castInfo.waitsForAllCasts = true
-                while dmhub.Time() < startTime + 120 and ActivatedAbility.CountActiveCasts{reaping = true} > 0 do
+                --Nor may it wait on another removal that has moved on to awaiting its
+                --target's triggers: that one waits on a Recovery on Death queued behind
+                --this cast, so the two deadlocked until the 30s stall watchdog fired.
+                local ignored = {reaping = true, [ActivatedAbility.AWAITING_TRIGGERS_ACTIVITY] = true}
+                while dmhub.Time() < startTime + 120 and ActivatedAbility.CountActiveCasts(ignored) > 0 do
                     coroutine.yield(0.1)
                 end
 

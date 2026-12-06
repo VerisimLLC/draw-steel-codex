@@ -2,6 +2,7 @@ local mod = dmhub.GetModLoading()
 
 --- @class ActivatedAbilityRecoverySelectionBehavior:ActivatedAbilityBehavior
 --- @field new fun(o?: table): ActivatedAbilityRecoverySelectionBehavior
+--- @field aiChooser nil|fun(behavior: ActivatedAbilityRecoverySelectionBehavior, ability: ActivatedAbility, casterToken: CharacterToken, targetTokenids: string[], effectTargets: table<string, table<string, boolean>>, recoveryTargets: table<string, number>)
 ActivatedAbilityRecoverySelectionBehavior = RegisterGameType("ActivatedAbilityRecoverySelectionBehavior", "ActivatedAbilityBehavior")
 
 ActivatedAbilityRecoverySelectionBehavior.summary = "Recovery Selection"
@@ -9,6 +10,11 @@ ActivatedAbilityRecoverySelectionBehavior.summary = "Recovery Selection"
 --How many of the enhancements picked cost nothing, as if that much of the heroic resource had
 --already been spent. Godsworn's Healing Gift uses Healing Grace "as if you had spent 1 piety": 1.
 ActivatedAbilityRecoverySelectionBehavior.freeEnhancements = 0
+
+--Optional hook for a caster the AI drives: function(behavior, ability, casterToken,
+--targetTokenids, effectTargets, recoveryTargets). It picks the paid extras by
+--setting effectTargets[charid][effectOrConditionId] = true and
+--recoveryTargets[charid] = number of Recoveries. Hero AI sets it.
 
 ActivatedAbility.RegisterType
 {
@@ -639,7 +645,22 @@ function ActivatedAbilityRecoverySelectionBehavior:Cast(ability, casterToken, ta
         children = mainChildren,
     }
 
-    gui.ShowModal(resultPanel)
+    --A caster the AI drives (Hero AI) has nobody to answer the dialog. It takes
+    --one Recovery for each target, plus any paid extras aiChooser picks.
+    if creature.IsTokenAIControlled(casterToken.charid) then
+        local chooser = rawget(ActivatedAbilityRecoverySelectionBehavior, "aiChooser")
+        if chooser ~= nil then
+            local ok, err = pcall(chooser, self, ability, casterToken, targetTokenids, effectTargets, recoveryTargets)
+            if not ok then
+                print("RecoverySelection: aiChooser failed:", err)
+            end
+        end
+        --the dialog is never shown; destroy it so it is not reported as orphaned.
+        resultPanel:DestroySelf()
+        finished = true
+    else
+        gui.ShowModal(resultPanel)
+    end
 
     while not finished do
         coroutine.yield(0.1)

@@ -5955,8 +5955,9 @@ local function IsHeroToken(tok)
 end
 
 --The hero card face for a character, at its own size. hosted: a table
---card's options for turning it over (dragBack, onTurn; see BuildCard).
---- @param hosted nil|{dragBack: boolean, onTurn: fun(turned: boolean): HeroCardFlipMotion|nil}
+--card's options for turning it over (dragBack, onTurn; see BuildCard), or
+--inScene for a scene's card (SceneElements.lua).
+--- @param hosted nil|{dragBack?: boolean, inScene?: boolean, onTurn?: fun(turned: boolean): HeroCardFlipMotion|nil}
 local function CardFace(charid, tok, hosted)
     local hero = IsHeroToken(tok)
     hosted = hosted or {}
@@ -5996,10 +5997,14 @@ local function CardFace(charid, tok, hosted)
         displayName = function(t)
             return creature.GetTokenDescription(t)
         end,
-        --where the creature is: a card can stand for a token on a map.
+        --where the creature is: a card can stand for a token on a map. A
+        --scene card is where its creature is, so off a map it has no line.
         subtitle = function(t)
             local mapid = t.mapid
             if mapid == nil or mapid == "" then
+                if hosted.inScene then
+                    return nil
+                end
                 return "Not on a map"
             end
             return MapName(mapid)
@@ -8121,9 +8126,10 @@ end
 
 --The card face for a bestiary creature, which is not a character until a
 --drop creates it: the hero card's frame with its portrait, name and the
---"Not on a map" line the card it becomes will show. tok is the bestiary
---entry's token (assets.monsters[id].info).
-local function BestiaryCardFace(tok)
+--"Not on a map" line the card it becomes will show (none in a scene, as
+--for a scene's creature cards). tok is the bestiary entry's token
+--(assets.monsters[id].info).
+local function BestiaryCardFace(tok, inScene)
     local w, h = CardSize()
     local name = ""
     pcall(function() name = creature.GetTokenDescription(tok) end)
@@ -8152,7 +8158,7 @@ local function BestiaryCardFace(tok)
                 text = name,
             },
             gui.Label{
-                classes = {"eotwHeroPlayer"},
+                classes = {"eotwHeroPlayer", cond(inScene, "collapsed")},
                 text = "Not on a map",
             },
         },

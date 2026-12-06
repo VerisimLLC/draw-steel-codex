@@ -158,6 +158,10 @@ local m_slots = nil
 --See EotwLeads.lua.
 local m_leads = nil
 local m_carouse = nil
+--Will the next respite open a carouse (an encounter since the last carouse)?
+--From the City's `carouseReady`; nil when an older City does not say.
+---@type boolean|nil
+local m_carouseReady = nil
 --the respite id ExpectCarouse showed before the City confirmed it, or nil.
 ---@type string|nil
 local m_expectedCarouse = nil
@@ -361,6 +365,7 @@ function EotwRoster.Attach(conn)
     m_slots = nil
     m_leads = nil
     m_carouse = nil
+    m_carouseReady = nil
     m_expectedCarouse = nil
     m_joining = {}
     m_dismissing = {}
@@ -671,9 +676,21 @@ function EotwRoster.CarouseRespite()
     return nil
 end
 
+--Will the next respite open a carouse? True once the account has been on an
+--encounter (won or lost) since its last carouse; nil if the City has not said.
+---@return boolean|nil
+function EotwRoster.CarouseReady()
+    return m_carouseReady
+end
+
 --Record the leads and open carouse the city just reported (list-heroes,
---a respite's grant-downtime, or a carouse). leads may be nil to keep them.
-function EotwRoster.SetListedLeads(leads, carouse)
+--a respite's grant-downtime, or a carouse). leads may be nil to keep them;
+--ready is the City's carouseReady (nil keeps it).
+---@param ready? boolean
+function EotwRoster.SetListedLeads(leads, carouse, ready)
+    if type(ready) == "boolean" then
+        m_carouseReady = ready
+    end
     if type(leads) == "table" then
         local list = {}
         for _, id in ipairs(leads) do
@@ -693,8 +710,8 @@ function EotwRoster.SetListedLeads(leads, carouse)
     Bump()
 end
 
---A respite that banks a Victory is under way: show its carouse now instead of
---after the City's round trips. The City's answer replaces it.
+--A respite that will open a carouse is under way: show its carouse now instead
+--of after the City's round trips. The City's answer replaces it.
 ---@param respiteid string
 function EotwRoster.ExpectCarouse(respiteid)
     m_expectedCarouse = respiteid
@@ -1162,6 +1179,10 @@ local function ApplyOutcome(key, entry, tok)
             success = function(result)
                 m_outcomeBusy[key] = nil
                 SetOutcomeStage(key, nil)
+                --back from an encounter: the next respite opens a carouse again.
+                if m_carouseReady ~= nil then
+                    m_carouseReady = true
+                end
                 --analytics: what the game brought this hero home with (a
                 --death is the burial).
                 local fields = AnalyticsHero(tok)
@@ -1765,7 +1786,7 @@ function EotwRoster.Refresh()
                     m_returned[entry.heroid] = { by = entry.by }
                 end
             end
-            EotwRoster.SetListedLeads(result.leads, result.carouse)
+            EotwRoster.SetListedLeads(result.leads, result.carouse, result.carouseReady)
             EotwPlayerTags.Apply(result.tags)
             Bump()
             SyncWorkingCopies()
@@ -2465,6 +2486,81 @@ function EotwRoster.GetHallEntry(gameid, onDone, onFail)
             if onFail ~= nil then
                 onFail(message)
             end
+        end,
+    }
+end
+
+--Every game this account's heroes went on, newest first (the city's
+--list-encounters): onDone(games), each {gameid, at, encounter, result,
+--replay?, heroes = {{heroid, name, portrait?, died, retreated?}}}.
+--The last answer is kept for EotwRoster.PastEncounters.
+local m_pastEncounters = nil ---@type table[]|nil
+function EotwRoster.ListEncounters(onDone)
+    if m_conn == nil then
+        return
+    end
+    m_conn:Request{
+        action = "list-encounters",
+        args = {},
+        success = function(result)
+            m_pastEncounters = type(result) == "table" and type(result.games) == "table" and result.games or {}
+            if onDone ~= nil then
+                onDone(m_pastEncounters)
+            end
+        end,
+        --quiet on failure (e.g. a city without list-encounters): the Guild
+        --button stays hidden and the dialog shows its empty text.
+        error = function()
+            if onDone ~= nil then
+                onDone(m_pastEncounters or {})
+            end
+        end,
+    }
+end
+
+--The games from the last EotwRoster.ListEncounters answer, or nil before one.
+---@return table[]|nil
+function EotwRoster.PastEncounters()
+    return m_pastEncounters
+end
+
+--How long the game server keeps a match replay: the bucket's replays/ rule
+--(cloudflare-game-server/CLAUDE.md, "Replay storage").
+EotwRoster.REPLAY_KEEP_DAYS = 30
+
+--The web address of a game's match replay, or nil when it has none or it has
+--expired. at: when the city recorded the game (ms since the epoch); the
+--replay was saved moments after it.
+---@param replayid any
+---@param at any
+---@return string|nil
+function EotwRoster.ReplayUrl(replayid, at)
+    if type(replayid) ~= "string" or #replayid < 12 or #replayid > 32 or string.match(replayid, "^[a-z0-9]+$") == nil then
+        return nil
+    end
+    if type(at) == "number" and dmhub.serverTimeMilliseconds - at > EotwRoster.REPLAY_KEEP_DAYS * 24 * 60 * 60 * 1000 then
+        return nil
+    end
+    local host = cond(EotwRoster.UseStaging(), "https://game-server-staging.codexback.com", "https://game-server.codexback.com")
+    return host .. "/r/" .. replayid
+end
+
+--A button that opens a replay in the web browser.
+---@param url string
+---@param tooltip string
+---@return Panel
+function EotwRoster.ReplayButton(url, tooltip)
+    return gui.Button{
+        text = T("roster.replay_button"),
+        fontSize = 16,
+        width = 110,
+        height = 34,
+        valign = "center",
+        hmargin = 4,
+        linger = gui.Tooltip(tooltip),
+        click = function()
+            audio.FireSoundEvent("Mouse.Click")
+            dmhub.OpenURL(url)
         end,
     }
 end
@@ -3740,6 +3836,32 @@ function EotwRoster.GuildPanel(host)
                 },
                 --the player's achievements, on the row below the hero buttons.
                 EotwPlayerTags.GuildButton(host),
+                --shown once the city says this account has been on an encounter.
+                gui.Button{
+                    classes = { "collapsed" },
+                    text = T("guild.past_button"),
+                    fontSize = 18,
+                    width = "auto",
+                    minWidth = 140,
+                    hpad = 16,
+                    height = 42,
+                    hmargin = 4,
+                    vmargin = 3,
+                    create = function(element)
+                        EotwRoster.ListEncounters(function(games)
+                            if element.valid then
+                                element:SetClass("collapsed", #games == 0)
+                            end
+                        end)
+                    end,
+                    linger = function(element)
+                        gui.Tooltip(T("guild.past_tooltip"))(element)
+                    end,
+                    click = function()
+                        EotwRoster.lastError = nil
+                        EotwRoster.ShowPastEncounters(host)
+                    end,
+                },
             },
         },
 
@@ -4422,6 +4544,9 @@ function EotwRoster.HallPanel(host)
         local rounds = tonumber(e.rounds) or 0
         local stats = TP("roster.hall.stats", rounds, { time = FormatPlayTime(e.seconds), deaths = deathText })
 
+        --the fight's match replay on the web, while the server keeps it.
+        local replayUrl = EotwRoster.ReplayUrl(summary.replay, e.at)
+
         local children = {}
         if rank ~= nil then
             children[#children+1] = gui.Label{ text = string.format("#%d", rank), fontSize = 22, bold = true, color = TEXT, width = 52, height = "auto", valign = "center", textAlignment = "center" }
@@ -4434,7 +4559,7 @@ function EotwRoster.HallPanel(host)
             children = portraits,
         }
         children[#children+1] = gui.Panel{
-            width = "100%-" .. tostring(#portraits * 45 + 30 + cond(rank ~= nil, 52, 0)),
+            width = "100%-" .. tostring(#portraits * 45 + 30 + cond(rank ~= nil, 52, 0) + cond(replayUrl ~= nil, 122, 0)),
             height = "auto",
             flow = "vertical",
             valign = "center",
@@ -4444,6 +4569,9 @@ function EotwRoster.HallPanel(host)
             gui.Label{ text = when, fontSize = 14, color = DIM, width = "100%", height = "auto" },
             gui.Label{ text = stats, fontSize = 14, color = TEXT, width = "100%", height = "auto" },
         }
+        if replayUrl ~= nil then
+            children[#children+1] = EotwRoster.ReplayButton(replayUrl, T("roster.hall.replay_tooltip"))
+        end
 
         return gui.Panel{
             width = "100%",
@@ -4598,4 +4726,171 @@ function EotwRoster.HallPanel(host)
             EotwDowntime.TributeButton(host, "build-hall-of-heroes"),
         },
     }
+end
+
+
+--- Past Encounters (the Hero's Guild) ---------------------------------------
+
+--A dialog over `host` listing every encounter this account's heroes went on,
+--newest first: the encounter, when, the result, the heroes (and who fell),
+--and a Replay button while the server keeps the match replay.
+---@param host Panel
+function EotwRoster.ShowPastEncounters(host)
+    local dlg = nil ---@type Panel|nil
+    local listPanel = nil ---@type Panel|nil
+
+    local function Row(game)
+        local won = game.result == "victory"
+        local heroNames = {}
+        for _, h in ipairs(type(game.heroes) == "table" and game.heroes or {}) do
+            local name = h.name
+            if type(name) ~= "string" or name == "" then
+                name = T("roster.hall.hero_fallback")
+            end
+            if h.died then
+                name = T("guild.past.hero_fell", { name = name })
+            elseif h.retreated then
+                name = T("guild.past.hero_retreated", { name = name })
+            end
+            heroNames[#heroNames+1] = name
+        end
+        local when = HallEncounterName(game.encounter)
+        if type(game.at) == "number" then
+            when = T("roster.hall.encounter_when", { encounter = when, when = DescribeServerTimestamp(game.at) })
+        end
+        local replayUrl = EotwRoster.ReplayUrl(game.replay, game.at)
+        local right = nil
+        if replayUrl ~= nil then
+            right = EotwRoster.ReplayButton(replayUrl, T("guild.past.replay_tooltip"))
+        elseif type(game.replay) == "string" then
+            right = gui.Label{ text = T("guild.past.replay_expired"), fontSize = 14, italics = true, color = DIM, width = 110, height = "auto", valign = "center", textAlignment = "center", hmargin = 4 }
+        end
+        return gui.Panel{
+            width = "100%",
+            height = "auto",
+            minHeight = 64,
+            flow = "horizontal",
+            bgimage = "panels/square.png",
+            bgcolor = "#ffffff0a",
+            cornerRadius = 8,
+            pad = 8,
+            borderBox = true,
+            vmargin = 3,
+            gui.Label{
+                text = cond(won, T("guild.past.victory"), T("guild.past.defeat")),
+                fontSize = 16,
+                bold = true,
+                color = cond(won, "#d9b56a", "#e07a6e"),
+                width = 90,
+                height = "auto",
+                valign = "center",
+                textAlignment = "center",
+            },
+            gui.Panel{
+                width = "100%-" .. tostring(90 + 16 + cond(right ~= nil, 122, 0)),
+                height = "auto",
+                flow = "vertical",
+                valign = "center",
+                lmargin = 8,
+                gui.Label{ text = when, fontSize = 18, bold = true, color = TEXT, width = "100%", height = "auto" },
+                gui.Label{ text = table.concat(heroNames, ", "), fontSize = 14, color = DIM, width = "100%", height = "auto" },
+            },
+            right,
+        }
+    end
+
+    --the newest list to show; kept for the panel's create when it arrives first.
+    local latest = EotwRoster.PastEncounters()
+
+    local function Rebuild(games)
+        latest = games
+        if listPanel == nil or not listPanel.valid then
+            return
+        end
+        local rows = {}
+        if games == nil then
+            rows[1] = gui.Label{ text = T("guild.past.loading"), fontSize = 18, color = DIM, width = "auto", height = "auto", halign = "center", vmargin = 30 }
+        elseif #games == 0 then
+            rows[1] = gui.Label{ text = T("guild.past.empty"), fontSize = 18, color = DIM, width = "auto", height = "auto", halign = "center", vmargin = 30 }
+        else
+            for _, game in ipairs(games) do
+                rows[#rows+1] = Row(game)
+            end
+        end
+        listPanel.children = rows
+    end
+
+    dlg = gui.Panel{
+        floating = true,
+        width = 860,
+        height = 680,
+        halign = "center",
+        valign = "center",
+        bgimage = "panels/square.png",
+        bgcolor = "#14110dff",
+        borderWidth = 2,
+        borderColor = "#8c7a55",
+        cornerRadius = 10,
+        flow = "vertical",
+        captureEscape = true,
+        escapePriority = EscapePriority.EXIT_MODAL_DIALOG,
+        escape = function(element)
+            element:DestroySelf()
+        end,
+        gui.Label{
+            text = T("guild.past.title"),
+            fontSize = 32,
+            bold = true,
+            color = TEXT,
+            width = "auto",
+            height = "auto",
+            halign = "center",
+            tmargin = 16,
+        },
+        gui.Label{
+            text = T("guild.past.subtitle", { days = EotwRoster.REPLAY_KEEP_DAYS }),
+            fontSize = 17,
+            italics = true,
+            color = DIM,
+            width = "90%",
+            height = "auto",
+            halign = "center",
+            textAlignment = "center",
+            vmargin = 4,
+        },
+        gui.Panel{
+            width = "94%",
+            height = "100%-150",
+            halign = "center",
+            vscroll = true,
+            rpad = 10,
+            borderBox = true,
+            gui.Panel{
+                width = "100%",
+                height = "auto",
+                flow = "vertical",
+                create = function(element)
+                    listPanel = element
+                    Rebuild(latest)
+                end,
+            },
+        },
+        gui.Panel{
+            width = "auto",
+            height = "auto",
+            halign = "center",
+            valign = "bottom",
+            bmargin = 14,
+            Button(T("guild.past.close_button"), function()
+                if dlg ~= nil and dlg.valid then
+                    dlg:DestroySelf()
+                end
+            end, 160),
+        },
+    }
+    host:AddChild(dlg)
+    --fresh from the city: a game may have come home since the Guild opened.
+    EotwRoster.ListEncounters(function(games)
+        Rebuild(games)
+    end)
 end

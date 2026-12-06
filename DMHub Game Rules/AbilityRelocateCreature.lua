@@ -723,6 +723,9 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
             end
 
             local forcemoveEvent = nil
+			--the square the push was aimed at, for the replay: it gives the direction even
+			--when the creature could not move at all.
+			local pushAim = nil
 			local collisionInfo = nil
 			local throughCreatures = ability:try_get("forcedMovementThroughCreatures", false)
 			local forcedPushOptions = casterToken.properties:GetForcedPushOptions()
@@ -751,6 +754,7 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
 					---@cast loc -nil
 
 					local path = movementInfo.path
+					pushAim = {loc.x, loc.y}
                 print("RELOCATE:: to", loc.x, loc.y, loc.altitude, "->", path.destination.x, path.destination.y, path.destination.altitude)
 					local requestDist = math.min(loc:DistanceInTiles(path.origin), abilityDist)
 					local pathDist = path.destination:DistanceInTiles(path.origin)
@@ -919,6 +923,7 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
                         pusher = options.symbols.invoker,
                         --what stability took off, saved on this clone by the ability that set the move up.
                         stability = ability:try_get("_tmp_forcedMoveStability"),
+                        aim = pushAim,
                     })
                 end) end
                 casterToken.properties:DispatchEvent("forcemove", forcemoveEvent)

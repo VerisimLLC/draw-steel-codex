@@ -7659,6 +7659,8 @@ function GameHud:NextInitiative(oncomplete)
 				self:NewRound()
 			end
 
+			creature.ClearLapsedEffectsOnAllTokens("endturn")
+
 			--recalculate self.currentInitiativeId
 			mainInitiativeBar:FireEvent("refresh")
 			if oncomplete ~= nil then
@@ -7822,6 +7824,10 @@ function GameHud:NewRound()
     --A dead or despawned caster never begins another turn, so its turn-scoped auras
     --have to be expired here instead of from the caster's own turn boundary.
     Aura.RemoveOrphanedTurnScopedAuras()
+
+    --covers every round change, including "Skip to Next Round" and "Set Has Moved",
+    --which never go through NextInitiative.
+    creature.ClearLapsedEffectsOnAllTokens("endround")
 
     local message = BeginRoundChatMessage.new{
         round = info.initiativeQueue.round,

@@ -920,6 +920,29 @@ for _, w in ipairs(orphanLock.warnings) do
 end
 check(sawOrphanLock, "a locked entry nothing unlocks warns")
 
+--a "When ...: unlock X" line under the montage heading counts as unlocking X,
+--and one naming no locked entry warns like any other unlock.
+do
+local whenUnlock = EncounterScript.Parse(table.concat({
+    "# Narrative: The Gate", "", "## At the Gate", "",
+    "Choose together: How do you get in?", "",
+    "### Bribe the guard", "", "### Climb the wall", "",
+    "# Montage: Inside", "",
+    "When the party chose \"Bribe the guard\": unlock Ask the Guard",
+    "When the party chose \"Climb the wall\": unlock Nobody At All", "",
+    "## Round 1", "",
+    "## Opportunity: Ask the Guard (Locked)", "",
+    "### Question him", "|Ask: Presence", "|You fail at the test", "|+1 malice", "|+2 malice",
+}, string.char(10)))
+local whenOrphan, whenBadName = false, false
+for _, w in ipairs(whenUnlock.warnings) do
+    if string.find(w, "is (Locked) but nothing unlocks it", 1, true) then whenOrphan = true end
+    if string.find(w, "Nobody At All", 1, true) and string.find(w, "names no '(Locked)'", 1, true) then whenBadName = true end
+end
+check(not whenOrphan, "a When-line unlock counts as unlocking the entry")
+check(whenBadName, "a When-line unlock that names nothing warns")
+end
+
 --- standing edges and banes: "Edge on <option>" -----------------------------
 
 local function ModOf(text)

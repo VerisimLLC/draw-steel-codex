@@ -2614,7 +2614,8 @@ end
 --              (element, OpenCharacterPanel) -- the second argument is the
 --              default behavior, for handlers that fall back to it
 --  subtitle    function(tok) -> the line under the name (default: who
---              controls the hero; the town shows class and level instead)
+--              controls the hero; the town shows class and level instead);
+--              nil removes the line
 --  showStats   the montage stage's fuller card: the characteristics strip
 --              down the right edge and the skills line under the name (the
 --              roster's cards are too crowded for either)
@@ -2959,7 +2960,10 @@ local function CreateHeroCard(entry, opts)
                 nameLabel.text = HeroDisplayName(tok)
             end
             if opts.subtitle ~= nil then
-                playerLabel.text = opts.subtitle(tok) or ""
+                --nil (not "") means the card has no line under the name.
+                local subtitle = opts.subtitle(tok)
+                playerLabel.text = subtitle or ""
+                playerLabel:SetClass("collapsed", subtitle == nil)
             else
                 playerLabel.text = HeroPlayerName(tok)
             end

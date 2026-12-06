@@ -7325,6 +7325,17 @@ function GameHud.CreateEmbeddedRollDialog()
             resultPanel:SetClass("hidden", true)
             OnHideTable()
         end
+
+        --AI-driven (see ShowTableDialog): accept the result once players have seen it.
+        if m_tableRoll_state.aiDriven then
+            local proceed = m_tableRoll_proceedButton
+            local onclick = proceed.data.onclick
+            dmhub.Schedule(1.0, function()
+                if proceed.valid and proceed.data.onclick == onclick then
+                    proceed:FireEvent("press")
+                end
+            end)
+        end
     end
 
     --Override the rolled result to point at a different row. Like the power-roll
@@ -8031,6 +8042,37 @@ function GameHud.CreateEmbeddedRollDialog()
             ArmTableDice()
         end
 
+        --A roll the Monster AI plays (aiRoll, see ShowDialog) or one for a token
+        --the AI controls: pick the choice, throw the dice, and Proceed with no
+        --click. MonsterAI.ChooseTableRow picks a choice table's row (nil = the
+        --first); the Hero AI answers it for the Conduit's prayer.
+        local creatureForAI = options.creature
+        m_tableRoll_state.aiDriven = options.aiRoll == true
+            or (creatureForAI ~= nil and creatureForAI:IsAIControlled())
+        if m_tableRoll_state.aiDriven then
+            if t ~= nil and t:IsChoice() then
+                local monsterAI = rawget(_G, "MonsterAI")
+                local chooser = monsterAI ~= nil and rawget(monsterAI, "ChooseTableRow") or nil
+                local rowIndex = nil
+                if chooser ~= nil then
+                    local ok, result = pcall(chooser, creatureForAI, t)
+                    if ok then
+                        rowIndex = tonumber(result)
+                    end
+                end
+                local choice = rowIndex ~= nil and m_tableRoll_choicePanel.children[rowIndex] or nil
+                if choice ~= nil then
+                    ChoicePanelPress(choice)
+                end
+            end
+            local guid = m_tableRoll_state.guid
+            dmhub.Schedule(0.1, function()
+                if m_tableRoll_rollButton.valid and m_tableRoll_state.guid == guid and not m_tableRoll_state.hasClosed then
+                    m_tableRoll_rollButton:FireEvent("press")
+                end
+            end)
+        end
+
         resultPanel:SetClass("hidden", false)
         --See the note on the same call in ShowDialog: a table roll mounted in the
         --ability card has to reveal that card too.
@@ -8632,6 +8674,61 @@ function GameHud.CreateEmbeddedRollDialog()
                     local aiProceeds = (creature ~= nil and creature:IsAIControlled()) or (m_options ~= nil and m_options.aiRoll == true)
                     print("AI:: SETTING UP EVENT", aiProceeds)
                     if aiProceeds then
+                        --An AI roller's surges, chosen by CharacterPanel.aiSurgeChooser (set by
+                        --Hero AI) once the dice and triggers have settled, just before the roll
+                        --is accepted. Applied through ApplyPhoneInput, so the dialog's own surge
+                        --rules (availability, per-roll cap, damage-only) decide.
+                        local function SpendAISurges()
+                            local chooser = rawget(CharacterPanel, "aiSurgeChooser")
+                            if chooser == nil or creature == nil or not m_surgeDamageAllowed or m_rollInfo == nil
+                                or rollProperties == nil or rollProperties.typeName ~= "RollPropertiesPowerTable" then
+                                return
+                            end
+                            local multi = m_multitargets ~= nil and #m_multitargets > 1
+                            local rows = {}
+                            local function AddRow(key, target, token)
+                                if token == nil or not token.valid then
+                                    return
+                                end
+                                local roll = EffectiveRollForTarget(target)
+                                local props = (target ~= nil and target.rollProperties) or rollProperties
+                                local tiers = props ~= nil and props:try_get("tiers") or nil
+                                if roll ~= nil and tiers ~= nil then
+                                    rows[#rows+1] = {key = key, token = token, tierText = tiers[RollUtils.DiceResultToTier(roll)]}
+                                end
+                            end
+                            if multi then
+                                for i, target in ipairs(m_multitargets or {}) do
+                                    AddRow(i, target, target.token)
+                                end
+                            else
+                                local target = m_multitargets ~= nil and m_multitargets[1] or nil
+                                local token = target ~= nil and target.token or nil
+                                if token == nil and targetCreature ~= nil then
+                                    token = dmhub.LookupToken(targetCreature)
+                                end
+                                AddRow(nil, target, token)
+                            end
+                            if #rows == 0 then
+                                return
+                            end
+                            local ok, choice = pcall(chooser, creature, rows, {
+                                available = creature:GetAvailableSurges() + rollProperties:try_get("surges", 0),
+                                maxPerTarget = creature:GetMaxSurgeCount(),
+                                surgeDamage = creature:HighestCharacteristic(),
+                            })
+                            if not ok then
+                                print("AI:: aiSurgeChooser failed:", choice)
+                                return
+                            end
+                            for _, row in ipairs(rows) do
+                                local count = type(choice) == "table" and tonumber(choice[row.key or 0]) or nil
+                                if count ~= nil and count > 0 then
+                                    ApplyPhoneInput{op = "surges", key = row.key, value = count}
+                                end
+                            end
+                        end
+
                         local TryToProceed
                         local m_timerState = nil
                         --wait state for an accepted trigger whose before-action
@@ -8718,6 +8815,7 @@ function GameHud.CreateEmbeddedRollDialog()
                                                     if m_resolveState.paused then
                                                         UpdateTriggerReactionPanel(nil)
                                                         if proceedAfterRollButton.valid then
+                                                            SpendAISurges()
                                                             proceedAfterRollButton:FireEventTree("press")
                                                         end
                                                         return
@@ -8762,6 +8860,7 @@ function GameHud.CreateEmbeddedRollDialog()
                                             callback = function()
                                                 UpdateAITriggerHint(nil)
                                                 if proceedAfterRollButton.valid then
+                                                    SpendAISurges()
                                                     proceedAfterRollButton:FireEventTree("press")
                                                 end
                                             end,
@@ -8779,6 +8878,7 @@ function GameHud.CreateEmbeddedRollDialog()
                                 else
                                     UpdateTriggerReactionPanel(nil)
                                     UpdateAITriggerHint(nil)
+                                    SpendAISurges()
                                     proceedAfterRollButton:FireEventTree("press")
                                 end
                             end
@@ -9008,6 +9108,18 @@ function GameHud.CreateEmbeddedRollDialog()
                                         c = nil
                                     else
                                         consumeOnceModifiers[onceKey] = true
+                                    end
+                                end
+
+                                --A squad's strike: each minion strikes its own target, so the roller's
+                                --own modifier (Steady Aim's edge) is used, and fires its trigger, as the
+                                --minion that struck this target -- not the minion the squad cast from.
+                                if c ~= nil and c == creatureUsed and target.token ~= nil and m_symbols ~= nil
+                                        and m_symbols.cast ~= nil and m_symbols.targetPairs ~= nil then
+                                    local rollerToken = dmhub.LookupToken(creatureUsed)
+                                    local striker = m_symbols.cast:MainAttackerForTarget(m_symbols, target.token, rollerToken)
+                                    if striker ~= nil and striker.valid and rollerToken ~= nil and striker.charid ~= rollerToken.charid then
+                                        c = striker.properties
                                     end
                                 end
 

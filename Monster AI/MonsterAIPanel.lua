@@ -359,6 +359,131 @@ local function MonsterAIThread(process)
     pcall(MonsterAI.ClearPlanPreview)
     creature.SetAIActivityInProgress(nil)
     creature.ClearAIControl()
+    --Select initiativeid as the current turn and begin it for every creature
+    --in it, recording turnStart so the turn is not played until its
+    --start-of-turn triggers finish. Used for monster turns and AI heroes' turns.
+    local function BeginAITurn(initiativeid)
+        dmhub.initiativeQueue:SelectTurn(initiativeid)
+        dmhub:UploadInitiativeQueue()
+
+        local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, initiativeid)
+        local pending = {count = 0}
+        turnStart = {initiativeid = initiativeid, activityId = "turn-start:" .. dmhub.GenerateGuid(), pending = pending}
+        for i,tok in ipairs(tokens) do
+            if tok.properties ~= nil then
+                --done makes the count drop once per creature: BeginTurn
+                --can error after its coroutine already reported back.
+                local done = false
+                local function finished()
+                    if not done then
+                        done = true
+                        pending.count = pending.count - 1
+                    end
+                end
+                pending.count = pending.count + 1
+                --An error here would skip the group's other creatures
+                --and leave the turn-start wait spinning to its cap.
+                local ok, err = pcall(tok.properties.BeginTurn, tok.properties, {
+                    aiActivityId = turnStart.activityId,
+                    onComplete = finished,
+                })
+                if not ok then
+                    finished()
+                    pcall(function()
+                        lifecycleAI:LogDecision("BEGIN TURN ERROR", {
+                            turn = initiativeid,
+                            actor = tok.name,
+                            reason = tostring(err),
+                            result = "turn start skipped for this creature",
+                        })
+                    end)
+                end
+            end
+        end
+    end
+
+    --Play the current turn, initiativeid, once its start has finished. Shared by
+    --monster turns and AI heroes' turns (heroTurn: no "heroes yet to act" framing).
+    local function PlayCurrentAITurn(queue, initiativeid, heroTurn)
+        local turnKey = string.format("%s|%s|%s", tostring(initiativeid), tostring(queue.round), tostring(queue:try_get("turn")))
+        if turnKey == lastPlayedTurnKey then
+            if stuckTurnLogged ~= turnKey then
+                stuckTurnLogged = turnKey
+                lifecycleAI:SetLogContext(nil, {turn = initiativeid, round = queue.round})
+                lifecycleAI:LogDecision("TURN NOT ADVANCED", {
+                    reason = "this turn was already played and ending it did not move initiative on",
+                    result = "not replaying it; end the turn from the initiative bar",
+                })
+            end
+            return
+        end
+
+        local ai = MonsterAI.new{}
+        if turnStart ~= nil and turnStart.initiativeid == initiativeid then
+            ai:SetLogContext(nil, {turn = initiativeid, round = queue.round})
+            if not ai:WaitForTurnStart(turnStart) then
+                return
+            end
+        end
+        turnStart = nil
+        g_status = "Playing Turn"
+        ai:PlayTurnSafely(initiativeid)
+        g_status = nil
+        --A paused turn (_tmp_abortTurn) left initiative here on purpose and
+        --may be played again; one that ended asked initiative to move on.
+        if ai:try_get("_tmp_abortTurn") == nil then
+            lastPlayedTurnKey = turnKey
+        else
+            lastPlayedTurnKey = nil
+        end
+
+        if heroTurn then
+            --the Hero AI moves the camera itself.
+        elseif MonsterAI.CameraFixesOn() then
+            --dev:aicamera: show the players the heroes still to act.
+            --They choose who goes next, so the camera frames them
+            --all, not just one.
+            local yetToAct = {}
+            local entriesUnmoved = queue:EntriesUnmoved()
+            for k,_ in pairs(entriesUnmoved) do
+                if queue:IsEntryPlayer(k) then
+                    local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
+                    for _,tok in ipairs(tokens) do
+                        if MonsterAI.TokenIsLiveCombatant(tok) then
+                            yetToAct[#yetToAct+1] = tok
+                        end
+                    end
+                end
+            end
+            MonsterAI.ShowHeroesYetToAct(yetToAct)
+        else
+            --center back on a player.
+            local centerOn = nil
+            local entriesUnmoved = queue:EntriesUnmoved()
+            for k,_ in pairs(entriesUnmoved) do
+                if queue:IsEntryPlayer(k) then
+                    local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
+                    for i,tok in ipairs(tokens) do
+                        if centerOn == nil or not tok.properties.minion then
+                            centerOn = tok
+                        end
+                    end
+                end
+            end
+
+            if centerOn ~= nil and MonsterAI.InEotwGame() then
+                --EotW: each machine centres itself unless its player turned
+                --"Camera Pans to the Action" off (MonsterAI.WatchCameraFocus).
+                MonsterAI.PublishCameraFocus{kind = "heroes", big = false, charids = {centerOn.charid}}
+            elseif centerOn ~= nil then
+                dmhub.CenterOnToken(centerOn.charid, {smooth = true})
+                dmhub.SyncCamera{
+                    speed = 1,
+                }
+            end
+        end
+    end
+
     while true do
         g_thread = coroutine.running()
         coroutine.yield(0.1)
@@ -421,7 +546,7 @@ local function MonsterAIThread(process)
                 --a creature already at 0 Stamina. On those, only recent prompts.
                 local live = MonsterAI.TokenIsLiveCombatant(token)
                 if (live or MonsterAI.TokenIsDyingOnMap(token))
-                    and not token.playerControlled then
+                    and not MonsterAI.IsHumanPlayed(token) then
                     local pollProf = MonsterAI.ProfBegin("thread: trigger poll")
                     local triggers = token.properties:GetAvailableTriggers()
                     MonsterAI.ProfEnd(pollProf)
@@ -435,7 +560,10 @@ local function MonsterAIThread(process)
                             local err = nil
                             --false for a body's expired prompt: it is left alone, not dismissed below.
                             local attempted = false
+                            --A merged prompt's hidden members are answered through
+                            --its front card; touching one would skip that routing.
                             if not failedTriggers[triggerKey]
+                                and trigger:try_get("mergedInto", false) == false
                                 and (live or MonsterAI.IsRecentPrompt(trigger)) then
                                 attempted = true
                                 ok, err = ai:RunYieldingFunction(function()
@@ -503,6 +631,50 @@ local function MonsterAIThread(process)
 
 
         if pendingSave ~= nil then return end
+
+        --Hero AI: play the heroes' side when it is on. Returns true when it
+        --took this iteration (it played or began an AI hero's turn, or holds).
+        if (not handledTrigger) and queue ~= nil and (not queue.hidden)
+            and not GameHud.BetweenTurnTransitionInProgress()
+            and MonsterAI.heroSide ~= nil and MonsterAI.heroSide.Enabled() then
+            local current = queue:CurrentInitiativeId()
+            if current ~= nil and queue:IsEntryPlayer(current) == true then
+                --A decided fight pauses the turn at once; replaying it would
+                --spin start/pause forever, so hold as the monster side does.
+                if MonsterAI.EncounterOutcomeDecided() then
+                    if not outcomeHoldLogged then
+                        outcomeHoldLogged = true
+                        lifecycleAI:SetLogContext(nil, {round = queue.round})
+                        lifecycleAI:LogDecision("TURNS HELD", {
+                            reason = "the encounter's outcome is decided",
+                            result = "not playing AI hero turns",
+                        })
+                    end
+                    return
+                end
+                if MonsterAI.heroSide.PlaysEntry(current) then
+                    PlayCurrentAITurn(queue, current, true)
+                end
+                return
+            end
+            if current == nil and queue:IsPlayersTurn()
+                and not MonsterAI.PlayersSideGone(queue)
+                and not MonsterAI.EncounterOutcomeDecided()
+                and HeldForTip() == nil
+                and FindPendingPlayerTrigger(queue) == nil then
+                lastPlayedTurnKey = nil
+                local choice = MonsterAI.heroSide.ChooseTurn(queue)
+                if choice ~= nil and dmhub.initiativeQueue == queue and queue:ChoosingTurn()
+                    and queue:EntriesUnmoved()[choice] ~= nil then
+                    lifecycleAI:SetLogContext(nil, {turn = choice, round = queue.round})
+                    lifecycleAI:LogDecision("INITIATIVE SELECTED", {
+                        result = "beginning an AI hero's turn",
+                    })
+                    BeginAITurn(choice)
+                end
+                return
+            end
+        end
 
         if (not handledTrigger) and queue ~= nil and (not queue.hidden)
             and not GameHud.BetweenTurnTransitionInProgress() and (not queue:IsPlayersTurn()) then
@@ -694,43 +866,7 @@ local function MonsterAIThread(process)
                         score = bestScore,
                         result = "beginning non-player initiative entry",
                     })
-                    dmhub.initiativeQueue:SelectTurn(initiativeid)
-                    dmhub:UploadInitiativeQueue()
-
-                    local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, initiativeid)
-                    local pending = {count = 0}
-                    turnStart = {initiativeid = initiativeid, activityId = "turn-start:" .. dmhub.GenerateGuid(), pending = pending}
-                    for i,tok in ipairs(tokens) do
-                        if tok.properties ~= nil then
-                            --done makes the count drop once per creature: BeginTurn
-                            --can error after its coroutine already reported back.
-                            local done = false
-                            local function finished()
-                                if not done then
-                                    done = true
-                                    pending.count = pending.count - 1
-                                end
-                            end
-                            pending.count = pending.count + 1
-                            --An error here would skip the group's other creatures
-                            --and leave the turn-start wait spinning to its cap.
-                            local ok, err = pcall(tok.properties.BeginTurn, tok.properties, {
-                                aiActivityId = turnStart.activityId,
-                                onComplete = finished,
-                            })
-                            if not ok then
-                                finished()
-                                pcall(function()
-                                    lifecycleAI:LogDecision("BEGIN TURN ERROR", {
-                                        turn = initiativeid,
-                                        actor = tok.name,
-                                        reason = tostring(err),
-                                        result = "turn start skipped for this creature",
-                                    })
-                                end)
-                            end
-                        end
-                    end
+                    BeginAITurn(initiativeid)
                 end
             elseif queue:IsEntryPlayer(initiativeid) == true then
                 --The side says monsters but the current entry is the players'.
@@ -749,77 +885,7 @@ local function MonsterAIThread(process)
                     })
                 end
             else
-                local turnKey = string.format("%s|%s|%s", tostring(initiativeid), tostring(queue.round), tostring(queue:try_get("turn")))
-                if turnKey == lastPlayedTurnKey then
-                    if stuckTurnLogged ~= turnKey then
-                        stuckTurnLogged = turnKey
-                        lifecycleAI:SetLogContext(nil, {turn = initiativeid, round = queue.round})
-                        lifecycleAI:LogDecision("TURN NOT ADVANCED", {
-                            reason = "this turn was already played and ending it did not move initiative on",
-                            result = "not replaying it; end the turn from the initiative bar",
-                        })
-                    end
-                    return
-                end
-
-                local ai = MonsterAI.new{}
-                if turnStart ~= nil and turnStart.initiativeid == initiativeid then
-                    ai:SetLogContext(nil, {turn = initiativeid, round = queue.round})
-                    if not ai:WaitForTurnStart(turnStart) then
-                        return
-                    end
-                end
-                turnStart = nil
-                g_status = "Playing Turn"
-                ai:PlayTurnSafely(initiativeid)
-                g_status = nil
-                --A paused turn (_tmp_abortTurn) left initiative here on purpose and
-                --may be played again; one that ended asked initiative to move on.
-                if ai:try_get("_tmp_abortTurn") == nil then
-                    lastPlayedTurnKey = turnKey
-                else
-                    lastPlayedTurnKey = nil
-                end
-
-                if MonsterAI.CameraFixesOn() then
-                    --dev:aicamera: show the players the heroes still to act.
-                    --They choose who goes next, so the camera frames them
-                    --all, not just one.
-                    local yetToAct = {}
-                    local entriesUnmoved = queue:EntriesUnmoved()
-                    for k,_ in pairs(entriesUnmoved) do
-                        if queue:IsEntryPlayer(k) then
-                            local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
-                            for _,tok in ipairs(tokens) do
-                                if MonsterAI.TokenIsLiveCombatant(tok) then
-                                    yetToAct[#yetToAct+1] = tok
-                                end
-                            end
-                        end
-                    end
-                    MonsterAI.ShowHeroesYetToAct(yetToAct)
-                else
-                    --center back on a player.
-                    local centerOn = nil
-                    local entriesUnmoved = queue:EntriesUnmoved()
-                    for k,_ in pairs(entriesUnmoved) do
-                        if queue:IsEntryPlayer(k) then
-                            local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, k)
-                            for i,tok in ipairs(tokens) do
-                                if centerOn == nil or not tok.properties.minion then
-                                    centerOn = tok
-                                end
-                            end
-                        end
-                    end
-
-                    if centerOn ~= nil then
-                        dmhub.CenterOnToken(centerOn.charid, {smooth = true})
-                        dmhub.SyncCamera{
-                            speed = 1,
-                        }
-                    end
-                end
+                PlayCurrentAITurn(queue, initiativeid, false)
             end
         end
         end)
@@ -893,7 +959,7 @@ function MonsterAI.RollsForCreature(subject)
                 token = castInfo.casterToken
             end
         end
-        return token ~= nil and token.playerControlled == false
+        return token ~= nil and not MonsterAI.IsHumanPlayed(token)
     end)
     return ok and directorRun == true
 end

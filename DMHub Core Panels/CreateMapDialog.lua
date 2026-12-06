@@ -86,6 +86,12 @@ local function IndexCacheKey()
     return string.format("%d|%d|%s", mappacks.version, mappacks.count, IndexAccessSignature())
 end
 
+--creator ids (see MapPackCreatorId) left out of the Map Library's creator
+--list for now. Their maps still show under All Maps.
+local g_hiddenLibraryCreators = {
+    tomcartos = true,
+}
+
 --whether AllIndexEntries can answer without searching the engine.
 local function IndexCacheWarm()
     return s_index.key == IndexCacheKey()
@@ -1502,12 +1508,49 @@ mod.shared.ShowCreateMapDialog = function(options)
     --score order until Show More (or a kept selection) reaches them.
     local m_browseSource = nil
     local m_rankedCount = 0
+
+    --TEMPORARY: while browsing the MAD Cartographer row, force these maps into
+    --the first twenty tiles (at the slot positions below). Remove when done.
+    local TEMP_MAD_PINS = {
+        "mad-kanto/61ae10fd-d83e-5a67-aa57-1168359be0c9",          --Nugget Bridge (day)
+        "mad-astral/87198ded-f74d-5209-ad10-29f2f5252555",         --Grand Orrery
+        "mad-freecontent/8a085393-0828-55ef-b113-7d367d795727",    --Icehaus (free content copy)
+        "mad-astral/276d76dc-5093-5994-bcab-a4553b6c2de0",         --Wonky Tower
+        "mad-vampirehunters/41d1bd3c-812d-5dd8-9f82-b9b94ecc8fcf", --St Andral's Church
+    }
+    local TEMP_MAD_PIN_SLOTS = { 2, 5, 9, 13, 17 }
+    local TempPinMadMaps = function(entries)
+        if m_creatorFilter ~= "mad" then
+            return entries
+        end
+        local wanted = {}
+        for i, key in ipairs(TEMP_MAD_PINS) do
+            wanted[key] = i
+        end
+        local pinned = {}
+        local result = {}
+        for _, entry in ipairs(entries) do
+            local i = wanted[entry.pack .. "/" .. entry.id]
+            if i ~= nil and pinned[i] == nil then
+                pinned[i] = entry
+            else
+                result[#result + 1] = entry
+            end
+        end
+        for i, slot in ipairs(TEMP_MAD_PIN_SLOTS) do
+            if pinned[i] ~= nil then
+                table.insert(result, math.min(slot, #result + 1), pinned[i])
+            end
+        end
+        return result
+    end
+
     local EnsureRanked = function(n)
         if m_browseSource == nil or n <= m_rankedCount or m_rankedCount >= #m_browseSource then
             return
         end
         m_rankedCount = math.min(#m_browseSource, n)
-        m_packEntries = mod.shared.RankMapPackEntriesForBrowsing(m_browseSource, m_rankMarkup, m_rankStats, m_rankedCount)
+        m_packEntries = TempPinMadMaps(mod.shared.RankMapPackEntriesForBrowsing(m_browseSource, m_rankMarkup, m_rankStats, m_rankedCount))
     end
 
     --builds tiles for the entries shown so far, plus the Show More card
@@ -2492,7 +2535,12 @@ mod.shared.ShowCreateMapDialog = function(options)
         --left-aligned: the name would only repeat what the wordmark says. A
         --squarer logo is an emblem with no name in it (Tom Cartos), so it
         --takes the glyph's place beside the name instead.
+        --Creators listed in g_hiddenLibraryCreators get no row; their maps
+        --still appear under All Maps / Free Maps / Your Maps.
         for _, creator in ipairs(creatorOrder) do
+            if g_hiddenLibraryCreators[creator] then
+                goto continue
+            end
             local info = creatorInfo[creator]
             local row = LibraryFilterItem("Map Pack", info.count, creator, "all", "phosphor/user.png")
             rows[#rows + 1] = row
@@ -2546,6 +2594,7 @@ mod.shared.ShowCreateMapDialog = function(options)
                     row.children = children
                 end)
             end)
+            ::continue::
         end
         libraryNav.children = rows
         rowsPlaced = true

@@ -3,7 +3,8 @@ local mod = dmhub.GetModLoading()
 --Encounter of the Week Leads: rumours heard at the Blue Fish Inn that open
 --new projects. Design: EncounterOfTheWeek/EncounterOfTheWeek.md, "Leads".
 --
---  * Each respite at the inn earns ONE carouse. While the player has leads
+--  * A respite at the inn earns ONE carouse, but only once the player has
+--    been on an encounter (won or lost) since their last carouse. While the player has leads
 --    left to learn, the inn card offers Carouse: one hero spends the evening
 --    in the common room and makes a Presence test.
 --  * Each lead is ranked tier 1, 2 or 3 (EotwLeads.TIERS). The City picks
@@ -314,7 +315,7 @@ local function SendCarouse(entry, onDone)
                 tier = tier,
                 leads = leads,
             })
-            EotwRoster.SetListedLeads(result.leads, result.carouse)
+            EotwRoster.SetListedLeads(result.leads, result.carouse, result.carouseReady)
             --the lead's project can be started now: list it.
             EotwDowntime.RefreshProjects()
             Bump()
@@ -1908,7 +1909,7 @@ pcall(function()
                     action = "dev-reset-leads",
                     args = {},
                     success = function(result)
-                        EotwRoster.SetListedLeads(result.leads, result.carouse)
+                        EotwRoster.SetListedLeads(result.leads, result.carouse, result.carouseReady)
                         EotwRoster.Refresh()
                         printf("EotW town (dev): leads forgotten (%s rows); open carouse: %s", tostring(result.deleted), tostring(result.carouse))
                     end,

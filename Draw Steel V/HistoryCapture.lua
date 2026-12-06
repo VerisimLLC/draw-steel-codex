@@ -30,6 +30,7 @@ local Int = History.Int
 --- @field group? integer On a turn owner: how many creatures share this turn.
 --- @field minions? boolean On a turn owner: true when the group is minions.
 --- @field byminions? integer On a target of a squad's strike: how many of its minions hit it.
+--- @field minionids? string[] On a target of a squad's strike: the charids of the minions that hit it.
 --- @field taken? number On a target: damage that landed, soaked included.
 --- @field healed? number On a target: Stamina regained.
 --- @field soaked? number On a target: how much of the damage temporary Stamina took.
@@ -51,7 +52,7 @@ local Int = History.Int
 --- @field isobject? boolean On a target with a state: it is an object, so "killed" reads as destroyed.
 --- @field recovered? string On a target: "winded" or "dying" if this ended that.
 --- @field squad? string On a minion: the name of its squad.
---- @field moved? {kind: string, distance: number, fell: number, collision: number, walls: number, falldamage: number|nil, fallraw: number|nil, fallseparate: boolean|nil, collidedobject: boolean|nil, collidedwith: HistoryCreature|nil, collisiondamage: number|nil, collisionreduction: number|nil, pushbonus: number|nil, pusher: HistoryCreature|nil, path: table|nil, near: table[]|nil, requested: number|nil, stability: number|nil, ignored: boolean|nil, stopped: boolean|nil, immune: boolean|nil} On a target: how another creature moved it. The path is for the side view, and near (the creatures around it then, see NearMove in HistoryCapture) too. On a collision: collisiondamage is the damage the Collision rule dealt it, collisionreduction its forced movement damage reduction, and pushbonus what the pusher added for pushing it into an object. requested/stability: the push before stability and what stability took off; stopped: stability left nothing to move; immune: it is immune to forced movement (stopped is set too).
+--- @field moved? {kind: string, distance: number, fell: number, collision: number, walls: number, falldamage: number|nil, fallraw: number|nil, fallseparate: boolean|nil, collidedobject: boolean|nil, collidedwith: HistoryCreature|nil, collisiondamage: number|nil, collisionreduction: number|nil, pushbonus: number|nil, pusher: HistoryCreature|nil, path: table|nil, near: table[]|nil, aim: number[]|nil, object: {id: string, x: number, y: number}|nil, requested: number|nil, stability: number|nil, ignored: boolean|nil, stopped: boolean|nil, immune: boolean|nil} On a target: how another creature moved it. The path is for the side view, and near (the creatures around it then, see NearMove in HistoryCapture) too. On a collision: collisiondamage is the damage the Collision rule dealt it, collisionreduction its forced movement damage reduction, and pushbonus what the pusher added for pushing it into an object. aim: the {x, y} square the push was aimed at; object: the object token a collision hit. requested/stability: the push before stability and what stability took off; stopped: stability left nothing to move; immune: it is immune to forced movement (stopped is set too).
 --- @field landedon? boolean On a target: a creature fell on it.
 --- @field landeddamage? number On a target a creature fell on: the damage that did, before immunity or weakness.
 --- @field opposed? {attacker: number, defender: number} On a target: the totals of an opposed power roll against it. The ability's user wins only on a higher total.
@@ -437,6 +438,29 @@ local function CastBegan(ability, casterToken, targets, options)
     if state.entry.cause ~= nil and outer ~= nil then
         outer.hasNested = true
     end
+    --the squares an area ability covered (a cube, a burst), so a picture of the
+    --action can outline them; match replays draw it on the board.
+    pcall(function()
+        --only real area abilities: a strike's targeting radius is a shape too,
+        --but it covers the whole reach, not where the ability lands.
+        if not ability:IsTargetTypeAOE(ability.targetType) then
+            return
+        end
+        local area = options.targetArea
+        if area == nil or not area.valid or area.shape == "RadiusFromCreature" then
+            return
+        end
+        local locs = {}
+        for _, loc in ipairs(area.locations or {}) do
+            locs[#locs + 1] = string.format("%d,%d", loc.x, loc.y)
+            if #locs > 400 then
+                return
+            end
+        end
+        if #locs > 0 then
+            state.entry.area = { shape = area.shape, locs = table.concat(locs, " ") }
+        end
+    end)
     --a Hidden user is revealed as an ordinary ability begins (MCDMRules' cast start handler),
     --so it keeps its name. A trigger or a remainhidden ability leaves it Hidden: it stays unseen.
     local actorEntry = state.entry.actor
@@ -494,6 +518,9 @@ local function CastBegan(ability, casterToken, targets, options)
             local who = state.seen[pair.b]
             if who ~= nil then
                 who.byminions = (who.byminions or 0) + 1
+                --which minions, so a replay can draw each one's strike
+                who.minionids = who.minionids or {}
+                who.minionids[#who.minionids + 1] = pair.a
             end
         end
     end
@@ -1387,6 +1414,8 @@ local function OnForcedMove(creature, info)
         walls = info.walls,
         path = info.path,
         near = NearMove(token, info.path),
+        --the square the push was aimed at, so the replay can draw its direction.
+        aim = info.aim,
     }
     --what a collision hit: an object, or the first creature it ran into.
     if (info.collision or 0) > 0 then
@@ -1394,6 +1423,9 @@ local function OnForcedMove(creature, info)
         local other = info.collidedwith ~= nil and info.collidedwith[1] or nil
         if other ~= nil and other.valid and not info.collidewithobject then
             moved.collidedwith = History.Creature(other)
+        elseif other ~= nil and other.valid and other.isObject then
+            --an object token (a wall hit has none): where it stands, for the replay's impact mark.
+            moved.object = {id = other.charid, x = other.loc.x, y = other.loc.y}
         end
         --what the Collision rule adds and takes off, so the Why can explain the damage, which is
         --added up as it lands (collisiondamage).
@@ -2781,33 +2813,17 @@ local function OnPersistenceEnded(creature, abilityName, reason)
     end
 end
 
-local function HasLapsedEffect(props)
-    for _, instance in ipairs(props:try_get("ongoingEffects", {})) do
-        if instance.typeName == "CharacterOngoingEffectInstance" and instance:Expired() then
-            return true
-        end
-    end
-    return false
-end
-
---Timers and concentration lapse with no one removing anything: the game just stops
---counting them. At each turn end this clears them, which is how they get reported.
+--Timers clear as the turn advances (GameHud:NextInitiative), but concentration can lapse
+--mid-turn with no one removing anything. At each turn end this clears those, which is
+--how they get reported.
 local function OnTurnEnded(creature)
     if not History.Enabled() then
         return
     end
     for _, token in ipairs(dmhub.allTokens) do
         local props = token.properties
-        if props ~= nil and HasLapsedEffect(props) then
-            token:ModifyProperties{
-                description = "Clear lapsed effects",
-                undoable = false,
-                execute = function()
-                    props:EndingEffects("endturn", function()
-                        props.ongoingEffects = props:ActiveOngoingEffects(true)
-                    end)
-                end,
-            }
+        if props ~= nil then
+            props:ClearLapsedOngoingEffects("endturn")
         end
     end
 end

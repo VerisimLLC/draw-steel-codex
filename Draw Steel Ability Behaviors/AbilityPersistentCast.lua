@@ -6,6 +6,8 @@ local T = UIText.T
 --- @field new fun(o?: table): Persistence
 --- @field guid string Unique id of this persistence entry.
 --- @field abilityName string Name of the ability being kept up.
+--- @field cost? number Heroic Resource paid at the start of each turn to keep it up.
+--- @field targets? string[] Token ids it was cast on (recast_target recasts on these).
 Persistence = RegisterGameType("Persistence")
 Persistence.name = ""
 
@@ -117,6 +119,36 @@ local function DescribePersistence(entry, caster)
     return nil
 end
 
+--- The Heroic Resource the caster's class grants at the start of each turn
+--- (its "Start of Turn" checklist entry), before persistence costs come off.
+--- 0 when the class has none or the formula does not reduce to a number.
+--- @param caster creature
+--- @return number
+function ActivatedAbilityPersistenceControlBehavior.StartOfTurnGain(caster)
+    local startOfTurnFormula = 0
+    for _, classInfo in pairs(caster:GetClassesAndSubClasses()) do
+        local heroicResource = classInfo.class:get_or_add("heroicResourceChecklist", {})
+        for _, resourceInfo in pairs(heroicResource) do
+            if string.lower(resourceInfo.name or "") == "start of turn" then
+                startOfTurnFormula = resourceInfo.quantity or 0
+            end
+        end
+    end
+    return tonumber(dmhub.EvalGoblinScript(startOfTurnFormula, caster:LookupSymbol(), "Calculating Start of Turn Resources")) or 0
+end
+
+--- Optional answer to the persistence dialog for a caster the AI drives (set by
+--- Hero AI). Fills keep (guid -> true) with the persistent abilities to keep;
+--- the rest end. Without it, an AI caster keeps everything it can afford.
+--- @type nil|fun(behavior: ActivatedAbilityPersistenceControlBehavior, ability: ActivatedAbility, casterToken: CharacterToken, entries: Persistence[], startOfTurnGain: number, keep: table<string, boolean>)
+ActivatedAbilityPersistenceControlBehavior.aiChooser = nil
+
+--- Optional test for a caster the AI plays but is not driving yet (set by Hero
+--- AI): this dialog opens at the start of the turn, before the AI claims the
+--- token, so creature.IsTokenAIControlled alone misses it.
+--- @type nil|fun(casterToken: CharacterToken): boolean
+ActivatedAbilityPersistenceControlBehavior.aiPlays = nil
+
 function ActivatedAbilityPersistenceControlBehavior:Cast(ability, casterToken, targets, options)
 
     local finished = false
@@ -143,19 +175,7 @@ function ActivatedAbilityPersistenceControlBehavior:Cast(ability, casterToken, t
     end
 
     local caster = casterToken.properties
-    local casterClasses = caster:GetClassesAndSubClasses()
-    local startOfTurnFormula = 0
-    for _, classInfo in pairs(casterClasses) do
-        local heroicResource = classInfo.class:get_or_add("heroicResourceChecklist", {})
-        for _, resourceInfo in pairs(heroicResource) do
-            if string.lower(resourceInfo.name or "") == "start of turn" then
-                startOfTurnFormula = resourceInfo.quantity or 0
-            end
-        end
-    end
-
-    --a formula that does not reduce to a number counts as 0.
-    local startOfTurnHeroicResource = tonumber(dmhub.EvalGoblinScript(startOfTurnFormula, caster:LookupSymbol(), string.format("Calculating Start of Turn Resources"))) or 0
+    local startOfTurnHeroicResource = ActivatedAbilityPersistenceControlBehavior.StartOfTurnGain(caster)
 
     local persistenceAbilities = casterToken.properties:try_get("persistentAbilities") or {}
 
@@ -185,6 +205,66 @@ function ActivatedAbilityPersistenceControlBehavior:Cast(ability, casterToken, t
     --red gain is only a warning. Ending them all always leaves a gain of 0 or more.
     local function confirmBlocked()
         return StrictActionEconomyEnforced() and essenceGained() < 0
+    end
+
+    --Ends the abilities not kept and records this turn's essence gain. Confirm
+    --and the AI answer both finish this way.
+    local function applyChoice()
+        -- End any persistent abilities that were NOT selected to keep. Ending one
+        -- removes it from persistenceAbilities, so gather the ids first.
+        local endGuids = {}
+        for _, ab in pairs(persistenceAbilities) do
+            if not keepAbilities[ab.guid] then
+                endGuids[#endGuids+1] = ab.guid
+            end
+        end
+        for _, guid in ipairs(endGuids) do
+            casterToken.properties:EndPersistentAbilityById(guid, "chose")
+        end
+
+        local earnedEssence = essenceGained()
+
+        local ongoingEffectsTable = dmhub.GetTable("characterOngoingEffects") or {}
+        for id, effect in pairs(ongoingEffectsTable) do
+            if string.lower(effect.name) == "essence at start" then
+                casterToken:ModifyProperties{
+                    description = "Set Start of Turn Essence",
+                    execute = function()
+                        casterToken.properties:ApplyOngoingEffect(id, nil, {tokenid = casterToken.charid}, {stacks = earnedEssence + 1})
+                        --The effect lowers the start-of-turn gain by the cost just
+                        --paid; record the full gain so the persistent abilities panel
+                        --can still compare costs against it this turn.
+                        casterToken.properties.persistenceGainAtStart = startOfTurnHeroicResource
+                    end,
+                }
+                break
+            end
+        end
+    end
+
+    --A caster the AI drives (Hero AI) has nobody to answer the dialog: aiChooser
+    --picks what to keep, and the AI never loses essence to persistence.
+    local aiPlays = rawget(ActivatedAbilityPersistenceControlBehavior, "aiPlays")
+    if creature.IsTokenAIControlled(casterToken.charid) or (aiPlays ~= nil and aiPlays(casterToken) == true) then
+        local chooser = rawget(ActivatedAbilityPersistenceControlBehavior, "aiChooser")
+        if chooser ~= nil then
+            local keep = {}
+            local ok, err = pcall(chooser, self, ability, casterToken, persistenceAbilities, startOfTurnHeroicResource, keep)
+            if ok then
+                keepAbilities = keep
+            else
+                print("PersistenceControl: aiChooser failed:", err)
+            end
+        end
+        --drop the newest kept ones until the gain is not negative.
+        for i = #persistenceAbilities, 1, -1 do
+            if essenceGained() >= 0 then
+                break
+            end
+            keepAbilities[persistenceAbilities[i].guid] = nil
+        end
+        applyChoice()
+        return
     end
 
     local function refreshCostLabel()
@@ -366,36 +446,7 @@ function ActivatedAbilityPersistenceControlBehavior:Cast(ability, casterToken, t
                 return
             end
 
-            -- End any persistent abilities that were NOT selected to keep. Ending one
-            -- removes it from persistenceAbilities, so gather the ids first.
-            local endGuids = {}
-            for _, ab in pairs(persistenceAbilities) do
-                if not keepAbilities[ab.guid] then
-                    endGuids[#endGuids+1] = ab.guid
-                end
-            end
-            for _, guid in ipairs(endGuids) do
-                casterToken.properties:EndPersistentAbilityById(guid, "chose")
-            end
-
-            local earnedEssence = essenceGained()
-
-            local ongoingEffectsTable = dmhub.GetTable("characterOngoingEffects") or {}
-            for id, effect in pairs(ongoingEffectsTable) do
-                if string.lower(effect.name) == "essence at start" then
-                    casterToken:ModifyProperties{
-                        description = "Set Start of Turn Essence",
-                        execute = function()
-                            casterToken.properties:ApplyOngoingEffect(id, nil, {tokenid = casterToken.charid}, {stacks = earnedEssence + 1})
-                            --The effect lowers the start-of-turn gain by the cost just
-                            --paid; record the full gain so the persistent abilities panel
-                            --can still compare costs against it this turn.
-                            casterToken.properties.persistenceGainAtStart = startOfTurnHeroicResource
-                        end,
-                    }
-                    break
-                end
-            end
+            applyChoice()
 
             finished = true
             gui.CloseModal()

@@ -38,6 +38,16 @@ function MapManifestLua:Upload(description) end
 --- Delete
 function MapManifestLua:Delete() end
 
+--- Writes this map as a web scene: JSON describing the map exactly as it is drawn now (map images with their terrain meshes, objects in draw order with their heights, particle systems including auras and weather, tokens, terrain heights), for the web map renderer (web-map-renderer/, format in src/scene.ts). The map must be the current map. options.audience is "player" (default: leaves out Director-only art and hidden tokens) or "director". options.tokens = false leaves tokens out. Returns the JSON string, or nil (with the reason in the log) when this is not the current map or the export failed.
+--- @param options? {audience?: "player"|"director", tokens?: boolean}
+--- @return string|nil
+function MapManifestLua:ExportWebScene(options) end
+
+--- Starts a web scene recording of this map for a replay: writes the map as it is now (as ExportWebScene, without tokens), then follows its objects over time. Call Update(frame) on the result as frames are recorded and AddTokens(charids) for creatures to draw, then Finish() for the scene file. The map must be the current map. options.audience as for ExportWebScene. Returns nil (with the reason in the log) when this is not the current map.
+--- @param options? {audience?: "player"|"director"}
+--- @return nil|WebSceneRecordingLua
+function MapManifestLua:BeginWebSceneRecording(options) end
+
 --- Sizes this map's dimensions to the grid cells its map images cover -- every object with a Map component, on every floor and layer. A cell is covered when its center lies on an image; this works for square and hex grids and is exact however the image was calibrated. With expandOnly the dimensions only grow to include those cells; otherwise they are set to exactly those cells. Does not upload: call Upload afterwards. Returns "fitted" when the dimensions were set, "pending" while an image is still loading or has not yet been placed with its current calibration and position (poll again next frame), "none" when the map has no map images, or "notcurrent" when this is not the current map (only the current map's images are loaded).
 --- @param expandOnly? boolean
 --- @return string

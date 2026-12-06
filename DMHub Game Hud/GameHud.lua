@@ -3572,6 +3572,19 @@ end
 --a tip is actively displayed or when the scan has actually found a tip to
 --show; never speculatively.
 function GameHud:_TipDriverTick()
+	--The victory/defeat screen covers the board, so no tip or notice shows
+	--over it. Nothing is cleared or marked learned: the paths below show the
+	--banner again on the first tick after the screen closes.
+	local victoryScreen = rawget(_G, "DSVictoryScreen")
+	if victoryScreen ~= nil and victoryScreen.IsShowing() then
+		local banner = self:try_get("tipBanner")
+		if banner ~= nil and banner.valid and banner:HasClass("visible") then
+			banner:SetClass("visible", false)
+			banner.interactable = false
+		end
+		return
+	end
+
 	if self:_TipDriverNoticeTick() then
 		return
 	end

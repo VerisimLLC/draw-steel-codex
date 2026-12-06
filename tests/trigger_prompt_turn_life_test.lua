@@ -270,6 +270,8 @@ local hud = {
 stub("GameHud", hud)
 stub("ActivatedAbility", {CountActiveCasts = function() return 0 end})
 stub("DrawSteelActionBar", nil)
+--the turn advance clears lapsed effects; nothing has lapsed here.
+stub("creature", {ClearLapsedEffectsOnAllTokens = noop})
 ---@type thread
 local transition = coroutine.create(noop)
 dmhubStub.Coroutine = function(fn) transition = coroutine.create(fn) end

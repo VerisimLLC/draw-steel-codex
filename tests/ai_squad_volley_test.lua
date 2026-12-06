@@ -61,6 +61,7 @@ MonsterAI.BeatPreviewsOn = function() return false end
 --No hero takes the turn mid-move in these tests.
 MonsterAI.TurnTakenBeforeMove = function() return false end
 --Dazed members are marked by the fixture (hooks.dazed).
+---@diagnostic disable-next-line: undefined-field -- fixture tokens are plain tables that carry `dazed`
 MonsterAI.MovingCostsMainAction = function(t) return t.dazed == true end
 assert(load(section("MonsterAI.squadCallLines = {", "MonsterAI.abilities = {}")))()
 assert(load(section("function MonsterAI.TargetDistance", "-- Use the real token volume")))()
@@ -68,8 +69,13 @@ assert(load(section("function MonsterAI:RunConcurrently", "--The control is kept
 assert(load(section("--Squad reservations ---", "function MonsterAI:ExecuteSquadStrike(ability)")))()
 assert(load(section("function MonsterAI:ExecuteSquadStrike(ability)", "function MonsterAI:FindBestMoveToUseStrike")))()
 assert(load(section("function MonsterAI:AnnounceSquadStrike", "function MonsterAI:LogMove")))()
+assert(load(section("function MonsterAI:OpportunityAttacksAlongCharge", "--- Choose a move for a creature avoiding")))()
+assert(load(section("function MonsterAI:OpportunityAttacksAlongRoute", "--The engine's route from where the mover stands")))()
 
-local function L(x, y) return {x = x, y = y, floor = 0, altitude = 0, str = x .. "," .. y} end
+local function L(x, y)
+    return {x = x, y = y, floor = 0, altitude = 0, str = x .. "," .. y,
+        dir = function(self, dx, dy) return L(self.x + dx, self.y + dy) end}
+end
 
 --RunConcurrently: staggered starts, overlapping runs, and errors held until all finish.
 do
@@ -155,7 +161,10 @@ end
 --The volley: plan everyone, call the attack, move together, then strike once.
 --hooks.move / hooks.charge(t, tokens), when set, run as a member's move or
 --charge begins (to kill a squad-mate, or to fail the way a real error would).
---hooks.dazed is a set of member charids that are Dazed.
+--hooks.dazed is a set of member charids that are Dazed. hooks.threat is what
+--OpportunityAttackThreat answers (nil: no hero could make an opportunity attack).
+--pathsOwner: each movement area the fixture handed out -> the member it is for.
+local pathsOwner = setmetatable({}, {__mode = "k"})
 local function fixture(starts, enemyLoc, charges, hooks)
     hooks = hooks or {}
     clock = 0
@@ -194,6 +203,8 @@ local function fixture(starts, enemyLoc, charges, hooks)
     function ai:GetMovementToken(t) return t end
     function ai:ExecuteAdvanceFallback() return false end
     function ai:MovementTokenIsAtLoc(t, loc) return t.loc.str == loc.str end
+    function ai:OpportunityAttackThreat() return hooks.threat end
+    function ai:TargetDistanceFromLoc(_, target, loc) return Chebyshev(loc, target.loc) end
     function ai:CalculateRemainingMovementPaths(t)
         --the real path search keeps an acting-in-place member where it stands.
         if charges or self:try_get("_tmp_inPlaceOnly") == t.charid then return {{loc = t.loc, cost = 0}} end
@@ -207,6 +218,7 @@ local function fixture(starts, enemyLoc, charges, hooks)
                 end
             end
         end
+        pathsOwner[paths] = t.charid
         return paths
     end
     function ai:FindValidTargetsOfStrike(t, _, loc)
@@ -228,8 +240,8 @@ local function fixture(starts, enemyLoc, charges, hooks)
         if type(text) == "table" then text = text[1] end
         record("speak", t, text)
     end
-    function ai:MoveToken(t, loc)
-        record("moveStart", t)
+    function ai:MoveToken(t, loc, _, _, plannedPaths)
+        record("moveStart", t, plannedPaths)
         if hooks.move then hooks.move(t, tokens) end
         coroutine.yield(0.5)
         t.loc = loc
@@ -286,6 +298,11 @@ do
     check(math.abs(moves[2].t - moves[1].t - 0.2) < 1e-9 and math.abs(moves[3].t - moves[2].t - 0.2) < 1e-9,
         "members set off a stagger apart")
     check(moves[3].t < moveEnds[1].t, "the squad moves together, not one at a time")
+    for _,move in ipairs(moves) do
+        --self.paths is the acting minion's area; each walk must be budgeted from its own.
+        check(move.extra ~= nil and pathsOwner[move.extra] == move.id,
+            "each member's walk is given its own movement area")
+    end
 
     local seen = {}
     for i=1,3 do
@@ -325,6 +342,29 @@ do
     check(tokens["1"].loc.str == "4,4", "the first charger keeps its charge")
     check(tokens["2"].loc.str == "4,2" and #all(events, "chargeStart") == 1,
         "a charge through a squad-mate's landing square is not planned")
+end
+
+--A charge is a walk: a minion next to a hero who could make an opportunity
+--attack does not charge out of that hero's reach (a free strike kills it).
+do
+    math.randomseed(11)
+    local guard = {charid = "guard", name = "guard", valid = true, altitude = 0, tileSize = 1, loc = L(0, 3)}
+    local threat = {attackers = {guard}, penalty = 1000}
+    local landings = {["1"] = L(4, 4), ["2"] = L(4, 6)}
+    local events, tokens = fixture({L(0, 4), L(0, 6)}, L(5, 5), landings, {threat = threat})
+    check(tokens["1"].loc.str == "0,4", "a charge that leaves a hero's reach is not planned")
+    check(tokens["2"].loc.str == "4,6" and #all(events, "chargeStart") == 1, "a charge clear of the hero still goes")
+
+    --the hero beside the landing: the charger enters its reach and stays in it.
+    guard.loc = L(4, 3)
+    events, tokens = fixture({L(0, 4), L(0, 6)}, L(5, 5), landings, {threat = threat})
+    check(tokens["1"].loc.str == "4,4" and #all(events, "chargeStart") == 2,
+        "a charge that ends in the hero's reach provokes nothing and goes")
+
+    --the hero beside the middle of the line: the charger passes it and leaves its reach.
+    guard.loc = L(2, 3)
+    events, tokens = fixture({L(0, 4), L(0, 6)}, L(5, 5), landings, {threat = threat})
+    check(tokens["1"].loc.str == "0,4", "a charge that runs past a hero is not planned")
 end
 
 --2026-11-16 playtest N2: a squad-mate's movement drew an opportunity attack that

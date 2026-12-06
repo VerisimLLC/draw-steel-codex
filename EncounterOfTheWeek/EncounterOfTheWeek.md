@@ -2563,7 +2563,8 @@ answer or decline ("No thanks", or Escape); both are recorded.
 - **Questions** (`SURVEY_QUESTIONS` in `Codex Titlescreen/EncounterOfTheWeek.lua`,
   set id `eotw-beta-1`; bump it when they change): length (too short /
   about right / too long), difficulty satisfaction (too easy / felt right /
-  too hard), bugs (none / minor annoyances / got in the way / ruined the
+  too hard), objectives and rules clear (yes / no, "no" opens a comment
+  box; added 2026-12-03, set `eotw-beta-3`), bugs (none / minor annoyances / got in the way / ruined the
   session, with a comment box), interface clarity (with a comment box),
   keep playing (yes / maybe / no), and a free-text box. An abandoned game
   first asks what made them leave. Every question is optional.
@@ -4802,6 +4803,15 @@ User direction (2026-10-11):
   the party, closes the account's open series parts, but a respite opens a
   carouse only when a resting hero banks a Victory. A respite with no
   Victories leaves an unused carouse open.
+  Changed 2026-12-04 (David): after carousing, the player must go on an
+  encounter (victory or defeat) before a respite opens another carouse.
+  The Victory requirement is gone: a respite opens a carouse when any of the
+  account's heroes has had a result recorded (`record-outcome`) since its
+  last carouse (`carouseEarned`; a new account needs one encounter). So
+  heroes resting one at a time after one encounter share one carouse. An
+  untaken carouse moves to the next respite. Proving Pits games record no
+  outcome and do not count. `list-heroes`, `grant-downtime` and `carouse`
+  answer `carouseReady`, which the town uses to show the carouse early.
 - **Lead tiers** (David 2026-11-17): every lead is ranked tier 1, 2 or 3
   (`CITY_LEADS` in city-core.ts, mirrored by `EotwLeads.TIERS`). A carouse
   learns an unlearned lead of its own tier; with none left there, one of

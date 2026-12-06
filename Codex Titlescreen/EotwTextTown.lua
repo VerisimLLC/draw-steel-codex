@@ -724,6 +724,12 @@ text("eotw.survey.difficulty.too_easy", [[No, too easy]])
 text("eotw.survey.difficulty.satisfied", [[Yes, it felt right]])
 text("eotw.survey.difficulty.too_hard", [[No, too hard]])
 
+text("eotw.survey.objectives_clear.prompt", [[Were the objectives and rules of the encounter clear enough?]])
+text("eotw.survey.objectives_clear.yes", [[Yes]])
+text("eotw.survey.objectives_clear.no", [[No]])
+--The comment box, shown for No.
+text("eotw.survey.objectives_clear.comment_placeholder", [[What wasn't clear? (optional)]])
+
 text("eotw.survey.bugs.prompt", [[Did you run into any bugs?]])
 text("eotw.survey.bugs.none", [[No bugs]])
 text("eotw.survey.bugs.minor", [[Minor annoyances]])
@@ -900,6 +906,24 @@ text("guild.recruit_button", [[Recruit a Hero]])
 --Shown when the roster is full.
 text("guild.project_button", [[Project: Expand Guild]])
 text("guild.project_tooltip", [[Start a project to build another hero slot.]])
+--Opens the list of encounters your heroes have been on. Short: a button.
+text("guild.past_button", [[Past Encounters]])
+text("guild.past_tooltip", [[The encounters your heroes have been on]])
+--The Past Encounters dialog. {days} is how long replays are kept.
+text("guild.past.title", [[Past Encounters]])
+text("guild.past.subtitle", [[Replays are kept for {days} days.]])
+text("guild.past.loading", [[Loading...]])
+text("guild.past.empty", [[Your heroes have not been on an encounter yet.]])
+--The result at the start of each row. Short.
+text("guild.past.victory", [[Victory]])
+text("guild.past.defeat", [[Defeat]])
+--A hero in a row's hero list. {name} is the hero's name.
+text("guild.past.hero_fell", [[{name} (fell)]])
+text("guild.past.hero_retreated", [[{name} (retreated)]])
+text("guild.past.replay_tooltip", [[Watch this fight in your web browser]])
+--In place of the Replay button once the replay has been deleted. Short.
+text("guild.past.replay_expired", [[Replay expired]])
+text("guild.past.close_button", [[Close]])
 
 --Shown in red when the roster is full. {slots} is the number of slots.
 --When the guild cannot grow any more:
@@ -1055,6 +1079,9 @@ text("roster.hall.empty_mine", [[None of your heroes have won here yet. Will the
 text("roster.hall.more_button", [[More...]])
 --Tooltip on each entry.
 text("roster.hall.entry_tooltip", [[Show this party's victory screen]])
+--On an entry whose match replay the server still keeps. Short: a button.
+text("roster.replay_button", [[Replay]])
+text("roster.hall.replay_tooltip", [[Watch this fight in your web browser]])
 --A hero's name when the game cannot find it.
 text("roster.hall.hero_fallback", [[Hero]])
 --An encounter's name when the game cannot find it.

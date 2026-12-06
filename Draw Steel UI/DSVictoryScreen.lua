@@ -81,6 +81,14 @@ function DSVictoryScreen.DismissHeld()
     screen:FireEvent("hideVictory")
 end
 
+-- True while the HUD's live victory/defeat screen is up (held screens
+-- included). The tip banner hides itself while this is true.
+--- @return boolean
+function DSVictoryScreen.IsShowing()
+    local screen = g_liveScreen
+    return screen ~= nil and screen.valid and screen.data.shown == true
+end
+
 -- True when a shown screen must survive the outcome leaving the queue and
 -- wait for the local Proceed press instead (see holdUntilLocalProceed).
 local function HoldUntilLocalProceed()

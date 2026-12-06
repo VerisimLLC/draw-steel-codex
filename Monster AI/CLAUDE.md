@@ -317,7 +317,11 @@ it waits it answers the AI-run creatures' own trigger prompts
 non-player creature), because the panel's trigger poll cannot run then and a
 monster's Before Start of Turn prompt holds its `BeginTurn` open until answered.
 A prompt with no AI handler is still left to the Director, so it costs the 30s
-cap. Then it lets
+cap. `BeginTurn` reports back once its triggers have started, not finished,
+so it then waits (within the same 30s cap) for every cast on this machine whose
+`options.symbols.aiActivityId` is the turn-start ID: an AI hero's start-of-turn
+resource cast (a Conduit's prayer choice, roll and Piety) once ran on while the
+hero cast Healing Grace (2026-12-05). Then it lets
 this machine's casts settle (at most 5s, so a trigger deferred behind a cast can
 post its card), and calls `WaitForActivityReactions` on the ID. Only
 prompt cards are tracked: a mandatory (automatic) hero trigger gets no marker by
@@ -534,6 +538,28 @@ middle of an action. Swamp Stink once lost `_tmp_aicontrol` between its Speech
 and the cast, after which its prompts and rolls fell back to the Director. A
 wipe logs `CLEARSTATE:: CLEARING STATE` and fires the `ClearTemporaryState` event.
 
+### AI-played heroes (Hero AI hooks)
+
+The Hero AI module overrides two hooks; without it both return false.
+
+- `MonsterAI.IsAIHero(token)`: the AI plays this hero now (flagged and the AI
+  runs here). `MonsterAI.IsHumanPlayed(token)` and `AnyHumanPlayedHero()` build
+  on it; use them wherever code means "a person answers for this creature".
+- `MonsterAI.IsAIHeroAssigned(token)`: flagged for the AI, even before the AI
+  starts. EotW starts the AI only once combat is live, so setup checks use this.
+- `MonsterAI:AdjustMoveScore(token, move, abilities, scoringInfo)`: the last
+  change to a registered move's scoring info (after its score weight).
+  Unchanged for monsters. Hero AI zeroes or cuts a main-action move for a
+  bleeding (dying) hero, whom every main action costs 1d6 + level Stamina;
+  a registration that prices this itself sets `accountsForBleeding = true`.
+- `MonsterAI:AvoidsMainAction(token)`: true keeps the advance fallback from
+  spending the main action on Use Move Action (Hero AI: a bleeding hero).
+- `MonsterAI.OnlyAIHeroes()`: every live player-controlled creature is assigned
+  to the AI (and there is at least one). Then the client that opened the Draw
+  Steel banner throws the die itself (`DSInitiativeRoll.lua`), EotW's
+  arrangement counts those voters as Ready (`ArrangeComplete`), and
+  `PlanPreviewsOn` is false, so an AI-only fight never waits for a person.
+
 ### Error containment
 
 AI actions yield while movement, speech, prompts, and casts resolve, so action
@@ -739,10 +765,15 @@ has `allMonsters = true`, so every monster uses it unless it is turned off):
   `avoidOpportunityAttacks` with the planned square's cost as `budget`
   (`OpportunityAttackMoveOptions`), so the walk follows a route as safe as the
   planned one and no longer; a destination not in `self.paths` keeps to the
-  shortest route's length. The advance fallback skips squares that provoke,
-  and a minion squad member never takes a strike position that provokes (a
-  free strike kills a minion): with no unclaimed target reachable safely it
-  holds and sits the strike out. Not covered: planner-only areas larger than
+  shortest route's length. `self.paths` belongs to the creature whose turn it
+  is, so a squad member's walk and the advance fallback pass the member's own
+  area (`MoveToken`'s `plannedPaths`). The advance fallback skips squares that
+  provoke, and a minion squad member never takes a strike position that
+  provokes, nor charges along a line that leaves a hero's reach
+  (`OpportunityAttacksAlongCharge`; a free strike kills a minion): with no
+  unclaimed target reachable safely it doubles up where the targeting rules
+  allow, else holds and sits the strike out. Other monsters' charges are not
+  counted. Not covered: planner-only areas larger than
   `self.paths` (a dash) get route-safe paths but no second scoring pass; family
   modules that call `CalculatePathfindingArea` or `Move` themselves don't pass
   the threat; hex maps (the engine ignores it there).
@@ -764,8 +795,11 @@ The handler receives `(ai, token, triggerInfo)` and returns one of:
 - `{activate = true}` -- accept using the default mode.
 - `{activate = true, mode = N}` -- accept using the one-based ability mode.
 - `{activate = true, retargetid = charid}` -- for a power roll trigger that changes the strike's target (`changeTarget`), the creature it picks, as the trigger panel's picker would (the Bendrak's Warp Perceptions split).
+- `{activate = true, chosenTargetId = charid}` -- for a prompt offering several subjects (the front card of a merged group: My Life For Yours when one blast hurts several heroes), the subject picked, as the card's subject picker would. Without it the first candidate is used. The AI's trigger loops answer only a group's front card (`mergedInto == false`): accepting it runs the picked subject and dismisses the rest, while accepting the hidden members one by one ran them all (five heals from one triggered action, 2026-12-04).
 - `{dismiss = true}` -- dismiss the trigger.
-- `nil` -- leave the trigger for the Director. With no handler at all, a directorless game dismisses the trigger instead (see "Rolls of the monsters the AI plays").
+- `nil` -- leave the trigger for the Director.
+
+One triggered action a round: a card with `free == false` spends it. The rules close such a card once its cost can no longer be paid, but a card raised by an AI cast's damage only casts after that cast ends, so several could be accepted before any paid. `HandleAvailableTriggerClaimed` records the round each creature's triggered action was committed in (`MonsterAI.triggeredActionCommitted`, keyed by charid, `MonsterAI.TriggeredActionRoundKey()`) and turns any later `activate` that round into a dismiss (`TRIGGER DECLINED` in the log). Hostile cards are exempt. A handler that sees several open cards competing for the action should pick the best one itself (Hero AI's My Life For Yours does). With no handler at all, a directorless game dismisses the trigger instead (see "Rolls of the monsters the AI plays").
 
 It can also return `expectedPrompt = {targets = ..., casterid = ..., sleep = ..., abilityName = ...}` to pre-seed one nested targeting prompt (see "Planned answers" under Prompts). Registered prompt handlers remain available while the out-of-turn triggered cast resolves.
 
@@ -917,8 +951,9 @@ that load sections of `MonsterAI.lua`; add them to any new test that does so.
 | `ai:SpeakNow(token, text, options?)` | Shows the speech bubble at once without casting, so several tokens can talk together. Same lines and options as `Speech` |
 | `ai:RunConcurrently(fns, stagger?)` | Runs yielding actions side by side, each starting `stagger` seconds after the last; raises the first error once all finish |
 | `ai:FindMostSeniorInitiativeGroupMember(tokens)` | Chooses a live initiative-group leader by non-minion status, squad captain status, then highest EV; exact ties retain token order |
-| `ai:FindReachableConcealment()` | Finds the nearest reachable concealed tile |
+| `ai:FindReachableConcealment()` | Finds the nearest reachable concealed tile with no enemy adjacent |
 | `ai:StaysHiddenAt(token, loc)` | True when the creature would stay Hidden at `loc`: concealment or cover from every relevant enemy, and no enemy adjacent |
+| `ai:EnemyAdjacent(token)` | True when a live enemy is next to the creature (where it stands, or where `ExecuteWithTheoreticalMovementLoc` put it). An adjacent enemy always sees a hidden creature, so every AI hide checks this |
 | `ai:FindClosestEnemy()` | Returns the nearest enemy token |
 | `ai:DistanceFromNearestEnemy(token)` | Returns distance to the closest enemy |
 | `ai:SetTargetsForExpectedPrompt(options)` | Pre-sets targets for the next prompt callback (used for complex combos) |

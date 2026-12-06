@@ -3887,6 +3887,18 @@ function GameHud.CreateRollDialog(self)
                                     end
                                 end
 
+                                --A squad's strike: each minion strikes its own target, so the roller's
+                                --own modifier (Steady Aim's edge) is used, and fires its trigger, as the
+                                --minion that struck this target -- not the minion the squad cast from.
+                                if c ~= nil and c == creatureUsed and m_symbols ~= nil and m_symbols.cast ~= nil
+                                        and m_symbols.targetPairs ~= nil then
+                                    local rollerToken = dmhub.LookupToken(creatureUsed)
+                                    local striker = m_symbols.cast:MainAttackerForTarget(m_symbols, target.token, rollerToken)
+                                    if striker ~= nil and striker.valid and rollerToken ~= nil and striker.charid ~= rollerToken.charid then
+                                        c = striker.properties
+                                    end
+                                end
+
                                 if c ~= nil then
                                     local tokenUsed = dmhub.LookupToken(c)
                                     if tokenUsed ~= nil then

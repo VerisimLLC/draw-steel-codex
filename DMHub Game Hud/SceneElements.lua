@@ -313,7 +313,7 @@ SceneElements.kinds.creature = {
     build = function(el)
         local tok = dmhub.GetCharacterById(el.charid)
         local w, h = Tabletop.CardSize()
-        return Tabletop.CardFace(el.charid, tok), w, h
+        return Tabletop.CardFace(el.charid, tok, {inScene = true}), w, h
     end,
     aspect = function(el)
         local w, h = Tabletop.CardSize()
@@ -1810,7 +1810,7 @@ function SceneElements.CreateLayer(sceneid, options)
         end
         local face, cw, ch, width
         if link.kind == "monster" then
-            face = Tabletop.BestiaryCardFace(assets.monsters[link.id].info)
+            face = Tabletop.BestiaryCardFace(assets.monsters[link.id].info, true)
             cw, ch = Tabletop.CardSize()
             width = DEFAULT_WIDTH
         else

@@ -2430,11 +2430,23 @@ function ActivatedAbility:FireUseAbility(casterToken, options)
 				end
 			end
 
+			--A cast run through ExecuteInvoke (every Monster AI cast, so AI heroes too)
+			--has ability.invoker set to the caster. Stored as is, the caster's
+			--persistentAbilities would hold the caster itself and every save of the
+			--caster fails with "max depth exceeded". The recast sets invoker again.
+			local storedAbility = self
+			local invoker = self:try_get("invoker")
+			if invoker ~= nil then
+				self.invoker = nil
+				storedAbility = DeepCopy(self)
+				self.invoker = invoker
+			end
+
 			local newEntry = Persistence.new{
 				guid = dmhub.GenerateGuid(),
 				combatid = q.guid,
 				abilityName = self.name,
-				ability = self,
+				ability = storedAbility,
 				targets = targets,
 				cost = persistence.cost or 1,
 				round = q.round,

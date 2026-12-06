@@ -48,6 +48,11 @@ function code.CanDeleteMod(modid) end
 --- @param modid? string
 function code.DeleteMod(modid) end
 
+--- Adds an existing code mod to the current game's mod list and persists the change, the counterpart of DeleteMod. The mod's code loads the next time the game is entered (restart or rejoin), not now. Returns false if the mod's record is not known locally (call code.SyncMod first and wait for code.GetMod(modid).valid) or the mod is already in the list.
+--- @param modid string
+--- @return boolean
+function code.AddModToGame(modid) end
+
 --- Creates a new, empty code mod record in the cloud, owned by the current user, and returns its guid. args: {name = string, description = string (optional)}. Unlike CreateMod it adds the mod to no game: use it to build a mod set whose root mods are chosen by the build or by launch arguments (--base-mod etc.). The upload finishes asynchronously; the mod is known locally once it has.
 --- @param args {name: string, description?: string}
 --- @return string

@@ -1375,6 +1375,13 @@ MonsterAI:RegisterPrompt{
 MonsterAI:RegisterPrompt{
     prompts = {"Devil Magistrate:Hide"},
     handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        --An adjacent enemy would see it at once; stay invisible without hiding.
+        for _,other in ipairs(dmhub.allTokens) do
+            if LiveToken(other) and not other:IsFriend(casterToken)
+                and MonsterAI.TargetDistance(casterToken, other) <= 1 then
+                return {decline = true, reason = "an enemy is adjacent, so hiding would not stick"}
+            end
+        end
         return {targets = {{token = casterToken}}}
     end,
 }

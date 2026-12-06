@@ -2002,6 +2002,9 @@ local function FindCardPowerTableBehavior(ability, token, params)
     end
     return result
 end
+--Shared so other readers of an ability (the Encounter of the Week replay's stat blocks) find
+--the same power roll the card shows.
+ActivatedAbility.FindCardPowerTableBehavior = FindCardPowerTableBehavior
 
 function ActivatedAbility:Render(options, params)
     params = params or {}

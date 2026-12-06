@@ -914,6 +914,26 @@ local function createDrawSteelBanner(options)
                         return
                     end
 
+                    --An AI-only fight (the Hero AI plays every hero): the client
+                    --that opened the banner throws the die itself after a moment.
+                    if m_roll ~= nil and not m_roll.done and m_heroesWin == nil
+                        and not self:HasClass("claimed") and next(m_document.data.claims or {}) == nil
+                        and not m_document.data.finished then
+                        local monsterAI = rawget(_G, "MonsterAI")
+                        local onlyAI = false
+                        if monsterAI ~= nil then
+                            pcall(function() onlyAI = monsterAI.OnlyAIHeroes() == true end)
+                        end
+                        if onlyAI then
+                            self.data.aiTicks = (self.data.aiTicks or 0) + 1
+                            if self.data.aiTicks >= 2 then
+                                print("BANNER:: every hero is AI-played; rolling the Draw Steel die")
+                                self:FireEvent("click")
+                                return
+                            end
+                        end
+                    end
+
                     if self:HasClass("pulse")
                     then
 

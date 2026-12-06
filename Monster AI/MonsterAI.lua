@@ -52,6 +52,65 @@ MonsterAI.reactionFailure = false
 ---@type number|nil
 MonsterAI.minionDeathWaitSince = nil
 
+--Hero AI hooks ------------------------------------------------------------
+--The Hero AI module (Hero AI/HeroAI.lua) replaces IsAIHero so the AI can play
+--heroes. Everything here that means "a person answers for this creature" asks
+--IsHumanPlayed, not token.playerControlled, so an AI-run hero is answered by
+--the AI instead of waited on. Without Hero AI loaded both behave as before.
+
+--- True when the Hero AI plays this hero. Hero AI overrides it.
+--- @param token CharacterToken|nil
+--- @return boolean
+function MonsterAI.IsAIHero(token)
+    return false
+end
+
+--- True when the Hero AI is set to play this hero, even before the AI has
+--- started (EotW starts it only once combat is live). Hero AI overrides it.
+--- @param token CharacterToken|nil
+--- @return boolean
+function MonsterAI.IsAIHeroAssigned(token)
+    return false
+end
+
+--- True when a person answers for this creature: a player's hero the AI does
+--- not play.
+--- @param token CharacterToken|nil
+--- @return boolean
+function MonsterAI.IsHumanPlayed(token)
+    return token ~= nil and token.playerControlled == true and not MonsterAI.IsAIHero(token)
+end
+
+--- True when a person plays some live hero on the map. False when the Hero AI
+--- plays every hero, so nothing waits for a player to press a button.
+--- @return boolean
+function MonsterAI.AnyHumanPlayedHero()
+    for _,token in ipairs(dmhub.allTokens) do
+        if MonsterAI.IsHumanPlayed(token) and MonsterAI.TokenIsLiveCombatant(token) then
+            return true
+        end
+    end
+    return false
+end
+
+--- True when the Hero AI is set to play every live player-controlled
+--- creature on the map (and at least one): an AI-only fight. Nobody needs to
+--- roll the Draw Steel die, press Ready or read the AI's plans, so those run
+--- without waiting. True before the AI has started too (IsAIHeroAssigned).
+--- @return boolean
+function MonsterAI.OnlyAIHeroes()
+    local anyAI = false
+    for _,token in ipairs(dmhub.allTokens) do
+        if token.playerControlled == true and MonsterAI.TokenIsLiveCombatant(token) then
+            if not MonsterAI.IsAIHeroAssigned(token) then
+                return false
+            end
+            anyAI = true
+        end
+    end
+    return anyAI
+end
+
 --"The AI is waiting on a player" notice ----------------------------------
 --
 --Only the host's AI knows it is waiting (a hero's turn-claim trigger, an
@@ -126,7 +185,7 @@ end
 --subject (see SetWaiting). nil when no hero holds a prompt.
 local function FindPlayerTriggerPromptNotice()
     for _,token in ipairs(dmhub.allTokens) do
-        if token.playerControlled and token.properties ~= nil
+        if MonsterAI.IsHumanPlayed(token) and token.properties ~= nil
             and MonsterAI.TokenIsLiveCombatant(token) then
             for key,trigger in pairs(token.properties:GetAvailableTriggers(true) or {}) do
                 if not trigger.dismissed and not trigger.triggered
@@ -710,11 +769,15 @@ end
 
 --- True when the AI should stop and preview its next plan: it runs as the
 --- background process on this client, previews are enabled, nobody turned the
---- pauses off, and this turn is not being played through.
+--- pauses off, this turn is not being played through, and some hero is played
+--- by a person (an AI-only fight has nobody to read the plans).
 --- Checked before a preview is built, because building one costs planning work.
 --- @return boolean
 function MonsterAI.PlanPreviewsOn()
     if not AIRunningHere() or not MonsterAI.PreviewPlansEnabled() or MonsterAI.PausesOff() then
+        return false
+    end
+    if MonsterAI.OnlyAIHeroes() then
         return false
     end
     return g_playTurnKey == nil or g_playTurnKey ~= CurrentTurnKey()
@@ -2097,6 +2160,103 @@ local function AIAbilityUnavailableReason(token, ability)
     return "ability:CanAfford returned false"
 end
 
+--A heroic cost the caster can't pay counts as affordable when a roll modifier's
+--discount (the Shadow's "1 less Insight with an edge") would cover it. The roll
+--card then holds the roll until the discount applies and the AI's press cancels
+--it, so the AI must only cast it when the roll will earn the discount.
+
+--- Would a power roll by casterToken against targetToken earn one of these
+--- discount modifiers? Gathers the attacker's and defender's power-roll modifiers
+--- as the roll card does, applies the ones that are on, and asks each discount
+--- modifier whether the resulting edges and banes meet its requirement.
+--- Triggers and minion squad partners are not counted.
+--- @param casterToken CharacterToken
+--- @param ability ActivatedAbility
+--- @param targetToken CharacterToken
+--- @param guids string[] the discount modifiers' guids (GetCost's conditionalDiscount.guids)
+--- @return boolean
+function MonsterAI.RollEarnsCostDiscount(casterToken, ability, targetToken, guids)
+    local caster = casterToken.properties
+    local target = targetToken.properties
+    if caster == nil or target == nil then
+        return false
+    end
+    local wanted = {}
+    for _,guid in ipairs(guids or {}) do
+        wanted[guid] = true
+    end
+
+    local candidates = {}
+    for _,mod in ipairs(caster:GetActiveModifiers()) do
+        local m = mod.mod:DescribeModifyPowerRoll(mod, caster, "ability_power_roll", {ability = ability, caster = caster, target = target})
+        if m ~= nil then
+            m.hint = m.modifier:HintModifyPowerRolls(mod, caster, "ability_power_roll", {ability = ability, target = target})
+            if m.hint ~= nil then
+                candidates[#candidates+1] = m
+            end
+        end
+    end
+    if targetToken.charid ~= casterToken.charid then
+        for _,mod in ipairs(target:GetActiveModifiers()) do
+            local m = mod.mod:DescribeModifyPowerRoll(mod, target, "enemy_ability_power_roll", {ability = ability, caster = caster, target = target})
+            if m ~= nil then
+                m.hint = m.modifier:HintModifyPowerRolls(mod, target, "enemy_ability_power_roll", {ability = ability, caster = caster, target = target})
+                if m.hint ~= nil then
+                    candidates[#candidates+1] = m
+                end
+            end
+        end
+    end
+
+    local roll = "2d10"
+    local enabled = {}
+    for _,m in ipairs(candidates) do
+        if m.hint.result then
+            enabled[#enabled+1] = m
+            roll = m.modifier:ModifyPowerRolls(m.context, caster, "ability_power_roll", roll, {ability = ability, target = target})
+        end
+    end
+    local rollInfo = dmhub.ParseRoll(roll)
+
+    for _,m in ipairs(enabled) do
+        if wanted[m.modifier:try_get("guid", "")] then
+            local requirement = m.modifier:try_get("rollRequirement", "none")
+            --surges are spent after the dice land, so they can't be counted on here.
+            if requirement ~= "surges" and m.modifier:CheckRollRequirement(rollInfo, enabled, nil) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- Why the AI must not cast this: nil when it can, else the reason. Only a cast
+--- that needs a conditional discount is ever refused, and only when its roll
+--- against none of the targets would earn it.
+--- @param casterToken CharacterToken
+--- @param ability ActivatedAbility
+--- @param targets table[] {token = CharacterToken} entries
+--- @param mode number|nil
+--- @return string|nil
+function MonsterAI.UnearnedCostDiscountReason(casterToken, ability, targets, mode)
+    local cost = ability:GetCost(casterToken, {mode = mode or 1})
+    local conditional = cost.conditionalDiscount
+    if conditional == nil then
+        return nil
+    end
+    for _,target in ipairs(targets or {}) do
+        if target.token ~= nil and target.token.valid then
+            local ok, earns = pcall(MonsterAI.RollEarnsCostDiscount, casterToken, ability, target.token, conditional.guids)
+            --a prediction that fails must not stop the cast; the roll card still decides.
+            if not ok or earns then
+                return nil
+            end
+        end
+    end
+    return string.format("affordable only at %d with %s, which the roll would not earn",
+        conditional.discountedCost, table.concat(conditional.names or {}, " or "))
+end
+
 creature._tmp_ai_aidAttack = false
 
 Commands.RegisterMacro{
@@ -2147,6 +2307,22 @@ local g_cameraSetting = setting{
 --- @return boolean
 function MonsterAI.CameraFixesOn()
     return g_cameraSetting:Get() == true
+end
+
+--- Whether this is an Encounter of the Week game. There the AI never pulls
+--- every view with SyncCamera; it publishes shots (CAMERA_DOC) so each
+--- player's "Camera Pans to the Action" setting can leave their view alone.
+--- @return boolean
+function MonsterAI.InEotwGame()
+    local eotw = rawget(_G, "EncounterOfTheWeekGame")
+    return eotw ~= nil and eotw.IsEotwGame() == true
+end
+
+--- True when this player turned "Camera Pans to the Action" off in an EotW game.
+--- @return boolean
+function MonsterAI.EotwCameraPansOff()
+    local eotw = rawget(_G, "EncounterOfTheWeekGame")
+    return eotw ~= nil and eotw.CameraPansOff ~= nil and eotw.CameraPansOff() == true
 end
 
 --With dev:aicamera on, the AI does not pull every player's view with
@@ -2309,7 +2485,7 @@ function MonsterAI.WatchCameraFocus(state)
     if type(data.at) == "number" and dmhub.serverTime - data.at > CAMERA_FOCUS_MAX_AGE then
         return nil
     end
-    if not MonsterAI.FollowsFocus(MonsterAI.FollowChoice(), data) then
+    if not MonsterAI.FollowsFocus(MonsterAI.FollowChoice(), data) or MonsterAI.EotwCameraPansOff() then
         return "off"
     end
     return MonsterAI.ApplyCameraFocus(data)
@@ -2391,6 +2567,14 @@ function MonsterAI:FocusCameraOnActor(token)
 
     if self.FrameHoldsToken(dmhub.cameraUsableBounds, token) then
         return false
+    end
+
+    --EotW: each machine centres itself (ApplyCameraFocus), unless its player
+    --turned "Camera Pans to the Action" off.
+    if self.InEotwGame() then
+        self.PublishCameraFocus{kind = "actor", big = true, charids = {token.charid}}
+        self.Sleep(1)
+        return true
     end
 
     if not dmhub.CenterOnToken(token.charid, {smooth = true}) then
@@ -2969,13 +3153,22 @@ MonsterAI.avoidOpportunityAttacksBehavior = "Avoid Opportunity Attacks"
 --What each provoked opportunity attack costs a plan, in move score (a standard
 --signature move scores 1.0, a free strike 0.2).
 MonsterAI.opportunityAttackPenalty = 0.8
+
+--- What one provoked opportunity attack costs this creature's plan. Hero AI
+--- overrides it for the heroes it plays, whose plans are scored differently.
+--- @param token CharacterToken
+--- @return number
+function MonsterAI.OpportunityAttackPenaltyFor(token)
+    return MonsterAI.opportunityAttackPenalty
+end
 --What each provoked attack weighs against movement when the engine ranks routes
 --to one square, in tenths of a square. Far more than any move costs, so a route
 --that provokes fewer attacks always wins when the movement allows it. It is
 --never spent as movement.
 MonsterAI.opportunityAttackRoutePenalty = 1000
 --Minion squads don't use this penalty: a free strike kills a minion, so squad
---members never strike from a square that provokes one.
+--members never strike from a square that provokes one, or charge along a line
+--that does (OpportunityAttacksAlongCharge).
 
 --- Every live enemy who could make an opportunity attack on this moving
 --- creature were it to walk out of their reach, wherever they stand.
@@ -3110,6 +3303,29 @@ function MonsterAI:OpportunityAttacksProvokedAt(token, loc, attackers)
     return count
 end
 
+--- How many opportunity attacks a charge from `from` to `to` provokes. A
+--- charge is a walk, so each enemy whose reach its straight line leaves gets
+--- one. The line's middle squares are rounded from the slope, close to the
+--- engine's line. 0 when threat (from OpportunityAttackThreat) is nil.
+--- @param token CharacterToken
+--- @param from Loc where the charge starts
+--- @param to Loc where it lands
+--- @param threat {attackers: CharacterToken[], penalty: number}|nil
+--- @return integer
+function MonsterAI:OpportunityAttacksAlongCharge(token, from, to, threat)
+    if threat == nil then
+        return 0
+    end
+    local dx, dy = to.x - from.x, to.y - from.y
+    local length = math.max(math.abs(dx), math.abs(dy))
+    local steps = {from}
+    for i=1,length-1 do
+        steps[#steps+1] = from:dir(math.floor(dx*i/length + 0.5), math.floor(dy*i/length + 0.5))
+    end
+    steps[#steps+1] = to
+    return self:OpportunityAttacksAlongRoute(token, steps, threat.attackers)
+end
+
 --- Choose a move for a creature avoiding opportunity attacks. Moves are scored
 --- twice: first from only the squares that provoke nothing, then from every
 --- square. The second pass's plan is taken only when it ends on a square that
@@ -3180,7 +3396,7 @@ function MonsterAI:ChooseAvoidingOpportunityAttacks(token, attackers, scoreMoves
     local safeValue = Choice(safeScore, safeMove, safeSynthesized)
     local riskyValue, riskyLoc = Choice(riskyScore, riskyMove, riskySynthesized)
     local provokes = self:OpportunityAttacksForPlan(token, allPaths, riskyLoc)
-    local penalized = riskyValue - MonsterAI.opportunityAttackPenalty*provokes
+    local penalized = riskyValue - MonsterAI.OpportunityAttackPenaltyFor(token)*provokes
 
     if provokes > 0 and penalized > safeValue then
         self:LogDecision("AVOID OPPORTUNITY ATTACKS", {
@@ -3529,7 +3745,7 @@ function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly, 
     for _,token in ipairs(dmhub.allTokens) do
         local props = token.valid and token.properties or nil
         local eligible = false
-        if props ~= nil and not token.playerControlled then
+        if props ~= nil and not MonsterAI.IsHumanPlayed(token) then
             if hostileOf ~= nil then
                 eligible = token.charid == hostileOf.charid
             elseif dyingOnly then
@@ -3544,7 +3760,11 @@ function MonsterAI:AnswerAITriggersDuringWait(answered, minionsOnly, dyingOnly, 
             ---@cast props creature
             for _,trigger in pairs(props:GetAvailableTriggers(true) or {}) do
                 local key = string.format("%s:%s", tostring(token.charid), tostring(trigger.id))
+                --Hidden members of a merged prompt (My Life For Yours when a blast
+                --hits several allies) share one triggered action: answer only the
+                --front card, whose accept runs the picked subject and dismisses the rest.
                 if not answered[key] and not trigger.triggered and not trigger.dismissed
+                    and trigger:try_get("mergedInto", false) == false
                     and (not dyingOnly or MonsterAI.IsRecentPrompt(trigger))
                     and (hostileOf == nil or trigger.hostile == true) then
                     answered[key] = true
@@ -3602,7 +3822,7 @@ end
 ---@return boolean
 local function DyingCreatureTriggerQueued()
     for _,token in ipairs(dmhub.allTokens) do
-        if not token.playerControlled and MonsterAI.TokenIsDyingOnMap(token)
+        if not MonsterAI.IsHumanPlayed(token) and MonsterAI.TokenIsDyingOnMap(token)
             and ActivatedAbility.HasDeferredCastFor(token) then
             return true
         end
@@ -3649,7 +3869,7 @@ end
 ---@param timeout? number seconds, default 10
 ---@return integer
 function MonsterAI:ResolveOwnHostileTriggers(token, timeout)
-    if token == nil or not token.valid or token.playerControlled then
+    if token == nil or not token.valid or MonsterAI.IsHumanPlayed(token) then
         return 0
     end
     local deadline = dmhub.Time() + (timeout or 10)
@@ -3794,6 +4014,45 @@ function MonsterAI:WaitForTurnStart(turnStart)
     end
     MonsterAI.ClearWaiting()
 
+    --BeginTurn reports back as soon as its triggers have started, not when they
+    --finish. A hero's start-of-turn resource cast (a Conduit's prayer: a choice,
+    --a roll, then the Piety) runs on for several seconds, and the hero once cast
+    --Healing Grace before its Piety arrived (2026-12-05). Wait for every cast
+    --this turn start set off.
+    local function TurnStartCastRunning()
+        for co,info in pairs(ActivatedAbility.coroutineStorage) do
+            local castSymbols = info.options ~= nil and info.options.symbols or nil
+            if coroutine.status(co) ~= "dead" and castSymbols ~= nil
+                and castSymbols.aiActivityId == turnStart.activityId then
+                return info
+            end
+        end
+        return nil
+    end
+    local running = TurnStartCastRunning()
+    if running ~= nil then
+        self:LogDecision("TURN START WAIT", {activity = turnStart.activityId,
+            ability = running.ability ~= nil and running.ability.name or nil,
+            result = "waiting for start-of-turn casts to finish"})
+    end
+    while running ~= nil do
+        if mod.unloaded or not MonsterAI.active then
+            MonsterAI.ClearWaiting()
+            return false, "Monster AI stop requested"
+        end
+        self:AnswerAITriggersDuringWait(answeredTriggers)
+        if dmhub.Time() - startedAt >= g_turnStartWaitSeconds then
+            self:LogDecision("TURN START WAIT TIMEOUT", {activity = turnStart.activityId,
+                ability = running.ability ~= nil and running.ability.name or nil,
+                result = "playing the turn anyway"})
+            break
+        end
+        MonsterAI.SetWaiting("turnstart", "Waiting for start-of-turn effects")
+        coroutine.yield(0.1)
+        running = TurnStartCastRunning()
+    end
+    MonsterAI.ClearWaiting()
+
     --A trigger fired while another cast is resolving posts its prompt only once
     --that cast ends, so let casts settle before counting the heroes' prompts.
     self:WaitForAbilityIdle(5)
@@ -3802,16 +4061,17 @@ end
 
 --- Move options for a walk by a creature avoiding opportunity attacks: adds
 --- Move's avoidOpportunityAttacks, budgeted at what the planned route to loc
---- costs (self.paths), so the creature walks a route as safe as the one it was
---- planned with and never further than planned. A destination outside
---- self.paths gets no budget: the engine then keeps to the shortest route's
---- length. Straight-line and forced moves are left alone; the engine ignores it
---- for a shift.
+--- costs (plannedPaths, else self.paths), so the creature walks a route as safe
+--- as the one it was planned with and never further than planned. A
+--- destination outside that area gets no budget: the engine then keeps to the
+--- shortest route's length. Straight-line and forced moves are left alone; the
+--- engine ignores it for a shift.
 --- @param token CharacterToken
 --- @param loc Loc
 --- @param options table|nil
+--- @param plannedPaths? table the movement area loc was planned in. Defaults to self.paths, which belongs to the creature whose turn it is, so a squad-mate must pass its own.
 --- @return table|nil
-function MonsterAI:OpportunityAttackMoveOptions(token, loc, options)
+function MonsterAI:OpportunityAttackMoveOptions(token, loc, options, plannedPaths)
     if options ~= nil and (options.straightline or options.forced) then
         return options
     end
@@ -3821,7 +4081,7 @@ function MonsterAI:OpportunityAttackMoveOptions(token, loc, options)
     end
 
     local budget = nil
-    for _,info in pairs(self:try_get("paths") or {}) do
+    for _,info in pairs(plannedPaths or self:try_get("paths") or {}) do
         local pathLoc = info.loc
         if pathLoc.x == loc.x and pathLoc.y == loc.y and pathLoc.floor == loc.floor then
             budget = info.cost
@@ -3837,9 +4097,11 @@ function MonsterAI:OpportunityAttackMoveOptions(token, loc, options)
     return result
 end
 
-function MonsterAI:MoveToken(token, loc, options, continueIfActorDies)
+--plannedPaths: the movement area loc was chosen from, when that is not
+--self.paths (a squad-mate's own area). See OpportunityAttackMoveOptions.
+function MonsterAI:MoveToken(token, loc, options, continueIfActorDies, plannedPaths)
     --before the memo is cleared: the threat is read from the planning answers.
-    options = self:OpportunityAttackMoveOptions(token, loc, options)
+    options = self:OpportunityAttackMoveOptions(token, loc, options, plannedPaths)
     --the board is about to change; forget planning answers (see PlanningMemo).
     self._tmp_planningMemo = nil
     local movementToken = self:GetMovementToken(token)
@@ -4067,8 +4329,16 @@ end
 --- @return boolean
 function MonsterAI.PromptBelongsToLocalHero(casterToken)
     return casterToken ~= nil and casterToken.valid == true
-        and casterToken.playerControlled == true
+        and MonsterAI.IsHumanPlayed(casterToken)
         and TokenPromptControllerId(casterToken) == nil
+end
+
+--- Answer a prompt for an AI-run hero that no registered handler answered.
+--- Returns "inherit", "skip" or "prompt" as HandlePrompt does, or nil to let
+--- HandlePrompt carry on. Hero AI replaces it.
+--- @return string|nil
+function MonsterAI:HeroPromptFallback(invokerToken, casterToken, abilityClone, symbols, options)
+    return nil
 end
 
 --Returns "skip" when the caster has left the map (or the invoker, if checkInvoker
@@ -4432,7 +4702,7 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
     --A caster burst (`all`) needs no choice: it hits everyone it reaches, as it
     --does for a player who confirms it. Roar and Ram's Defiance had no handler and
     --were skipped (2026-11-29 playtest). A hero's own burst stays with its player.
-    if abilityClone.targetType == "all" and casterToken.playerControlled ~= true then
+    if abilityClone.targetType == "all" and not MonsterAI.IsHumanPlayed(casterToken) then
         local answer = self:CompletePromptAreaAnswer(casterToken, abilityClone, symbols, nil)
         if answer == nil or answer.decline == true then
             self:LogDecision("PROMPT DECLINED", {
@@ -4450,6 +4720,14 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
             result = "automatic",
         })
         return "inherit"
+    end
+
+    --An AI-run hero has no player to ask: Hero AI answers what no handler did.
+    if MonsterAI.IsAIHero(casterToken) then
+        local answer = self:HeroPromptFallback(invokerToken, casterToken, abilityClone, symbols, options)
+        if answer ~= nil then
+            return answer
+        end
     end
 
     --Nobody plays the Director here, so a Director prompt would go to the
@@ -4645,8 +4923,42 @@ function MonsterAI:FindTriggerHandler(token, triggerInfo)
     end
 end
 
+--Triggers some AI coroutine is answering right now, "charid:triggerid" -> true.
+--The turn thread and Hero AI's reaction responder can both reach the same card.
+MonsterAI.triggersBeingAnswered = {}
+
+--A creature has one triggered action a round. The rules enforce it by closing a
+--card once its cost can no longer be paid, but a card raised by damage from an
+--AI cast only casts after that cast ends, so the AI could accept several before
+--any of them paid (five My Life For Yours heals in one round, 2026-12-04). The AI
+--remembers the round it committed each creature's triggered action in and
+--declines later cards that would spend it again. charid -> "<queue guid>:<round>".
+MonsterAI.triggeredActionCommitted = {}
+
+--- "<queue guid>:<round>" for the combat in progress, or nil out of combat.
+--- @return string|nil
+function MonsterAI.TriggeredActionRoundKey()
+    local q = dmhub.initiativeQueue
+    if q == nil or q.hidden then
+        return nil
+    end
+    return string.format("%s:%s", tostring(q.guid), tostring(q.round))
+end
+
+--- An AI-run hero's trigger that no registered handler covers. Hero AI
+--- replaces it to return a handler ({id=..., handler=function(ai, token,
+--- triggerInfo)}), so an AI hero never leaves a card waiting.
+--- @return table|nil
+function MonsterAI:HeroTriggerFallback(token, triggerInfo)
+    return nil
+end
+
 function MonsterAI:HandleAvailableTrigger(token, triggerInfo)
     if triggerInfo == nil or triggerInfo.triggered or triggerInfo.dismissed then
+        return false
+    end
+    local answerKey = string.format("%s:%s", tostring(token.charid), tostring(triggerInfo.id))
+    if MonsterAI.triggersBeingAnswered[answerKey] then
         return false
     end
 
@@ -4654,9 +4966,23 @@ function MonsterAI:HandleAvailableTrigger(token, triggerInfo)
     --Hostile cards are forced rules debts such as Bleeding damage and saves.
     --Human players get a red prompt, but an AI creature has no choice to make.
     local mandatoryTrigger = triggerInfo.hostile == true
+    if registeredTrigger == nil and not mandatoryTrigger and MonsterAI.IsAIHero(token) then
+        registeredTrigger = self:HeroTriggerFallback(token, triggerInfo)
+    end
     if registeredTrigger == nil and not mandatoryTrigger then
         return false
     end
+
+    MonsterAI.triggersBeingAnswered[answerKey] = true
+    local ok, result = pcall(self.HandleAvailableTriggerClaimed, self, token, triggerInfo, registeredTrigger, mandatoryTrigger)
+    MonsterAI.triggersBeingAnswered[answerKey] = nil
+    if not ok then
+        error(result)
+    end
+    return result
+end
+
+function MonsterAI:HandleAvailableTriggerClaimed(token, triggerInfo, registeredTrigger, mandatoryTrigger)
 
     local triggerHandlerId = mandatoryTrigger and "Mandatory Trigger" or registeredTrigger.id
 
@@ -4691,6 +5017,25 @@ function MonsterAI:HandleAvailableTrigger(token, triggerInfo)
         return false
     end
     self.deferredTriggerLog[triggerLogKey] = nil
+
+    --free = false: the card spends the creature's triggered action (see
+    --MonsterAI.triggeredActionCommitted). Hostile cards are forced, not chosen.
+    local roundKey = MonsterAI.TriggeredActionRoundKey()
+    if decision.activate and not mandatoryTrigger and roundKey ~= nil
+        and triggerInfo:try_get("free", true) == false then
+        if MonsterAI.triggeredActionCommitted[token.charid] == roundKey then
+            self:LogDecision("TRIGGER DECLINED", {
+                category = "Triggered Action",
+                move = triggerHandlerId,
+                ability = triggerInfo.abilityName,
+                trigger = triggerText,
+                reason = "triggered action already used this round",
+            })
+            decision = {dismiss = true}
+        else
+            MonsterAI.triggeredActionCommitted[token.charid] = roundKey
+        end
+    end
 
     self:LogDecision("TRIGGER DECIDED", {
         category = "Triggered Action",
@@ -4728,6 +5073,11 @@ function MonsterAI:HandleAvailableTrigger(token, triggerInfo)
                 --creature here, as the trigger panel's picker would.
                 if not decision.dismiss and type(decision.retargetid) == "string" then
                     triggerInfo.retargetid = decision.retargetid
+                end
+                --a prompt offering several subjects (a merged group's front card)
+                --names the one picked, as the card's subject picker would.
+                if not decision.dismiss and type(decision.chosenTargetId) == "string" then
+                    triggerInfo.chosenTargetId = decision.chosenTargetId
                 end
 
                 token.properties:DispatchAvailableTrigger(triggerInfo)
@@ -4989,7 +5339,7 @@ end
 function MonsterAI:RevealHiddenActors(tokens)
     local revealed = {}
     for _, token in ipairs(tokens) do
-        if self.TokenIsLiveCombatant(token) and not token.playerControlled
+        if self.TokenIsLiveCombatant(token) and not token.playerControlled and not MonsterAI.IsAIHero(token)
             and token.properties:HasNamedCondition("Hidden") then
             token:ModifyProperties{
                 description = "Reveal at start of turn",
@@ -5042,7 +5392,10 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
 
         self:RevealHiddenActors(tokens)
 
-        self:HandleMaliceAbilityStartOfTurn(initiativeid, tokens, queue)
+        --an AI hero's turn (Hero AI) has no Malice to spend.
+        if queue:IsEntryPlayer(initiativeid) ~= true then
+            self:HandleMaliceAbilityStartOfTurn(initiativeid, tokens, queue)
+        end
         self:SetLogContext(nil, {
             turn = initiativeid,
             round = queue.round,
@@ -5550,7 +5903,7 @@ function MonsterAI.LiveHeroCast(excludeCo)
     for co,info in pairs(ActivatedAbility.coroutineStorage) do
         local caster = info.casterToken
         if co ~= excludeCo and coroutine.status(co) ~= "dead" and caster ~= nil and caster.valid
-            and caster.playerControlled and not creature.IsTokenAIControlled(caster.charid) then
+            and MonsterAI.IsHumanPlayed(caster) and not creature.IsTokenAIControlled(caster.charid) then
             return info
         end
     end
@@ -5563,7 +5916,7 @@ end
 --through the token, so it also covers heroes played on other clients.
 function MonsterAI.PendingHeroImmediateAction()
     for _,token in ipairs(dmhub.allTokens) do
-        if token.playerControlled and token.valid and token.properties ~= nil
+        if MonsterAI.IsHumanPlayed(token) and token.valid and token.properties ~= nil
             and not creature.IsTokenAIControlled(token.charid) then
             local grants = token.properties:GetImmediateActionGrants(true)
             if #grants > 0 then
@@ -5575,15 +5928,44 @@ function MonsterAI.PendingHeroImmediateAction()
     return nil
 end
 
+--- A trigger's cast (Collision, a reaction) by any creature, AI-run or not,
+--- that started at or after `since` and is still running here, or nil. Every
+--- collision a slide causes is its own cast, and they resolve one after another
+--- behind their roll cards, after the cast that slid them reports finished.
+--- LiveHeroCast skips AI-run casters, so with AI-played heroes (or a collision
+--- on a monster) nothing held the AI back: Toxic Winds' last collisions
+--- resolved while the Stinker was already walking (2026-12-05). A cast that
+--- started before `since` (an outer cast holding this one open) is never counted.
+--- @param since number dmhub.Time() when the AI's cast began
+--- @param excludeCo? thread
+--- @return table|nil
+function MonsterAI.LiveTriggeredCast(since, excludeCo)
+    for co,info in pairs(ActivatedAbility.coroutineStorage) do
+        if co ~= excludeCo and coroutine.status(co) ~= "dead" and (info.startTime or 0) >= since
+            and info.ability ~= nil and info.ability.typeName == "TriggeredAbility"
+            and info.casterToken ~= nil and info.casterToken.valid then
+            return info
+        end
+    end
+    return nil
+end
+
 --After an AI cast, wait while a hero's cast it set off is still running here,
 --so the next monster does not act, and roll dice, under the hero's target
 --prompt or roll. A player can take their time, so the limit is generous, as
 --for end-of-turn casts. Returns false, reason when the AI is stopped meanwhile.
 --excludeCo: a cast coroutine not to wait for (see LiveHeroCast).
+--since: when the AI's cast began; trigger casts started since then (by anyone,
+--see LiveTriggeredCast) are waited for too.
 --- @param timeout? number
 --- @param excludeCo? thread
-function MonsterAI:WaitForHeroCasts(timeout, excludeCo)
-    if MonsterAI.LiveHeroCast(excludeCo) == nil and MonsterAI.PendingHeroImmediateAction() == nil then
+--- @param since? number
+function MonsterAI:WaitForHeroCasts(timeout, excludeCo, since)
+    local function Pending()
+        return MonsterAI.LiveHeroCast(excludeCo) or MonsterAI.PendingHeroImmediateAction()
+            or (since ~= nil and MonsterAI.LiveTriggeredCast(since, excludeCo) or nil)
+    end
+    if Pending() == nil then
         return true
     end
 
@@ -5604,7 +5986,7 @@ function MonsterAI:WaitForHeroCasts(timeout, excludeCo)
                 or "Monster AI stop requested"
         end
 
-        local info = MonsterAI.LiveHeroCast(excludeCo) or MonsterAI.PendingHeroImmediateAction()
+        local info = Pending()
         if info == nil then
             idleSince = idleSince or dmhub.Time()
             if dmhub.Time() - idleSince >= 0.3 then
@@ -5671,7 +6053,7 @@ local function NothingCouldRemoveMinions()
         end
     end
     for _, tok in ipairs(dmhub.allTokens) do
-        if tok.valid and tok.playerControlled and tok.properties ~= nil then
+        if tok.valid and MonsterAI.IsHumanPlayed(tok) and tok.properties ~= nil then
             for _, t in pairs(tok.properties:GetAvailableTriggers(true) or {}) do
                 if not t.hostile then
                     return false
@@ -5731,8 +6113,29 @@ local function IsAIControlledAttacker(attacker)
     local aiControlled = false
     pcall(function()
         aiControlled = attacker:IsAIControlled() == true
+            or MonsterAI.IsAIHero(dmhub.LookupToken(attacker))
     end)
     return aiControlled
+end
+
+--- True when the AI should choose the deaths a squad owes when nothing records
+--- who damaged it (the engine wipes _tmp_lastattacker whenever it rebuilds the
+--- aura index). Off here: such a choice is left to the Director's skulls.
+--- Hero AI turns it on while every hero on the map is AI-played.
+--- @return boolean
+function MonsterAI.ChoosesUnattributedMinionDeaths()
+    return false
+end
+
+--- Which row of a choice table (a table whose rows are options, such as the
+--- Conduit's Pray / Do Not Pray) an AI-played creature picks before rolling.
+--- Asked by the table roll dialog (Timeline/EmbeddedRollDialog.lua). nil keeps
+--- the first row. Hero AI overrides it.
+--- @param creatureProps creature|nil the creature rolling
+--- @param rollTable RollTable the choice table
+--- @return integer|nil
+function MonsterAI.ChooseTableRow(creatureProps, rollTable)
+    return nil
 end
 
 local function ConfirmAIMinionDeath(token, attacker)
@@ -5789,12 +6192,17 @@ function MonsterAI:ResolvePendingMinionDeaths(timeout)
                         tokens = {},
                         attacker = nil,
                         attackerToken = nil,
+                        --some member records an attacker (AI-run or not)
+                        attributed = false,
                     }
                     squads[squad] = entry
                 end
 
                 entry.tokens[#entry.tokens+1] = token
                 local attacker = GetMinionLastAttacker(token.properties)
+                if attacker ~= nil then
+                    entry.attributed = true
+                end
                 if IsAIControlledAttacker(attacker) then
                     entry.attacker = attacker
                     entry.attackerToken = dmhub.LookupToken(attacker)
@@ -5813,7 +6221,9 @@ function MonsterAI:ResolvePendingMinionDeaths(timeout)
                 deathsOwed = math.min(#entry.tokens, math.floor(damageTaken / healthSingle))
             end
 
-            if entry.attacker ~= nil and deathsOwed > 0 then
+            local chooses = entry.attacker ~= nil
+                or (not entry.attributed and MonsterAI.ChoosesUnattributedMinionDeaths())
+            if chooses and deathsOwed > 0 then
                 local pendingDeaths = 0
                 for _,token in ipairs(entry.tokens) do
                     if AIMinionDeathPending(token.properties) or MonsterAI.IsMinionDeathStuck(token) then
@@ -6220,7 +6630,7 @@ function MonsterAI:ExecuteVillainActionCandidate(candidate)
     --moment each machine's camera follows by its player's choice.
     if MonsterAI.CameraFixesOn() then
         MonsterAI.PublishCameraFocus{kind = "villain", big = true, charids = {token.charid}}
-    else
+    elseif not MonsterAI.EotwCameraPansOff() then
         dmhub.CenterOnToken(token.charid, {smooth = true})
     end
     local subtitle = string.gsub(candidate.slot, "3", "III")
@@ -7023,13 +7433,14 @@ function MonsterAI:FindSquadMemberStrikeOptions(squadMember, ability, reserved)
     local range = ability:GetRange(squadMember.token.properties)
     local numTargets = ability:GetNumTargets(squadMember.token)
     local offsets = reserved ~= nil and self:SquadFootprintOffsets(squadMember.token) or nil
+    local threat = self:OpportunityAttackThreat(squadMember.token)
     for _,info in pairs(squadMember.paths) do
         local destLoc = info.loc
 
         local targets = {}
         --A free strike kills a minion, so a squad member never strikes from a
-        --square that would provoke one. With no safe target left, it stays put
-        --and sits this strike out.
+        --square that would provoke one, nor charges along a line that would
+        --(below). With no safe target left, it stays put and sits this strike out.
         local provokes = (info.provokes or 0) > 0
         if (not provokes) and (offsets == nil or self.SquadOptionIsFree(reserved, offsets, destLoc, nil)) then
             targets = self:FindValidTargetsOfStrike(squadMember.token, ability, destLoc, range)
@@ -7049,7 +7460,12 @@ function MonsterAI:FindSquadMemberStrikeOptions(squadMember, ability, reserved)
                 cost = cost - dotProduct*0.5
             end
             local existing = squadMember.possibleTargets[target.token.charid]
-            if blockedCharge then
+            --Counted only for an option that would be kept, since it costs a
+            --distance check per square of the line and enemy.
+            local provokingCharge = target.charge ~= nil and not blockedCharge
+                and (existing == nil or existing.cost > cost)
+                and self:OpportunityAttacksAlongCharge(squadMember.token, destLoc, target.charge, threat) > 0
+            if blockedCharge or provokingCharge then
                 --skipped
             elseif existing == nil then
                 squadMember.possibleTargets[target.token.charid] = {
@@ -7235,6 +7651,8 @@ function MonsterAI:ExecuteSquadStrike(ability)
             token = memberToken,
             ability = memberAbility,
             option = bestOption,
+            --the member's own movement area, which budgets its walk (MoveToken).
+            paths = squadMember.paths,
             pair = pair,
             survived = true,
         }
@@ -7269,7 +7687,7 @@ function MonsterAI:ExecuteSquadStrike(ability)
                 movers[#moves+1] = plan
                 moves[#moves+1] = function()
                     local _, survived = self:MoveToken(plan.token, plan.option.loc,
-                        {maxCost = 10000, ignoreFalling = false}, true)
+                        {maxCost = 10000, ignoreFalling = false}, true, plan.paths)
                     plan.survived = survived
                 end
             end
@@ -7827,7 +8245,9 @@ local function SynthesizedHarmConfidence(ability, visited)
     return bestConfidence, bestReason
 end
 
-function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited)
+--- fallbackAnswers: a fallback answers any targeting prompt with no registered
+--- handler (MonsterAI:HeroPromptFallback, for heroes the AI plays).
+function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbackAnswers)
     visited = visited or {}
     if visited[ability] then
         return true
@@ -7861,7 +8281,7 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited)
             if targeting == "prompt" or targeting == "prompt_inherit" then
                 local prompt = self.prompts[invokedAbility.name]
                 --HandlePrompt answers a caster burst (`all`) itself: everyone it reaches.
-                if prompt == nil and invokedAbility.targetType ~= "all" then
+                if prompt == nil and invokedAbility.targetType ~= "all" and not fallbackAnswers then
                     return false, string.format("has no AI prompt handler for %s", invokedAbility.name)
                 end
             end
@@ -7874,7 +8294,7 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited)
                 resolvedByPrompt = prompt ~= nil and prompt.resolvesInvokedAbility == true
             end
             if not resolvedByPrompt then
-                local handled, reason = self:SynthesizedAbilityPromptsAreHandled(invokedAbility, visited)
+                local handled, reason = self:SynthesizedAbilityPromptsAreHandled(invokedAbility, visited, fallbackAnswers)
                 if not handled then
                     return false, reason
                 end
@@ -7919,7 +8339,8 @@ function MonsterAI:GetSynthesizedAbilityProfile(token, ability, options)
         return nil, "uses the villain-action resource"
     end
 
-    local promptsHandled, promptReason = self:SynthesizedAbilityPromptsAreHandled(ability)
+    local promptsHandled, promptReason = self:SynthesizedAbilityPromptsAreHandled(ability, nil,
+        token ~= nil and MonsterAI.IsAIHero(token))
     if not promptsHandled then
         return nil, promptReason
     end
@@ -8047,19 +8468,91 @@ local function SynthesizedDefaultTargetScore(targetInfo)
     return 1 + (targetInfo.edges or 0)*0.1 + MonsterAI.TargetStaminaBias(target)
 end
 
+--- The per-target score the synthesized planner ranks targets by for this
+--- actor and ability. Hero AI replaces it for heroes, who focus fire.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @return fun(targetInfo: table): number
+function MonsterAI:SynthesizedTargetScorer(token, ability)
+    return SynthesizedDefaultTargetScore
+end
+
+--- How good an area plan (burst, cube, line) is: by default one per enemy
+--- caught, minus 3 per ally, minus a little per square walked. Hero AI
+--- replaces it for heroes to weigh what each enemy is worth.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param targets table[] {token=...} entries the area catches
+--- @param enemies number
+--- @param allies number
+--- @param pathCost number|nil
+--- @return number
+function MonsterAI:SynthesizedAreaUtility(token, ability, targets, enemies, allies, pathCost)
+    return enemies - allies*3 - (pathCost or 0)*0.001
+end
+
+--- The final score of a synthesized plan. defaultScore is the Monster AI's
+--- own (0.38 to 0.94 by action type). Hero AI replaces it for heroes.
+--- @return number
+function MonsterAI:SynthesizedPlanScore(token, ability, profile, plan, defaultScore)
+    return defaultScore
+end
+
+--- A last adjustment to a registered move's scoring info for this actor,
+--- after its score weight. Returns the scoring info (a copy if changed).
+--- Unchanged for monsters; Hero AI charges a bleeding hero for a main action.
+--- @param token CharacterToken
+--- @param move table the registration
+--- @param abilities ActivatedAbility[] the move's required abilities
+--- @param scoringInfo table
+--- @return table
+function MonsterAI:AdjustMoveScore(token, move, abilities, scoringInfo)
+    return scoringInfo
+end
+
+--- True when the actor should not spend its main action on getting closer
+--- (the advance fallback's Use Move Action). Always false for monsters; Hero AI
+--- returns true for a bleeding hero, whom a main action costs Stamina.
+--- @param token CharacterToken
+--- @return boolean
+function MonsterAI:AvoidsMainAction(token)
+    return false
+end
+
+--- What standing at loc is worth to the actor, added to a synthesized plan's
+--- utility for the square it is cast from (and kept as plan.locValue). 0 for
+--- monsters; Hero AI uses it so heroes pick squares by role, height and danger.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param loc Loc
+--- @return number
+function MonsterAI:SynthesizedLocValue(token, ability, loc)
+    return 0
+end
+
+--- True when the actor should not run the "Advance toward enemy" fallback this
+--- cycle: it has acted and chose where to stand. Always false for monsters;
+--- Hero AI's Reposition move picks a hero's square instead.
+--- @param token CharacterToken
+--- @return boolean
+function MonsterAI:KeepsPositionAfterActing(token)
+    return false
+end
+
 function MonsterAI:FindSynthesizedTargetPlan(token, ability)
     local range = ability:GetRange(token.properties)
     local numTargets = ability:GetNumTargets(token)
     local best = nil
+    local scorer = self:SynthesizedTargetScorer(token, ability)
 
     for _,pathInfo in pairs(self.paths or {}) do
         local candidates = {}
         local valid = self:FindValidTargetsOfStrike(token, ability, pathInfo.loc, range)
-        valid = self:SelectChargeTargets(token, ability, valid, numTargets, SynthesizedDefaultTargetScore, range)
+        valid = self:SelectChargeTargets(token, ability, valid, numTargets, scorer, range)
         for _,targetInfo in ipairs(valid) do
             candidates[#candidates+1] = {
                 info = targetInfo,
-                score = SynthesizedDefaultTargetScore(targetInfo),
+                score = scorer(targetInfo),
             }
         end
         table.sort(candidates, function(a, b)
@@ -8073,13 +8566,15 @@ function MonsterAI:FindSynthesizedTargetPlan(token, ability)
             utility = utility + candidates[i].score
         end
         if #targets > 0 then
-            utility = utility - (pathInfo.cost or 0)*0.001
+            local locValue = self:SynthesizedLocValue(token, ability, pathInfo.loc)
+            utility = utility - (pathInfo.cost or 0)*0.001 + locValue
             if best == nil or utility > best.utility then
                 best = {
                     loc = pathInfo.loc,
                     targets = targets,
                     enemies = #targets,
                     utility = utility,
+                    locValue = locValue,
                 }
             end
         end
@@ -8128,7 +8623,8 @@ function MonsterAI:FindSynthesizedBurstPlan(token, ability)
         end)
 
         local enemies, allies = CountSynthesizedTargets(token, targets)
-        local utility = enemies - allies*3 - (pathInfo.cost or 0)*0.001
+        local locValue = self:SynthesizedLocValue(token, ability, pathInfo.loc)
+        local utility = self:SynthesizedAreaUtility(token, ability, targets, enemies, allies, pathInfo.cost) + locValue
         if enemies > 0 and allies == 0
             and (best == nil or utility > best.utility) then
             best = {
@@ -8137,6 +8633,7 @@ function MonsterAI:FindSynthesizedBurstPlan(token, ability)
                 enemies = enemies,
                 allies = allies,
                 utility = utility,
+                locValue = locValue,
             }
         end
     end
@@ -8205,7 +8702,8 @@ function MonsterAI:FindSynthesizedCubePlan(token, ability)
                     checked[enemy.loc.str] = true
                     local area = BuildSynthesizedArea(token, ability, "cube", enemy.loc, pathInfo.loc)
                     local targets, enemies, allies = self:SynthesizedTargetsInArea(token, ability, area)
-                    local utility = enemies - allies*3 - (pathInfo.cost or 0)*0.001
+                    local locValue = self:SynthesizedLocValue(token, ability, pathInfo.loc)
+                    local utility = self:SynthesizedAreaUtility(token, ability, targets, enemies, allies, pathInfo.cost) + locValue
                     if enemies > 0 and allies == 0
                         and (best == nil or utility > best.utility) then
                         best = {
@@ -8215,6 +8713,7 @@ function MonsterAI:FindSynthesizedCubePlan(token, ability)
                             enemies = enemies,
                             allies = allies,
                             utility = utility,
+                            locValue = locValue,
                         }
                     end
                 end
@@ -8251,7 +8750,8 @@ function MonsterAI:FindSynthesizedLinePlan(token, ability)
         })
         if plan ~= nil then
             local enemies, allies = CountSynthesizedTargets(token, plan.targets)
-            local utility = enemies - allies*3 - (pathInfo.cost or 0)*0.001
+            local locValue = self:SynthesizedLocValue(token, ability, pathInfo.loc)
+            local utility = self:SynthesizedAreaUtility(token, ability, plan.targets, enemies, allies, pathInfo.cost) + locValue
             if enemies > 0 and allies == 0
                 and (best == nil or utility > best.utility) then
                 best = {
@@ -8261,6 +8761,7 @@ function MonsterAI:FindSynthesizedLinePlan(token, ability)
                     enemies = enemies,
                     allies = allies,
                     utility = utility,
+                    locValue = locValue,
                 }
             end
         end
@@ -8350,7 +8851,7 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
         local usedUp = used[key] and not MonsterAI.SynthesizedAbilityMayRepeat(ability)
         if weight <= 0 and not claimedAbilities[ability.name] then
             self:SetMoveLogContext(token, {id = moveid, category = "Main Actions"})
-            self:LogMove(token.properties.monster_type, moveid, "Score weight is 0%", {onlyIfEmpty = true})
+            self:LogMove(token.properties:try_get("monster_type", ""), moveid, "Score weight is 0%", {onlyIfEmpty = true})
             self:LogDecision("MOVE REJECTED", {
                 ability = ability.name,
                 reason = "its score weight is 0% for this monster",
@@ -8376,7 +8877,7 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
                     self:SetMoveLogContext(token, registration)
                 end
                 if not ability:CanAfford(token) then
-                    self:LogMove(token.properties.monster_type, moveid, "Could not afford", {onlyIfEmpty = true})
+                    self:LogMove(token.properties:try_get("monster_type", ""), moveid, "Could not afford", {onlyIfEmpty = true})
                     self:LogDecision("MOVE REJECTED", {
                         ability = ability.name,
                         action = self.AbilityActionLogName(ability),
@@ -8389,10 +8890,11 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
                     -- Malice on an area ability that only reaches one enemy.
                     if plan ~= nil and not (profile.targetType ~= "target"
                         and maliceCost > 0 and (plan.enemies or 0) < 2) then
-                        plan.score = ScoreSynthesizedAbilityPlan(token, ability, profile, plan)*weight
+                        plan.score = self:SynthesizedPlanScore(token, ability, profile, plan,
+                            ScoreSynthesizedAbilityPlan(token, ability, profile, plan))*weight
                         plan.ability = ability
                         plan.profile = profile
-                        self:LogMove(token.properties.monster_type, moveid, string.format(
+                        self:LogMove(token.properties:try_get("monster_type", ""), moveid, string.format(
                             "Score: %.2f%s (confidence %.2f; %s)",
                             plan.score, ScoreWeightLogSuffix(weight), profile.confidence, profile.reason))
                         self:LogDecision("MOVE CANDIDATE", {
@@ -8409,7 +8911,7 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
                             best = plan
                         end
                     else
-                        self:LogMove(token.properties.monster_type, moveid,
+                        self:LogMove(token.properties:try_get("monster_type", ""), moveid,
                             "Could not find a safe, worthwhile target plan", {onlyIfEmpty = true})
                         self:LogDecision("MOVE REJECTED", {
                             ability = ability.name,
@@ -8449,10 +8951,11 @@ function MonsterAI:ExecuteSynthesizedAbilityPlan(token, plan)
 
     local moved = MoveForSynthesizedPlan(self, token, plan.loc)
     if plan.profile.targetType == "target" then
+        local scorer = self:SynthesizedTargetScorer(token, ability)
         local candidates = self:FindValidTargetsOfStrike(token, ability, token.loc)
-        candidates = self:SelectChargeTargets(token, ability, candidates, nil, SynthesizedDefaultTargetScore)
+        candidates = self:SelectChargeTargets(token, ability, candidates, nil, scorer)
         table.sort(candidates, function(a, b)
-            return SynthesizedDefaultTargetScore(a) > SynthesizedDefaultTargetScore(b)
+            return scorer(a) > scorer(b)
         end)
         local targets = {}
         for i=1,math.min(ability:GetNumTargets(token), #candidates) do
@@ -8877,6 +9380,15 @@ function MonsterAI.MoveMatchesMonster(token, move, includeDisabled)
         --behaviors are off unless switched on (see RegisterBehavior).
         return MonsterAI.HasBehavior(token, move.id, includeDisabled)
     end
+    --Hero AI registrations set heroes = true (and maybe actorFilter) so they
+    --never match a monster; a move listing monster types never matches a hero.
+    local isHero = MonsterAI.IsAIHero(token)
+    if move.heroes then
+        return isHero and (move.actorFilter == nil or move.actorFilter(token) == true)
+    end
+    if isHero and (move.monsters ~= nil or move.monstersOnly) then
+        return false
+    end
     local monster_type = token.properties:try_get("monster_type", "")
     if not includeDisabled then
         if move.disabledForMonsters ~= nil and move.disabledForMonsters[monster_type] then
@@ -9034,7 +9546,7 @@ function MonsterAI:HandleMoveExecutionFailure(moveid, abilityName, err, fellShor
 	end
 
     pcall(function()
-        self:LogMove(self.token.properties.monster_type, moveid,
+        self:LogMove(self.token.properties:try_get("monster_type", ""), moveid,
             "Execution failed: " .. tostring(err))
     end)
     pcall(function()
@@ -9129,11 +9641,12 @@ end
 --advancing members with the rest of the squad), so it is not previewed again.
 function MonsterAI:ExecuteAdvanceFallback(token, previewed)
     local mover = self:GetMovementToken(token)
-    local plan = self:FindAdvancePlan(token, self:CalculateRemainingMovementPaths(token))
+    local paths = self:CalculateRemainingMovementPaths(token)
+    local plan = self:FindAdvancePlan(token, paths)
     local advance = nil
     if plan == nil then
         advance = FindAbilityByName(token.properties:GetActivatedAbilities(), "Use Move Action")
-        if advance == nil or not advance:CanAfford(token) then return false end
+        if advance == nil or not advance:CanAfford(token) or self:AvoidsMainAction(token) then return false end
         plan = self:FindAdvancePlan(token,
             self:CalculateMovementPaths(token, math.max(0, mover.properties:CurrentMovementSpeed())*10))
     end
@@ -9158,7 +9671,8 @@ function MonsterAI:ExecuteAdvanceFallback(token, previewed)
     })
     local origin = mover.loc.str
     if advance == nil then
-        self:MoveToken(token, plan.loc, {maxCost = 10000, ignoreFalling = false}, true)
+        --token may be a squad-mate, so its walk is budgeted from its own area.
+        self:MoveToken(token, plan.loc, {maxCost = 10000, ignoreFalling = false}, true, paths)
     else
         -- Advance invokes Move Speed. Use the real cast to pay the main action,
         -- and track its movement reactions just as MoveToken does.
@@ -9231,6 +9745,11 @@ function MonsterAI:ShouldDashInsteadOfShooting(token, abilities)
     local decided = self:try_get("_tmp_dashDecision")
     if decided ~= nil then
         return decided
+    end
+    --a hero's ranged abilities are its real attacks, not a weak fallback.
+    if MonsterAI.IsAIHero(token) then
+        self._tmp_dashDecision = false
+        return false
     end
     local function Decide(dash, reason, details)
         self._tmp_dashDecision = dash
@@ -9366,6 +9885,21 @@ function MonsterAI.ActorIsHidden(token)
     return hidden
 end
 
+--- True when a live enemy is next to the creature, where it stands now or
+--- where ExecuteWithTheoreticalMovementLoc has put it. An adjacent enemy always
+--- sees a hidden creature, so hiding there is wasted.
+--- @param token CharacterToken
+--- @return boolean
+function MonsterAI:EnemyAdjacent(token)
+    local mover = self:GetMovementToken(token)
+    for _,enemy in ipairs(self.enemyTokens) do
+        if self.TokenIsLiveCombatant(enemy) and MonsterAI.TargetDistance(mover, enemy) <= 1 then
+            return true
+        end
+    end
+    return false
+end
+
 --- Whether `token` would stay Hidden standing at `loc`: it has concealment
 --- there or cover from every relevant enemy (the Hide maneuver's own test, the
 --- canhidehere symbol), and no enemy is adjacent (adjacency reveals it).
@@ -9373,17 +9907,14 @@ end
 --- @param loc Loc
 --- @return boolean
 function MonsterAI:StaysHiddenAt(token, loc)
-    local mover = self:GetMovementToken(token)
     local c = token.properties
     local result = false
     --The cover answer is cached on the creature for half a second; keep the
     --answer for the square it really stands on, not the last one tested.
     local cachedCover = c:try_get("_tmp_coverFromEnemies")
     self:ExecuteWithTheoreticalMovementLoc(token, loc, function()
-        for _,enemy in ipairs(self.enemyTokens) do
-            if self.TokenIsLiveCombatant(enemy) and MonsterAI.TargetDistance(mover, enemy) <= 1 then
-                return
-            end
+        if self:EnemyAdjacent(token) then
+            return
         end
         result = c:IsConcealed() or c:CalculateCoverFromEnemies(true).all
     end)
@@ -10933,7 +11464,7 @@ function MonsterAI:FindAndExecuteMove()
         return g_moveResultNone
     end
 
-    if not token.properties:has_key("monster_type") then
+    if not token.properties:has_key("monster_type") and not MonsterAI.IsAIHero(token) then
         self:LogDecision("MOVE SEARCH ABORTED", {
             reason = "token has no monster type",
         })
@@ -11058,7 +11589,7 @@ function MonsterAI:FindAndExecuteMove()
             elseif matchesMonster and weight <= 0 then
                 matchesMonster = false
                 self:SetMoveLogContext(token, move)
-                self:LogMove(self.token.properties.monster_type, moveid, "Score weight is 0%", {onlyIfEmpty = true})
+                self:LogMove(self.token.properties:try_get("monster_type", ""), moveid, "Score weight is 0%", {onlyIfEmpty = true})
                 self:LogDecision("MOVE REJECTED", {
                     ability = self.AbilitiesLogName(move.abilities),
                     reason = "its score weight is 0% for this monster",
@@ -11086,7 +11617,7 @@ function MonsterAI:FindAndExecuteMove()
                             action = self.AbilityActionLogName(ability),
                             reason = AIAbilityUnavailableReason(token, ability),
                         })
-                        self:LogMove(self.token.properties.monster_type, moveid, "Could not afford", {onlyIfEmpty = true})
+                        self:LogMove(self.token.properties:try_get("monster_type", ""), moveid, "Could not afford", {onlyIfEmpty = true})
                         matchesMonster = false
                         break
                     end
@@ -11132,7 +11663,7 @@ function MonsterAI:FindAndExecuteMove()
                     score = move.maxScore*weight,
                     reason = string.format("its maximum score cannot beat the best so far (%.3f)", bestScore.score),
                 })
-                self:LogMove(self.token.properties.monster_type, moveid,
+                self:LogMove(self.token.properties:try_get("monster_type", ""), moveid,
                     string.format("Skipped: cannot beat %.2f", bestScore.score), {onlyIfEmpty = true})
                 matchesMonster = false
             end
@@ -11157,6 +11688,9 @@ function MonsterAI:FindAndExecuteMove()
                 if ok and weight ~= 1 and type(score) == "table" and type(score.score) == "number" then
                     score = WeightedScoringInfo(score, weight)
                 end
+                if ok and type(score) == "table" and type(score.score) == "number" then
+                    score = self:AdjustMoveScore(token, move, usingAbilities, score)
+                end
                 if not ok then
                     failedMoves[moveid] = true
                     self:LogDecision("MOVE ERROR", {
@@ -11164,10 +11698,10 @@ function MonsterAI:FindAndExecuteMove()
                         reason = "scoring failed: " .. tostring(score),
                         result = "move quarantined for this actor",
                     })
-                    self:LogMove(self.token.properties.monster_type, moveid,
+                    self:LogMove(self.token.properties:try_get("monster_type", ""), moveid,
                         "Scoring failed: " .. tostring(score))
                 elseif type(score) == "table" and type(score.score) == "number" then
-                    self:LogMove(self.token.properties.monster_type, moveid,
+                    self:LogMove(self.token.properties:try_get("monster_type", ""), moveid,
                         string.format("Score: %.2f%s", score.score, ScoreWeightLogSuffix(weight)))
                     self:LogDecision("MOVE CANDIDATE", {
                         ability = self.AbilitiesLogName(usingAbilities),
@@ -11178,7 +11712,7 @@ function MonsterAI:FindAndExecuteMove()
                         result = score.score > 0 and "legal candidate" or "non-positive score",
                     })
                 else
-                    self:LogMove(self.token.properties.monster_type, moveid, "Could not make move", {onlyIfEmpty = true})
+                    self:LogMove(self.token.properties:try_get("monster_type", ""), moveid, "Could not make move", {onlyIfEmpty = true})
                     self:LogDecision("MOVE REJECTED", {
                         ability = self.AbilitiesLogName(usingAbilities),
                         reason = scoringReason or (score == nil
@@ -11271,10 +11805,11 @@ function MonsterAI:FindAndExecuteMove()
                         return nil
                     end
                     --the targets ExecuteSynthesizedAbilityPlan picks after moving.
+                    local scorer = self:SynthesizedTargetScorer(actor, ability)
                     local candidates = self:FindValidTargetsOfStrike(actor, ability, loc)
-                    candidates = self:SelectChargeTargets(actor, ability, candidates, nil, SynthesizedDefaultTargetScore)
+                    candidates = self:SelectChargeTargets(actor, ability, candidates, nil, scorer)
                     table.sort(candidates, function(a, b)
-                        return SynthesizedDefaultTargetScore(a) > SynthesizedDefaultTargetScore(b)
+                        return scorer(a) > scorer(b)
                     end)
                     local targets = {}
                     for i=1,math.min(ability:GetNumTargets(actor), #candidates) do
@@ -11298,7 +11833,16 @@ function MonsterAI:FindAndExecuteMove()
             return self:HandleMoveExecutionFailure(
                 moveid, synthesizedMove.ability.name, err)
         end
-        self:LogMove(self.token.properties.monster_type, moveid,
+        --The cast was refused or cancelled (ExecuteAbility sets _tmp_moveFailure:
+        --a roll discount the targets won't give, an aborted cast, a move that fell
+        --short). Nothing was spent, so without this the same plan wins every cycle
+        --and the turn ends with nothing done (the Shadow's Two Throats at Once,
+        --2026-12-05). Quarantine it like a failed registered move.
+        if self:try_get("_tmp_moveFailure") ~= nil then
+            return self:HandleMoveExecutionFailure(moveid, synthesizedMove.ability.name,
+                self:try_get("_tmp_moveFailure"), self:try_get("_tmp_moveFellShort") == true)
+        end
+        self:LogMove(self.token.properties:try_get("monster_type", ""), moveid,
             cond(executed, "Executed synthesized move", "Synthesized move could not complete"))
         self:LogDecision("MOVE FINISHED", {
             ability = synthesizedMove.ability.name,
@@ -11340,7 +11884,10 @@ function MonsterAI:FindAndExecuteMove()
         local executeResult
         ProfEnd(chooseProf)
         if self.BeatPreviewsOn()
-            and not self:AwaitPlanPreview(self:BuildPlanPreview(token, bestScore.usingAbilities, bestScore)) then
+            and not self:AwaitPlanPreview(self:BuildPlanPreview(token,
+                --a move that picks its own ability (Hero AI's support move) names it as .ability.
+                (#bestScore.usingAbilities == 0 and type(bestScore.ability) == "table")
+                    and {bestScore.ability} or bestScore.usingAbilities, bestScore)) then
             return g_moveResultNone
         end
         if self:TurnTakenBeforeMove() then
@@ -11363,7 +11910,7 @@ function MonsterAI:FindAndExecuteMove()
                 self:try_get("_tmp_moveFailure", "execution returned false"),
                 self:try_get("_tmp_moveFellShort") == true)
         end
-        self:LogMove(self.token.properties.monster_type, bestMove.id, "Executed move")
+        self:LogMove(self.token.properties:try_get("monster_type", ""), bestMove.id, "Executed move")
         self:LogDecision("MOVE FINISHED", {
             ability = self.AbilitiesLogName(bestScore.usingAbilities),
             result = "execution function completed",
@@ -11452,7 +11999,14 @@ function MonsterAI:FindAndExecuteMove()
             reason = "made a ranged strike this turn, so it keeps its distance",
         })
     end
-    if not failedMoves[advanceId] and not firedAtRange and not hidden then
+    local keepsPosition = not firedAtRange and not hidden and self:KeepsPositionAfterActing(token)
+    if keepsPosition then
+        self:LogDecision("MOVE NOT SELECTED", {
+            move = advanceId,
+            reason = "has acted and chose where to stand",
+        })
+    end
+    if not failedMoves[advanceId] and not firedAtRange and not hidden and not keepsPosition then
         self:SetMoveLogContext(token, {id = advanceId, category = "Movement"})
         local advanced = false
         ProfEnd(chooseProf)
@@ -11916,6 +12470,24 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         end
     end
 
+    --Affordable only with a roll discount these targets won't give: the roll card
+    --would hold the roll and cancel the cast. Failing the move here keeps the AI
+    --from picking it again this turn.
+    local unearned = MonsterAI.UnearnedCostDiscountReason(casterToken, ability, targets, symbols.mode)
+    if unearned ~= nil then
+        DestroyRays()
+        self:LogDecision("ABILITY CAST REJECTED", {
+            actor = self.TokenLogName(casterToken),
+            actorId = casterToken.charid,
+            ability = ability.name,
+            action = self.AbilityActionLogName(ability),
+            targets = self.TargetsLogName(targets),
+            reason = unearned,
+        })
+        self._tmp_moveFailure = "cannot afford " .. ability.name .. ": " .. unearned
+        return false
+    end
+
     ability = ability:MakeTemporaryClone()
 
     --Keep multipleModes intact because behavior mode filters depend on it.
@@ -11959,8 +12531,13 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         end
     end
 
+    --Set when the cast ends aborted: its roll card was cancelled (the roll never
+    --landed), so nothing happened and its action is still unspent.
+    local aborted = false
+
 	local OnFinishCast = ability:try_get("OnFinishCast")
     ability.OnFinishCast = function (ability, options)
+        aborted = options.abort == true
         if maliceHistory ~= nil and not options.abort and not options.atexit then
             --maliceKey is set together with maliceHistory above.
             ---@cast maliceKey -nil
@@ -12019,9 +12596,16 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         ability = ability.name,
         action = self.AbilityActionLogName(ability),
         targets = self.TargetsLogName(targets),
-        result = cond(finished, "OnFinishCast received", "never began (caster gone or invoke ended)"),
+        result = cond(not finished, "never began (caster gone or invoke ended)", cond(aborted, "aborted (roll cancelled)", "OnFinishCast received")),
         duration = dmhub.Time() - startedAt,
     })
+
+    --An aborted cast did nothing and left its action unspent, so the same move would
+    --win again next cycle and abort again (the Shadow cast Coup de Grace six times,
+    --2026-12-05). A failed move is not picked again this turn.
+    if aborted and self:try_get("_tmp_moveFailure") == nil then
+        self._tmp_moveFailure = ability.name .. " was cancelled before it resolved"
+    end
 
     --When the AI answers a prompt a hero's cast raised (To the Death!'s free
     --strike speaks first), this runs inside that hero's cast coroutine. That
@@ -12033,17 +12617,17 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         completed, reason = self:WaitForActivityReactions(activityId)
         --A hero's cast this one set off may still be resolving (C7YTDXC6).
         if completed then
-            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo, startedAt)
         end
         --A monster this cast killed may explode now (Loyalty Collar). Only the
         --outermost cast waits, since a collar can't go off while an outer cast runs.
         if completed and previousInProgress == nil and self:ResolveDyingCreatureTriggers() > 0 then
-            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo, startedAt)
         end
         --Bleeding costs Stamina right after the action, before the creature does
         --anything else and before End Turn's save can end it.
         if completed and previousInProgress == nil and self:ResolveOwnHostileTriggers(casterToken) > 0 then
-            completed, reason = self:WaitForHeroCasts(nil, enclosingCo)
+            completed, reason = self:WaitForHeroCasts(nil, enclosingCo, startedAt)
         end
     end)
     if not waitOk then
@@ -12062,6 +12646,9 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     DestroyRays()
 end
 
+--- The cheapest reachable concealed square with no enemy next to it (an
+--- adjacent enemy would see through the Hide), or nil.
+--- @return Loc|nil
 function MonsterAI:FindReachableConcealment()
     local bestLoc = nil
     local bestScore = nil
@@ -12070,7 +12657,7 @@ function MonsterAI:FindReachableConcealment()
 
         if bestScore == nil or info.cost < bestScore then
             self:ExecuteWithTheoreticalMovementLoc(self.token, destLoc, function()
-                if self.token.properties:IsConcealed() then
+                if self.token.properties:IsConcealed() and not self:EnemyAdjacent(self.token) then
                     bestLoc = info.loc
                     bestScore = info.cost
                 end

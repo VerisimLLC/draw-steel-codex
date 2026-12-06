@@ -1501,6 +1501,14 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
                             abilityClone.promptOverride = StringInterpolateGoblinScript(self.promptText, casterToken.properties:LookupSymbol{})
                         end
 
+                        --runOnController hands the choice to the target's player. We get here when
+                        --that player is on this machine, so name the hero as the one who picks;
+                        --otherwise an AI-run invoker (a snare trap) would answer the hero's shift.
+                        if self.runOnController and target.token.playerControlled
+                                and abilityClone:try_get("promptDeciderId") == nil then
+                            abilityClone.promptDeciderId = target.token.charid
+                        end
+
                         if self:try_get("hideSightlines", false) then
                             abilityClone.hideSightlines = true
                         end
@@ -2095,6 +2103,8 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
         --its targets. Consume the override immediately so it cannot leak into a
         --later invoke that shares the parent cast's options table.
         local abilityOverride = options.abilityOverride
+        local abilityOverrideMode = options.abilityOverrideMode
+        options.abilityOverrideMode = nil
         if abilityOverride ~= nil then
             options.abilityOverride = nil
             abilityClone = abilityOverride
@@ -2102,6 +2112,13 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
             abilityClone._tmp_usedAsAbility = true
             abilityClone.invoker = invokerToken.properties
             installCastCallbacks(abilityClone)
+            --A chosen ability with modes (Ray of Wrath: Normal or Holy) is cast without
+            --asking for one, so it takes the handler's abilityOverrideMode, else its first.
+            --With no mode every behavior tied to a mode is skipped and it does nothing.
+            if abilityClone.multipleModes then
+                symbols = table.shallow_copy(symbols)
+                symbols.mode = tonumber(abilityOverrideMode) or 1
+            end
         end
 
         --The caster can be despawned while an AI prompt handler yields (Swordplay's

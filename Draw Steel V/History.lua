@@ -43,6 +43,7 @@ local T = UIText.T
 --- @field actor? HistoryCreature Who acted.
 --- @field targets? HistoryCreature[] Who it was aimed at.
 --- @field ability? {name: string, icon: string|nil, action: string|nil, free: boolean|nil, area: boolean|nil, villainaction: string|nil, triggertext: string|nil} What was used; triggertext is a triggered action's Trigger line, or the rule of a feature that fired by itself (Tooth and Claw, action "automatic"); villainaction is the stat block slot, "Villain Action 1"; the tag reads only "Villain Action".
+--- @field area? {shape: string|nil, locs: string} On an action with an area (a cube, a burst): the squares it covered, "x,y x,y ...", and its shape ("Cube").
 --- @field player? string On an action: the player who used it. Nil means the Director.
 --- @field roll? {total: number, low: number|nil, high: number|nil, edges: number, banes: number, tier: number, natural: number|nil, characteristic: {name: string, value: number}|nil, bonus: number|nil, sources: HistoryEdgeSource[]|nil, hidden: boolean|nil, revealed: boolean|nil, overridden: {by: string|nil, dicetier: number}|nil} The power roll. overridden: someone chose the tier after the dice landed. hidden: the players could not see it; revealed: the Director has since shown it to them. natural is the dice; bonus is what the total adds past the dice, the characteristic and an edge or bane; sources are what gave it its edges and banes.
 --- @field rolltriggers? {name: string, who: HistoryCreature|nil, targets: table[]}[] On an action: triggered actions used from its roll dialog, each target with delta (damage it changed) or edges, banes and tiers.
@@ -636,6 +637,20 @@ function History.Keys(mapid)
         table.sort(keys)
     end
     return keys
+end
+
+--- Every entry on a map as its stored JSON text, uncut (what the Director sees), keyed like
+--- History.Keys. For a recorder keeping its own copy (Encounter of the Week's replay); anything
+--- shown to a player goes through History.Entry, which makes the players' cut. The table is the
+--- document's own: read it, never change it.
+--- @param mapid string
+--- @return table<string, string>
+function History.RawEntries(mapid)
+    local entries = mod:GetDocumentSnapshot(History.DocId(mapid)).data.entries
+    if type(entries) ~= "table" then
+        return {}
+    end
+    return entries
 end
 
 --Parsed entries by map, then key, with the string each came from: an entry rewritten

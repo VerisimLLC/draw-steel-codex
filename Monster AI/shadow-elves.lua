@@ -321,9 +321,10 @@ local function FindBetterDefensiveLoc(ai, token)
     return bestLoc, bestProfile
 end
 
+--Squares next to an enemy are skipped: an adjacent enemy sees through the Hide.
 local function FindHideLoc(ai, token)
     local current = LocationProfile(token, token.loc)
-    if current.concealed and not current.sunlight then
+    if current.concealed and not current.sunlight and not ai:EnemyAdjacent(token) then
         return token.loc
     end
 
@@ -332,7 +333,13 @@ local function FindHideLoc(ai, token)
     local bestCost = nil
     for _,info in pairs(ai.paths) do
         local profile = LocationProfile(token, info.loc)
-        if profile.concealed and not profile.sunlight then
+        local usable = profile.concealed and not profile.sunlight
+        if usable then
+            ai:ExecuteWithTheoreticalMovementLoc(token, info.loc, function()
+                usable = not ai:EnemyAdjacent(token)
+            end)
+        end
+        if usable then
             if bestScore == nil or profile.score > bestScore
                 or (profile.score == bestScore and info.cost < bestCost) then
                 bestLoc = info.loc
@@ -628,10 +635,12 @@ MonsterAI:RegisterMaliceAbility{
             return nil
         end
 
+        --An actor next to an enemy gains nothing: the enemy would see it at once.
         local beneficiaries = {}
         for _,actor in ipairs(context.groupTokens) do
             if not actor.properties:HasNamedCondition("Hidden")
-                and LocationProfile(actor, actor.loc).concealed then
+                and LocationProfile(actor, actor.loc).concealed
+                and DistanceFromNearestEnemy(actor, actor.loc) > 1 then
                 beneficiaries[#beneficiaries+1] = actor
             end
         end
@@ -652,7 +661,8 @@ MonsterAI:RegisterMaliceAbility{
         for _,actor in ipairs(scoringInfo.beneficiaries) do
             if actor.valid and actor.properties ~= nil and not actor.properties:IsDead()
                 and not actor.properties:HasNamedCondition("Hidden")
-                and LocationProfile(actor, actor.loc).concealed then
+                and LocationProfile(actor, actor.loc).concealed
+                and DistanceFromNearestEnemy(actor, actor.loc) > 1 then
                 local freeHide = FindAbilityByGuid(actor, watchMeDisappearFreeHideGuid)
                 if freeHide ~= nil and freeHide:CanAfford(actor) then
                     local ok, err = ai:RunWithTokenControl(actor, function()

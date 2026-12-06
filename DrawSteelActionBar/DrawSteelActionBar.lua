@@ -1245,7 +1245,8 @@ local function ShowMovementDiagram(token, path, label, alternates, damages, text
 end
 
 --Flight wheel: while a creature that is flying, or can fly and is walking, picks where an
---ability's pathfound move or shift (Advance, Disengage and the like) ends, the mouse wheel sets how far above or
+--ability's pathfound move or shift (Advance, Disengage and the like) or willing straight-line
+--move (Charge and the rushes) ends, the mouse wheel sets how far above or
 --below its current altitude the move ends, as it does when dragging the token (a walker
 --takes off for a move that ends in the air). The hover handler turns it on for such a
 --pick (active), the poller panel inside the ability controller reads the wheel, and the
@@ -1300,6 +1301,55 @@ InputHint.Register{
         return props:IsFlying() or (props:CanFly() and props:CurrentMoveType() == "walk")
     end,
 }
+
+--- Whether the flight wheel applies to a straight-line pick: a creature that can dial, on a
+--- willing walk or shift along the line (a Charge or rush). Not a push, pull or slide, and not
+--- a charge that may jump (its own planner lands it on the ground).
+--- @param markOptions table from StraightMoveArrowOptions
+--- @param hasCharge boolean StraightMoveArrowOptions added charge-jump options
+--- @return boolean
+function DrawSteelActionBar._flight.AppliesToStraightMove(markOptions, hasCharge)
+    return (not hasCharge) and markOptions.forced ~= true
+        and (markOptions.movementType == "walk" or markOptions.movementType == "shift")
+        and DrawSteelActionBar._flight.CreatureCanDial()
+end
+
+--- Start previewing a move: a new ability starts the dial again at 0, the wheel is on only
+--- when it applies, and the result is the absolute altitude to ask the engine for (nil while
+--- the dial is at the creature's own altitude).
+--- @param applies boolean
+--- @return nil|integer
+function DrawSteelActionBar._flight.BeginPreview(applies)
+    local flight = DrawSteelActionBar._flight
+    if flight.ability ~= g_currentAbility then
+        flight.ability = g_currentAbility
+        flight.offset = 0
+    end
+    flight.active = applies
+    if applies and flight.offset ~= 0 then
+        ---@cast g_token -nil
+        return g_token.loc.altitude + flight.offset
+    end
+    return nil
+end
+
+--- Finish previewing a move. The engine clamps the climb to the ground and ceiling at the
+--- destination; after a wheel turn, take the altitude the move ends at as the dial, so turns
+--- past the ground or ceiling are not banked. The cast reads the altitude from the symbols.
+--- @param requested nil|integer from BeginPreview
+--- @param endAltitude nil|integer where the previewed move ends; nil to leave the dial as it is
+function DrawSteelActionBar._flight.EndPreview(requested, endAltitude)
+    local flight = DrawSteelActionBar._flight
+    g_currentSymbols.flightAltitude = nil
+    if requested ~= nil then
+        if endAltitude ~= nil and flight.adjusted then
+            ---@cast g_token -nil
+            flight.offset = endAltitude - g_token.loc.altitude
+        end
+        g_currentSymbols.flightAltitude = endAltitude or requested
+    end
+    flight.adjusted = false
+end
 
 --- Turn the flight wheel off and forget the dialed height (the cast ended or was cancelled).
 function DrawSteelActionBar._flight.Reset()
@@ -14311,7 +14361,12 @@ CreateAbilityController = function()
             -- else would skip the "Prompt When Resolving" option on PowerRollBehavior.
             -- A retarget is chosen by the trigger's owner, not the striking monster.
             local chooserToken = options.chooserToken or options.sourceToken
-            if chooserToken ~= nil and creature.IsTokenAIControlled(chooserToken.charid) then
+            --Also while an AI cast runs on this client and no person plays the
+            --chooser: an ability the AI's caster invokes on a struck monster
+            --(Your Allies Cannot Save You!) asks with that monster as the source.
+            local aiCastChooses = chooserToken ~= nil and creature.GetAIActivityInProgress() ~= nil
+                and not chooserToken.playerControlled
+            if chooserToken ~= nil and (creature.IsTokenAIControlled(chooserToken.charid) or aiCastChooses) then
                 --auto-pick the first target that isn't filtered out with a reason.
                 local pick = options.targets[1]
                 for _,t in ipairs(options.targets or {}) do
@@ -14861,32 +14916,19 @@ CreateAbilityController = function()
 
                     --A creature that can fly dials its end altitude on the wheel (DrawSteelActionBar._flight).
                     local flight = DrawSteelActionBar._flight
-                    if flight.ability ~= g_currentAbility then
-                        flight.ability = g_currentAbility
-                        flight.offset = 0
-                    end
-                    flight.active = flight.Applies(movementType)
                     local markOptions = { shifting = shifting, waypoints = waypoints }
-                    if flight.active and flight.offset ~= 0 then
-                        markOptions.flightAltitude = g_token.loc.altitude + flight.offset
-                    end
+                    markOptions.flightAltitude = flight.BeginPreview(flight.Applies(movementType))
 
                     --this branch is a space target, which hovers with a real loc (only 'all' has none).
                     ---@cast loc -nil
                     local movementInfo = g_token:MarkMovementArrow(loc, markOptions)
 
-                    --The engine clamps the climb to the ground and ceiling at the destination.
-                    --After a wheel turn, take the clamped height as the dial so turns past the
-                    --ground or ceiling are not banked. The cast reads the height from the symbols.
-                    g_currentSymbols.flightAltitude = nil
-                    if markOptions.flightAltitude ~= nil and movementInfo ~= nil then
-                        local endAltitude = movementInfo.path.destination.altitude
-                        if flight.adjusted then
-                            flight.offset = endAltitude - g_token.loc.altitude
-                        end
-                        g_currentSymbols.flightAltitude = endAltitude
+                    if movementInfo ~= nil then
+                        flight.EndPreview(markOptions.flightAltitude, movementInfo.path.destination.altitude)
+                    else
+                        --no route: the cast will not move either.
+                        flight.EndPreview(nil, nil)
                     end
-                    flight.adjusted = false
 
                     if movementInfo ~= nil then
                         local targets = g_currentAbility:FindTargetsInMovementVicinity(g_token, movementInfo.path) or
@@ -15124,8 +15166,15 @@ CreateAbilityController = function()
                     --outside the tiles the forced-move radius highlights (g_forcedMoveLegalLocs,
                     --captured from the identical engine computation that draws the radius).
                     local movementInfo = nil
+                    local flightRequested = nil
+                    DrawSteelActionBar._flight.active = false
                     if not MoveTargetLocRejected(targetingType, loc) then
                         local markOptions, hasCharge = DrawSteelActionBar.StraightMoveArrowOptions(targetingType)
+                        --A creature that can fly dials the altitude a Charge or rush ends at on the
+                        --wheel (DrawSteelActionBar._flight); the line rises or falls to it evenly.
+                        local flight = DrawSteelActionBar._flight
+                        markOptions.flightAltitude = flight.BeginPreview(flight.AppliesToStraightMove(markOptions, hasCharge))
+                        flightRequested = markOptions.flightAltitude
                         --A vertical move's dialed altitude is absolute; the engine wants it above the ground.
                         movementInfo = g_token:MarkMovementArrow(
                             cond(ActivatedAbility.IsVerticalForcedMovement(g_currentSymbols.forcedmovement or g_currentAbility:try_get("forcedMovement")),
@@ -15188,6 +15237,20 @@ CreateAbilityController = function()
                                 end
                             end
                         end
+                    end
+
+                    --A line that reaches the chosen square ends at the clamped altitude, which
+                    --becomes the dial. One stopped short by a wall or creature ends wherever it
+                    --was stopped, so the dial stays as it is (the cast stops at the same place).
+                    do
+                        local endAltitude = nil
+                        if movementInfo ~= nil then
+                            local dest = movementInfo.path.destination
+                            if dest.x == loc.x and dest.y == loc.y then
+                                endAltitude = dest.altitude
+                            end
+                        end
+                        DrawSteelActionBar._flight.EndPreview(flightRequested, endAltitude)
                     end
 
                     if movementInfo ~= nil then

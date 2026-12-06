@@ -10450,7 +10450,7 @@ CreateScreen = function(args)
     --text and tallies them for the admins (survey-report).
 
     --Bump when the questions change, so the report keeps the sets apart.
-    local SURVEY_ID = "eotw-beta-2"
+    local SURVEY_ID = "eotw-beta-3"
 
     --Each question: an id, a prompt, choices ({id, text}), an optional hint
     --under the prompt, and optionally a comment box. The box shows once a
@@ -10555,6 +10555,15 @@ CreateScreen = function(args)
                 { id = "satisfied", text = T("eotw.survey.difficulty.satisfied") },
                 { id = "too_hard", text = T("eotw.survey.difficulty.too_hard") },
             },
+        },
+        {
+            id = "objectives_clear",
+            prompt = T("eotw.survey.objectives_clear.prompt"),
+            choices = {
+                { id = "yes", text = T("eotw.survey.objectives_clear.yes") },
+                { id = "no", text = T("eotw.survey.objectives_clear.no") },
+            },
+            comment = { showFor = { no = true }, placeholder = T("eotw.survey.objectives_clear.comment_placeholder") },
         },
         {
             id = "bugs",

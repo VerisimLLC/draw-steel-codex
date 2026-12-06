@@ -571,6 +571,16 @@ function CharacterOngoingEffect.CreateEditor(condid, editorOptions)
                 end,
             }
 
+            children[#children+1] = gui.Check{
+                text = "Ending It Can't Drop Stamina Below 1",
+                halign = "left",
+                value = ongoingEffect.staminaFloorOnEnd,
+                change = function(element)
+                    ongoingEffect.staminaFloorOnEnd = element.value
+                    UploadOngoingEffect()
+                end,
+            }
+
             if ongoingEffect.condition ~= "none" then
                 local conditionInfo = conditionsTable[ongoingEffect.condition]
                 if conditionInfo ~= nil and conditionInfo:try_get("maxInstancesFormula", "") ~= "" then

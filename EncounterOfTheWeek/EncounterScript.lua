@@ -7486,6 +7486,11 @@ function EncounterScript.Parse(text, opts)
                     end
                 end
             end
+            --"When the party chose X: unlock Y" under the montage heading
+            --unlocks a card as the montage starts.
+            for _, line in ipairs(b.when or {}) do
+                CheckReferences(line.effects, line.line, nil)
+            end
             for _, e in ipairs(EncounterScript.MontageEntries(b)) do
                 if e.locked and not unlocks[EncounterScript.MatchKey(e.name)] then
                     Warn(e.line, "%s", T("author.script.montage.locked_never_unlocked", { kind = e.kind, entry = e.name }))

@@ -1203,7 +1203,8 @@ local function ContinueRespite(onDone)
     end
     conn:Request{
         action = "grant-downtime",
-        --respite: this is a real respite, which earns one carouse at the inn.
+        --respite: this is a real respite, which earns one carouse at the inn
+        --if the account has been on an encounter since its last carouse.
         args = { grantid = pending.respiteid, grants = grants, respite = true },
         success = function(result)
             SaveMine("eotw:pendingRespite", nil)
@@ -1216,7 +1217,7 @@ local function ContinueRespite(onDone)
             for heroid, downtime in pairs(result.downtime or {}) do
                 EotwRoster.SetListedDowntime(heroid, downtime)
             end
-            EotwRoster.SetListedLeads(nil, result.carouse)
+            EotwRoster.SetListedLeads(nil, result.carouse, result.carouseReady)
             --the respite closed every series part the account had open.
             EotwRoster.SetOpenParts(result.openParts)
             Bump()
@@ -1245,8 +1246,8 @@ end
 
 --Take a respite: every hero at home (not away in a party) rests at once, or
 --only the hero heroid when given. Either way it closes the account's open
---series parts; it earns a carouse only if a resting hero banks a Victory
---(the City decides). onDone(ok, message, closedParts) when it has all
+--series parts; it earns a carouse only if the account has been on an
+--encounter since its last carouse (the City decides). onDone(ok, message, closedParts) when it has all
 --reached the City; closedParts lists the series parts it closed ({board, encounter}).
 ---@param onDone? fun(ok: boolean, message?: string, closedParts?: table)
 ---@param heroid? string
@@ -1281,7 +1282,7 @@ function EotwDowntime.TakeRespite(onDone, heroid)
         return
     end
     --a respite heals and turns Victories into XP: with nobody hurt and no
-    --Victories there is nothing to rest for (each respite earns a carouse, so
+    --Victories there is nothing to rest for (a respite can earn a carouse, so
     --it must not be repeatable; resting zeroes Victories).
     if wounded == 0 and victories == 0 then
         if onDone ~= nil then
@@ -1296,8 +1297,10 @@ function EotwDowntime.TakeRespite(onDone, heroid)
         pushed = {},
         stage = "new",
     })
-    --the City opens a carouse for a respite that banks a Victory; show it now.
-    if victories > 0 then
+    --the City opens a carouse for a respite after an encounter since the last
+    --carouse; show it now. (An older City that does not say: one that banks a Victory.)
+    local ready = EotwRoster.CarouseReady()
+    if ready == true or (ready == nil and victories > 0) then
         EotwRoster.ExpectCarouse(respiteid)
     end
     ContinueRespite(onDone)

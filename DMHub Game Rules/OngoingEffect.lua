@@ -8,8 +8,10 @@ local mod = dmhub.GetModLoading()
 --- @field custom? boolean True for effects created from an ability's editor (attached to that ability).
 --- @field recoverySharing? boolean With casterTracking "bond": the bonded creatures share recoveries.
 --- @field bondSaveEndsAll? boolean With casterTracking "bond": one bonded creature passing its save ends the effect for every creature in the bond (e.g. Net Trap).
+--- @field staminaFloorOnEnd boolean When the effect ends, the maximum Stamina it gave can't take current Stamina below 1, and Stamina already at 1 or less loses none. See creature:EndingEffects.
 CharacterOngoingEffect = RegisterGameType("CharacterOngoingEffect", "CharacterFeature")
 CharacterOngoingEffect.tableName = "characterOngoingEffects"
+CharacterOngoingEffect.staminaFloorOnEnd = false
 CharacterOngoingEffect.stackable = false
 CharacterOngoingEffect.clearStacksWhenApplying = false
 CharacterOngoingEffect.transformation = false

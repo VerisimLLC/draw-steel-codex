@@ -387,6 +387,9 @@ function InitiativeQueue:SelectTurn(initiativeid)
 	entry.startTurnTimestamp = ServerTimestamp()
 
 	self.currentTurn = initiativeid
+
+	--timers counted by the turn counter (an effect made between turns) run out here.
+	creature.ClearLapsedEffectsOnAllTokens("endturn")
 end
 
 --for a token give the initiative id. This is the token id if the token is a

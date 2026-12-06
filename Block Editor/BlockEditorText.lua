@@ -159,6 +159,8 @@ text("blockeditor.change.set", [[Change to {what}]])
 text("blockeditor.change.delete", [[Delete {block}]])
 text("blockeditor.change.move", [[Move {block}]])
 text("blockeditor.change.remove_chip", [[Remove {what}]])
+--{what} names a free-text field typed into ("automation notes").
+text("blockeditor.change.edit", [[Edit {what}]])
 --The heading over the checks in the side column.
 text("blockeditor.side.checks", [[Checks]])
 

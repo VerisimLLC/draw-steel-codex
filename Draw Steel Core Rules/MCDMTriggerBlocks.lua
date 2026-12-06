@@ -622,6 +622,7 @@ end
 FIELDS.cost = _within(_taOnly, AbilityBlocks.Fields.cost)
 --how much the app runs: the inner ability's level (a power roll trigger has none).
 FIELDS.automation = _within(_taOnly, AbilityBlocks.Fields.automation)
+FIELDS.automationNotes = _within(_taOnly, AbilityBlocks.Fields.automationNotes)
 FIELDS.resource = _within(_taOnly, AbilityBlocks.Fields.resource)
 
 --- A triggered ability's usage limit. The game reads the inner ability's
@@ -2601,6 +2602,13 @@ Block.RegisterHost{
         { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS, hint = "A tooltip is generated for the player." },
         --how much the app runs it (a power roll trigger has no such setting).
         { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, when = _for("ta"), hint = "The level of automation is noted to players." },
+        {
+            id = "automationNotes",
+            input = AbilityBlocks.AutomationNotesRow.input,
+            when = function(values)
+                return _for("ta")(values) and AbilityBlocks.AutomationNotesRow.when(values)
+            end,
+        },
     },
     sections = SECTIONS,
     partner = CARD,
@@ -3305,6 +3313,14 @@ function TriggerBlocks.TimingWarnings(model)
     end
     if #drops > 0 then
         result[#result + 1] = string.format("Saving drops: %s.", table.concat(drops, ", "))
+    end
+    --what is left may do nothing at all (a trigger whose only effect was a roll change,
+    --switched to after the event): say so, as it would otherwise fail silently in play.
+    local steps = #(model.blocks or {})
+    if toKind == "ta" and steps == 0 then
+        result[#result + 1] = "After saving it does nothing: add a step to \"When it's used\"."
+    elseif toKind == "prt" and steps == 0 and #(model.rollChanges or {}) == 0 and #(model.beforeBlocks or {}) == 0 then
+        result[#result + 1] = "After saving it does nothing: add a roll change or a step."
     end
     if type(stash) == "table" and stash.action ~= stash.mappedAction then
         result[#result + 1] = "Its action becomes a triggered action."

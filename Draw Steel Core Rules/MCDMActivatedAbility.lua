@@ -1114,6 +1114,20 @@ function ActivatedAbility:RenderVariesWithDifferentModes()
     return false
 end
 
+--- The author's own wording for one line of the ability card, typed over in the
+--- ability editor (keys: category, keywords, action, roll, tier1-3). Display only:
+--- nothing in play reads it. nil when the line shows the generated words.
+--- @param key string
+--- @return string|nil
+function ActivatedAbility:CardTextOverride(key)
+    local overrides = self:try_get("cardText")
+    local text = type(overrides) == "table" and overrides[key] or nil
+    if type(text) == "string" and string.find(text, "%S") ~= nil then
+        return text
+    end
+    return nil
+end
+
 function ActivatedAbility:AbilityTypeDescription()
     if self.categorization == "Signature Ability" or self.categorization == "Heroic Ability" then
         return self.categorization
@@ -2108,6 +2122,14 @@ function ActivatedAbility:Render(options, params)
 
     local rulesNotes = {}
     local displayTiers = powerTableBehavior ~= nil and applyModsToTiers(powerTableBehavior, rulesNotes) or nil
+    --tiers the author typed over on the card show their words (a copy: the roll keeps the real tiers).
+    if displayTiers ~= nil and self:try_get("cardText") ~= nil then
+        local shown = {}
+        for i, tier in ipairs(displayTiers) do
+            shown[i] = self:CardTextOverride("tier" .. i) or tier
+        end
+        displayTiers = shown
+    end
 
     if powerTableBehavior ~= nil then
         --built from powerTableBehavior just above.
@@ -2460,6 +2482,10 @@ function ActivatedAbility:Render(options, params)
     else
         actionText = resourceInfo.name
     end
+    local actionOverride = self:CardTextOverride("action")
+    if actionOverride ~= nil then
+        actionText = actionOverride
+    end
 
 
     local keywords = {}
@@ -2474,6 +2500,7 @@ function ActivatedAbility:Render(options, params)
     if #keywords > 0 then
         keywordText = table.concat(keywords, ", ")
     end
+    keywordText = self:CardTextOverride("keywords") or keywordText
 
 
     local descriptionLabel = nil
@@ -2539,6 +2566,7 @@ function ActivatedAbility:Render(options, params)
     if #keywords > 0 then
         keywordText = table.concat(keywords, ", ")
     end
+    keywordText = self:CardTextOverride("keywords") or keywordText
 
     --Action name calculation
 
@@ -2550,6 +2578,10 @@ function ActivatedAbility:Render(options, params)
         actionText = "Free"
     else
         actionText = resourceInfo.name
+    end
+    local actionOverride = self:CardTextOverride("action")
+    if actionOverride ~= nil then
+        actionText = actionOverride
     end
 
     --Malice abilities collapse the action label and the target/range section:
@@ -3043,7 +3075,7 @@ function ActivatedAbility:Render(options, params)
 
                             gui.Label {
 
-                                text = string.format("<b>%s</b>", self:AbilityTypeDescription()),
+                                text = string.format("<b>%s</b>", self:CardTextOverride("category") or self:AbilityTypeDescription()),
                                 classes = { "danger" },
                                 textAlignment = "left",
                                 width = "auto",
@@ -3607,7 +3639,7 @@ function ActivatedAbility:Render(options, params)
 
                 gui.Label {
 
-                    text = self:GetPowerRollDisplay(creatureProperties),
+                    text = self:CardTextOverride("roll") ~= nil and ("<b>Power Roll</b> " .. self:CardTextOverride("roll")) or self:GetPowerRollDisplay(creatureProperties),
                     fontSize = sc(18),
                     fontFace = "Newzald",
                     fontWeight = "Light",

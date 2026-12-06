@@ -263,12 +263,39 @@ local FIELDS = {
     flavor = _plainField("flavor", ""),
     --unset reads as "not automated", as the game's card does.
     automation = _plainField("implementation", 1),
+    --what does and doesn't work yet, shown with the card's automation level.
+    automationNotes = _plainField("implementationDetails", ""),
     effect = _plainField("description", ""),
     --the card's own wording for distance and target, typed over on the card ("" uses the generated words).
     rangeText = _plainField("rangeTextOverride", ""),
     targetText = _plainField("targetTextOverride", ""),
     range = _plainField("range", 1),
     count = _plainField("numTargets", 1),
+    --the card's own wording for its other lines (category, keywords, action, power roll, tiers),
+    --typed over on the card. Display only: the blocks and the game never read it.
+    cardText = {
+        touches = { "cardText" },
+        read = function(record)
+            local result = {}
+            for key, text in pairs(rawget(record, "cardText") or {}) do
+                result[key] = text
+            end
+            return result
+        end,
+        write = function(record, value, original)
+            if type(original) == "table" and dmhub.DeepEqual(value or {}, original) then
+                return
+            end
+            local map = nil
+            for key, text in pairs(value or {}) do
+                if type(text) == "string" and string.find(text, "%S") ~= nil then
+                    map = map or {}
+                    map[key] = text
+                end
+            end
+            record.cardText = map
+        end,
+    },
     keywords = {
         touches = { "keywords" },
         read = function(record)
@@ -2310,22 +2337,10 @@ local function _pasteAbility(model, text)
     return "Read: " .. table.concat(read, ", ") .. "."
 end
 
---- The first power roll step in the model's steps.
---- @param model table
---- @return BlockInstance|nil
-local function _firstPowerRoll(model)
-    for _, instance in ipairs(model.blocks or {}) do
-        if instance.block == "ability.powerroll" then
-            return instance
-        end
-    end
-    return nil
-end
-
 --- Every line of the tooltip the author can type over (as the prototype's card
---- does), with what each changes: header values, the card's distance and target
---- wording (the game's override fields), the power roll's characteristic and
---- tier text, the flavor and the effect text. Lines are found by how
+--- does). Only the wording changes, never the ability: the name, flavor and
+--- effect text are the ability's own text; distance and target use the game's
+--- override fields; every other line goes to the display-only cardText. Lines are found by how
 --- MCDMActivatedAbility.lua's Render draws them.
 --- @param saved table the copy the tooltip was drawn from
 --- @return table[]
@@ -2336,14 +2351,61 @@ local function _cardLines(saved)
     local keywords = {}
     for keyword, on in pairs(Block.FieldValue(saved, "keywords") or {}) do
         if on then
-            keywords[#keywords + 1] = keyword
+            keywords[#keywords + 1] = ActivatedAbility.CanonicalKeyword(keyword)
         end
     end
     table.sort(keywords)
     local rangeText, targetText = "", ""
     pcall(function() rangeText = saved:DescribeRange(nil) end)
     pcall(function() targetText = saved:DescribeTarget(nil) end)
+    --what the game would say without the author's wording, so the card can
+    --highlight the words they changed. nil when there is no override.
+    local function Generated(field, describe)
+        local override = rawget(saved, field)
+        if type(override) ~= "string" or string.find(override, "%S") == nil then
+            return nil
+        end
+        local generated = nil
+        pcall(function()
+            saved[field] = ""
+            generated = describe()
+        end)
+        saved[field] = override
+        return generated
+    end
+    local rangeGenerated = Generated("rangeTextOverride", function() return saved:DescribeRange(nil) end)
+    local targetGenerated = Generated("targetTextOverride", function() return saved:DescribeTarget(nil) end)
+
+    --A card line the author can type over without changing the ability: the words
+    --go to the display-only cardText, and the card highlights what differs from
+    --the generated words. Typing nothing goes back to them.
+    local overrides = rawget(saved, "cardText") or {}
+    local function CardLine(key, generated, what, format)
+        local override = overrides[key]
+        local overridden = type(override) == "string" and string.find(override, "%S") ~= nil
+        local value = overridden and override or generated
+        return {
+            value = value,
+            what = what .. " (only the card's wording; empty goes back to the generated words)",
+            match = { format ~= nil and format(value) or value },
+            generated = overridden and generated or nil,
+            apply = function(model, text)
+                local map = {}
+                for k, v in pairs(model.values.cardText or {}) do
+                    map[k] = v
+                end
+                map[key] = text ~= generated and text or nil
+                model.values.cardText = map
+            end,
+        }
+    end
+    local keywordText = "-"
+    if #keywords > 0 then
+        keywordText = table.concat(keywords, ", ")
+    end
+    --the kind of ability as the card words it ("Signature Ability", "Maneuver").
     local category = tostring(Block.FieldValue(saved, "categorization") or "")
+    pcall(function() category = saved:AbilityTypeDescription() end)
     local actionText = nil
     for _, option in ipairs(Block.SlotOptions(SLOTS.action) or {}) do
         if option.id == Block.FieldValue(saved, "actionResourceId") then
@@ -2360,48 +2422,18 @@ local function _cardLines(saved)
                 model.values.name = text
             end,
         },
-        {
-            value = category,
-            what = "kind of ability",
-            match = { "<b>" .. category .. "</b>" },
-            apply = function(model, text)
-                model.values.category = _optionByText("category", text) or model.values.category
-            end,
-        },
+        CardLine("category", category, "kind of ability", function(text) return "<b>" .. text .. "</b>" end),
         { slot = "flavor", value = flavor, what = "flavor", empty = "+ flavor", multiline = true, match = { string.format("<i>%s</i>", flavor) } },
-        {
-            value = table.concat(keywords, ", "),
-            what = "keywords",
-            match = { table.concat(keywords, ", ") },
-            --known keywords only, as the keyword chips allow.
-            apply = function(model, text)
-                local result = {}
-                for word in string.gmatch(text, "[^,]+") do
-                    for known, _ in pairs(GameSystem.abilityKeywords or {}) do
-                        if string.lower(known) == string.lower(trim(word)) then
-                            result[#result + 1] = known
-                        end
-                    end
-                end
-                table.sort(result)
-                model.values.keywords = result
-            end,
-        },
+        CardLine("keywords", keywordText, "keywords"),
     }
     if actionText ~= nil then
-        lines[#lines + 1] = {
-            value = actionText,
-            what = "action",
-            match = { actionText },
-            apply = function(model, text)
-                model.values.action = _optionByText("action", text) or model.values.action
-            end,
-        }
+        lines[#lines + 1] = CardLine("action", actionText, "action")
     end
     lines[#lines + 1] = {
         value = rangeText,
         what = "distance wording (empty goes back to the generated words)",
         match = { rangeText },
+        generated = rangeGenerated,
         apply = function(model, text)
             model.values.rangeText = text
         end,
@@ -2410,6 +2442,7 @@ local function _cardLines(saved)
         value = targetText,
         what = "target wording (empty goes back to the generated words)",
         match = { string.format("<b></b> <i>%s</i>", targetText) },
+        generated = targetGenerated,
         apply = function(model, text)
             model.values.targetText = text
         end,
@@ -2423,37 +2456,21 @@ local function _cardLines(saved)
         end
     end
     if roll ~= nil then
-        local added = string.match(tostring(Block.FieldValue(roll, "roll") or ""), "^2d10%s*%+%s*(.*)$")
-        if added ~= nil then
-            lines[#lines + 1] = {
-                value = added,
-                what = "power roll's characteristic",
-                prefix = "<b>Power Roll</b>",
-                apply = function(model, text)
-                    local instance = _firstPowerRoll(model)
-                    local step = _powerRollStep(text, { "", "", "" })
-                    if instance ~= nil and step ~= nil then
-                        instance.values.stat = step.values.stat
-                    end
-                end,
-            }
+        --the words after "Power Roll" ("+ Might"), as the card draws them.
+        local rollLine = ""
+        pcall(function() rollLine = saved:GetPowerRollDisplay(nil) end)
+        local rollWords = string.match(rollLine, "^<b>Power Roll</b>%s*(.-)%s*$")
+        if rollWords ~= nil and rollWords ~= "" then
+            local line = CardLine("roll", rollWords, "power roll")
+            line.match = nil
+            line.prefix = "<b>Power Roll</b>"
+            lines[#lines + 1] = line
         end
         local tiers = Block.FieldValue(roll, "tiers") or {}
         for i = 1, 3 do
             local tierText = tostring(tiers[i] or "")
             if tierText ~= "" then
-                lines[#lines + 1] = {
-                    value = tierText,
-                    what = "tier " .. i .. " result",
-                    match = { tierText },
-                    apply = function(model, text)
-                        local instance = _firstPowerRoll(model)
-                        if instance ~= nil then
-                            instance.bodies = instance.bodies or {}
-                            instance.bodies["tier" .. i] = Block.TierInstances(text)
-                        end
-                    end,
-                }
+                lines[#lines + 1] = CardLine("tier" .. i, tierText, "tier " .. i .. " text")
             end
         end
     end
@@ -2468,6 +2485,17 @@ local function _cardLines(saved)
     }
     return lines
 end
+
+--- The notes under the automation level: what does and doesn't work yet. Shown for
+--- every level but "not automated", as the Advanced editor does. Shared with triggers.
+--- @type BlockHeaderRow
+local AUTOMATION_NOTES_ROW = {
+    id = "automationNotes",
+    input = { field = "automationNotes", what = "automation notes", placeholder = "What works, and what doesn't yet..." },
+    when = function(values)
+        return values.automation ~= nil and values.automation ~= 1
+    end,
+}
 
 --- @type BlockHost
 local ABILITY_HOST
@@ -2575,6 +2603,7 @@ ABILITY_HOST = {
     --how much the app runs it, beside the card that shows it.
     cardRows = {
         { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, hint = "The level of automation is noted to players." },
+        AUTOMATION_NOTES_ROW,
     },
     --names the shelf uses for the blocks that only go in one kind of list.
     listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Only usable if" },
@@ -2719,6 +2748,7 @@ AbilityBlocks = {
     PlainField = _plainField,
     Slots = SLOTS,
     Fields = FIELDS,
+    AutomationNotesRow = AUTOMATION_NOTES_ROW,
     --- @type fun(): string[]
     Tables = _abilityTables,
     --- @type fun(record: table): boolean

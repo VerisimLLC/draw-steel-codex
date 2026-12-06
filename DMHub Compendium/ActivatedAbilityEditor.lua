@@ -3966,9 +3966,9 @@ local ABILITY_WINDOW = {
 	MIN_PAGE_WIDTH = 300,
 	COLUMN_EDGES = 40,
 	MARGIN = 16,
-	TITLE_HEIGHT = 30,
+	TITLE_HEIGHT = 36,
 	MINIMIZED_WIDTH = 420,
-	MINIMIZED_HEIGHT = 32,
+	MINIMIZED_HEIGHT = 38,
 }
 
 --The Font Size setting as a zoom on the floating window, while the icon rail is on:
@@ -3986,12 +3986,6 @@ local function _abilityWindowScale()
 	return 1
 end
 
---The floating window's backdrop, as the character sheet's window: frosted and
---lightly tinted, so the Simple editor's plates sit on the table behind; nearly
---solid with UI blur off or a high-contrast scheme.
-local BACKDROP_FROST = 18
-local BACKDROP_FROSTED = 0.35
-local BACKDROP_SOLID = 0.95
 
 --- The theme colour for a token as "#rrggbb", or nil when it is not a colour.
 --- @param token string
@@ -4024,18 +4018,15 @@ local function _applyBackdrop(panel, on)
 		panel.selfStyle.borderColor = nil
 		return
 	end
-	--its own backdrop in place of the framed surface, whose gradient would hide the frost.
+	--a plain solid backdrop for the Simple editor's plates, in place of the framed surface.
 	panel:SetClass("framedPanel", false)
-	local see = dmhub.GetSettingValue("graphics:uiblur") ~= false and not ThemeEngine.GetAccessibility().highContrast
 	pcall(function()
-		any.frost = see and BACKDROP_FROST or 0
-		any.frostShared = see
+		any.frost = 0
+		any.frostShared = false
 	end)
-	local bg = _tokenHex("@bg") or "#0a0a0b"
-	local alpha = see and BACKDROP_FROSTED or BACKDROP_SOLID
 	--set on the panel itself: in its `style` table these would pass down to everything inside.
 	panel.selfStyle.bgimage = true
-	panel.selfStyle.bgcolor = bg .. string.format("%02x", math.floor(alpha * 255 + 0.5))
+	panel.selfStyle.bgcolor = _tokenHex("@bg") or "#0a0a0b"
 	panel.selfStyle.borderWidth = 1
 	panel.selfStyle.borderColor = _tokenHex("@borderSolid") or "#313134"
 end
@@ -4090,7 +4081,13 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		local editorStyles = rawget(_G, "BEStyles")
 		local sizes = editorStyles ~= nil and editorStyles.SIZES or nil
 		if sizes ~= nil and sizes.EDITOR_SHELF_WIDTH ~= nil and sizes.EDITOR_SIDE_WIDTH ~= nil then
-			local columns = sizes.EDITOR_SHELF_WIDTH + sizes.EDITOR_SIDE_WIDTH + ABILITY_WINDOW.MIN_PAGE_WIDTH + ABILITY_WINDOW.COLUMN_EDGES
+			--the columns as drawn: they grow with Font Size while the icon rail is off.
+			local shelf, side = sizes.EDITOR_SHELF_WIDTH, sizes.EDITOR_SIDE_WIDTH
+			if editorStyles.ColumnWidth ~= nil then
+				shelf = editorStyles.ColumnWidth("EDITOR_SHELF_WIDTH")
+				side = editorStyles.ColumnWidth("EDITOR_SIDE_WIDTH")
+			end
+			local columns = shelf + side + ABILITY_WINDOW.MIN_PAGE_WIDTH + ABILITY_WINDOW.COLUMN_EDGES
 			minWidth = math.max(minWidth, columns)
 		end
 		minWidth = math.min(maxWidth, minWidth)
@@ -4545,10 +4542,12 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			}) --[[@as table[] ]] },
 			titleLabel,
 			(function()
+				--right after the name, so the toggle reads as part of the title.
 				headerSlot = gui.Panel{
 					width = "auto",
 					height = "100%",
-					halign = "center",
+					halign = "left",
+					lmargin = 24,
 					valign = "center",
 					flow = "horizontal",
 				}
@@ -4688,6 +4687,13 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			setBackdrop = function(seeThrough)
 				if floating and resultPanel ~= nil and resultPanel.valid then
 					_applyBackdrop(resultPanel, seeThrough == true)
+					--the Simple tab fills the window right up to the header; the Advanced
+					--form keeps a margin inside its frame.
+					local content = resultPanel:Get("abilityWindowContent")
+					if content ~= nil then
+						content.selfStyle.width = seeThrough and "100%" or "96%"
+						content.selfStyle.height = string.format("100%%-%d", ABILITY_WINDOW.TITLE_HEIGHT + (seeThrough and 0 or 8))
+					end
 				end
 			end,
 			--A Save in the editor (AbilityEditor.lua's view body): a new ability joins its
@@ -4840,7 +4846,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		children = floating and {
 			titleBar,
 			gui.Panel{
-				id = 'content',
+				id = 'abilityWindowContent',
 				styles = {
 					{
 						halign = 'center',

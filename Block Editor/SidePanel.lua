@@ -18,9 +18,13 @@ local T = UIText.T
 --- @class BESidePanel
 BESidePanel = {}
 
---The Codex tooltip's width in the side column (the column less its padding).
---less the column's own edge (12 each side), the card plate's (32 left, 8 right) and its border.
-local SIDE_CARD_WIDTH = BEStyles.SIZES.EDITOR_SIDE_WIDTH - 66
+--- The Codex tooltip's width in the side column: the column less its own edge (12
+--- each side), the card plate's (32 left, 8 right) and its border. Worked out when
+--- drawn, since the column grows with Font Size while the icon rail is off.
+--- @return number
+local function _sideCardWidth()
+    return BEStyles.ColumnWidth("EDITOR_SIDE_WIDTH") - 66
+end
 
 local CARD = {
     FONT = "Book",
@@ -401,13 +405,84 @@ local function _editCardLine(line, entry)
     parent.children = children
 end
 
+--- Splits text into words, each keeping the spaces before it, so joining them
+--- gives the text back exactly.
+--- @param text string
+--- @return string[] words
+--- @return string[] spaced the same words with their leading spaces
+local function _splitWords(text)
+    local words, spaced = {}, {}
+    for space, word in string.gmatch(text, "(%s*)(%S+)") do
+        --compared without case or punctuation, so "Weapon," still matches "Weapon".
+        local bare = string.lower(string.gsub(word, "%p", ""))
+        words[#words + 1] = bare ~= "" and bare or word
+        spaced[#spaced + 1] = space .. word
+    end
+    return words, spaced
+end
+
+--- The text with every word that is not in the generated wording marked with
+--- a highlight, so the author sees what their override changed. Words are
+--- matched in order (longest common run), ignoring case and punctuation.
+--- @param text string the wording on the card
+--- @param generated string the wording the game would make
+--- @param fill string the highlight colour
+--- @return string
+function BESidePanel.MarkChangedWords(text, generated, fill)
+    local words, spaced = _splitWords(text)
+    local others = _splitWords(generated)
+    --lengths[i][j]: the longest common run of words[i..] and others[j..].
+    local lengths = {}
+    for i = #words + 1, 1, -1 do
+        lengths[i] = {}
+        for j = #others + 1, 1, -1 do
+            if i > #words or j > #others then
+                lengths[i][j] = 0
+            elseif words[i] == others[j] then
+                lengths[i][j] = lengths[i + 1][j + 1] + 1
+            else
+                lengths[i][j] = math.max(lengths[i + 1][j], lengths[i][j + 1])
+            end
+        end
+    end
+    local changed = {}
+    local i, j = 1, 1
+    while i <= #words do
+        if j <= #others and words[i] == others[j] then
+            i, j = i + 1, j + 1
+        elseif j <= #others and lengths[i][j + 1] >= lengths[i + 1][j] then
+            j = j + 1
+        else
+            changed[i] = true
+            i = i + 1
+        end
+    end
+    --one mark per run of changed words, the spaces between them included.
+    local parts = {}
+    for k = 1, #words do
+        local piece = spaced[k]
+        if changed[k] then
+            local space, word = string.match(piece, "^(%s*)(.*)$")
+            if not changed[k - 1] then
+                piece = space .. string.format("<mark=%s>", fill) .. word
+            end
+            if not changed[k + 1] then
+                piece = piece .. "</mark>"
+            end
+        end
+        parts[#parts + 1] = piece
+    end
+    return table.concat(parts)
+end
+
 --- Makes the card's text lines the host names editable where they are drawn:
 --- a click types over the line. Each entry finds its label by exact text
 --- (match) or by how it starts (prefix); a label is claimed once, in order, so
 --- three tiers with the same words still map to tier 1, 2 and 3. An entry with
---- "empty" words that the card does not show gets a "+ add" link under it.
+--- "empty" words that the card does not show gets a "+ add" link under it. An
+--- entry with "generated" words is an override: what differs from them is highlighted.
 --- @param card Panel the drawn card
---- @param entries {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[]
+--- @param entries {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, generated?: string}[]
 --- @return Panel[] links to add under the card
 local function _editableCard(card, entries)
     local found = {}
@@ -419,6 +494,13 @@ local function _editableCard(card, entries)
         if trim(entry.value or "") == "" and entry.empty ~= nil then
             label.text = "<i>" .. entry.empty .. "</i>"
             label:SetClass("beCardEmpty", true)
+        elseif entry.generated ~= nil and entry.value ~= "" then
+            local text = label.text
+            local at = string.find(text, entry.value, 1, true)
+            if at ~= nil then
+                local marked = BESidePanel.MarkChangedWords(entry.value, entry.generated, BEStyles.Fixed(BEStyles.FIXED.CARD_CHANGED))
+                label.text = string.sub(text, 1, at - 1) .. marked .. string.sub(text, at + #entry.value)
+            end
         end
         label.events = {
             press = function(element)
@@ -485,7 +567,7 @@ function BESidePanel.Create(host)
             if record ~= nil and (host.preview ~= nil or rawget(_G, "CreateAbilityTooltip") ~= nil) then
                 local ok, result = pcall(function()
                     saved = BERecordCache.Save(model, record, host)
-                    local options = { width = SIDE_CARD_WIDTH, halign = "left", valign = "top" }
+                    local options = { width = _sideCardWidth(), halign = "left", valign = "top" }
                     --a host whose records are not abilities draws its own preview (or none).
                     if host.preview ~= nil then
                         return host.preview(saved, options, model)

@@ -117,6 +117,51 @@ local function _switchRow(spec)
     }
 end
 
+--- A header row that is a typing box for a free-text field (the automation notes).
+--- The field is set when the box loses focus; a redraw refills the box from the
+--- field unless the author is typing in it.
+--- @param row BlockHeaderRow
+--- @param rule Panel|nil the hairline above it, hidden with it
+--- @return Panel
+local function _inputRow(row, rule)
+    local spec = row.input
+    --- @cast spec -nil
+    local input = gui.Input{
+        classes = {"beHeaderInput"},
+        --set here: a style's alignment does not reach an input's own text.
+        textAlignment = "topleft",
+        placeholderText = spec.placeholder,
+        multiline = true,
+        lineType = "MultiLineNewLine",
+        characterLimit = 2048,
+        text = "",
+        change = function(element)
+            _setField(element, spec.field, element.text, T("blockeditor.change.edit", { what = spec.what or spec.field }))
+        end,
+    }
+    return gui.Panel{
+        classes = {"beHeaderRow"},
+        input,
+        [BlockEditor.REFRESH_EVENT] = function(element, state)
+            --- @cast state BEState
+            local model = state:Model()
+            if model == nil then
+                return
+            end
+            local values = model.values or {}
+            local shown = row.when == nil or row.when(values) == true
+            element:SetClass("collapsed", not shown)
+            if rule ~= nil then
+                rule:SetClass("collapsed", not shown)
+            end
+            local text = tostring(values[spec.field] or "")
+            if not input.hasInputFocus and input.text ~= text then
+                input.text = text
+            end
+        end,
+    }
+end
+
 --- The fixed rows of a section: one coloured group, rows split by a hairline.
 --- @param rows BlockHeaderRow[]
 --- @return Panel
@@ -129,6 +174,9 @@ local function _headerGroup(rows)
             rule = gui.Panel{ classes = {"beHeaderRule"}, interactable = false }
             children[#children + 1] = rule
         end
+        if row.input ~= nil then
+            children[#children + 1] = _inputRow(row, rule)
+        else
         children[#children + 1] = gui.Panel{
             classes = {"beHeaderRow"},
             [BlockEditor.REFRESH_EVENT] = function(element, state)
@@ -166,6 +214,7 @@ local function _headerGroup(rows)
                 }
             end,
         }
+        end
     end
     return gui.Panel{
         classes = {"beHeaderGroup", BEStyles.GroupClass("header")},
@@ -527,7 +576,7 @@ function BEPage.Create(host, extra)
     return gui.Panel{
         id = BEPage.DETAIL_ID,
         classes = {"beDetail"},
-        width = "100%-" .. (BEStyles.SIZES.EDITOR_SHELF_WIDTH + BEStyles.SIZES.EDITOR_SIDE_WIDTH),
+        width = "100%-" .. (BEStyles.ColumnWidth("EDITOR_SHELF_WIDTH") + BEStyles.ColumnWidth("EDITOR_SIDE_WIDTH")),
         vscroll = true,
         children = children,
     }

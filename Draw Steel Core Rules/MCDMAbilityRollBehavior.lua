@@ -4946,6 +4946,12 @@ Block.RegisterBlock{
     },
 }
 
+--The kinds of forced movement distance the tier text takes: a number or a formula.
+local FORCED_KINDS_OF_DISTANCE = {
+    { name = "A number", example = "2", value = "2" },
+    { name = "A formula", example = "{Might}", value = "{Might}" },
+}
+
 Block.RegisterBlock{
     id = "tier.forced",
     family = "step",
@@ -4967,11 +4973,21 @@ Block.RegisterBlock{
                 { id = "vertical push straight up", text = "vertical push straight up" },
             },
         },
-        distance = { kind = "number", default = 1 },
+        distance = { kind = "formula", style = "formula", default = "1", kinds = FORCED_KINDS_OF_DISTANCE, title = "Distance", help = "How many squares the target is moved.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stability is the target's." },
     },
     fits = { "tier" },
     order = 120,
-    tier = { kinds = { "forced" } },
+    tier = {
+        kinds = { "forced" },
+        --the tier text takes a number or a {formula}, so a typed formula is put in braces.
+        words = function(values)
+            local distance = trim(tostring(values.distance or "1"))
+            if tonumber(distance) == nil and not string.match(distance, "^%b{}$") then
+                distance = "{" .. distance .. "}"
+            end
+            return tostring(values.movement) .. " " .. distance
+        end,
+    },
 }
 
 --- The conditions, riders or effects the tier grammar knows, as slot options.

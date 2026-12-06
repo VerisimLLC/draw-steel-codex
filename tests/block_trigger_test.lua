@@ -53,6 +53,8 @@ rawset(_G, "dmhub", {
     GenerateGuid = function() return "new-guid" end,
 })
 rawset(_G, "DeepCopy", Copy)
+--the engine's trim (the timing warnings use it).
+rawset(_G, "trim", function(text) return (string.gsub(text, "^%s*(.-)%s*$", "%1")) end)
 rawset(_G, "json", function() return "{}" end)
 rawset(_G, "unhidden_pairs", pairs)
 rawset(_G, "assets", { monsters = {} })
@@ -144,12 +146,14 @@ rawset(_G, "AbilityBlocks", {
     PlainField = PlainField,
     Fields = {
         cost = PlainField("resourceNumber", 0), resource = PlainField("resourceCost", "none"), automation = PlainField("implementation", 1),
+        automationNotes = PlainField("implementationDetails", ""),
         limit = LimitField("resourceRefreshType", "none"), charges = LimitField("charges", "0"), keywords = KEYWORDS,
     },
     Slots = { name = { kind = "text", default = "" }, cost = { kind = "number", default = 0 }, resource = { kind = "choice", default = "none", options = {} },
         keywords = { kind = "many", default = {}, options = {} }, limit = { kind = "choice", default = "none", options = {} }, charges = { kind = "formula", default = "1", options = {} },
         automation = { kind = "choice", default = 1, options = {} } },
     Host = { addTexts = {}, shelfCommon = {}, shelfCategories = {}, listNames = {} },
+    AutomationNotesRow = { id = "automationNotes", input = { field = "automationNotes" }, when = function(values) return values.automation ~= 1 end },
     --a role by id, else the scope's first (as MCDMAbilityBlocks.lua's _role).
     Role = function(id, scope)
         for _, role in ipairs(scope.roles) do
@@ -438,8 +442,13 @@ Check(BERecordCache.Save(munl, unlimited, host).powerRollModifier.changeTargetRa
 local mta2 = BERecordCache.Open(Copy(ta), host) --[[@as table]]
 Check(#mta2.rollChanges == 0, "a triggered ability has no roll changes")
 mta2.rollChanges[1] = Block.Instantiate("trigger.roll.damage") --[[@as BlockInstance]]
+--a triggered ability holds roll changes only while it is being switched from a power roll
+--trigger (step 9): Checks names them among what Save drops.
+mta2.savedValues = { kind = "prt" }
+mta2.values.kind = "ta"
 local checks = host.checks(mta2)
-Check(checks[1] ~= nil and checks[1].severity == "warning", "a roll change on a triggered ability is flagged, not saved")
+Check(checks[1] ~= nil and checks[1].severity == "warning" and string.find(checks[1].text, "Saving drops", 1, true) ~= nil,
+    "a roll change on a triggered ability is named among what Save drops")
 
 -- "Quick start" on a blank trigger: each kind offers its own starters.
 --a stand-in for the damage step a starter adds (the real one needs the engine).
@@ -534,6 +543,24 @@ local plain = ks.convert(Copy(ta), "ability", {}, ta)
 Check(plain.activatedAbility.categorization == "Ability", "a trigger that was never an ability becomes a plain Ability")
 Check(plain.activatedAbility.actionResourceId == rawget(ta.triggeredAbility, "actionResourceId"), "and keeps its triggered action (used by hand)")
 Check(ks.recordFor(asTrigger, "triggered") == asTrigger and ks.recordFor(abilityMod, "ability") == abilityMod.activatedAbility, "each kind's host edits its own record")
+
+-- A timing switch that would leave the trigger with nothing to do says so before Save.
+local function SaysNothing(lines)
+    for _, line in ipairs(lines) do
+        if string.find(line, "it does nothing", 1, true) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+local toAfter = { values = { kind = "ta" }, savedValues = { kind = "prt" }, blocks = {}, rollChanges = { { block = "trigger.roll.damage" } } }
+Check(SaysNothing(TriggerBlocks.TimingWarnings(toAfter)), "after the event with no steps: it says the trigger will do nothing")
+toAfter.blocks = { { block = "t.damage" } }
+Check(not SaysNothing(TriggerBlocks.TimingWarnings(toAfter)), "a step in When it's used: no such warning")
+local toDuring = { values = { kind = "prt" }, savedValues = { kind = "ta" }, blocks = {}, rollChanges = {} }
+Check(SaysNothing(TriggerBlocks.TimingWarnings(toDuring)), "during the roll with no roll change or step: it says so too")
+toDuring.rollChanges = { { block = "trigger.roll.damage" } }
+Check(not SaysNothing(TriggerBlocks.TimingWarnings(toDuring)), "a roll change: no such warning")
 
 Check(#g_errors == 0, "no errors reported: " .. table.concat(g_errors, "; "))
 print("block_trigger_test: " .. g_checks .. " checks passed")

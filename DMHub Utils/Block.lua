@@ -95,7 +95,8 @@ local mod = dmhub.GetModLoading()
 --- in the record's own fields (model.values), not in a block.
 --- @class BlockHeaderRow
 --- @field id string
---- @field sentence BlockSentencePart[]
+--- @field sentence? BlockSentencePart[] the row's words and slots (a row with `input` has none)
+--- @field input? {field: string, what?: string, placeholder?: string} a typing box in place of a sentence, for a free-text field (what names it in undo)
 --- @field slots? table<string, BlockSlot>
 --- @field when? fun(values: table): boolean shows the row only while this is true (a count only once there is a limit)
 --- @field hint? string what the row means, behind an "i" at its end

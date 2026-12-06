@@ -568,13 +568,15 @@ brief; its ledger at the end is the latest state). Step 8's brief and ledger:
   Done and committed: one look for editable values (underlined words), menus that add a piece look
   like blocks, slate base-detail rows, keyboard in every menu, "Move to ...", check severity icons,
   Font Size zoom in rail mode, section tab strip removed, "block" and "requirement" wording.
-  Not done: P1 developer text (wanted while building; revisit before release), P8 notices for
-  silent failures (a failed change, the undo reset after "This is", a deleted block with Undo),
-  the dock-mode (rail off) font path.
+  Since done (2026-12-05): P8 notices for silent failures (committed in 0bea05af; checked live);
+  the dock-mode (rail off) font path, where the shelf and side columns now widen with Font Size
+  (`BEStyles.ColumnWidth`; rail mode checked unchanged, dock mode not yet checked live).
+  Not done: P1 developer text (wanted while building; revisit before release).
 - **Step 8** (the "This is an ability / a triggered ability" switch and the Save model): built,
   tested live and committed. Known limits are in its ledger.
 - **Step 9** (switching an opened trigger between "after the event" and "during the roll"):
-  parts 1-4 built, part 5 mostly checked. **All of it is uncommitted** on `New-Block-UI`:
+  done and committed (757b6564), checked in play 2026-12-05 (see its ledger), plus a Checks
+  warning when a switch leaves the trigger with nothing to do. What it changed:
   - `Draw Steel Core Rules/MCDMTriggerBlocks.lua`: "Before the roll" section; the timing row
     "It happens [after the event | during the roll, so it can change it]" (`SLOTS.kind`, the
     other choice dimmed with its reason); the converter `FIELDS.kind` (`reshapes = true`,
@@ -595,9 +597,29 @@ brief; its ledger at the end is the latest state). Step 8's brief and ledger:
     convert both ways and restore exactly; a scratch trigger in the real Edit Ability dialog
     (in memory, nothing uploaded) switched and saved each way with the guid kept and the dialog
     reopening on the new type. Type check and `tools/block_editor/check_ui.py` clean.
-- **Next:** (1) commit step 9; (2) check a switched trigger in play: its card (Display Tooltip),
-  the action bar and the roll dialog, on a token on a map; (3) record the result in the step 9
-  ledger. After that the Hodent "Do" items left (P8) or the next phase, as the owner picks.
+- **Card override highlight (2026-12-05, owner picked option 2 of three mock-ups):** when the
+  distance or target wording is typed over, the card in the side column marks the words that
+  differ from what the game would generate (`BESidePanel.MarkChangedWords`, a word-by-word
+  match ignoring case; colour `BEStyles.FIXED.CARD_CHANGED`; the ability host passes
+  `generated` on those two card lines). Checked live on an in-memory copy.
+- **Card text is display only (owner, 2026-12-05):** "All text should be editable in the tooltip
+  and have no game play interaction." Typing over the kind of ability, keywords, action, power
+  roll line or a tier on the editor's card no longer changes the ability or its blocks: the words
+  go to a new display-only field `cardText` (keys category, keywords, action, roll, tier1-3),
+  which the card reads through `ActivatedAbility:CardTextOverride` (the roll keeps the real
+  tiers). Changed words are highlighted like distance and target; typing nothing (or the generated
+  words) goes back to them. Name, flavor and effect text stay the ability's own text. Checked on a
+  copy of Dance of Blows (in memory): the saved tier and keywords were unchanged.
+- **Automation notes (owner, 2026-12-05):** under "This ability is ..." in the side column, a
+  multiline box for what does and doesn't work yet, shown for every level but "not automated"
+  (abilities and triggered abilities). It writes `implementationDetails`, the field the Advanced
+  editor's Implementation Notes and the card's automation tooltip use. Built as a new header row
+  kind, `BlockHeaderRow.input` (`BEPage` `_inputRow`). Checked live on an in-memory copy.
+- **Window (owner, 2026-12-05):** the title bar is 36 tall with the Simple / Advanced toggle right
+  after the name; the Simple tab's window is solid (no frosted see-through) and its columns fill
+  the window up to the header.
+- **Next:** check the font path in dock mode (icon rail off, Font Size above 100%); then P1
+  before release, or the next phase.
 - **Working rules this session kept:** don't drive the mouse in DMHub while the owner uses it
   (probe with `execute_lua` and `FireEvent`); test on scratch or in-memory records, never upload
   real content without asking; a bulk test over every trigger in one frame logs HANG warnings,

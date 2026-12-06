@@ -108,12 +108,30 @@ BEStyles.FIXED = {
     GRIP_REST = "#ffffff8c",
     ROW_RULE = "#00000047",
     CARD_HOVER = "#8c6a2426",
+    -- Words of a card line the author typed over that differ from the generated wording.
+    CARD_CHANGED = "#e4b45a52",
     SLIVER_HINT_FILL = "#ffffff12",
     SLIVER_OPEN_FILL = "#ffffff26",
 }
 
 --How much brighter a block is under the pointer (0-1, towards white).
 local HOVER_LIGHTEN = 0.08
+
+--- A column's width (a SIZES entry) with the Font Size setting applied. With the
+--- icon rail off the engine enlarges text only, so the fixed-width columns grow by
+--- the same share; with it on the whole window zooms and the width is as written.
+--- @param name string "EDITOR_SHELF_WIDTH" or "EDITOR_SIDE_WIDTH"
+--- @return number
+function BEStyles.ColumnWidth(name)
+    local width = BEStyles.SIZES[name] or 0
+    local scale = 1
+    pcall(function()
+        if dmhub.GetSettingValue("iconrail") ~= true then
+            scale = math.max(1, (tonumber(dmhub.GetSettingValue("fontsize")) or 100) * 0.01)
+        end
+    end)
+    return math.floor(width * scale)
+end
 
 --- A fixed colour as the engine should read it.
 --- @param hex string "#rrggbb" or "#rrggbbaa"
@@ -518,7 +536,7 @@ local function _editorChromeStyles()
         --the shelf's column holds one plate, inset so the backdrop shows round it.
         {
             selectors = {"beShelfDock"},
-            width = SIZES.EDITOR_SHELF_WIDTH,
+            width = BEStyles.ColumnWidth("EDITOR_SHELF_WIDTH"),
             height = "100%",
             flow = "vertical",
             tpad = 12,
@@ -538,7 +556,7 @@ local function _editorChromeStyles()
         },
         {
             selectors = {"beSideColumn"},
-            width = SIZES.EDITOR_SIDE_WIDTH,
+            width = BEStyles.ColumnWidth("EDITOR_SIDE_WIDTH"),
             height = "100%",
             flow = "vertical",
             lpad = 12,
@@ -903,7 +921,7 @@ local function _editorChromeStyles()
         {
             selectors = {"beShelfSearch"},
             --a fixed width: the search box does not size by percent inside the plate.
-            width = SIZES.EDITOR_SHELF_WIDTH - 72,
+            width = BEStyles.ColumnWidth("EDITOR_SHELF_WIDTH") - 72,
             height = 30,
             --set in from the plate's left edge (it drew over the edge when centred).
             halign = "left",
@@ -2014,6 +2032,20 @@ local function _editorBlockStyles()
             borderColor = Fixed(FIXED.BLOCK_EDGE),
             cornerRadius = SIZES.BLOCK_RADIUS,
             priority = 10,
+        },
+        -- A free-text box in a header row (the automation notes): the row's width,
+        -- three lines tall, growing with the text before it scrolls.
+        {
+            selectors = {"beHeaderInput"},
+            width = "100%",
+            height = "auto",
+            minHeight = 64,
+            maxHeight = 200,
+            fontSize = 14,
+            textAlignment = "topleft",
+            hpad = 6,
+            vpad = 4,
+            borderBox = true,
         },
         {
             selectors = {"beHeaderRow"},

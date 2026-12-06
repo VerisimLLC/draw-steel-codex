@@ -2731,6 +2731,13 @@ function ActivatedAbilityBehavior:OngoingEffectEditor(parentPanel, list, options
 							DeepCopy(CharacterModifier.StandardModifiers.TransformIntoBeast)
 						}
 						ongoingEffect.modifiers[1].deletable = false
+					elseif options.disguise then
+						ongoingEffect.name = "Disguise"
+						ongoingEffect.modifiers = {
+							DeepCopy(CharacterModifier.StandardModifiers.Disguised)
+						}
+						ongoingEffect.modifiers[1].guid = dmhub.GenerateGuid()
+						ongoingEffect.modifiers[1].deletable = false
 					end
 
 					self.ongoingEffect = dmhub.SetAndUploadTableItem("characterOngoingEffects", ongoingEffect)

@@ -1433,3 +1433,81 @@ function ActivatedAbilityRelocateCreatureBehavior:EditorItems(parentPanel)
 
 	return result
 end
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua): the user of the ability
+--moves to the space it targets, and may then target the creatures it passed or
+--came near (how near, and which creatures, are kept as saved). The
+--movement-cost options are kept as saved too.
+Block.RegisterBehaviorBlock{
+    id = "ability.relocate",
+    family = "step",
+    group = "movement",
+    label = "Move a creature",
+    desc = "Shift, move, jump or teleport to the chosen space; can target the creatures it moves through.",
+    sentence = { "You ", { slot = "how" }, " ", { slot = "where" }, " ", { slot = "then" } },
+    slots = {
+        how = {
+            kind = "choice",
+            default = "teleport",
+            options = {
+                { id = "teleport", text = "teleport" },
+                { id = "move", text = "move" },
+                { id = "shift", text = "shift" },
+                { id = "jump", text = "jump" },
+                { id = "relocate", text = "are moved" },
+            },
+        },
+        where = {
+            kind = "choice",
+            default = "space",
+            options = {
+                { id = "space", text = "to the chosen space" },
+                { id = "swap", text = "to the chosen space, swapping places with a creature there" },
+            },
+        },
+        --what the later steps hit: the ability's own targets, or creatures on the way.
+        ["then"] = {
+            kind = "choice",
+            default = "none",
+            empty = "+ then target creatures on the way",
+            options = {
+                { id = "none", text = "" },
+                { id = "passed", text = "and target each creature you pass" },
+                { id = "vicinity", text = "and target creatures near your path" },
+            },
+        },
+    },
+    fits = { "step" },
+    order = 40,
+    claims = { "ActivatedAbilityRelocateCreatureBehavior" },
+    accept = function(behavior)
+        local known = { teleport = true, move = true, shift = true, jump = true, relocate = true }
+        return known[Block.FieldValue(behavior, "movementType") or "teleport"] == true
+            and not (Block.FieldValue(behavior, "targetMoveVicinity") and Block.FieldValue(behavior, "targetPassedSquares"))
+    end,
+    fields = {
+        how = { field = "movementType", default = "teleport" },
+        where = {
+            read = function(behavior)
+                return Block.FieldValue(behavior, "swapCreatures") and "swap" or "space"
+            end,
+            write = function(behavior, value)
+                behavior.swapCreatures = value == "swap"
+            end,
+        },
+        ["then"] = {
+            read = function(behavior)
+                if Block.FieldValue(behavior, "targetPassedSquares") then
+                    return "passed"
+                elseif Block.FieldValue(behavior, "targetMoveVicinity") then
+                    return "vicinity"
+                end
+                return "none"
+            end,
+            write = function(behavior, value)
+                behavior.targetPassedSquares = value == "passed"
+                behavior.targetMoveVicinity = value == "vicinity"
+            end,
+        },
+    },
+}

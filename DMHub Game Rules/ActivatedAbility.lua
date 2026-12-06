@@ -7683,3 +7683,132 @@ function ActivatedAbility.DescribeEffectSource(ability, casterToken)
     end
     return string.format("Applied by %s's <b>%s</b> ability", creature.GetTokenDescription(casterToken), ability.name)
 end
+
+----------------------------------------------------------------------------
+-- Block Editor blocks (DMHub Utils/BlockBehaviors.lua) for the behaviours
+-- declared in this file. Fields a block does not show are kept as saved.
+----------------------------------------------------------------------------
+
+--- The effect slot of the "Apply an effect" and "End an effect" blocks. Over a
+--- thousand effects, so a search with a scrolling list, status effects first, as
+--- the character panel's Add Condition menu groups them.
+--- @return BlockSlot
+local function _blockEffectSlot()
+    return {
+        kind = "choice",
+        default = "",
+        search = true,
+        options = Block.TableOptions("characterOngoingEffects", nil, {
+            { name = "Status effects", test = function(row) return rawget(row, "statusEffect") == true end },
+            { name = "Other effects" },
+        }),
+    }
+end
+
+--- The duration choices of an "Apply an effect" block: the game's own
+--- duration options, in the words a game system gives them in a sentence
+--- (Block.DurationWords), or the option's own name.
+--- @return {id: string, text: string}[]
+local function _blockDurations()
+    local result = {}
+    for _, option in ipairs(CharacterOngoingEffect.durationOptions or {}) do
+        result[#result + 1] = { id = option.id, text = Block.DurationWords[option.id] or string.lower(option.text) }
+    end
+    return result
+end
+
+Block.RegisterBehaviorBlock{
+    id = "ability.applyeffect",
+    family = "step",
+    group = "effects",
+    label = "Apply an effect",
+    desc = "One of the compendium's ongoing effects: burning, hexed, a buff...",
+    sentence = { "Apply ", { slot = "effect" }, " to ", { slot = "who" }, " ", { slot = "duration" } },
+    slots = {
+        effect = _blockEffectSlot(),
+        who = Block.WhoSlot(),
+        duration = { kind = "choice", default = "eoe", options = _blockDurations },
+    },
+    fits = { "step" },
+    order = 60,
+    claims = { "ActivatedAbilityApplyOngoingEffectBehavior" },
+    accept = function(behavior)
+        --an effect chosen by a formula has no single effect to show.
+        return rawget(behavior, "ongoingEffectSource") ~= "formula"
+    end,
+    fields = {
+        effect = { field = "ongoingEffect", default = "" },
+        who = Block.WhoField(),
+        duration = {
+            read = function(behavior)
+                local duration = rawget(behavior, "duration")
+                if duration == nil then
+                    return "indefinite"
+                elseif duration == 0 then
+                    return "turn"
+                elseif type(duration) == "number" then
+                    return rawget(behavior, "durationUntilEndOfTurn") and "rounds_end_turn" or "rounds"
+                end
+                return tostring(duration)
+            end,
+            write = function(behavior, value)
+                if value == "turn" then
+                    behavior.duration = 0
+                elseif value == "rounds" or value == "rounds_end_turn" then
+                    local rounds = tonumber(rawget(behavior, "duration"))
+                    behavior.duration = (rounds ~= nil and rounds > 0) and rounds or 1
+                    behavior.durationUntilEndOfTurn = value == "rounds_end_turn"
+                elseif value == "indefinite" then
+                    behavior.duration = nil
+                else
+                    behavior.duration = value
+                end
+            end,
+        },
+    },
+}
+
+Block.RegisterBehaviorBlock{
+    id = "ability.removeeffect",
+    family = "step",
+    group = "effects",
+    label = "End an effect",
+    desc = "Remove one ongoing effect from the targets.",
+    sentence = { "End ", { slot = "effect" }, " on ", { slot = "who" } },
+    slots = {
+        effect = _blockEffectSlot(),
+        who = Block.WhoSlot(),
+    },
+    fits = { "step" },
+    order = 61,
+    claims = { "ActivatedAbilityRemoveOngoingEffectBehavior" },
+    --one that asks for a saving throw first opens as an Advanced block.
+    accept = function(behavior)
+        local dc = Block.FieldValue(behavior, "dc")
+        return dc == nil or dc == "none"
+    end,
+    fields = {
+        effect = { field = "ongoingEffectid", default = "" },
+        who = Block.WhoField(),
+    },
+}
+
+Block.RegisterBehaviorBlock{
+    id = "ability.heal",
+    family = "step",
+    group = "help",
+    label = "Heal",
+    desc = "The target regains Stamina.",
+    sentence = { "Heal ", { slot = "who" }, " for ", { slot = "amount" }, "." },
+    slots = {
+        who = Block.WhoSlot(),
+        amount = { kind = "formula", style = "formula", default = "1", amount = true, dice = true, names = { "Recovery Value" }, title = "Healing", help = "How much Stamina each target regains.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+    },
+    fits = { "step" },
+    order = 200,
+    claims = { "ActivatedAbilityHealBehavior" },
+    fields = {
+        who = Block.WhoField(),
+        amount = { field = "roll" },
+    },
+}

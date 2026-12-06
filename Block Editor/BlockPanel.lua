@@ -1,0 +1,531 @@
+local mod = dmhub.GetModLoading()
+
+--[[
+    BEBlockPanel: one placed block. A head row (grip, group glyph, optional
+    tag, the sentence, a "..." menu) and, for a block that holds others, its
+    bodies: a tier row (a label beside an inner list) for each labelled body,
+    or one inset list.
+
+    A block panel is built once and kept while its block stays in the record;
+    "refreshBlock" redraws only its sentence and passes its bodies' lists on
+    to their stacks. It finds its block again by uid, so undo (which swaps
+    the model for a copy) never leaves it holding a stale table.
+]]
+
+local T = UIText.T
+
+--- @class BEBlockPanel
+BEBlockPanel = {}
+
+--- Runs one change on the placed block with this uid, as one undo step.
+--- @param element Panel any panel inside the editor
+--- @param uid string
+--- @param description string
+--- @param fn fun(instance: BlockInstance, model: BERecordModel)
+function BEBlockPanel.ChangeBlock(element, uid, description, fn)
+    BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
+        --- @cast state BEState
+        local model = state:Model()
+        if model == nil then
+            return
+        end
+        local instance = BEState.FindInstance(model, uid)
+        if instance ~= nil then
+            fn(instance, model)
+        end
+    end)
+end
+
+--- A copy of a placed block that saves as a new one: no editor id, and no
+--- link back to the saved step it was read from (inside it too).
+--- @param instance BlockInstance
+--- @return BlockInstance
+local function _freshCopy(instance)
+    local copy = DeepCopy(instance)
+    local function Clear(item)
+        item.uid = nil
+        item.src = nil
+        item.openSignature = nil
+        item.openContext = nil
+        for _, list in pairs(item.bodies or {}) do
+            for _, inner in ipairs(list) do
+                Clear(inner)
+            end
+        end
+    end
+    Clear(copy)
+    return copy
+end
+
+--- The wrapper whose block this is ("Only if"), or nil.
+--- @param blockId string
+--- @return BlockWrapper|nil
+local function _wrapperOf(blockId)
+    for _, wrapper in ipairs(Block.All("wrapper")) do
+        --- @cast wrapper BlockWrapper
+        if wrapper.block == blockId then
+            return wrapper
+        end
+    end
+    return nil
+end
+
+--- Every other list on the page this block could move into, for "Move to": the
+--- host's sections, and the inner lists of other blocks (a power roll's results,
+--- a wrapper's inside), never the block's own list, its own inside, or a full list.
+--- @param model BERecordModel
+--- @param hostDecl BlockHost|nil
+--- @param uid string the block being moved
+--- @param fits string[] the kinds of list it goes in
+--- @param current BlockInstance[] the list it is in now
+--- @return {label: string, ref: BEListRef}[]
+local function _moveTargets(model, hostDecl, uid, fits, current)
+    local function Fits(kind)
+        for _, fit in ipairs(fits) do
+            if fit == kind then
+                return true
+            end
+        end
+        return false
+    end
+    local result = {}
+    for _, section in ipairs(hostDecl ~= nil and hostDecl.sections or {}) do
+        local shown = true
+        if section.when ~= nil then
+            local ok, value = pcall(section.when, model.values or {})
+            shown = ok and value == true
+        end
+        if shown and section.stack ~= nil and Fits(section.fits or "step") and model[section.stack] ~= current then
+            result[#result + 1] = { label = section.title, ref = { field = section.stack } }
+        end
+    end
+    local function Walk(items)
+        for _, other in ipairs(items or {}) do
+            --the block's own inside is not a place it can go.
+            if other.uid ~= uid then
+                local otherDecl = Block.GetBlock(other.block)
+                for _, body in ipairs(otherDecl ~= nil and otherDecl.bodies or {}) do
+                    local list = (other.bodies or {})[body.id] or {}
+                    local full = body.max ~= nil and #list >= body.max
+                    if otherDecl ~= nil and Fits(body.fits) and list ~= current and not full and other.uid ~= nil then
+                        local label = body.label ~= nil
+                            and T("blockeditor.menu.move_part", { block = otherDecl.label, part = body.label })
+                            or T("blockeditor.menu.move_inside", { block = otherDecl.label })
+                        result[#result + 1] = { label = label, ref = { owner = other.uid, body = body.id } }
+                    end
+                    Walk(list)
+                end
+            end
+        end
+    end
+    Walk(model.blocks)
+    for _, field in ipairs(model.lists or {}) do
+        Walk(model[field])
+    end
+    return result
+end
+
+--- Whether two blocks share a kind of list they fit in.
+--- @param a string[]|nil
+--- @param b string[]|nil
+--- @return boolean
+local function _shareFits(a, b)
+    for _, kind in ipairs(a or {}) do
+        for _, other in ipairs(b or {}) do
+            if kind == other then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- The "..." menu: move up and down (greyed at the ends), duplicate, wrap in
+--- a wrapper block from the shelf, unwrap, delete.
+--- @param element Panel the gear
+--- @param uid string
+--- @param label string the block's name, for the undo step
+local function _openBlockMenu(element, uid, label)
+    local function Run(description, fn)
+        element.popup = nil
+        BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
+            --- @cast state BEState
+            local model = state:Model()
+            if model ~= nil then
+                fn(model)
+                --blocks it added (a copy, a wrapper) need editor ids.
+                BEState.AssignUids(model)
+            end
+        end)
+    end
+
+    --where the block is now, to grey out moves that would do nothing.
+    local controller = BlockEditor._getController(element)
+    local state = controller ~= nil and controller.data.state or nil
+    local model = state ~= nil and state:Model() or nil
+    local instance, list, index = nil, nil, nil
+    if model ~= nil then
+        instance, list, index = BEState.FindInstance(model, uid)
+    end
+    if instance == nil or list == nil or index == nil then
+        return
+    end
+    local decl = Block.GetBlock(instance.block)
+    local host = BlockEditor._getHost(element)
+    local advancedBlock = host ~= nil and host.decl ~= nil and host.decl.advancedBlock or nil
+
+    local entries = {
+        {
+            text = T("blockeditor.menu.move_up"),
+            disabled = index <= 1,
+            click = function()
+                Run(T("blockeditor.change.move", { block = label }), function(m) BEState.Move(m, uid, -1) end)
+            end,
+        },
+        {
+            text = T("blockeditor.menu.move_down"),
+            disabled = index >= #list,
+            click = function()
+                Run(T("blockeditor.change.move", { block = label }), function(m) BEState.Move(m, uid, 1) end)
+            end,
+        },
+        --then "Move to" each other list it fits (added below), then the edits.
+        {
+            text = T("blockeditor.menu.duplicate"),
+            group = "edit",
+            --a copy of a step no block reads, or of a block that holds options, cannot be saved.
+            disabled = instance.block == advancedBlock or (decl ~= nil and decl.split ~= nil),
+            click = function()
+                Run(T("blockeditor.change.duplicate", { block = label }), function(m)
+                    local found, foundList, foundIndex = BEState.FindInstance(m, uid)
+                    if found ~= nil and foundList ~= nil and foundIndex ~= nil then
+                        table.insert(foundList, foundIndex + 1, _freshCopy(found))
+                    end
+                end)
+            end,
+        },
+    }
+
+    --"Move to" each other list the block fits: the click route for what a drag does
+    --(Move up and Move down only step within its own list).
+    --- @type BlockHost|nil
+    local hostDecl = host ~= nil and host.decl or nil
+    if decl ~= nil and model ~= nil then
+        local position = 3
+        for _, target in ipairs(_moveTargets(model, hostDecl, uid, decl.fits or {}, list)) do
+            table.insert(entries, position, {
+                text = T("blockeditor.menu.move_to", { list = target.label }),
+                group = "moveto",
+                click = function()
+                    Run(T("blockeditor.change.move", { block = label }), function(m)
+                        local moved = BEState.Remove(m, uid)
+                        if moved ~= nil then
+                            local destination = BEState.GetList(m, target.ref)
+                            BEState.Insert(m, target.ref, #(destination or {}) + 1, moved)
+                        end
+                    end)
+                    if controller ~= nil and controller.valid then
+                        controller:FireEventTree("flashBlock", uid)
+                    end
+                end,
+            })
+            position = position + 1
+        end
+    end
+
+    --wrap in any wrapper block on the shelf that goes where this block goes.
+    if decl ~= nil and instance.block ~= advancedBlock then
+        for _, wrapper in ipairs(Block.All("wrapper")) do
+            --- @cast wrapper BlockWrapper
+            local wrapDecl = Block.GetBlock(wrapper.block)
+            if wrapDecl ~= nil and wrapDecl.shelf ~= false and _shareFits(decl.fits, wrapDecl.fits) then
+                entries[#entries + 1] = {
+                    text = T("blockeditor.menu.wrap", { block = wrapDecl.label }),
+                    group = "wrap",
+                    click = function()
+                        Run(T("blockeditor.change.wrap", { block = wrapDecl.label }), function(m)
+                            local found, foundList, foundIndex = BEState.FindInstance(m, uid)
+                            local holder = Block.Instantiate(wrapper.block)
+                            if found ~= nil and foundList ~= nil and foundIndex ~= nil and holder ~= nil then
+                                holder.bodies = holder.bodies or {}
+                                holder.bodies[wrapper.body or "steps"] = { found }
+                                foundList[foundIndex] = holder
+                            end
+                        end)
+                    end,
+                }
+            end
+        end
+    end
+
+    --a wrapper unwraps: its steps take its place.
+    local ownWrapper = _wrapperOf(instance.block)
+    if ownWrapper ~= nil then
+        entries[#entries + 1] = {
+            text = T("blockeditor.menu.unwrap"),
+            group = "wrap",
+            click = function()
+                Run(T("blockeditor.change.unwrap", { block = label }), function(m)
+                    local found, foundList, foundIndex = BEState.FindInstance(m, uid)
+                    if found == nil or foundList == nil or foundIndex == nil then
+                        return
+                    end
+                    local inner = (found.bodies or {})[ownWrapper.body or "steps"] or {}
+                    table.remove(foundList, foundIndex)
+                    for offset, step in ipairs(inner) do
+                        table.insert(foundList, foundIndex + offset - 1, step)
+                    end
+                end)
+            end,
+        }
+    end
+
+    entries[#entries + 1] = {
+        text = T("blockeditor.menu.delete"),
+        group = "delete",
+        click = function()
+            local description = T("blockeditor.change.delete", { block = label })
+            --a cursor after this block would point at nothing: clear it first.
+            if controller ~= nil and controller.valid then
+                local cursor = controller.data.cursor
+                if cursor ~= nil and cursor.afterUid == uid then
+                    controller:FireEvent("editorCursor", nil)
+                end
+            end
+            Run(description, function(m) BEState.Remove(m, uid) end)
+            --no confirmation: a short notice says what went, with Undo beside it.
+            if controller ~= nil and controller.valid and state ~= nil and state:UndoDescription() == description then
+                controller:FireEventTree("editorNotice", "deleted", nil, label)
+            end
+        end,
+    }
+
+    BESlots.Menu(element, BESlots.MenuEntries(entries))
+end
+
+--- The sentence for a block's current values.
+--- @param decl BlockDecl
+--- @param instance BlockInstance
+--- @param width string
+--- @return Panel
+local function _sentence(decl, instance, width)
+    local uid = instance.uid or ""
+    return BESlots.SentenceRow{
+        decl = decl,
+        values = instance.values,
+        width = width,
+        italic = decl.italic,
+        onChange = function(slotId, value, description, source)
+            BEBlockPanel.ChangeBlock(source, uid, description, function(target, model)
+                local previous = target.values[slotId]
+                target.values[slotId] = value
+                if decl.changed ~= nil then
+                    local ok, err = pcall(decl.changed, target, slotId, previous)
+                    if not ok then
+                        dmhub.Error(string.format("BlockEditor: block '%s' failed to adjust after a change: %s", decl.id, tostring(err)))
+                    end
+                    --blocks it added to its bodies need editor ids.
+                    BEState.AssignUids(model)
+                end
+            end)
+        end,
+    }
+end
+
+--- Builds a placed block.
+--- @param instance BlockInstance
+--- @return Panel|nil nil when its block is not registered
+function BEBlockPanel.Create(instance)
+    local decl = Block.GetBlock(instance.block)
+    if decl == nil then
+        return nil
+    end
+    local uid = instance.uid or ""
+    local SIZES = BEStyles.SIZES
+    --a tag's width grows with its text ("Text", "Advanced").
+    local inset = SIZES.SENTENCE_INSET + (decl.tag ~= nil and (SIZES.TAG_INSET + 10 * math.max(0, #decl.tag - 4)) or 0)
+    local sentenceWidth = "100%-" .. inset
+
+    --- @type Panel
+    local head
+    local headChildren = {
+        gui.Panel{
+            classes = {"beGrip"},
+            draggable = true,
+            dragMove = false,
+            dragThreshold = 4,
+            beginDrag = function(element)
+                BEStack.BeginDrag(element, { blockId = decl.id, moveUid = uid })
+            end,
+        },
+    }
+    local glyph = BEStyles.Glyph(decl.group, { classes = {"beGlyph", "beBlockGlyph"} })
+    if glyph ~= nil then
+        glyph:SetClass("beBlockGlyph", true)
+        headChildren[#headChildren + 1] = glyph
+    end
+    if decl.tag ~= nil then
+        headChildren[#headChildren + 1] = gui.Label{
+            classes = {"beTag"},
+            text = decl.tag,
+            interactable = false,
+        }
+    end
+    local sentenceIndex = #headChildren + 1
+    headChildren[sentenceIndex] = _sentence(decl, instance, sentenceWidth)
+    --a step no block reads: a button to the Advanced editor, where the editor
+    --around this one offers it (the ability editor's Simple tab).
+    if decl.tag ~= nil then
+        local blockId = instance.block
+        headChildren[#headChildren + 1] = gui.Label{
+            classes = {"beAdvancedButton", "collapsed"},
+            text = T("blockeditor.advanced_button"),
+            [BlockEditor.REFRESH_EVENT] = function(element)
+                local controller = BlockEditor._getController(element)
+                local host = controller ~= nil and controller.data.host or nil
+                local advanced = host ~= nil and host.decl ~= nil and host.decl.advancedBlock == blockId
+                element:SetClass("collapsed", not advanced or controller == nil or controller.data.showAdvanced == nil)
+            end,
+            press = function(element)
+                local controller = BlockEditor._getController(element)
+                local showAdvanced = controller ~= nil and controller.data.showAdvanced or nil
+                if showAdvanced ~= nil then
+                    showAdvanced()
+                end
+            end,
+        }
+    end
+    headChildren[#headChildren + 1] = gui.Panel{
+        classes = {"beGear"},
+        press = function(element)
+            _openBlockMenu(element, uid, decl.label)
+        end,
+    }
+    --the whole block, declared first so the head's click can find its list.
+    --- @type Panel
+    local panel
+    head = gui.Panel{
+        classes = {"beBlockHead"},
+        children = headChildren,
+        --a click on the block (not on a word) makes it the insertion cursor:
+        --the shelf adds after it. A second click clears it.
+        press = function(element)
+            local stack = panel ~= nil and panel.parent or nil
+            local data = stack ~= nil and stack.data or nil
+            if data == nil or data.ref == nil then
+                return
+            end
+            local controller = BlockEditor._getController(element)
+            local cursor = controller ~= nil and controller.data.cursor or nil
+            if cursor ~= nil and cursor.afterUid == uid then
+                BlockEditor._fireControllerEvent(element, "editorCursor", nil)
+            else
+                BlockEditor._fireControllerEvent(element, "editorCursor", { ref = data.ref, kind = data.kind, afterUid = uid, label = decl.label })
+            end
+        end,
+    }
+
+    --the bodies: one stack each, kept for the life of the block panel.
+    local bodyStacks = {}
+    local children = { head }
+    for _, body in ipairs(decl.bodies or {}) do
+        local ref = { field = "blocks", owner = uid, body = body.id }
+        if body.label ~= nil then
+            --a tier with steps adds from a small "+ add result" under its label, as the
+            --prototype has no add row inside a tier; an empty tier keeps its add row.
+            --- @type Label
+            local addLink
+            addLink = gui.Label{
+                classes = {"beTierAdd", "collapsed"},
+                text = "+ " .. BEStack.AddText(body.fits),
+                press = function(element)
+                    BEStack.AddPressed(element, ref, body.fits)
+                end,
+            }
+            local stack = BEStack.Create{
+                ref = ref,
+                fits = body.fits,
+                max = body.max,
+                classes = {"beInner", "beTierInner"},
+                addRow = "empty",
+                onRefresh = function(list)
+                    local full = body.max ~= nil and #list >= body.max
+                    addLink:SetClass("collapsed", #list == 0 or full)
+                end,
+            }
+            bodyStacks[body.id] = stack
+            children[#children + 1] = gui.Panel{
+                classes = {"beTierRow"},
+                gui.Panel{
+                    classes = {"beTierLabel"},
+                    --a click on a tier's label makes its list the insertion cursor (adds go at its end).
+                    press = function(element)
+                        local controller = BlockEditor._getController(element)
+                        local cursor = controller ~= nil and controller.data.cursor or nil
+                        if cursor ~= nil and cursor.afterUid == nil and BEStack.SameRef(cursor.ref, ref) then
+                            BlockEditor._fireControllerEvent(element, "editorCursor", nil)
+                        else
+                            BlockEditor._fireControllerEvent(element, "editorCursor", { ref = ref, kind = body.fits, label = body.label })
+                        end
+                    end,
+                    gui.Label{ classes = {"beTierName"}, text = body.label, interactable = false },
+                    gui.Label{ classes = {"beTierSub"}, text = body.sublabel or "", interactable = false },
+                    addLink,
+                },
+                stack,
+            }
+        else
+            local stack = BEStack.Create{ ref = ref, fits = body.fits, max = body.max, classes = {"beInner", "beInset"}, addRow = true }
+            bodyStacks[body.id] = stack
+            children[#children + 1] = stack
+        end
+    end
+
+    panel = gui.Panel{
+        classes = {"beBlock", BEStyles.GroupClass(decl.group)},
+        flow = "vertical",
+        valign = "top",
+        data = { uid = uid },
+        children = children,
+
+        --- Redraws the sentence and hands each body its list.
+        --- @param newInstance BlockInstance
+        refreshBlock = function(element, newInstance)
+            local headPanel = element.children[1]
+            local list = {}
+            for i, child in ipairs(headPanel.children) do
+                list[i] = child
+            end
+            list[sentenceIndex] = _sentence(decl, newInstance, sentenceWidth)
+            headPanel.children = list
+            for bodyId, stack in pairs(bodyStacks) do
+                stack:FireEvent("refreshStack", (newInstance.bodies or {})[bodyId] or {})
+            end
+        end,
+
+        --- Rings the block for a moment after it is added.
+        flashBlock = function(element, flashUid)
+            if flashUid == uid then
+                element:SetClass("selected", true)
+                element:ScheduleEvent("unflash", 1.6)
+            end
+        end,
+        unflash = function(element)
+            element:SetClass("selected", element.data.isCursor == true)
+        end,
+
+        --- Fades the block while it is the one being dragged.
+        --- @param movingUid string|nil
+        dragSource = function(element, movingUid)
+            element:SetClass("beDragSource", movingUid ~= nil and movingUid == uid)
+        end,
+
+        --the insertion cursor is after this block: it keeps its ring.
+        cursorChanged = function(element, cursor)
+            element.data.isCursor = cursor ~= nil and cursor.afterUid == uid
+            element:SetClass("selected", element.data.isCursor)
+        end,
+    }
+    panel:FireEvent("refreshBlock", instance)
+    return panel
+end

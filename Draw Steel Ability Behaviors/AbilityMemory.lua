@@ -129,3 +129,23 @@ function ActivatedAbilityRememberBehavior:EditorItems(parentPanel)
     result[#result+1] = panel
     return result
 end
+--Block Editor block (DMHub Utils/BlockBehaviors.lua).
+Block.RegisterBehaviorBlock{
+    id = "ability.remember",
+    family = "logic",
+    group = "logic",
+    label = "Remember a value",
+    desc = "Note a number now, such as the damage dealt so far or the target's Stamina, to use in a later step.",
+    sentence = { "Remember ", { slot = "calculation" }, " as ", { slot = "name" } },
+    slots = {
+        calculation = { kind = "formula", style = "formula", default = "0", amount = true, title = "Value to remember", help = "Worked out now, and kept for later steps.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        name = { kind = "text", default = "value" },
+    },
+    fits = { "step" },
+    order = 220,
+    claims = { "ActivatedAbilityRememberBehavior" },
+    fields = {
+        calculation = { field = "calculation", default = "0" },
+        name = { field = "memoryName", default = "value" },
+    },
+}

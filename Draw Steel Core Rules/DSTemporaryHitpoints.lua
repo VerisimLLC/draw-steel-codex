@@ -268,3 +268,23 @@ function ActivatedAbilityGrantTemporaryStaminaBehavior:EditorItems(parentPanel)
 
     return result
 end
+--Block Editor block (DMHub Utils/BlockBehaviors.lua); the chat message is kept as saved.
+Block.RegisterBehaviorBlock{
+    id = "ability.tempstamina",
+    family = "step",
+    group = "help",
+    label = "Temporary Stamina",
+    desc = "The target, or you, gains temporary Stamina.",
+    sentence = { "Give ", { slot = "who" }, " ", { slot = "amount" }, " temporary Stamina" },
+    slots = {
+        who = Block.WhoSlot(),
+        amount = { kind = "formula", style = "formula", default = "5", amount = true, title = "Temporary Stamina", help = "How much temporary Stamina each target gains.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+    },
+    fits = { "step" },
+    order = 210,
+    claims = { "ActivatedAbilityGrantTemporaryStaminaBehavior" },
+    fields = {
+        who = Block.WhoField(),
+        amount = { field = "stamina", default = 5 },
+    },
+}

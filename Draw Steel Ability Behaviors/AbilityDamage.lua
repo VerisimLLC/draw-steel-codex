@@ -620,3 +620,38 @@ function ActivatedAbilityDamageChatMessage:GetTargetTokens()
     end
     return result
 end
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua); fields it does not show are kept as saved.
+Block.RegisterBehaviorBlock{
+    id = "ability.damage",
+    family = "step",
+    group = "harm",
+    label = "Deal damage",
+    desc = "Deal damage to each target, or to you.",
+    sentence = { "Deal ", { slot = "amount" }, " ", { slot = "damageType" }, " damage to ", { slot = "who" } },
+    slots = {
+        amount = { kind = "formula", style = "formula", default = "2", amount = true, dice = true, title = "Damage", help = "How much damage each target takes.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        damageType = {
+            kind = "choice",
+            default = "",
+            empty = "+ type",
+            options = function()
+                --the game's own list (custom damage types included); "" is untyped.
+                local result = { { id = "", text = "" } }
+                for _, damageType in ipairs(Block.DamageTypes()) do
+                    result[#result + 1] = { id = damageType, text = damageType }
+                end
+                return result
+            end,
+        },
+        who = Block.WhoSlot(),
+    },
+    fits = { "step" },
+    order = 30,
+    claims = { "ActivatedAbilityDamageBehavior" },
+    fields = {
+        amount = { field = "roll" },
+        damageType = { field = "damageType" },
+        who = Block.WhoField(),
+    },
+}

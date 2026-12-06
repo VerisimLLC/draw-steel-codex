@@ -4238,3 +4238,98 @@ function ActivatedAbilityBehavior:SummonEditor(parentPanel, list, options)
 	end
 
 end
+
+----------------------------------------------------------------------------
+-- Block Editor block (DMHub Utils/BlockBehaviors.lua): summon a number of one
+-- monster, or of creatures a bestiary filter picks (that filter, placement,
+-- squads and initiative are kept as saved and edited in the Advanced editor).
+-- A summon that replaces its caster or duplicates a creature opens as an
+-- Advanced block.
+----------------------------------------------------------------------------
+
+--the monster list is built once a few seconds, not each time a word is drawn.
+local SUMMON_OPTIONS_SECONDS = 5
+--- @type {id: string, text: string}[]|nil
+local g_summonOptions = nil
+local g_summonOptionsTime = -1
+
+--- The creatures a summon can name: "creatures a filter picks", then every
+--- monster that is not hidden, by name. A hidden monster a summon already names
+--- is listed too, so it reads by its name.
+--- @param value? any the summon's monster
+--- @return {id: string, text: string}[]
+local function _summonOptions(value)
+    local now = dmhub.Time()
+    if g_summonOptions == nil or now - g_summonOptionsTime >= SUMMON_OPTIONS_SECONDS then
+        g_summonOptions = nil
+    end
+    local result = g_summonOptions or {}
+    if g_summonOptions ~= nil then
+        if type(value) == "string" and value ~= "custom" then
+            for _, option in ipairs(result) do
+                if option.id == value then
+                    return result
+                end
+            end
+            local monster = assets.monsters[value]
+            local name = nil
+            pcall(function() name = monster.properties:try_get("monster_type") end)
+            if name ~= nil then
+                local withValue = { result[1], { id = value, text = tostring(name) } }
+                for i = 2, #result do
+                    withValue[#withValue + 1] = result[i]
+                end
+                return withValue
+            end
+        end
+        return result
+    end
+    local monsters = {}
+    for key, monster in pairs(assets.monsters) do
+        local node = assets:GetMonsterNode(key)
+        if (node == nil or not node.hidden) and monster and monster.properties then
+            local name = monster.properties:try_get("monster_type")
+            if name ~= nil then
+                monsters[#monsters + 1] = { id = key, text = tostring(name) }
+            end
+        end
+    end
+    table.sort(monsters, function(a, b) return a.text < b.text end)
+    table.insert(monsters, 1, { id = "custom", text = "creatures a bestiary filter picks" })
+    g_summonOptions = monsters
+    g_summonOptionsTime = now
+    return _summonOptions(value)
+end
+
+Block.RegisterBehaviorBlock{
+    id = "ability.summon",
+    family = "step",
+    group = "areas",
+    label = "Summon",
+    desc = "Brings new creatures onto the map, either a set monster or a choice from a filtered bestiary list.",
+    sentence = { "Summon ", { slot = "count" }, " ", { slot = "creature" } },
+    slots = {
+        count = { kind = "formula", default = "1", options = {} },
+        creature = { kind = "choice", default = "custom", search = true, options = _summonOptions },
+    },
+    fits = { "step" },
+    order = 61,
+    claims = { "ActivatedAbilitySummonBehavior" },
+    accept = function(behavior)
+        local count = Block.FieldValue(behavior, "numSummons")
+        return not Block.FieldValue(behavior, "replaceCaster") and not Block.FieldValue(behavior, "duplicateMode")
+            and (type(count) == "string" or type(count) == "number")
+    end,
+    fields = {
+        count = {
+            read = function(behavior)
+                local count = Block.FieldValue(behavior, "numSummons")
+                return count ~= nil and tostring(count) or "1"
+            end,
+            write = function(behavior, value)
+                behavior.numSummons = tostring(value)
+            end,
+        },
+        creature = { field = "monsterType", default = "custom" },
+    },
+}

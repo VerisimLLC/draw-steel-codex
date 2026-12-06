@@ -5033,3 +5033,545 @@ function ActivatedAbilityPowerRollBehavior.CustomRoll(options)
         symbols = {}
     })
 end
+
+----------------------------------------------------------------------------
+-- Block Editor: the power roll as a block (DMHub Utils/Block.lua). Its three
+-- tiers hold tier blocks, one per part of the tier text, read and written by
+-- the tier grammar (Draw Steel Core Rules/BlockTiers.lua), so an unedited part keeps its
+-- saved words.
+----------------------------------------------------------------------------
+
+--- The characteristic stats, from the Block stat registry (the Draw Steel
+--- characteristics, declared in MCDMAbilityBlocks.lua).
+--- @return BlockStat[]
+local function _characteristics()
+    local result = {}
+    for _, stat in ipairs(Block.All("stat")) do
+        --- @cast stat BlockStat
+        if stat.kind == "characteristic" then
+            result[#result + 1] = stat
+        end
+    end
+    return result
+end
+
+--The power roll's default: the hero rolls with whichever characteristic is
+--highest. It is saved as this name, as most abilities in the compendium are.
+local HIGHEST = { id = "highest", words = "Highest Characteristic" }
+
+--A roll on any of several characteristics ("2d10 + Might or Agility", the
+--hero's best of them) keeps its stat ids in one value, joined by this.
+local LIST_SEPARATOR = "|"
+
+--- The stat id of a characteristic's name ("Might" -> "mgt"), or nil.
+--- @param name string
+--- @return string|nil
+local function _statId(name)
+    for _, stat in ipairs(_characteristics()) do
+        if string.lower(stat.words) == string.lower(name) then
+            return stat.id
+        end
+    end
+    return nil
+end
+
+--- The stat ids in a value, in order ("mgt|agl" -> {"mgt", "agl"}).
+--- @param value any
+--- @return string[]
+local function _statList(value)
+    local result = {}
+    if type(value) == "string" and value ~= HIGHEST.id then
+        for id in string.gmatch(value, "[^" .. LIST_SEPARATOR .. "]+") do
+            result[#result + 1] = id
+        end
+    end
+    return result
+end
+
+--- What a power roll adds to 2d10, read from the roll's syntax tree: "2d10 +
+--- Might" -> "mgt", "2d10 + Highest Characteristic" -> "highest", "2d10 +
+--- Might or Agility" -> "mgt|agl"; anything else as written ("2d10 + 2" ->
+--- "2", a monster's flat bonus). Nil when it is not 2d10 plus something.
+--- @param roll any
+--- @return string|nil
+local function _rollStat(roll)
+    local dice, added, name = Block.SplitRoll(roll)
+    if dice ~= "2d10" or added == nil then
+        return nil
+    end
+    if name ~= nil then
+        if Block.NormName(name) == Block.NormName(HIGHEST.words) then
+            return HIGHEST.id
+        end
+        return _statId(name) or added
+    end
+    --"Might or Agility (or ...)": an "or" of characteristic names, each once.
+    local ids = {}
+    local seen = {}
+    local function Walk(node)
+        if node == nil or node.parens then
+            return false
+        end
+        if node.k == "or" then
+            return Walk(node.l) and Walk(node.r)
+        end
+        if node.k ~= "id" or node.path == nil or #node.path ~= 1 then
+            return false
+        end
+        local id = _statId(node.path[1])
+        if id == nil or seen[id] then
+            return false
+        end
+        seen[id] = true
+        ids[#ids + 1] = id
+        return true
+    end
+    local ast = Block.ParseFormula(added)
+    if ast == nil or ast.k ~= "or" or not Walk(ast) then
+        return added
+    end
+    return table.concat(ids, LIST_SEPARATOR)
+end
+
+--- How a power roll's stat reads and saves: "Might", "Highest Characteristic",
+--- "Might or Agility".
+--- @param statId any
+--- @return string|nil
+local function _statWords(statId)
+    if statId == HIGHEST.id then
+        return HIGHEST.words
+    end
+    local words = {}
+    for _, id in ipairs(_statList(statId)) do
+        local stat = Block.Get("stat", id)
+        if stat == nil then
+            return nil
+        end
+        words[#words + 1] = stat.words
+    end
+    return #words > 0 and table.concat(words, " or ") or nil
+end
+
+local TIER_BODIES = { "tier1", "tier2", "tier3" }
+
+Block.RegisterBehaviorBlock{
+    id = "ability.powerroll",
+    family = "step",
+    group = "rolls",
+    label = "Power roll",
+    desc = "Roll 2d10 + a characteristic; three tiers of results.",
+    sentence = { { text = "Power roll", bold = true }, " + ", { slot = "stat" } },
+    slots = {
+        stat = {
+            --a formula slot: the menu below, or any bonus typed in ("2", "Summoner.Might").
+            kind = "formula",
+            default = HIGHEST.id,
+            --the highest characteristic, then each characteristic, then the
+            --roll as it is with one more characteristic ("Might or Agility").
+            options = function(value)
+                local result = { { id = HIGHEST.id, text = HIGHEST.words, group = 1 } }
+                for _, stat in ipairs(_characteristics()) do
+                    result[#result + 1] = { id = stat.id, text = stat.words, group = 2 }
+                end
+                --a typed bonus ("2") has no characteristics to add to.
+                local chosen = _statList(value)
+                if #chosen == 0 or _statWords(value) == nil then
+                    return result
+                end
+                local taken = {}
+                for _, id in ipairs(chosen) do
+                    taken[id] = true
+                end
+                --the value itself, when it is a list, so it reads and shows as chosen.
+                if #chosen > 1 and _statWords(value) ~= nil then
+                    result[#result + 1] = { id = value, text = _statWords(value), group = 3 }
+                end
+                for _, stat in ipairs(_characteristics()) do
+                    if not taken[stat.id] then
+                        local more = value .. LIST_SEPARATOR .. stat.id
+                        result[#result + 1] = { id = more, text = _statWords(more) or more, group = 3 }
+                    end
+                end
+                return result
+            end,
+        },
+    },
+    bodies = {
+        { id = "tier1", fits = "tier", label = "11 or lower", sublabel = "tier 1" },
+        { id = "tier2", fits = "tier", label = "12 to 16", sublabel = "tier 2" },
+        { id = "tier3", fits = "tier", label = "17 or higher", sublabel = "tier 3" },
+    },
+    fits = { "step" },
+    order = 10,
+    claims = { "ActivatedAbilityPowerRollBehavior" },
+    accept = function(behavior)
+        local tiers = rawget(behavior, "tiers")
+        return _rollStat(rawget(behavior, "roll")) ~= nil and type(tiers) == "table" and #tiers == 3
+    end,
+    new = function()
+        return ActivatedAbilityPowerRollBehavior.new{ roll = "2d10 + " .. HIGHEST.words, tiers = { "", "", "" } }
+    end,
+    fields = {
+        stat = {
+            read = function(behavior)
+                return _rollStat(rawget(behavior, "roll"))
+            end,
+            write = function(behavior, value)
+                local words = _statWords(value)
+                if words == nil and value ~= nil and trim(tostring(value)) ~= "" then
+                    words = trim(tostring(value))
+                end
+                behavior.roll = "2d10 + " .. (words or HIGHEST.words)
+            end,
+        },
+    },
+    readBodies = function(behavior)
+        local bodies = {}
+        for i, bodyId in ipairs(TIER_BODIES) do
+            bodies[bodyId] = Block.TierInstances(rawget(behavior, "tiers")[i])
+        end
+        return bodies
+    end,
+    writeBodies = function(behavior, bodies)
+        local tiers = rawget(behavior, "tiers")
+        if type(tiers) ~= "table" then
+            tiers = {}
+            behavior.tiers = tiers
+        end
+        for i, bodyId in ipairs(TIER_BODIES) do
+            local text = Block.TierText(bodies[bodyId])
+            if tiers[i] ~= text then
+                tiers[i] = text
+            end
+        end
+    end,
+}
+
+--- The tier text of a power roll block's tiers, for the ability card.
+--- @param instance BlockInstance a placed "ability.powerroll"
+--- @return string[]
+function ActivatedAbilityPowerRollBehavior.BlockTierTexts(instance)
+    local result = {}
+    for i, bodyId in ipairs(TIER_BODIES) do
+        result[i] = Block.TierText((instance.bodies or {})[bodyId])
+    end
+    return result
+end
+
+--- The roll's characteristic as a word, for the ability card ("Might").
+--- @param instance BlockInstance a placed "ability.powerroll"
+--- @return string
+function ActivatedAbilityPowerRollBehavior.BlockRollWord(instance)
+    local value = (instance.values or {}).stat
+    return _statWords(value) or (value ~= nil and tostring(value)) or "?"
+end
+
+--Tier blocks. Their values are the tier grammar's, except damage, whose
+--amount reads as one formula ("3 + M") and is written back as words.
+
+--- The amount of a damage segment as one formula: "3 + M", "{2*Reason}", "5 + M or A".
+--- @param values table damage, formulaDamage or kitDamage values
+--- @return string
+local function _damageAmount(values)
+    if values.formula ~= nil then
+        return "{" .. tostring(values.formula) .. "}"
+    end
+    local amount = tostring(values.base or "0")
+    if type(values.characteristics) == "table" then
+        local letters = values.characteristics
+        if #letters <= 2 then
+            amount = amount .. " + " .. table.concat(letters, " or ")
+        else
+            amount = amount .. " + " .. table.concat(letters, ", ", 1, #letters - 1) .. ", or " .. letters[#letters]
+        end
+    elseif values.characteristic ~= nil then
+        amount = amount .. " + " .. tostring(values.characteristic)
+    end
+    return amount
+end
+
+--- @param values table
+--- @return table
+local function _damageFrom(values)
+    return { amount = _damageAmount(values), damageType = values.damageType or "untyped" }
+end
+
+--- @param values table
+--- @param added boolean
+--- @return string
+local function _damageWords(values, added)
+    local typeWords = ""
+    if values.damageType ~= nil and values.damageType ~= "untyped" then
+        typeWords = values.damageType .. " "
+    end
+    return tostring(values.amount) .. " " .. typeWords .. "damage" .. (added and " (added)" or "")
+end
+
+--- The damage types, as slot options; untyped reads as nothing.
+--- @return {id: string, text: string}[]
+local function _damageTypeOptions()
+    local result = { { id = "untyped", text = "" } }
+    for _, damageType in ipairs(Block.DamageTypes()) do
+        result[#result + 1] = { id = damageType, text = damageType }
+    end
+    return result
+end
+
+local DAMAGE_KINDS = { "damage", "formulaDamage", "kitDamage" }
+--The kinds of tier damage amount, as the book writes them (one per kind, not per value).
+local DAMAGE_KINDS_OF_AMOUNT = {
+    { name = "A number", example = "3", value = "3" },
+    { name = "A number plus a characteristic", example = "3 + M", value = "3 + M" },
+    { name = "Plus a choice of characteristics", example = "3 + M or A", value = "3 + M or A" },
+    { name = "A formula", example = "{2 * Reason}", value = "{2 * Reason}" },
+}
+
+Block.RegisterBlock{
+    id = "tier.damage",
+    family = "step",
+    group = "harm",
+    label = "Deal damage",
+    --the same block as the ordinary "Deal damage": the shelf shows one, and it becomes this inside a power roll.
+    variantOf = "ability.damage",
+    desc = "Deal damage to each target, or to you.",
+    sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage" },
+    slots = {
+        amount = { kind = "formula", style = "formula", default = "2 + M", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Damage", help = "How much damage this result deals.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        damageType = { kind = "choice", default = "untyped", options = _damageTypeOptions, empty = "+ type" },
+    },
+    fits = { "tier" },
+    order = 110,
+    tier = {
+        kinds = DAMAGE_KINDS,
+        accepts = function(values) return not values.added end,
+        from = _damageFrom,
+        words = function(values) return _damageWords(values, false) end,
+    },
+}
+
+Block.RegisterBlock{
+    id = "tier.addeddamage",
+    family = "step",
+    group = "harm",
+    label = "Extra damage",
+    desc = "Damage added to the ability's damage on this tier.",
+    sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage (added)" },
+    slots = {
+        amount = { kind = "formula", style = "formula", default = "2", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Extra damage", help = "How much damage this result adds.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        damageType = { kind = "choice", default = "untyped", options = _damageTypeOptions, empty = "+ type" },
+    },
+    fits = { "tier" },
+    order = 115,
+    tier = {
+        kinds = DAMAGE_KINDS,
+        accepts = function(values) return values.added == true end,
+        from = _damageFrom,
+        words = function(values) return _damageWords(values, true) end,
+    },
+}
+
+--The kinds of forced movement distance the tier text takes: a number or a formula.
+local FORCED_KINDS_OF_DISTANCE = {
+    { name = "A number", example = "2", value = "2" },
+    { name = "A formula", example = "{Might}", value = "{Might}" },
+}
+
+Block.RegisterBlock{
+    id = "tier.forced",
+    family = "step",
+    group = "conditions",
+    label = "Forced movement",
+    desc = "Push, pull or slide the target.",
+    sentence = { { slot = "movement" }, " ", { slot = "distance" } },
+    slots = {
+        movement = {
+            kind = "choice",
+            default = "push",
+            options = {
+                { id = "push", text = "push" },
+                { id = "pull", text = "pull" },
+                { id = "slide", text = "slide" },
+                { id = "vertical push", text = "vertical push" },
+                { id = "vertical pull", text = "vertical pull" },
+                { id = "vertical slide", text = "vertical slide" },
+                { id = "vertical push straight up", text = "vertical push straight up" },
+            },
+        },
+        distance = { kind = "formula", style = "formula", default = "1", kinds = FORCED_KINDS_OF_DISTANCE, title = "Distance", help = "How many squares the target is moved.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stability is the target's." },
+    },
+    fits = { "tier" },
+    order = 120,
+    tier = {
+        kinds = { "forced" },
+        --the tier text takes a number or a {formula}, so a typed formula is put in braces.
+        words = function(values)
+            local distance = trim(tostring(values.distance or "1"))
+            if tonumber(distance) == nil and not string.match(distance, "^%b{}$") then
+                distance = "{" .. distance .. "}"
+            end
+            return tostring(values.movement) .. " " .. distance
+        end,
+    },
+}
+
+--- The conditions, riders or effects the tier grammar knows, as slot options.
+--- @param lookup string a Block.TierLookups key
+--- @param none? {id: string, text: string} an option for nothing, first
+--- @return fun(): {id: string, text: string}[]
+local function _lookupOptions(lookup, none)
+    return function()
+        local result = {}
+        local ok, rows = pcall(Block.TierLookups[lookup])
+        for _, row in ipairs(ok and rows or {}) do
+            local text = row.name or row.words
+            if type(text) == "string" then
+                result[#result + 1] = { id = row.id, text = string.lower(text) }
+            end
+        end
+        table.sort(result, function(a, b) return a.text < b.text end)
+        if none ~= nil then
+            table.insert(result, 1, none)
+        end
+        return result
+    end
+end
+
+local TIER_DURATIONS = {
+    { id = "none", text = "" },
+    { id = "save ends", text = "(save ends)" },
+    { id = "EoT", text = "(EoT)" },
+    { id = "EoE", text = "(EoE)" },
+}
+
+Block.RegisterBlock{
+    id = "tier.condition",
+    family = "step",
+    group = "conditions",
+    label = "Apply condition",
+    desc = "Give the target a condition, such as slowed or prone, until it saves or for a set time.",
+    sentence = { { slot = "condition" }, " ", { slot = "rider" }, " ", { slot = "duration" } },
+    slots = {
+        condition = { kind = "choice", default = "", options = _lookupOptions("conditions") },
+        rider = { kind = "choice", default = "none", options = _lookupOptions("riders", { id = "none", text = "" }), empty = "+ rider" },
+        duration = { kind = "choice", default = "save ends", options = TIER_DURATIONS, empty = "+ duration" },
+    },
+    fits = { "tier" },
+    order = 130,
+    tier = {
+        kinds = { "condition" },
+        from = function(values)
+            return { condition = values.condition, rider = values.rider or "none", duration = values.duration or "none" }
+        end,
+        words = function(values)
+            local rule = Block.GetTierRule("condition")
+            return rule ~= nil and rule.compile{
+                condition = values.condition,
+                rider = values.rider ~= "none" and values.rider or nil,
+                duration = values.duration ~= "none" and values.duration or nil,
+            } or ""
+        end,
+    },
+}
+
+Block.RegisterBlock{
+    id = "tier.effect",
+    family = "step",
+    group = "effects",
+    label = "Ongoing effect",
+    desc = "One of the compendium's ongoing effects: burning, hexed, a buff...",
+    sentence = { { slot = "effect" }, " ", { slot = "duration" } },
+    slots = {
+        effect = { kind = "choice", default = "", options = _lookupOptions("effects") },
+        duration = { kind = "choice", default = "save ends", options = { TIER_DURATIONS[2], TIER_DURATIONS[3], TIER_DURATIONS[4] } },
+    },
+    fits = { "tier" },
+    order = 140,
+    tier = { kinds = { "effect" } },
+}
+
+Block.RegisterBlock{
+    id = "tier.potency",
+    family = "step",
+    group = "potency",
+    label = "Potency",
+    desc = "Results inside only apply if the target's characteristic is below the potency, as in M < AVERAGE on a card.",
+    sentence = { "if ", { slot = "characteristic" }, " < ", { slot = "threshold" } },
+    slots = {
+        characteristic = {
+            kind = "choice",
+            default = "M",
+            options = { { id = "M", text = "M" }, { id = "A", text = "A" }, { id = "R", text = "R" }, { id = "I", text = "I" }, { id = "P", text = "P" } },
+        },
+        threshold = {
+            kind = "choice",
+            default = "weak",
+            options = { { id = "weak", text = "weak" }, { id = "average", text = "average" }, { id = "strong", text = "strong" } },
+        },
+    },
+    bodies = { { id = "inner", fits = "tier", max = 1 } },
+    fits = { "tier" },
+    order = 150,
+    tier = { kinds = { "potency" } },
+}
+
+Block.RegisterBlock{
+    id = "tier.surges",
+    family = "step",
+    group = "help",
+    label = "Gain surges",
+    desc = "The target gains surges.",
+    sentence = { "the target gains ", { slot = "count" }, " surges" },
+    slots = { count = { kind = "number", default = 1 } },
+    fits = { "tier" },
+    order = 160,
+    tier = { kinds = { "surges" } },
+}
+
+Block.RegisterBlock{
+    id = "tier.both",
+    family = "step",
+    group = "logic",
+    label = "Both",
+    desc = "Two results joined by \"and\".",
+    sentence = { { text = "Both", bold = true } },
+    slots = {},
+    bodies = { { id = "first", fits = "tier", max = 1 }, { id = "second", fits = "tier", max = 1 } },
+    fits = { "tier" },
+    shelf = false,
+    order = 170,
+    tier = { kinds = { "both" } },
+}
+
+Block.RegisterBlock{
+    id = "tier.note",
+    family = "step",
+    group = "display",
+    label = "Card text only",
+    desc = "Words on the card that nothing automates, such as a narrative result.",
+    sentence = { { slot = "text" } },
+    slots = { text = { kind = "text", default = "" } },
+    tag = "Text",
+    italic = true,
+    fits = { "tier" },
+    order = 180,
+    tier = { kinds = { "note" } },
+}
+
+--Words no tier block reads: kept as written, and still applied by the game's
+--own reading of the tier.
+Block.RegisterBlock{
+    id = Block.TIER_TEXT_BLOCK,
+    unread = true,
+    family = "step",
+    group = "advanced",
+    label = "Tier words",
+    desc = "Tier words no block reads yet. They are kept as written.",
+    sentence = { { slot = "text" } },
+    slots = { text = { kind = "text", default = "" } },
+    tag = "Words",
+    italic = true,
+    shelf = false,
+    fits = { "tier" },
+    order = 190,
+    tier = { kinds = { "todo", "empty" } },
+}

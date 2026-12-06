@@ -1476,6 +1476,55 @@ function SetObjectAtPath(obj, path, value)
     return true
 end
 
+--- Every path inside obj to a table holding this guid (not only the first).
+--- @param guid string
+--- @param obj table
+--- @param path table the path to obj
+--- @param out table[] the paths found are added here
+local function CollectPathsByGuid(guid, obj, path, out)
+    if rawget(obj, "guid") == guid or rawget(obj, "id") == guid then
+        out[#out + 1] = { table.unpack(path) }
+    end
+    if #path >= 16 then
+        return
+    end
+    for k, v in pairs(obj) do
+        if k ~= "_luaTable" and type(v) == "table" and not string.starts_with(tostring(k), "_tmp") then
+            path[#path + 1] = k
+            CollectPathsByGuid(guid, v, path, out)
+            path[#path] = nil
+        end
+    end
+end
+
+--- The compendium entry holding an object with this guid AND this name, for
+--- content where several objects share one guid (the free strikes carry Ray of
+--- Wrath's). Walks every table; use it only when the first match was the wrong one.
+--- @param guid string
+--- @param name string|nil
+--- @return nil|{tableid: string, key: string, path: table}
+function FindCompendiumSourceByGuidAndName(guid, name)
+    if guid == nil then
+        return nil
+    end
+    for _, tableid in ipairs(dmhub.GetTableTypes()) do
+        local t = dmhub.GetTable(tableid)
+        for key, obj in unhidden_pairs(t or {}) do
+            if type(obj) == "table" and not string.starts_with(tostring(key), "_tmp") then
+                local found = {}
+                CollectPathsByGuid(guid, obj, {}, found)
+                for _, path in ipairs(found) do
+                    local target = #path == 0 and obj or GetObjectAtPath(obj, path)
+                    if type(target) == "table" and (name == nil or rawget(target, "name") == name) then
+                        return { tableid = tableid, key = key, path = path }
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 --Tables that can own an ability, most likely first, so the common cases (class
 --features, band malice, kit signatures) don't walk every table in the game.
 local g_abilityOwnerTables = {

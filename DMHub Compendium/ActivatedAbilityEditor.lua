@@ -3945,6 +3945,92 @@ function ActivatedAbilityModifiersBehavior:EditorItems(parentPanel)
 end
 
 
+--Where the themed Edit Ability window was last left this session, so the next
+--one opens at the same place and size. gui.WindowResizePanel reads and writes
+--_tmp_location here, and the title bar's move writes it too.
+local g_abilityWindowPlacement = {
+	try_get = function(self, key)
+		return rawget(self, key)
+	end,
+}
+
+--The themed Edit Ability window: its size when first opened, the smallest it
+--can be resized to (a share of the screen, so it holds at any resolution), and
+--its size while minimized to just its title bar.
+local ABILITY_WINDOW = {
+	WIDTH = 1600,
+	HEIGHT = 1000,
+	MIN_SCREEN_SHARE = 0.75,
+	--the narrowest the Simple editor's page column may get beside its fixed shelf and
+	--side panel, and the window's edges around the columns.
+	MIN_PAGE_WIDTH = 300,
+	COLUMN_EDGES = 40,
+	MARGIN = 16,
+	TITLE_HEIGHT = 36,
+	MINIMIZED_WIDTH = 420,
+	MINIMIZED_HEIGHT = 38,
+}
+
+--The Font Size setting as a zoom on the floating window, while the icon rail is on:
+--the engine then holds text magnification at 1 and rail windows scale themselves
+--instead (PanelDocument.WindowUIScale, DocumentSystem.lua). 1 when off or unknown.
+--- @return number
+local function _abilityWindowScale()
+	local panelDocument = rawget(_G, "PanelDocument")
+	if panelDocument ~= nil and panelDocument.WindowUIScale ~= nil then
+		local ok, scale = pcall(panelDocument.WindowUIScale)
+		if ok and type(scale) == "number" and scale > 0 then
+			return scale
+		end
+	end
+	return 1
+end
+
+
+--- The theme colour for a token as "#rrggbb", or nil when it is not a colour.
+--- @param token string
+--- @return string|nil
+local function _tokenHex(token)
+	local hex = ThemeEngine.ResolveTokens(token)
+	if type(hex) ~= "string" or string.sub(hex, 1, 1) ~= "#" or #hex < 7 then
+		return nil
+	end
+	return string.sub(hex, 1, 7)
+end
+
+--- Frosts a floating window's backdrop, or makes it nearly solid, for the
+--- current settings (see the constants above). With on = false the window goes
+--- back to its framed surface (the Advanced editor's look).
+--- @param panel Panel
+--- @param on? boolean false to undo it
+local function _applyBackdrop(panel, on)
+	--frost and frostShared are engine fields the stubs do not list.
+	local any = panel --[[@as any]]
+	if on == false then
+		pcall(function()
+			any.frost = 0
+			any.frostShared = false
+		end)
+		panel:SetClass("framedPanel", true)
+		panel.selfStyle.bgimage = nil
+		panel.selfStyle.bgcolor = nil
+		panel.selfStyle.borderWidth = nil
+		panel.selfStyle.borderColor = nil
+		return
+	end
+	--a plain solid backdrop for the Simple editor's plates, in place of the framed surface.
+	panel:SetClass("framedPanel", false)
+	pcall(function()
+		any.frost = 0
+		any.frostShared = false
+	end)
+	--set on the panel itself: in its `style` table these would pass down to everything inside.
+	panel.selfStyle.bgimage = true
+	panel.selfStyle.bgcolor = _tokenHex("@bg") or "#0a0a0b"
+	panel.selfStyle.borderWidth = 1
+	panel.selfStyle.borderColor = _tokenHex("@borderSolid") or "#313134"
+end
+
 function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	options = options or {}
 
@@ -3964,6 +4050,62 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	-- editor keeps its original compact dialog dimensions.
 	local dialogWidth = themed and "100%" or 1200
 	local dialogHeight = themed and "100%" or 980
+
+	--The sectioned editor can be a window you move, resize and minimize, opening
+	--where the last one was left. It comes with the Simple editor (the Block
+	--Editor's developer setting); otherwise it fills the screen.
+	local floating = false
+	local blockEditor = rawget(_G, "BlockEditor")
+	if themed and blockEditor ~= nil then
+		pcall(function() floating = blockEditor.SimpleEnabled() == true end)
+	end
+	local dialogX, dialogY = nil, nil
+	local areaWidth, areaHeight = 1920, 1080
+	--the smallest the floating window can be resized to, set from the screen below.
+	local minWidth, minHeight = 0, 0
+	--the window's zoom (Font Size in rail mode): its size is worked out in zoomed units,
+	--so a 140% window still fits the screen; its place stays in screen units.
+	local windowScale = floating and _abilityWindowScale() or 1
+	if floating then
+		local root = gamehud ~= nil and gamehud.parentPanel or nil
+		if root ~= nil and root.valid then
+			areaWidth, areaHeight = root.renderedWidth / windowScale, root.renderedHeight / windowScale
+		end
+		local loc = g_abilityWindowPlacement:try_get("_tmp_location")
+		local maxWidth = math.max(1, areaWidth - 2 * ABILITY_WINDOW.MARGIN)
+		local maxHeight = math.max(1, areaHeight - 2 * ABILITY_WINDOW.MARGIN)
+		--the area is in UI units, so the share scales with resolution and UI scale alike.
+		minWidth = math.floor(areaWidth * ABILITY_WINDOW.MIN_SCREEN_SHARE)
+		--never so narrow that the Simple editor's page column is crushed between its
+		--fixed shelf and side panel (a zoomed window in rail mode has less room).
+		local editorStyles = rawget(_G, "BEStyles")
+		local sizes = editorStyles ~= nil and editorStyles.SIZES or nil
+		if sizes ~= nil and sizes.EDITOR_SHELF_WIDTH ~= nil and sizes.EDITOR_SIDE_WIDTH ~= nil then
+			--the columns as drawn: they grow with Font Size while the icon rail is off.
+			local shelf, side = sizes.EDITOR_SHELF_WIDTH, sizes.EDITOR_SIDE_WIDTH
+			if editorStyles.ColumnWidth ~= nil then
+				shelf = editorStyles.ColumnWidth("EDITOR_SHELF_WIDTH")
+				side = editorStyles.ColumnWidth("EDITOR_SIDE_WIDTH")
+			end
+			local columns = shelf + side + ABILITY_WINDOW.MIN_PAGE_WIDTH + ABILITY_WINDOW.COLUMN_EDGES
+			minWidth = math.max(minWidth, columns)
+		end
+		minWidth = math.min(maxWidth, minWidth)
+		minHeight = math.min(maxHeight, math.floor(areaHeight * ABILITY_WINDOW.MIN_SCREEN_SHARE))
+		--a size remembered from a smaller screen (or an older minimum) grows to fit.
+		dialogWidth = math.floor(clamp(loc ~= nil and loc.width or ABILITY_WINDOW.WIDTH, minWidth, maxWidth))
+		dialogHeight = math.floor(clamp(loc ~= nil and loc.height or ABILITY_WINDOW.HEIGHT, minHeight, maxHeight))
+		--the window takes (size x zoom) of the screen.
+		local screenWidth, screenHeight = areaWidth * windowScale, areaHeight * windowScale
+		local shownWidth, shownHeight = dialogWidth * windowScale, dialogHeight * windowScale
+		if loc ~= nil and loc.x ~= nil and loc.y ~= nil then
+			dialogX = math.floor(clamp(loc.x, 0, math.max(0, screenWidth - shownWidth)))
+			dialogY = math.floor(clamp(loc.y, 0, math.max(0, screenHeight - shownHeight)))
+		else
+			dialogX = math.floor((screenWidth - shownWidth) / 2)
+			dialogY = math.floor((screenHeight - shownHeight) / 2)
+		end
+	end
 
 	-- mainFormPanel hosts the editor body (classic or sectioned). When the
 	-- sectioned editor is active it fills the full-screen dialog minus
@@ -3995,6 +4137,14 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--args-copy loop below doesn't leak it onto the dialog panel.
 	local customTriggerContext = options.customTriggerContext
 	options.customTriggerContext = nil
+	--the record holding this ability (a trigger modifier), for the editor's Simple tab.
+	local owner = options.owner
+	options.owner = nil
+	--called with the modifier after the Simple editor changed its kind (ability <-> triggered
+	--ability): the dialog reopens on its new inner ability, then the opener is told.
+	local onKindChanged = options.onKindChanged
+	options.onKindChanged = nil
+	local kindChanged = nil
 
 
 	if options.hide ~= nil then
@@ -4023,15 +4173,20 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local deleteButton = nil
 	if options.delete ~= nil then
 		--we have a delete handler so show a delete button.
+		--floating, it sits in the title bar beside Save (small, as the other tools are);
+		--otherwise in the bottom row.
 		deleteButton = gui.Button{
-			classes = {"sizeL"},
+			classes = {floating and "sizeS" or "sizeL"},
 			styles = {
 				{
 					selectors = {"label"},
 					color = "red",
 				},
 			},
-			text = "DELETE",
+			text = floating and "Delete" or "DELETE",
+			width = floating and "auto" or nil,
+			hpad = floating and 14 or nil,
+			rmargin = floating and 8 or nil,
 			halign = "right",
 			valign = "center",
 			click = function(element)
@@ -4089,7 +4244,11 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			},
 		}
 
-	if options.add ~= nil then
+	--the floating window closes from its title bar and saves (or creates) with Save
+	--there, so it has no bottom row (but for Delete, when the opener offers it).
+	if floating then
+		--no bottom buttons
+	elseif options.add ~= nil then
 
 		closePanel:AddChild(gui.Button{
 			classes = {"sizeL"},
@@ -4120,16 +4279,19 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			text = 'Close',
 			events = {
 				click = function(element)
-					resultPanel.data.close()
+					resultPanel.data.askClose()
 				end,
 			},
 		})
 
 	end
 
-	if deleteButton ~= nil then
+	if deleteButton ~= nil and not floating then
 		closePanel:AddChild(deleteButton)
 	end
+	--the floating window has no bottom row: Delete is in its title bar.
+	local hasBottomRow = not floating
+	closePanel:SetClass("collapsed", not hasBottomRow)
 
 	local titleLabel = gui.Label{
 		classes = themed and {"compendiumDialogTitle"} or nil,
@@ -4143,7 +4305,284 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		color = (not themed) and 'white' or nil,
 		fontFace = themed and "Berling" or nil,
 		fontSize = 28,
+		interactable = false,
 	}
+
+	--Themed mode: the title sits in a bar that moves the window when dragged,
+	--with a button that minimizes the window to the bar and restores it.
+	--- @type Panel|nil
+	local resizeOverlay = nil
+	--- @type Panel|nil
+	local minimizeButton = nil
+	local function GetWindow()
+		return resultPanel
+	end
+
+	--in the floating window's title bar: the editor's subtitle and its Simple / Advanced toggle.
+	--- @type Panel|nil
+	local headerSlot = nil
+	--the name the editor gave the title bar (adoptEditor), in place of the dialog's title.
+	--- @type string|nil
+	local headerTitle = nil
+	--beside the window buttons: the tab's Undo, Redo and Save.
+	--- @type Panel|nil
+	local toolsSlot = nil
+	--a new ability (options.add) joins its owner at its first Save ("add"); every Save after
+	--that, and every Save of an existing ability, fires "saved" so the opener can upload now.
+	--The window stays open after a Save.
+	local added = false
+	--the record the window shows now (a kind switch shows another), for its live name.
+	local shownItem = activatedAbility
+	local minimizer = gui.WindowMinimizer(GetWindow, {
+		width = ABILITY_WINDOW.MINIMIZED_WIDTH,
+		height = ABILITY_WINDOW.MINIMIZED_HEIGHT,
+		margin = ABILITY_WINDOW.MARGIN,
+		onChange = function(on)
+			--minimized, the bar names the ability, so several minimized windows can be told apart.
+			titleLabel:FireEvent("refreshName")
+			--minimized, the bar is just the name and the window buttons.
+			if headerSlot ~= nil and headerSlot.valid then
+				headerSlot:SetClass("collapsed", on)
+			end
+			if toolsSlot ~= nil and toolsSlot.valid then
+				toolsSlot:SetClass("collapsed", on)
+			end
+			if floating and deleteButton ~= nil and deleteButton.valid then
+				deleteButton:SetClass("collapsed", on)
+			end
+			mainFormPanel:SetClass("collapsed", on)
+			closePanel:SetClass("collapsed", on or not hasBottomRow)
+			if resizeOverlay ~= nil then
+				resizeOverlay:SetClass("collapsed", on)
+			end
+			--the minimize cell's glyph becomes "restore" while minimized.
+			if minimizeButton ~= nil and minimizeButton.children[1] ~= nil then
+				minimizeButton.children[1].bgimage = on and "window-chrome/chrome-restore.png" or "window-chrome/chrome-minimize.png"
+			end
+		end,
+	})
+
+	--- @param on boolean
+	local function SetMinimized(on)
+		minimizer.Set(on)
+	end
+
+	local function SavePlacement()
+		if minimizer.IsMinimized() then
+			return
+		end
+		local w, h = gui.WindowSize(resultPanel)
+		g_abilityWindowPlacement._tmp_location = {
+			x = resultPanel.x,
+			y = resultPanel.y,
+			width = w,
+			height = h,
+			moved = true,
+		}
+	end
+
+	--Floating, the window wears the map and character windows' title bar
+	--(Tabletop.lua's titlebar and WindowControl): the title on the left, then
+	--minimize, maximize and close cells on the right. The bar drags the window;
+	--a double-click minimizes it.
+	local titleBar = titleLabel
+	if floating then
+		--the large centred title is not used here; drop it so it is not left unattached.
+		titleLabel:DestroySelf()
+		titleLabel = gui.Label{
+			classes = {"abilityWindowTitle"},
+			text = title,
+			width = "auto",
+			height = "auto",
+			valign = "center",
+			lmargin = 12,
+			textWrap = false,
+			interactable = false,
+			--the bar names the ability as it is now (renames follow), once an editor
+			--gave it a name or while minimized; otherwise the dialog's title.
+			refreshName = function(element)
+				local name = nil
+				pcall(function() name = shownItem.name end)
+				local useName = (headerTitle ~= nil or minimizer.IsMinimized()) and type(name) == "string" and name ~= ""
+				local text = useName and name or title
+				if element.text ~= text then
+					element.text = text
+				end
+			end,
+			thinkTime = 0.5,
+			think = function(element)
+				element:FireEvent("refreshName")
+			end,
+		}
+		--- A caption cell, as the map window's: a glyph in a full-height cell
+		--- that lights under the pointer (red for close).
+		--- @return Panel
+		local function Control(icon, tip, press, danger)
+			return gui.Panel{
+				classes = {"abilityWindowControl", danger and "abilityWindowControlDanger" or nil},
+				bgimage = true,
+				width = 36,
+				height = "100%",
+				valign = "center",
+				swallowPress = true,
+				press = press,
+				linger = function(element)
+					gui.Tooltip(type(tip) == "function" and tip() or tip)(element)
+				end,
+				gui.Panel{
+					classes = {"abilityWindowControlIcon", danger and "abilityWindowControlIconDanger" or nil},
+					bgimage = icon,
+					width = 14,
+					height = 14,
+					halign = "center",
+					valign = "center",
+					interactable = false,
+				},
+			}
+		end
+
+		--maximize fills the screen area and restores the size and place it had.
+		--- @type {x: number, y: number, width: number, height: number}|nil
+		local maximizedFrom = nil
+		local function ToggleMaximize()
+			if minimizer.IsMinimized() then
+				minimizer.Set(false)
+			end
+			local w, h = gui.WindowSize(resultPanel)
+			local rect
+			if maximizedFrom == nil then
+				maximizedFrom = { x = resultPanel.x, y = resultPanel.y, width = w, height = h }
+				rect = { x = 0, y = 0, width = areaWidth, height = areaHeight }
+			else
+				rect = maximizedFrom
+				maximizedFrom = nil
+			end
+			resultPanel.selfStyle.width = rect.width
+			resultPanel.selfStyle.height = rect.height
+			resultPanel.x = rect.x
+			resultPanel.y = rect.y
+			--the resize handles follow size changes only through this event.
+			if resizeOverlay ~= nil and resizeOverlay.valid then
+				resizeOverlay:FireEventTree("resize", nil, { deltax = rect.width - w, deltay = rect.height - h })
+			end
+		end
+
+		minimizeButton = Control("window-chrome/chrome-minimize.png", function()
+			return minimizer.IsMinimized() and "Restore" or "Minimize"
+		end, function(element)
+			minimizer.Toggle()
+		end)
+		local maximizeButton = Control("window-chrome/chrome-maximize.png", function()
+			return maximizedFrom ~= nil and "Restore" or "Maximize"
+		end, function(element)
+			ToggleMaximize()
+		end)
+		--the x asks first when there are unsaved changes (askClose), and a new
+		--ability not yet added asks whether to add it.
+		local closeButton = Control("window-chrome/chrome-close.png", "Close", function(element)
+			resultPanel.data.askClose()
+		end, true)
+		local barArgs = {
+			classes = {"abilityWindowHeader"},
+			width = "100%",
+			height = ABILITY_WINDOW.TITLE_HEIGHT,
+			halign = "center",
+			valign = "top",
+			flow = "horizontal",
+			bgimage = true,
+			draggable = true,
+			dragMove = false,
+			doubleclick = function(element)
+				minimizer.Toggle()
+			end,
+			--the theme's own rules first (the Simple / Advanced toggle needs them: a panel's
+			--styles replace what it inherits), then the map window's title bar colours
+			--(Tabletop.lua g_titleStyles).
+			styles = { ThemeEngine.GetStyles(), ThemeEngine.MergeTokens({
+				{
+					selectors = {"abilityWindowHeader"},
+					bgcolor = "@bgAlt",
+				},
+				{
+					selectors = {"label", "abilityWindowTitle"},
+					fontSize = 14,
+					bold = true,
+					color = "@fgStrong",
+				},
+				{
+					selectors = {"label", "abilityWindowSubtitle"},
+					fontSize = 14,
+					italics = true,
+					color = "@fgMuted",
+				},
+				{
+					selectors = {"abilityWindowControl"},
+					bgcolor = "clear",
+				},
+				{
+					selectors = {"abilityWindowControl", "hover"},
+					bgcolor = "#ffffff1f",
+				},
+				{
+					selectors = {"abilityWindowControl", "press"},
+					bgcolor = "#ffffff33",
+				},
+				{
+					selectors = {"abilityWindowControlDanger", "hover"},
+					bgcolor = "#c42b1c",
+				},
+				{
+					selectors = {"abilityWindowControlIcon"},
+					bgcolor = "#d4d4d4",
+				},
+				{
+					selectors = {"abilityWindowControlIconDanger", "parent:hover"},
+					bgcolor = "#ffffff",
+				},
+			}) --[[@as table[] ]] },
+			titleLabel,
+			(function()
+				--right after the name, so the toggle reads as part of the title.
+				headerSlot = gui.Panel{
+					width = "auto",
+					height = "100%",
+					halign = "left",
+					lmargin = 24,
+					valign = "center",
+					flow = "horizontal",
+				}
+				return headerSlot
+			end)(),
+			gui.Panel{
+				width = "auto",
+				height = "100%",
+				halign = "right",
+				flow = "horizontal",
+				(function()
+					toolsSlot = gui.Panel{
+						width = "auto",
+						height = "100%",
+						valign = "center",
+						flow = "horizontal",
+						rmargin = 8,
+					}
+					return toolsSlot
+				end)(),
+				--Delete when the opener offers it (an empty panel holds its place, so the
+				--window buttons after it are not lost from the list).
+				deleteButton or gui.Panel{ classes = {"collapsed"} },
+				minimizeButton,
+				maximizeButton,
+				closeButton,
+			},
+		}
+		for name, handler in pairs(gui.WindowMoveEvents(GetWindow, { barHeight = ABILITY_WINDOW.TITLE_HEIGHT, onMoved = SavePlacement })) do
+			barArgs[name] = handler
+		end
+		titleBar = gui.Panel(barArgs)
+		--the form fills the window under the header, less the button row.
+		mainFormPanel.selfStyle.height = hasBottomRow and "100%-64" or "100%"
+	end
 
 	-- Themed overrides that beat the base Styles.Panel and prettyButton
 	-- defaults. Applied only when the sectioned editor is active.
@@ -4190,9 +4629,13 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			bgcolor = (not themed) and 'white' or nil,
 			width = dialogWidth,
 			height = dialogHeight,
-			halign = 'center',
-			valign = 'center',
+			--a floating window is placed by x/y from the top left, as
+			--gui.WindowResizePanel needs.
+			halign = floating and 'left' or 'center',
+			valign = floating and 'top' or 'center',
 		},
+		x = dialogX,
+		y = dialogY,
 
 		classes = {"framedPanel"},
 		styles = themeStyles,
@@ -4200,33 +4643,225 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 
 		floating = true,
 
+		--the Font Size zoom in rail mode, kept current while the window is open (as rail
+		--document windows do: DocumentSystem.lua setWindowScale). Applied on the attached
+		--window, pinned at its top-left corner so it grows down and right.
+		thinkTime = 0.2,
+		think = function(element)
+			if not floating then
+				return
+			end
+			local scale = _abilityWindowScale()
+			if element.data.windowScale == scale then
+				return
+			end
+			element.data.windowScale = scale
+			element.selfStyle.pivot = {x = 0, y = 1}
+			element.selfStyle.uiscale = scale
+		end,
+
 		captureEscape = true,
 		escapePriority = EscapePriority.EXIT_MODAL_DIALOG,
 		escape = function(element)
-			element.data.close()
+			element.data.askClose()
 		end,
 
 		data = {
 			show = function(editItem)
 				newItem = nil
+				shownItem = editItem
 
 				-- C6b: forward options.reopen to the inner editor.
 				-- Triggered ability editor reads this to surface an
 				-- "Open Editor" button on its Test Trigger popout that
 				-- re-navigates the user to the original entry point.
 				-- Other GenerateEditor variants ignore the field.
-				mainFormPanel.children = {
-					editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext}),
-				}
+				local editorPanel = editItem:GenerateEditor({reopen = options.reopen, hideEffectsSection = hideEffectsSection, customTriggerContext = customTriggerContext, owner = owner, kindChanged = kindChanged})
+				mainFormPanel.children = { editorPanel }
+				SetMinimized(false)
+				resultPanel.data.adoptEditor(editorPanel)
 
 			end,
+			--The ability editor calls this when its tab changes (AbilityEditor.lua):
+			--true while a view with its own plates (the Simple tab) shows.
+			setBackdrop = function(seeThrough)
+				if floating and resultPanel ~= nil and resultPanel.valid then
+					_applyBackdrop(resultPanel, seeThrough == true)
+					--the Simple tab fills the window right up to the header; the Advanced
+					--form keeps a margin inside its frame.
+					local content = resultPanel:Get("abilityWindowContent")
+					if content ~= nil then
+						content.selfStyle.width = seeThrough and "100%" or "96%"
+						content.selfStyle.height = string.format("100%%-%d", ABILITY_WINDOW.TITLE_HEIGHT + (seeThrough and 0 or 8))
+					end
+				end
+			end,
+			--A Save in the editor (AbilityEditor.lua's view body): a new ability joins its
+			--owner ("add") the first time; later Saves, and an existing ability's, fire
+			--"saved" so the opener uploads what is saved so far. The window stays open.
+			editorSaved = function()
+				if resultPanel == nil or not resultPanel.valid then
+					return
+				end
+				if options.add ~= nil and not added then
+					added = true
+					resultPanel:FireEvent("add")
+				else
+					resultPanel:FireEvent("saved")
+				end
+				titleLabel:FireEvent("refreshName")
+			end,
+			--The editor shown (first, and after each tab change, from AbilityEditor.lua):
+			--its subtitle and tab toggle go in the title bar, and a view's tab
+			--(the Simple tab) gets the frosted backdrop.
+			adoptEditor = function(editorPanel)
+				if editorPanel == nil or resultPanel == nil or not resultPanel.valid then
+					return
+				end
+				resultPanel.data.setBackdrop(editorPanel:HasClass("nae-see"))
+				if headerSlot == nil or not headerSlot.valid then
+					return
+				end
+				local parts = nil
+				local data = editorPanel.data
+				if type(data) == "table" and data.headerParts ~= nil then
+					parts = data.headerParts()
+				end
+				if parts == nil then
+					headerSlot.children = {}
+					return
+				end
+				--the bar names what is being edited, where it said "Edit Ability".
+				if type(parts.title) == "string" and parts.title ~= "" then
+					headerTitle = parts.title
+					titleLabel:FireEvent("refreshName")
+				end
+				headerSlot.children = {
+					gui.Label{
+						classes = {"abilityWindowSubtitle"},
+						text = parts.subtitle,
+						width = "auto",
+						height = "auto",
+						valign = "center",
+						rmargin = 16,
+						textWrap = false,
+						interactable = false,
+					},
+					parts.toggle,
+				}
+				if toolsSlot ~= nil and toolsSlot.valid then
+					if parts.tools ~= nil then
+						toolsSlot.children = { parts.tools }
+					elseif options.add ~= nil then
+						--a tab with no Save of its own (the Advanced editor) on a new ability:
+						--Save adds it now, and later Saves upload it.
+						toolsSlot.children = {
+							gui.Button{
+								classes = {"sizeS"},
+								width = "auto",
+								hpad = 14,
+								valign = "center",
+								text = "Save",
+								click = function(element)
+									resultPanel.data.editorSaved()
+								end,
+							},
+						}
+					else
+						toolsSlot.children = {}
+					end
+				end
+			end,
 			close = function()
+				--a new ability already added: what was changed since its last Save (the
+				--Advanced tab writes in place, with no Save of its own) goes up now.
+				if options.add ~= nil and added then
+					resultPanel:FireEvent("saved")
+				end
 				resultPanel:FireEvent("close")
 				resultPanel:DestroySelf()
 			end,
+			--Closes, but first lets an editor inside with unsaved changes (the
+			--Simple tab) ask "Save your changes?"; it closes once the author chooses.
+			askClose = function()
+				local function Finish()
+					if resultPanel ~= nil and resultPanel.valid then
+						--a new ability closed without saving is not added.
+						if options.add ~= nil and not added then
+							resultPanel:FireEvent("cancel")
+						end
+						resultPanel.data.close()
+					end
+				end
+				local ask = { handled = false, proceed = function()
+					if resultPanel == nil or not resultPanel.valid then
+						return
+					end
+					--a new ability not yet added (the Advanced tab writes into it with no
+					--Save of its own, and an untouched one has nothing to save) asks
+					--whether to add it, as the Create and Cancel buttons did.
+					if options.add == nil or added then
+						Finish()
+						return
+					end
+					gamehud:ModalDialog{
+						title = "Add this ability?",
+						width = 560,
+						height = 240,
+						flow = "vertical",
+						buttonsHalign = "center",
+						buttons = {
+							{
+								text = "Add",
+								click = function()
+									resultPanel.data.editorSaved()
+									resultPanel.data.close()
+								end,
+							},
+							{ text = "Discard", click = Finish },
+							{ text = "Keep editing", escapeActivates = true },
+						},
+						children = {
+							gui.Label{
+								--fixed width: the dialog body sizes to its content.
+								width = 500,
+								height = "auto",
+								halign = "center",
+								valign = "center",
+								textAlignment = "center",
+								text = "This new ability has not been added yet. Add it, or discard it?",
+							},
+						},
+					}
+				end }
+				resultPanel:FireEventTree("beforeClose", ask)
+				if not ask.handled then
+					ask.proceed()
+				end
+			end,
 		},
 
-		children = {
+		--floating: the header across the top, the form under it; otherwise the
+		--title sits inside the centred content.
+		children = floating and {
+			titleBar,
+			gui.Panel{
+				id = 'abilityWindowContent',
+				styles = {
+					{
+						halign = 'center',
+						valign = 'bottom',
+						width = '96%',
+						height = string.format("100%%-%d", ABILITY_WINDOW.TITLE_HEIGHT + 8),
+						flow = 'vertical',
+					},
+				},
+				children = {
+					mainFormPanel,
+					closePanel,
+				},
+			},
+		} or {
 
 			gui.Panel{
 				id = 'content',
@@ -4240,7 +4875,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					},
 				},
 				children = {
-					titleLabel,
+					titleBar,
 					mainFormPanel,
 					closePanel,
 
@@ -4249,11 +4884,37 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		},
 	}
 
+	--resize handles on every edge; last, so they sit above the content.
+	if floating then
+		resizeOverlay = gui.WindowResizePanel(g_abilityWindowPlacement, dialogWidth, dialogHeight, {
+			minWidth = minWidth,
+			minHeight = minHeight,
+		})
+		args.children[#args.children + 1] = resizeOverlay
+	end
+
 	for k,option in pairs(options) do
 		args[k] = option
 	end
 
 	resultPanel = gui.Panel(args)
+
+	--after a kind-changing Save the modifier holds a different inner ability: show that one.
+	kindChanged = function(modifier)
+		local inner = rawget(modifier, "triggeredAbility") or rawget(modifier, "activatedAbility")
+		--a type with no inner ability (a power roll trigger) gives the dialog its own item.
+		local typeInfo = CharacterModifier.TypeInfo[rawget(modifier, "behavior") or ""]
+		if inner == nil and typeInfo ~= nil and typeInfo.dialogItem ~= nil then
+			inner = typeInfo.dialogItem(modifier)
+		end
+		if inner ~= nil and resultPanel ~= nil and resultPanel.valid then
+			owner = modifier
+			resultPanel.data.show(inner)
+		end
+		if onKindChanged ~= nil then
+			onKindChanged(modifier)
+		end
+	end
 
 	resultPanel.data.show(activatedAbility)
 
@@ -4268,8 +4929,10 @@ local g_abilitySourceCache = {}
 
 --Turns a cached source record back into the stored ability and the top-level
 --compendium entry holding it. Returns nil if the compendium has changed such
---that the record no longer points at this ability.
-local function ResolveAbilitySource(source, abilityGuid)
+--that the record no longer points at this ability. With a name, the stored
+--ability must also be called that: some content shares one guid between
+--different abilities (the free strikes carry Ray of Wrath's).
+local function ResolveAbilitySource(source, abilityGuid, abilityName)
 	if source == nil then
 		return nil, nil
 	end
@@ -4292,6 +4955,9 @@ local function ResolveAbilitySource(source, abilityGuid)
 	if not matches then
 		return nil, nil
 	end
+	if abilityName ~= nil and rawget(ability, "name") ~= abilityName then
+		return nil, nil
+	end
 
 	return ability, item
 end
@@ -4305,25 +4971,35 @@ function ActivatedAbility:FindCompendiumSource()
 	if guid == nil then
 		return nil
 	end
+	local name = self:try_get("name")
 
-	local cached = g_abilitySourceCache[guid]
+	--cached per guid and name: two abilities sharing a guid each find their own.
+	local cacheKey = guid .. "|" .. tostring(name)
+	local cached = g_abilitySourceCache[cacheKey]
 	if cached ~= nil then
 		if cached == false then
 			return nil
 		end
-		if ResolveAbilitySource(cached, guid) ~= nil then
+		if ResolveAbilitySource(cached, guid, name) ~= nil then
 			return cached
 		end
 	end
 
+	--the usual case: the first entry holding the guid holds this very ability.
+	local source = nil
 	local item, tableid, key, path = FindCompendiumItemOwningGuid(guid)
-	if item == nil then
-		g_abilitySourceCache[guid] = false
-		return nil
+	if item ~= nil then
+		local candidate = { tableid = tableid, key = key, path = path }
+		if ResolveAbilitySource(candidate, guid, name) ~= nil then
+			source = candidate
+		end
+	end
+	--otherwise another ability shares the guid: look at every holder of it for one with this name.
+	if source == nil and item ~= nil then
+		source = FindCompendiumSourceByGuidAndName(guid, name)
 	end
 
-	local source = { tableid = tableid, key = key, path = path }
-	g_abilitySourceCache[guid] = source
+	g_abilitySourceCache[cacheKey] = source or false
 	return source
 end
 
@@ -4335,7 +5011,7 @@ end
 function ActivatedAbility:ShowEditCompendiumSourceDialog(parentElement)
 	local guid = self:try_get("guid")
 	local source = self:FindCompendiumSource()
-	local original, item = ResolveAbilitySource(source, guid)
+	local original, item = ResolveAbilitySource(source, guid, self:try_get("name"))
 
 	if original == nil then
 		gui.ModalMessage{

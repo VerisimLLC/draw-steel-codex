@@ -2,8 +2,7 @@ local mod = dmhub.GetModLoading()
 
 --[[
  Block: the data behind the block editors (the "Simple" editors for abilities,
- triggered abilities, classes, ...). Design: BLOCK_EDITOR_IMPLEMENTATION_PLAN.md
- section 2, and the decision ledger in BLOCK_EDITOR_FRAMEWORK.md.
+ triggered abilities, classes, ...).
 
  This file holds registries only. It has no gui and loads before the game
  rules, so a rules file can declare a block beside the game type it describes:
@@ -101,7 +100,7 @@ local mod = dmhub.GetModLoading()
 --- @field when? fun(values: table): boolean shows the row only while this is true (a count only once there is a limit)
 --- @field hint? string what the row means, behind an "i" at its end
 
---- One section of a host's page (plan section 6).
+--- One section of a host's page.
 --- @class BlockHostSection
 --- @field id string
 --- @field title string
@@ -137,7 +136,7 @@ local mod = dmhub.GetModLoading()
 --- @field severity string "success", "warning" or "danger"
 --- @field text string
 
---- An editor for one kind of record (plan section 6).
+--- An editor for one kind of record.
 --- @class BlockHost
 --- @field id string
 --- @field tableName? string the data table its records are rows of, when they are rows (an ability lives inside its class instead)
@@ -224,7 +223,7 @@ local mod = dmhub.GetModLoading()
 --- @field read fun(record: table): BlockInstance[] the list as blocks; set instance.saved to keep what each was read from
 --- @field write fun(result: table, instances: BlockInstance[], record: table) writes the list into result (the copy being saved); record is the one opened
 
---- A way to gain a heroic resource (plan section 11).
+--- A way to gain a heroic resource.
 --- @class BlockGainEvent
 --- @field id string the editor's own id; saved data never holds it
 --- @field trigger string the engine trigger it saves as
@@ -1052,7 +1051,7 @@ function Block.SentenceText(decl, values)
 end
 
 ----------------------------------------------------------------------------
--- The shared colour groups (plan section 13): literal hex, each at least 5:1
+-- The shared colour groups: literal hex, each at least 5:1
 -- under white text, with a Phosphor glyph the codex ships (phosphor/<glyph>.png).
 -- A meaning the plan gives two glyphs or colours is two groups here.
 ----------------------------------------------------------------------------

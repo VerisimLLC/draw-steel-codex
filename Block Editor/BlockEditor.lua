@@ -4,9 +4,6 @@
  shown as a stack of coloured blocks, each one sentence with words the author
  can change, instead of a form.
 
- Full design: BLOCK_EDITOR_IMPLEMENTATION_PLAN.md. The decision ledger at the
- end of BLOCK_EDITOR_FRAMEWORK.md is authoritative where the two differ.
-
  - Overall Design
  - Where Things Live
  - Responding to Events
@@ -158,11 +155,11 @@ BlockEditor.CONTROLLER_CLASS = "beController"
 --The event the controller fires down its tree after any change.
 BlockEditor.REFRESH_EVENT = "refreshEditorState"
 
---How many undo steps are kept (plan section 12).
+--How many undo steps are kept.
 BlockEditor.UNDO_LIMIT = 100
 
---The developer setting the editor sits behind until a record type round-trips
---(plan section 7); then it becomes the Simple tab beside the Advanced editor.
+--The developer setting the editor sat behind until a record type round-tripped;
+--then it became the Simple tab beside the Advanced editor.
 --The setting itself is declared in MainPanel.lua, after the text file its words are in.
 BlockEditor.SETTING_ID = "blockeditor:enabled"
 

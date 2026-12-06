@@ -9,8 +9,8 @@ local mod = dmhub.GetModLoading()
  beside its game type (registering the same id replaces the stub), and this
  file is removed. Nothing outside the block editor should read these.
 
- The blocks, the ability host and its demo record follow the mockup
- docs/block-editor/lua-preview/ability.html: the Fury's "Out of the Way!".
+ The blocks, the ability host and its demo record model the Fury's
+ "Out of the Way!".
 ]]
 
 ----------------------------------------------------------------------------

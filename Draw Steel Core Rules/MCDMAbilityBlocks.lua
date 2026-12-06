@@ -3,8 +3,7 @@ local mod = dmhub.GetModLoading()
 --[[
     The ability host for the Block Editor (the "Simple" ability editor): how an
     ActivatedAbility opens as a page of blocks and saves back. Declared beside
-    the ability rules, as the plan asks (BLOCK_EDITOR_IMPLEMENTATION_PLAN.md
-    section 2): the editor UI reads this and knows nothing about abilities.
+    the ability rules: the editor UI reads this and knows nothing about abilities.
 
     Each header slot has a field codec (read, write, touches). A writer leaves
     the record alone when the value equals the one opened, so the saved
@@ -527,7 +526,7 @@ local function _slotsChanged(model, slotIds)
 end
 
 --- The card's distance as the book prints it: the saved wording while the
---- distance is as opened (design 4p: saved book wording wins), otherwise
+--- distance is as opened (the saved book wording wins), otherwise
 --- "Self", "Melee 1", "Ranged 10", "3 burst".
 --- @param model table
 --- @param record table|nil
@@ -810,7 +809,7 @@ Block.RegisterWrapper{
 }
 
 ----------------------------------------------------------------------------
--- Choose one when used (ability design 4n): options picked when the ability
+-- Choose one when used: options picked when the ability
 -- is used, each with its own steps. Saved as the game's modes: multipleModes,
 -- modeList, and modesSelected on each step of an option. An option with a
 -- "Targets differently" block saves as an Ability Variation instead: a whole
@@ -1385,7 +1384,7 @@ local REQUIREMENTS = {
 }
 
 ----------------------------------------------------------------------------
--- Tests for the test picker (design 4z, 4ab): the true/false formulas of
+-- Tests for the test picker: the true/false formulas of
 -- Only if, requirements and the target filter, read back as words. In these
 -- formulas a bare name is the target's and Caster.X is yours. Each test keeps
 -- how the formula was written (Target. or nothing, caster or Caster) and only

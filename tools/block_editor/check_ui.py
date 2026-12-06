@@ -1,6 +1,6 @@
 """Checks the Block Editor's UI module knows no game types or block ids.
 
-The decision (BLOCK_EDITOR_FRAMEWORK.md ledger): every block, host and type is
+The rule: every block, host and type is
 declared beside the game types on the Block registries, and the UI in
 "Block Editor/" only reads them. So its code (comments aside) must not name:
   * a game type registered with RegisterGameType (ActivatedAbility, ...);

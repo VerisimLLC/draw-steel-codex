@@ -7,7 +7,7 @@ local mod = dmhub.GetModLoading()
     BlockEditor.lua). It holds data = { state, host }, runs every change
     through BEState, and fires refreshEditorState down its tree.
 
-    The window follows docs/block-editor/lua-preview/ability.html: a title bar
+    The window has a title bar
     (title, Simple / Advanced editor tabs, the host's dropdown, Paste text,
     Undo), a strip of section names, then three columns: the page (BEPage),
     the shelf (BEShelf) and the checks and card (BESidePanel).

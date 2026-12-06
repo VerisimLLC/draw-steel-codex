@@ -1038,7 +1038,7 @@ local function _openPiecePicker(word, slot, value, ast, piece, commit)
 end
 
 ----------------------------------------------------------------------------
--- Tests (slot kind "testFormula", design 4z/4ab): a true/false formula read
+-- Tests (slot kind "testFormula"): a true/false formula read
 -- back as words. Each part of the formula a registered test reads (Block.ReadTest)
 -- shows as that test's words: its own words open the test picker to replace
 -- it, its slots change one value. "and" / "or" / "not" join the parts. A part
@@ -1161,7 +1161,7 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
     end
     local function Fill(query)
         local rows = {}
-        --combining leads every test picker (4z): it keeps the test that is there.
+        --combining leads every test picker: it keeps the test that is there.
         local combine = {
             { T("blockeditor.test.all"), function() put({ k = "and", l = current ~= nil and DeepCopy(current) or _defaultTest(scope), r = _defaultTest(scope) }) end },
             { T("blockeditor.test.any"), function() put({ k = "or", l = current ~= nil and DeepCopy(current) or _defaultTest(scope), r = _defaultTest(scope) }) end },

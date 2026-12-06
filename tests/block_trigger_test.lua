@@ -507,7 +507,7 @@ local mrem = BERecordCache.Open(remote, host) --[[@as table]]
 Check(mrem.values.askFirst == "prompt_remote" and BERecordCache.SavesUnchanged(mrem, remote, host, true), "another setting is kept as it is")
 Check(mcost.values.askFirst == nil, "a power roll trigger has no ask-first setting")
 
--- "This is [an ability | a triggered ability]": converting a modifier (STEP8_KIND_SWITCH.md).
+-- "This is [an ability | a triggered ability]": converting a modifier.
 local ks = Block.KindSwitch()
 --- @cast ks BlockKindSwitch
 local abilityMod = { behavior = "activated", name = "Ability", guid = "g-mod", activatedAbility = {

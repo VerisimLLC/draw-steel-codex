@@ -55,7 +55,7 @@ local names = {}
 for _, kind in ipairs(BESlots._amountKinds(amount, "")) do
     names[#names + 1] = kind.name
 end
-Check(table.concat(names, " | ") == "A number | A stat | A stat with math | More as you level | Depends on a test | A dice roll",
+Check(table.concat(names, " | ") == "A number | A stat | A stat with math | More as you level | Depends on a requirement | A dice roll",
     "the picker lists the kinds of amount: " .. table.concat(names, " | "))
 local noDice = BESlots._amountKinds({ kind = "formula", amount = true }, "")
 Check(#noDice == 5, "A dice roll is only offered where dice are allowed")
@@ -85,7 +85,7 @@ Check(Block.PrintFormula(BESlots._replaced(ast, pieces[3].path, Block.ParseFormu
 
 ast, pieces = BESlots._formulaPieces("2 when Target.Winded else 1")
 assert(ast ~= nil and pieces ~= nil)
-Check(Texts(pieces) == "2:number if Target.Winded:formula otherwise 1:number", "Depends on a test reads as words: " .. Texts(pieces))
+Check(Texts(pieces) == "2:number if Target.Winded:formula otherwise 1:number", "Depends on a requirement reads as words: " .. Texts(pieces))
 
 ast, pieces = BESlots._formulaPieces("1 + (1 when Level >= 5 else 0)")
 assert(ast ~= nil and pieces ~= nil)

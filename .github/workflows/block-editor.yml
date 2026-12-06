@@ -1,7 +1,6 @@
 name: Block Editor checks
 
-# The Block Editor's own rules (docs/block-editor/BLOCK_EDITOR_FRAMEWORK.md ledger):
-# the UI in "Block Editor/" names no game type or block id, and the plain-Lua
+# The Block Editor's own rules: the UI in "Block Editor/" names no game type or block id, and the plain-Lua
 # tests of the registries, the editing state, the tier grammar, the formula
 # parser and the save rules pass.
 

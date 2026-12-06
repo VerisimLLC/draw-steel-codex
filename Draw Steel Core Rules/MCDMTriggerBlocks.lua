@@ -1,7 +1,7 @@
 local mod = dmhub.GetModLoading()
 
 --[[
-    The Block Editor's trigger host (docs/block-editor/PHASE3_DESIGN.md).
+    The Block Editor's trigger host.
 
     Draw Steel stores a trigger as one of two CharacterModifiers:
       - a triggered ability: behavior "trigger", the ability in triggeredAbility;
@@ -546,7 +546,7 @@ FIELDS.condition = _kindField(
 )
 
 --Which kind the record is ("ta" or "prt"), so rows can show for one kind only. The
---author changes it as "It happens [after the event | during the roll]" (STEP9_TIMING_SWITCH.md):
+--author changes it as "It happens [after the event | during the roll]":
 --the other slots are mapped at once, and Save rebuilds the record as the other type.
 FIELDS.kind = {
     touches = { "behavior" },
@@ -1247,7 +1247,7 @@ local SLOTS = {
         kind = "testFormula", style = "formula", default = "", empty = "+ requirement",
         who = "Checked after the blocks below run: a plain name and Triggerer are yours; Caster is the creature rolling, Target the creature it targets.",
     },
-    --copy row 9 of STEP8_KIND_SWITCH.md, and words for the engine's other settings (signed off 2026-11-30).
+    --words for each of the engine's settings (signed off 2026-11-30).
     askFirst = {
         kind = "choice",
         default = "auto",
@@ -2677,8 +2677,7 @@ Block.RegisterHost{
 }
 
 ----------------------------------------------------------------------------
--- "This is [an ability | a triggered ability]" (docs/block-editor/
--- STEP8_KIND_SWITCH.md). In a feature's modifier list an ability is an
+-- "This is [an ability | a triggered ability]". In a feature's modifier list an ability is an
 -- `activated` modifier and a triggered ability a `trigger` modifier; switching
 -- changes the modifier's type in place on Save, keeping both guids. The
 -- conversion works on copies: the editor shows the converted copy, and Save
@@ -2808,7 +2807,7 @@ local function _convert(modifier, toKind, stash, live)
                 trigger.targetType = before.targetType
             end
         else
-            --it was used by choice, so it keeps asking the player (R2).
+            --it was used by choice, so it keeps asking the player.
             trigger.mandatory = false
         end
         modifier.activatedAbility = nil
@@ -2931,7 +2930,7 @@ Block.RegisterKindSwitch{
         return saved
     end,
     convert = _convert,
-    --a new trigger shows a card when its action calls for one (4q), unless one is found.
+    --a new trigger shows a card when its action calls for one, unless one is found.
     afterOpen = function(model, kind)
         if kind ~= "triggered" or model.partnerSource ~= nil then
             return
@@ -2942,7 +2941,7 @@ Block.RegisterKindSwitch{
         end
     end,
     --a trigger switched to an ability: its card goes, unless another trigger uses it
-    --or the ability already had it when this session started (R3).
+    --or the ability already had it when this session started.
     afterSave = function(live, fromKind, toKind, stash, start)
         --the replaced inner ability keeps its guid: forget its stored place, so an editor
         --still holding it cannot be pointed at the new one.
@@ -2974,8 +2973,7 @@ Block.RegisterKindSwitch{
 TriggerBlocks.ConvertKind = _convert
 
 ----------------------------------------------------------------------------
--- "It happens [after the event | during the roll]" (docs/block-editor/
--- STEP9_TIMING_SWITCH.md). After the event is a triggered ability (`trigger`),
+-- "It happens [after the event | during the roll]". After the event is a triggered ability (`trigger`),
 -- during the roll a power roll trigger (`powertabletrigger`). Switching maps the
 -- editor's values at once (one undo step); Save rebuilds the modifier as the
 -- other type in place, keeping its guid. What the other type has no place for

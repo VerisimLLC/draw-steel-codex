@@ -55,7 +55,7 @@ BEStyles.SIZES = {
     -- The ring round a selected block
     SELECTED_RING = 2,
 
-    -- The editor window, laid out as docs/block-editor/lua-preview/ability.html
+    -- The editor window
     EDITOR_WIDTH = 1480,
     EDITOR_HEIGHT = 900,
     EDITOR_SHELF_WIDTH = 330,  -- wider than the prototype's 250, so long block names fit and the page is narrower

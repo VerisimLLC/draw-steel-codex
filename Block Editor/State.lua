@@ -2,7 +2,7 @@ local mod = dmhub.GetModLoading()
 
 --[[
  BEState: what one open editor is editing, its undo and redo, and what still
- has to be uploaded. Design: BLOCK_EDITOR_IMPLEMENTATION_PLAN.md section 12.
+ has to be uploaded.
 
  The rule: undo works on the editor's MODEL (small plain tables, one per
  record); the server only ever receives whole records, through the host.

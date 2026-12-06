@@ -728,7 +728,7 @@ end
 -- 4. Card
 -- The book's layout on fixed paper and ink: the Book font, tier marks from the
 -- DrawSteelGlyphs font ("!", "@", "#" are tiers 1-3) and a <mark> chip.
--- Modelled on ui-mockup/lua-preview/ability.html.
+-- Modelled on the prototype's ability card.
 ----------------------------------------------------------------------------
 
 local CARD = {

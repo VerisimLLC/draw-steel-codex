@@ -137,7 +137,9 @@ local abilityHost = Block.Get("host", "stub.ability") --[[@as BlockHost]]
 Check(abilityHost ~= nil and abilityHost.demo ~= nil and #abilityHost.sections == 4, "the stub ability host declares its page and demo")
 local card = abilityHost.card(abilityHost.demo)
 Check(card.title == "Out of the Way! (3 Ferocity)" and #card.tiers == 3, "the card is built from the demo record")
-Check(#abilityHost.checks(abilityHost.demo) == 2, "the checks are built from the demo record")
+--the demo has card text only, so its one check says so.
+local demoChecks = abilityHost.checks(abilityHost.demo)
+Check(#demoChecks == 1 and demoChecks[1].severity == "warning", "the checks are built from the demo record")
 
 ----------------------------------------------------------------------------
 --State: undo, redo and uploads

@@ -1484,6 +1484,14 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
                             goto skip_invoked_ability
                         end
 
+                        --When this ability makes the target teleport itself and it can't be teleported, skip
+                        --it, so nobody is asked to pick a square it will never reach.
+                        if (not self.invokeOnCaster) and target.token ~= nil
+                            and abilityClone:GetMovementType(target.token, symbols) == "teleport"
+                            and creature.RefuseTeleport(target.token) then
+                            goto skip_invoked_ability
+                        end
+
                         --When inheritRoll is set, force the invoked ability's power roll(s)
                         --to reuse the parent cast's raw d10 result instead of rolling fresh.
                         --PowerRollBehavior reads this off symbols.forcedroll and substitutes

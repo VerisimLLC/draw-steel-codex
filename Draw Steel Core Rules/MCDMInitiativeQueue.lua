@@ -428,6 +428,14 @@ function InitiativeQueue:SetPriority(initiativeid)
     priorityids[initiativeid] = true
 end
 
+--True while this entry holds a turn given out of order (SetPriority) that it hasn't ended yet.
+---@param initiativeid string|nil
+---@return boolean
+function InitiativeQueue:HasPriority(initiativeid)
+    local priorityids = self:try_get("priorityids")
+    return priorityids ~= nil and initiativeid ~= nil and priorityids[initiativeid] == true
+end
+
 function InitiativeQueue.SetTurnNotTaken(self, entry)
     entry.round = self.round
 end
@@ -470,6 +478,7 @@ end
 --End a token's turn and go to the next turn.
 function InitiativeQueue.NextTurn(self, initiativeid)
     local priorityids = self:try_get("priorityids")
+    local hadPriority = self:HasPriority(initiativeid)
     if priorityids ~= nil then
         priorityids[initiativeid] = nil
     end
@@ -527,7 +536,11 @@ function InitiativeQueue.NextTurn(self, initiativeid)
 
 	self.currentTurn = false
 
-	self.playersTurn = not self.playersTurn
+	--A priority turn (e.g. the kobolds' Set the Initiative) is slotted in out of order, so it
+	--doesn't use up a side's pick: the side due to pick next still picks.
+	if not hadPriority then
+		self.playersTurn = not self.playersTurn
+	end
 
 	return self:AdvanceRoundIfComplete()
 end

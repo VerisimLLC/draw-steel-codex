@@ -2724,6 +2724,17 @@ CharacterModifier.StandardModifiers.TransformIntoBeast = CharacterModifier.new{
 
 }
 
+--Added to a new effect made from the Disguise editor, so GoblinScript sees the creature as Disguised.
+CharacterModifier.StandardModifiers.Disguised = CharacterModifier.new{
+	behavior = 'attribute',
+	guid = dmhub.GenerateGuid(),
+	name = "Disguised",
+	source = "Disguise",
+	description = "You are disguised as a different creature",
+	attribute = "disguised",
+	value = 1,
+}
+
 CharacterModifier.RegisterType('resource', "Grant Resource")
 
 --resourceType: id of the resource granted.

@@ -192,7 +192,14 @@ function CharacterToken:PrepareUploadAppearance() end
 --- @param snapshot? string A snapshot from @see PrepareUploadAppearance representing the previous appearance to restore on undo.
 function CharacterToken:UploadAppearance(snapshot) end
 
---- Disguise as another token. The disguise will be uploaded.
+--- Stores a disguise look under key, built like DisguiseAs: the token's saved alternate appearance named disguiseName if it has one, otherwise otherToken's current look. The look shows while the creature's Lua sets _tmp_disguiseKey to key. Keys not in liveKeys (a list of strings) are deleted in the same upload, so pass the keys of every disguise still in use. The change is uploaded.
+--- @param key? string
+--- @param otherToken? any
+--- @param disguiseName? any
+--- @param liveKeys? any
+function CharacterToken:AddDisguise(key, otherToken, disguiseName, liveKeys) end
+
+--- LEGACY: disguise as another token using the single disguise slot, shown while the creature's disguised attribute is above 0. New code uses AddDisguise. The disguise will be uploaded.
 --- @param otherToken? any
 --- @param disguiseName? any
 function CharacterToken:DisguiseAs(otherToken, disguiseName) end

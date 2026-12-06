@@ -1389,6 +1389,7 @@ end
 --- @field alreadyPaid nil|boolean
 --- @field triggerDispatched nil|boolean Set by Trigger once a cast is started or scheduled; that cast answers complete.
 --- @field triggerPrompting nil|boolean Set by Trigger while a prompt is open; the prompt's end answers complete.
+--- @field promptId nil|string Set with triggerPrompting: the id of the prompt in the caster's available triggers.
 --- @field evaluatingAfterCasts nil|boolean Set on the second run of a triggerAfterCasts trigger, so it does not wait again.
 --- @field gatedByModifier nil|boolean Set by CharacterModifier:TriggerEvent, whose TriggerGatesPass a triggerAfterCasts trigger runs again after waiting.
 
@@ -2050,6 +2051,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 		--A waiting caller (argOptions.complete) is answered when the prompt
 		--ends: by the cast if it was accepted, else after promptBody returns.
 		argOptions.triggerPrompting = true
+		argOptions.promptId = guid
 		local promptBody = function()
 			--Register as the live watcher for this prompt before it becomes
 			--visible: an acceptance is consumed by this coroutine, never by

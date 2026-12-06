@@ -82,6 +82,7 @@ text("trigger.teleportmove.prose", [[when {subject} teleport{s} as part of movin
 
 text("symbol.teleportorigindistance.desc", [[Given a creature, returns how many squares it is from the space this creature teleported away from on its latest teleport. 1 means it was adjacent to the departure point. Returns 999 if this creature has not teleported or the creature given is this creature.]])
 text("symbol.alliesadjacenttoteleportorigin.desc", [[The number of living allies, not counting this creature, that are adjacent to the space this creature teleported away from on its latest teleport.]])
+text("symbol.enemiesadjacenttoteleportorigin.desc", [[The number of living enemies that are adjacent to the space this creature teleported away from on its latest teleport.]])
 text("symbol.unoccupiedadjacentspaces.desc", [[The number of squares adjacent to this creature where a creature could appear: on the map, not occupied by a creature or object, and not blocked by walls or solid terrain. Zero means nothing can be placed next to it.]])
 
 ----------------------------------------------------------------------------

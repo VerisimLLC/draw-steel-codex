@@ -12183,7 +12183,12 @@ local function StampEventCause(info)
     end
 end
 
-function creature:TriggerEvent(eventName, info, alreadyTriggeredOnOthers, localFilter)
+--waiter: optional {pending = 0, promptIds = {}}. Each automatic trigger of this creature
+--that the event reaches adds 1 and takes it off when it has resolved, so a caller can yield
+--until pending is 0; those run inside the caller's cast. A trigger that raises a prompt adds
+--the prompt's id to promptIds instead, and its ability runs after the cast as usual.
+--- @param waiter? {pending: integer, promptIds: string[]}
+function creature:TriggerEvent(eventName, info, alreadyTriggeredOnOthers, localFilter, waiter)
     StampEventCause(info)
     --every other creature hears this event too, with subject set; the copy with no subject
     --is the creature that fell, so the fall is reported once.
@@ -12208,7 +12213,7 @@ function creature:TriggerEvent(eventName, info, alreadyTriggeredOnOthers, localF
     end
 
 	for i,mod in ipairs(mods) do
-		local triggered = mod.mod:TriggerEvent(self, eventName, info, mod, debugLog, localFilter)
+		local triggered = mod.mod:TriggerEvent(self, eventName, info, mod, debugLog, localFilter, waiter)
 		if triggered then
 			result = true
 		end

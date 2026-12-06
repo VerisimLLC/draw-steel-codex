@@ -475,8 +475,10 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
     print("RELOCATE:: TARGETS ==", targets)
     if #targets > 0 then
         local movementType = self.movementType
-        if options.symbols.shiftingOverride == false then
-            --the user overrode this to be a move instead of a shift.
+        --"Not Shifting" turns a shift into a move, and nothing else. A creature that
+        --cannot shift, such as a Slowed one, starts on "Not Shifting", so a teleport
+        --or jump must ignore the flag or it would walk.
+        if options.symbols.shiftingOverride == false and movementType == "shift" then
             movementType = "move"
         end
 

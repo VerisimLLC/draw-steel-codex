@@ -73,6 +73,11 @@ function MonsterAI.IsAIHeroAssigned(token)
     return false
 end
 
+--- The Hero AI's turn hooks (Enabled, PlaysEntry, ChooseTurn). False until the
+--- Hero AI module replaces it; declared here so the check does not raise.
+--- @type false|{Enabled: (fun(): boolean), PlaysEntry: (fun(initiativeid: string): boolean), ChooseTurn: (fun(queue: any): string|nil)}
+MonsterAI.heroSide = false
+
 --- True when a person answers for this creature: a player's hero the AI does
 --- not play.
 --- @param token CharacterToken|nil

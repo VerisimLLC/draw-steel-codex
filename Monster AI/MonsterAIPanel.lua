@@ -634,9 +634,10 @@ local function MonsterAIThread(process)
 
         --Hero AI: play the heroes' side when it is on. Returns true when it
         --took this iteration (it played or began an AI hero's turn, or holds).
+        local heroSide = MonsterAI.heroSide --false when Hero AI is not loaded.
         if (not handledTrigger) and queue ~= nil and (not queue.hidden)
             and not GameHud.BetweenTurnTransitionInProgress()
-            and MonsterAI.heroSide ~= nil and MonsterAI.heroSide.Enabled() then
+            and heroSide and heroSide.Enabled() then
             local current = queue:CurrentInitiativeId()
             if current ~= nil and queue:IsEntryPlayer(current) == true then
                 --A decided fight pauses the turn at once; replaying it would
@@ -652,7 +653,7 @@ local function MonsterAIThread(process)
                     end
                     return
                 end
-                if MonsterAI.heroSide.PlaysEntry(current) then
+                if heroSide.PlaysEntry(current) then
                     PlayCurrentAITurn(queue, current, true)
                 end
                 return
@@ -663,7 +664,7 @@ local function MonsterAIThread(process)
                 and HeldForTip() == nil
                 and FindPendingPlayerTrigger(queue) == nil then
                 lastPlayedTurnKey = nil
-                local choice = MonsterAI.heroSide.ChooseTurn(queue)
+                local choice = heroSide.ChooseTurn(queue)
                 if choice ~= nil and dmhub.initiativeQueue == queue and queue:ChoosingTurn()
                     and queue:EntriesUnmoved()[choice] ~= nil then
                     lifecycleAI:SetLogContext(nil, {turn = choice, round = queue.round})

@@ -2646,7 +2646,8 @@ Block.RegisterHost{
                 result[#result + 1] = { severity = "warning", text = string.format("Who it affects: \"%s\" doesn't apply to this event. Pick someone else.", words) }
             end
         end
-        if model.savesUnchanged == false then
+        --a round-trip failure is for whoever builds the editor, so only they see it.
+        if model.savesUnchanged == false and rawget(_G, "BlockEditor") ~= nil and BlockEditor._isDeveloper() then
             result[#result + 1] = { severity = "danger", text = "Saving would change this trigger: report it as a Block Editor bug." }
         end
         return result

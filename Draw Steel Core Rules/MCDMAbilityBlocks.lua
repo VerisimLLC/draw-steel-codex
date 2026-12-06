@@ -2693,8 +2693,8 @@ ABILITY_HOST = {
         local result = {}
         local advanced = _countBlocks(model.blocks, "ability.advanced")
         if advanced > 0 then
-            local text = advanced == 1 and "One block can't be read here yet: it opens as an Advanced block and saves back unchanged."
-                or string.format("%d blocks can't be read here yet: they open as Advanced blocks and save back unchanged.", advanced)
+            local text = advanced == 1 and "One step can only be changed in the Advanced editor."
+                or string.format("%d steps can only be changed in the Advanced editor.", advanced)
             result[#result + 1] = { severity = "warning", text = text }
         end
         local words = _countBlocks(model.blocks, Block.TIER_TEXT_BLOCK)
@@ -2729,7 +2729,8 @@ ABILITY_HOST = {
         if chooser ~= nil and #((chooser.bodies or {}).options or {}) < 2 then
             result[#result + 1] = { severity = "warning", text = "Choose one when used needs at least two options to be a choice." }
         end
-        if model.savesUnchanged == false then
+        --a round-trip failure is for whoever builds the editor, so only they see it.
+        if model.savesUnchanged == false and rawget(_G, "BlockEditor") ~= nil and BlockEditor._isDeveloper() then
             result[#result + 1] = { severity = "danger", text = "Saving would change this ability: report it as a Block Editor bug." }
         end
         return result

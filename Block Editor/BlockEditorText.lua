@@ -33,7 +33,7 @@ text("blockeditor.title", [[Edit {name}]])
 --The two editor tabs. "Advanced editor" is the name of today's form editor
 --everywhere; do not reword it in one place only.
 text("blockeditor.tab.simple", [[Simple]])
-text("blockeditor.tab.simple_tooltip", [[Edit this ability as blocks (in development).]])
+text("blockeditor.tab.simple_tooltip", [[Edit this ability as blocks.]])
 --The Simple tab's name while it has changes not yet saved.
 text("blockeditor.tab.simple_unsaved", [[Simple (unsaved)]])
 --The Save button, and the mark beside it.

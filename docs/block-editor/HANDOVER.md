@@ -570,8 +570,9 @@ brief; its ledger at the end is the latest state). Step 8's brief and ledger:
   Font Size zoom in rail mode, section tab strip removed, "block" and "requirement" wording.
   Since done (2026-12-05): P8 notices for silent failures (committed in 0bea05af; checked live);
   the dock-mode (rail off) font path, where the shelf and side columns now widen with Font Size
-  (`BEStyles.ColumnWidth`; rail mode checked unchanged, dock mode not yet checked live).
-  Not done: P1 developer text (wanted while building; revisit before release).
+  (`BEStyles.ColumnWidth`; checked in both modes, the owner checked dock mode 2026-12-05).
+  P1 developer text done 2026-12-05: the round-trip bug check shows only with the developer
+  setting on, and the author-facing wording is plain.
 - **Step 8** (the "This is an ability / a triggered ability" switch and the Save model): built,
   tested live and committed. Known limits are in its ledger.
 - **Step 9** (switching an opened trigger between "after the event" and "during the roll"):
@@ -618,8 +619,10 @@ brief; its ledger at the end is the latest state). Step 8's brief and ledger:
 - **Window (owner, 2026-12-05):** the title bar is 36 tall with the Simple / Advanced toggle right
   after the name; the Simple tab's window is solid (no frosted see-through) and its columns fill
   the window up to the header.
-- **Next:** check the font path in dock mode (icon rail off, Font Size above 100%); then P1
-  before release, or the next phase.
+- **Owner decisions (2026-12-05):** renaming from the card stays (it renames the ability); the
+  Advanced tab keeps its frame. A new trigger made with "+ Add Modifier" may not get the card
+  toggle's default by action (4q; only the "This is" switch sets it): not checked in the app.
+- **Next:** the PR for this branch, then phase 4 (feature, class and modifier editors).
 - **Working rules this session kept:** don't drive the mouse in DMHub while the owner uses it
   (probe with `execute_lua` and `FireEvent`); test on scratch or in-memory records, never upload
   real content without asking; a bulk test over every trigger in one frame logs HANG warnings,

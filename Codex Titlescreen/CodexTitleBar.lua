@@ -933,6 +933,13 @@ local function TitlebarItemSuppressed(name)
     return GameHud.CustomInterfaceSuppressesTitlebarItem(name) == true
 end
 
+--The app's own menu, named after the app. The Crows app borrows this title bar until it has
+--its own title screen.
+local g_appMenuName = "Codex"
+if dmhub.whiteLabel == "crows" then
+    g_appMenuName = "Crows"
+end
+
 local function CreateCodexMenuItem(args)
     local iconPanel
 
@@ -8245,7 +8252,7 @@ local function CreateTopBar()
         },
 
         CreateCodexMenuItem{
-            name = "Codex",
+            name = g_appMenuName,
             icon = "ui-icons/codex-logo.png",
             mainmenu = true,
             menuItems = function()
@@ -8286,7 +8293,7 @@ local function CreateTopBar()
         },
 
         CreateCodexMenuItem{
-            name = "Codex",
+            name = g_appMenuName,
             icon = "ui-icons/codex-logo.png",
             menuItems = function()
 			    local items = WindowMenuItems("codex")

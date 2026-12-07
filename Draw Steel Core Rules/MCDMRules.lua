@@ -1615,8 +1615,9 @@ GameSystem.OnEndCastActivatedAbility = function(casterToken, ability, options)
     end
 
     --A power roll that found no targets pays nothing. Unless another part of the
-    --ability paid, the cast doesn't count as used, the same as a cancelled one.
-    if options.abort or (options.rollSkippedNoTargets and not options.pay) then
+    --ability paid (alreadyPaid covers a Replenish step), the cast doesn't count as
+    --used, the same as a cancelled one.
+    if options.abort or (options.rollSkippedNoTargets and not (options.pay or options.alreadyPaid)) then
         return
     end
 

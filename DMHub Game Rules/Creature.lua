@@ -12422,15 +12422,13 @@ end
 
 --- Events can name a creature with a function instead of the creature itself (a forced
 --- move's pusher), and a function cannot be sent to another machine. Returns the creature
---- the function names; any other value comes back unchanged.
+--- the function names; any other value comes back unchanged. A function that errors is
+--- dropped instead of stopping the whole event from being sent.
 --- @param value any
 --- @return any
 local function UnwrapSymbolFunction(value)
-    if type(value) ~= "function" then
-        return value
-    end
     local unwrapped = nil
-    pcall(function() unwrapped = value("self") end)
+    pcall(function() unwrapped = Utils.ResolveGoblinScriptObject(value) end)
     return unwrapped
 end
 

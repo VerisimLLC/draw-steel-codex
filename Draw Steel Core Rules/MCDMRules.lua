@@ -1351,6 +1351,11 @@ local g_abilitySymbols = {
         type = "boolean",
         desc = "True when the ability was used as part of another ability of the same creature, such as the free strike a Riposte or a Charge makes. Use 'not Part Of Another Ability' for effects that happen once per action, like Bleeding.",
     },
+    {
+        name = "Outer Ability",
+        type = "ability",
+        desc = "When Part Of Another Ability is true, the ability this one was used as part of: the Charge behind a Charge's free strike, or the Opportunity Attack behind its free strike. Otherwise a blank ability with no keywords or characteristics that is neither a main action nor a triggered action. Bleeding uses it so that an inner ability bleeds only when the outer one didn't.",
+    },
 }
 
 TriggeredAbility.RegisterTrigger{
@@ -1583,7 +1588,10 @@ GameSystem.OnEndCastActivatedAbility = function(casterToken, ability, options)
     MonsterKnowledge.RecordAbilityUse(casterToken, ability)
 
 	if ability.categorization == "Signature Ability" and (ability:HasKeyword("Area") or ability:HasKeyword("Strike")) then
-		casterToken.properties:DispatchEvent("castsignature", {ability = ability, cast = options.symbols.cast})
+		--A signature strike can be part of another ability, such as the strike a Charge makes.
+		--The trigger's "Used Ability" symbol reads usedability. ability is still sent as before.
+		local partOfAnother, outerAbility = ability:GetAbilityEventNesting(casterToken, options)
+		casterToken.properties:DispatchEvent("castsignature", {ability = ability, usedability = ability, cast = options.symbols.cast, partofanotherability = partOfAnother, outerability = outerAbility})
 	end
 end
 

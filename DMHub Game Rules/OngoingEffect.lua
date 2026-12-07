@@ -8,6 +8,7 @@ local mod = dmhub.GetModLoading()
 --- @field custom? boolean True for effects created from an ability's editor (attached to that ability).
 --- @field recoverySharing? boolean With casterTracking "bond": the bonded creatures share recoveries.
 --- @field bondSaveEndsAll? boolean With casterTracking "bond": one bonded creature passing its save ends the effect for every creature in the bond (e.g. Net Trap).
+--- @field concealmentKeywords? table<string, boolean> Where concealment this effect grants comes from (keyword -> true, e.g. {Magic = true}): its Concealment condition, and its own Invisibility and Bestow Condition modifiers that have no keywords of their own. Magic or Psionic makes it supernatural (creature:HasConcealmentIgnoringSupernatural). Absent = mundane. Read with try_get.
 --- @field staminaFloorOnEnd boolean When the effect ends, the maximum Stamina it gave can't take current Stamina below 1, and Stamina already at 1 or less loses none. See creature:EndingEffects.
 CharacterOngoingEffect = RegisterGameType("CharacterOngoingEffect", "CharacterFeature")
 CharacterOngoingEffect.tableName = "characterOngoingEffects"
@@ -23,6 +24,27 @@ CharacterOngoingEffect.endingEffectSavingThrowDC = 10
 CharacterOngoingEffect.sustainFormula = '' --a formula used to see if this effect keeps going.
 CharacterOngoingEffect.emoji = 'none'
 CharacterOngoingEffect.condition = 'none' --the underlying condition for this effect.
+
+--True if this effect grants concealment: its condition is Concealment, or one
+--of its modifiers is Invisibility or bestows Concealment. Decides whether the
+--effect editor shows Concealment Keywords.
+--- @return boolean
+function CharacterOngoingEffect:GrantsConcealment()
+	local concealment = CharacterCondition.conditionsByName["concealment"]
+	local concealmentid = concealment ~= nil and concealment.id or nil
+	if concealmentid ~= nil and self.condition == concealmentid then
+		return true
+	end
+	for _,modifier in ipairs(self:try_get("modifiers", {})) do
+		if modifier.behavior == "invisibility" then
+			return true
+		end
+		if modifier.behavior == "bestowcondition" and concealmentid ~= nil and modifier:try_get("conditionid") == concealmentid then
+			return true
+		end
+	end
+	return false
+end
 CharacterOngoingEffect.statusEffect = true --is this a standard status condition?
 CharacterOngoingEffect.hiddenOnToken = false
 CharacterOngoingEffect.hiddenFromEnemies = false --is this hidden from enemies?

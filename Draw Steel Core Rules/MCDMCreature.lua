@@ -4783,6 +4783,155 @@ creature.RegisterSymbol {
     }
 }
 
+--True if a keyword set (keyword -> true) names Magic or Psionic, which makes
+--the concealment it describes supernatural. nil or empty = mundane.
+--- @param keywords table<string, boolean>|nil
+--- @return boolean
+function creature.IsSupernaturalKeywordSet(keywords)
+    if type(keywords) ~= "table" then
+        return false
+    end
+    for k, v in pairs(keywords) do
+        if v == true then
+            local name = string.lower(ActivatedAbility.CanonicalKeyword(k))
+            if name == "magic" or name == "psionic" then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--The concealment keywords for a modifier entry from GetActiveModifiers (an
+--Invisibility or Bestow Condition modifier): the modifier's own, else those of
+--the ongoing effect it belongs to, else nil (mundane).
+--- @param entry table
+--- @param effectsTable table
+--- @return table<string, boolean>|nil
+local function ConcealmentKeywordsForModifierEntry(entry, effectsTable)
+    local own = entry.mod:try_get("concealmentKeywords")
+    if own ~= nil then
+        return own
+    end
+    local effectInstance = entry.ongoingEffect
+    if type(effectInstance) == "table" then
+        local effect = effectsTable[effectInstance.ongoingEffectid]
+        if effect ~= nil then
+            return effect:try_get("concealmentKeywords")
+        end
+    end
+    return nil
+end
+
+--True if the creature has concealment from a source that is not supernatural:
+--anything not tagged Magic or Psionic. The tags live on concealing auras and
+--zones (concealmentKeywords, stamped from the creating ability or the zone's
+--Environmental Keyword), on ongoing effects that grant Concealment, and on
+--Invisibility and Bestow Condition modifiers. Concealing terrain tiles, a
+--Concealment condition inflicted directly, and any source this cannot trace
+--count as mundane. Used by the Concealment global rule mod so "ignores
+--concealment granted by a supernatural effect" (Ignore Supernatural
+--Concealment, e.g. a Human's Supernatural Insight) still takes the bane when
+--something mundane also conceals the target.
+--- @return boolean
+function creature:HasConcealmentIgnoringSupernatural()
+    local effectsTable = GetTableCached("characterOngoingEffects") or {}
+
+    --Invisibility: same freshness rule as the _tmp_concealed refresh. Every
+    --Invisibility modifier marks concealment (none is filtered), so any one
+    --that is mundane makes it mundane.
+    if self:try_get("_tmp_concealedInvisibleUpdate", -10) >= dmhub.ngameupdate - 1 then
+        local foundSupernatural = false
+        for _,entry in ipairs(self:GetActiveModifiers()) do
+            if entry.mod.behavior == "invisibility" then
+                if creature.IsSupernaturalKeywordSet(ConcealmentKeywordsForModifierEntry(entry, effectsTable)) then
+                    foundSupernatural = true
+                else
+                    return true
+                end
+            end
+        end
+        if not foundSupernatural then
+            return true
+        end
+    end
+
+    --The Concealment condition: from ongoing effects, Bestow Condition
+    --modifiers, or a direct infliction (which records no source).
+    local concealment = CharacterCondition.conditionsByName["concealment"]
+    if concealment ~= nil and self:HasConcealmentCondition() then
+        local inflicted = self:try_get("inflictedConditions")
+        if inflicted ~= nil and inflicted[concealment.id] ~= nil then
+            return true
+        end
+
+        local foundSupernatural = false
+        for _,effectInstance in ipairs(self:ActiveOngoingEffects()) do
+            local effect = effectsTable[effectInstance.ongoingEffectid]
+            if effect ~= nil and effect.condition == concealment.id then
+                if creature.IsSupernaturalKeywordSet(effect:try_get("concealmentKeywords")) then
+                    foundSupernatural = true
+                else
+                    return true
+                end
+            end
+        end
+
+        for _,entry in ipairs(self:GetActiveModifiers()) do
+            local mod = entry.mod
+            if mod.behavior == "bestowcondition" and mod:try_get("conditionid") == concealment.id and mod:PassesFilter(self, entry) then
+                if creature.IsSupernaturalKeywordSet(ConcealmentKeywordsForModifierEntry(entry, effectsTable)) then
+                    foundSupernatural = true
+                else
+                    return true
+                end
+            end
+        end
+
+        if not foundSupernatural then
+            return true
+        end
+    end
+
+    local token = dmhub.LookupToken(self)
+    if token == nil then
+        return false
+    end
+
+    --Concealing auras and zones affecting the creature.
+    local aurasTouching = self:GetAurasAffecting(token)
+    if aurasTouching ~= nil then
+        for _,info in ipairs(aurasTouching) do
+            local instance = info.auraInstance
+            local ok, concealing = pcall(function() return instance:GetConcealment() end)
+            if ok and concealing and not creature.IsSupernaturalKeywordSet(instance:GetConcealmentKeywords()) then
+                return true
+            end
+        end
+    end
+
+    --Terrain tiles flagged as concealing are always mundane.
+    local ok, terrain = pcall(function() return token.hasTerrainConcealment end)
+    if ok and terrain == true then
+        return true
+    end
+
+    return false
+end
+
+creature.RegisterSymbol {
+    symbol = "concealedignoringsupernatural",
+    lookup = function(c)
+        return c:HasConcealmentIgnoringSupernatural()
+    end,
+    help = {
+        name = "Concealed Ignoring Supernatural",
+        type = "boolean",
+        desc = "True if the creature has concealment from a source that is not supernatural (not tagged Magic or Psionic): mundane zones, auras and terrain, and untagged invisibility or Concealment.",
+        seealso = {"Concealed", "Concealed Ignoring Darkness"},
+    }
+}
+
 creature.RegisterSymbol {
     symbol = "indifficultterrain",
     --- @param c creature

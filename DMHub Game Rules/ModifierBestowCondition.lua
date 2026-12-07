@@ -110,6 +110,28 @@ CharacterModifier.TypeInfo.bestowcondition = {
                 }
             }
 
+            --where bestowed Concealment comes from (Magic, Psionic, ...); none =
+            --the containing ongoing effect's keywords, else mundane.
+            local concealment = CharacterCondition.conditionsByName["concealment"]
+            if concealment ~= nil and modifier.conditionid == concealment.id then
+                children[#children+1] = gui.Panel{
+                    classes = {"formPanel"},
+                    gui.Label{
+                        text = "Concealment Keywords:",
+                        classes = {"formLabel"},
+                    },
+                    CharacterModifier.CreateKeywordSetEditor{
+                        get = function()
+                            return modifier:try_get("concealmentKeywords")
+                        end,
+                        set = function(keywords)
+                            modifier.concealmentKeywords = keywords
+                            Refresh()
+                        end,
+                    },
+                }
+            end
+
             element.children = children
         end
 

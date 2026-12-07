@@ -29,6 +29,7 @@ local mod = dmhub.GetModLoading()
 --- @field environmentalKeywordId string|nil Id in the environmentalKeywords table of the Environmental Keyword this aura is marked with. Set on map-markup zone auras (see MapMarkup BuildZoneAuraInstance) and settable on any hand-authored aura definition. When an aura is created, EnvironmentalKeyword.ApplyToAura folds the keyword's effects (terrain flags, modifiers, move damage, entry power roll) into the definition; the id is also read by the creature and Loc "Environment" GoblinScript symbols and by creature:HasConcealmentIgnoringDarkness.
 --- @field applyKeywordEffects boolean If false, the Environmental Keyword is only a label: the aura keeps environmentalKeywordId (Environment symbols, AI directives) but EnvironmentalKeyword.ApplyToAura adds none of the keyword's effects. Class default true.
 --- @field difficultTerrainKeywords? table<string, boolean> Keywords describing where this aura's difficult terrain came from (keyword -> true), e.g. {Magic = true}. Stamped from the creating ability's keywords in ActivatedAbilityAuraBehavior:CastOnArea and from the Environmental Keyword's terrainKeywords. A creature with an Ignore Difficult Terrain modifier naming any of them ignores this aura's difficult terrain (engine: AuraInstance:GetDifficultTerrainKeywords). Read with try_get.
+--- @field concealmentKeywords? table<string, boolean> Keywords describing where this aura's concealment came from (keyword -> true), e.g. {Magic = true}. Stamped from the creating ability's keywords in ActivatedAbilityAuraBehavior:CastOnArea, from the Environmental Keyword's concealmentKeywords, or set in the aura editor. Magic or Psionic makes the concealment supernatural (creature:HasConcealmentIgnoringSupernatural). Read with try_get.
 --- @field water? boolean Tiles in the area count as water (engine tile rule via AuraInstance:GetWater); read with try_get.
 --- @field fastTerrain? boolean Fast Terrain: entering the area's squares on foot or swimming costs half (AuraInstance:GetFastTerrain); read with try_get.
 --- @field climbable? boolean Tiles in the area can be climbed like a climbable wall (AuraInstance:GetClimbable); read with try_get.
@@ -1311,6 +1312,26 @@ function Aura:GenerateEditor(options)
                 end,
             },
 
+            --where the concealment comes from (Magic, Psionic, ...); none = mundane.
+            gui.Panel {
+                classes = {"formPanel", cond(self:try_get("concealment", false), nil, "collapsed")},
+                refreshAura = function(element)
+                    element:SetClass("collapsed", not self:try_get("concealment", false))
+                end,
+                gui.Label {
+                    classes = {"formLabel"},
+                    text = "Concealment Keywords:",
+                },
+                CharacterModifier.CreateKeywordSetEditor{
+                    get = function()
+                        return self:try_get("concealmentKeywords")
+                    end,
+                    set = function(keywords)
+                        self.concealmentKeywords = keywords
+                    end,
+                },
+            },
+
             gui.Check {
                 styles = ThemeEngine.GetStyles(),
                 halign = "left",
@@ -1955,17 +1976,18 @@ function AuraInstance:GetDifficultTerrainKeywords()
     return self.aura:try_get("difficultTerrainKeywords")
 end
 
---- Adds keywords to an aura definition's difficult-terrain keywords. Builds a
---- fresh table so a definition never writes into a table it shares with another.
+--- Adds keywords to the keyword set stored in auraDef[field]. Builds a fresh
+--- table so a definition never writes into a table it shares with another.
 --- @param auraDef Aura
+--- @param field string
 --- @param keywords table<string, boolean>|nil Set of keyword -> true; nil is a no-op.
-function Aura.AddDifficultTerrainKeywords(auraDef, keywords)
+local function AddKeywordsToAuraField(auraDef, field, keywords)
     if auraDef == nil or keywords == nil or next(keywords) == nil then
         return
     end
 
     local result = {}
-    for k, v in pairs(auraDef:try_get("difficultTerrainKeywords", {})) do
+    for k, v in pairs(auraDef:try_get(field, {})) do
         result[k] = v
     end
     for k, v in pairs(keywords) do
@@ -1973,7 +1995,30 @@ function Aura.AddDifficultTerrainKeywords(auraDef, keywords)
             result[k] = true
         end
     end
-    auraDef.difficultTerrainKeywords = result
+    auraDef[field] = result
+end
+
+--- Adds keywords to an aura definition's difficult-terrain keywords. Builds a
+--- fresh table so a definition never writes into a table it shares with another.
+--- @param auraDef Aura
+--- @param keywords table<string, boolean>|nil Set of keyword -> true; nil is a no-op.
+function Aura.AddDifficultTerrainKeywords(auraDef, keywords)
+    AddKeywordsToAuraField(auraDef, "difficultTerrainKeywords", keywords)
+end
+
+--- Adds keywords to an aura definition's concealment keywords (where its
+--- concealment came from, e.g. Magic). Same fresh-table rule as above.
+--- @param auraDef Aura
+--- @param keywords table<string, boolean>|nil Set of keyword -> true; nil is a no-op.
+function Aura.AddConcealmentKeywords(auraDef, keywords)
+    AddKeywordsToAuraField(auraDef, "concealmentKeywords", keywords)
+end
+
+--Keywords describing where this aura's concealment came from, as a set of
+--keyword -> true, or nil (mundane).
+--- @return table<string, boolean>|nil
+function AuraInstance:GetConcealmentKeywords()
+    return self.aura:try_get("concealmentKeywords")
 end
 
 function AuraInstance:GetConcealment()
@@ -2640,6 +2685,13 @@ function ActivatedAbilityAuraBehavior:CastOnArea(ability, casterToken, targets, 
         Aura.AddDifficultTerrainKeywords(auraDef, abilityKeywords)
         for _,childDef in ipairs(auraDef:try_get("subauras", {})) do
             Aura.AddDifficultTerrainKeywords(childDef, abilityKeywords)
+        end
+
+        --Likewise on its concealment, so concealment from a Magic or Psionic
+        --ability counts as supernatural (e.g. a Human's Supernatural Insight).
+        Aura.AddConcealmentKeywords(auraDef, abilityKeywords)
+        for _,childDef in ipairs(auraDef:try_get("subauras", {})) do
+            Aura.AddConcealmentKeywords(childDef, abilityKeywords)
         end
 
         local auraInstance = AuraInstance.new {

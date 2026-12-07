@@ -6593,6 +6593,15 @@ local function BuildActiveModifiers(self)
 
 	self:FillModifiersFromAuras(result)
 
+	--The list above (excluding auras) can't see a Concealment condition an aura bestows
+	--(e.g. Heat Sink), or an aura's immunity to it, so it settles "Concealed" without
+	--them. Settle it again now that the aura modifiers are in. Without this the value
+	--stayed wrong until RefreshToken next ran, which skips tokens whose list was
+	--rebuilt in an update that did not change them.
+	local token = dmhub.LookupToken(self)
+	local concealedBySurroundings = (token ~= nil and token.hasConcealment) or self._tmp_concealedInvisibleUpdate >= dmhub.ngameupdate - 1
+	self._tmp_concealed = (concealedBySurroundings or self:HasConcealmentCondition()) and not self:IsImmuneToConcealment(result)
+
 	for i,mod in ipairs(result) do
 		mod.mod:RefreshGameState(mod, self)
 	end

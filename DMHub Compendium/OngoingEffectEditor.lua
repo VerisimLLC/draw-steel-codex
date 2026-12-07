@@ -174,6 +174,27 @@ function CharacterOngoingEffect.CreateEditor(condid, editorOptions)
 			},
 		}
 
+		--where the concealment this effect grants comes from (Magic, Psionic, ...);
+		--none = mundane. Shown only for effects that grant concealment.
+		if ongoingEffect:GrantsConcealment() then
+			children[#children+1] = gui.Panel{
+				classes = {'formStackedRow'},
+				gui.Label{
+					classes = {'formStacked'},
+					text = "Concealment Keywords:",
+				},
+				CharacterModifier.CreateKeywordSetEditor{
+					get = function()
+						return ongoingEffect:try_get("concealmentKeywords")
+					end,
+					set = function(keywords)
+						ongoingEffect.concealmentKeywords = keywords
+						UploadOngoingEffect()
+					end,
+				},
+			}
+		end
+
 
         if ongoingEffect.allowEditingDisplayInfo then
             children[#children+1] = gui.Check{

@@ -19,7 +19,28 @@ CharacterModifier.TypeInfo.invisibility = {
         creature._tmp_concealedInvisibleUpdate = dmhub.ngameupdate
     end,
 
+    --where the invisibility comes from (Magic, Psionic, ...); none = the
+    --containing ongoing effect's keywords, else mundane. Read by
+    --creature:HasConcealmentIgnoringSupernatural.
     createEditor = function(modifier, element)
+        element.children = {
+            gui.Panel{
+                classes = {"formPanel"},
+                gui.Label{
+                    text = "Concealment Keywords:",
+                    classes = {"formLabel"},
+                },
+                CharacterModifier.CreateKeywordSetEditor{
+                    get = function()
+                        return modifier:try_get("concealmentKeywords")
+                    end,
+                    set = function(keywords)
+                        modifier.concealmentKeywords = keywords
+                        element:FireEvent("refreshModifier")
+                    end,
+                },
+            },
+        }
     end,
 
 }

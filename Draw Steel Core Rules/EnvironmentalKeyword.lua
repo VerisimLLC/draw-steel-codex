@@ -22,6 +22,7 @@ local mod = dmhub.GetModLoading()
 --- @field terrainKeywords table<string, boolean>|nil Ability keywords (keyword -> true, e.g. {Magic = true}) attached to the difficult terrain of areas marked with this keyword. Folded onto the aura's difficultTerrainKeywords by ApplyToAura; a creature whose Ignore Difficult Terrain modifier names any of them ignores that difficult terrain. No class default: absent = none.
 --- @field fastTerrain boolean If true, an area marked with this keyword is Fast Terrain: entering its squares on foot or swimming costs half, and half a square left over at the end of a move is lost. Engine: Aura.fastTerrain, read by CharacterToken.GetMoveCostFn.
 --- @field water boolean If true, an area marked with this keyword counts as water. Uses the same terrain rule flag name as tiles (asset.rules.water).
+--- @field concealmentKeywords table<string, boolean>|nil Ability keywords (keyword -> true, e.g. {Magic = true}) saying where this keyword's concealment comes from. Folded onto the aura's concealmentKeywords by ApplyToAura; Magic or Psionic makes it supernatural concealment, which Ignore Supernatural Concealment ignores. No class default: absent = mundane.
 --- @field concealment boolean If true, an area marked with this keyword grants concealment. Uses the same terrain rule flag name as tiles (asset.rules.concealment).
 --- @field coversSky boolean If true, an area marked with this keyword shelters creatures from the sky (a tree canopy, an awning): a creature in it is not "Exposed To Sky" even on a floor with no ceiling, and weather (rain, snow) is not drawn over it. No terrain effect of its own.
 --- @field climbable boolean If true, an area marked with this keyword can be climbed, like a climbable wall: creatures in it may climb up to the ceiling of the floor.
@@ -217,6 +218,8 @@ function EnvironmentalKeyword.ApplyToAura(auraDef, keywordid)
 		end
 		if keyword:try_get("concealment", false) == true then
 			auraDef.concealment = true
+			--keywords on the concealment (e.g. Magic), read by creature:HasConcealmentIgnoringSupernatural.
+			Aura.AddConcealmentKeywords(auraDef, keyword:try_get("concealmentKeywords"))
 		end
 		--climbersOnly rides along only when this keyword is the one turning
 		--climbable on: it is a restriction, so it must never tighten an aura
@@ -2140,6 +2143,25 @@ local SetData = function(tableName, keywordPanel, keyid)
 		},
 	}
 
+	--keywords on this keyword's concealment (e.g. Magic): Magic or Psionic makes
+	--it supernatural. Only shown while the keyword grants concealment.
+	local concealmentKeywordsRow = gui.Panel{
+		classes = {"formStackedRow", cond(keyword:try_get("concealment", false), nil, "collapsed")},
+		gui.Label{
+			classes = {"formStacked"},
+			text = "Concealment Keywords:",
+		},
+		CharacterModifier.CreateKeywordSetEditor{
+			get = function()
+				return keyword:try_get("concealmentKeywords")
+			end,
+			set = function(keywords)
+				keyword.concealmentKeywords = keywords
+				UploadKeyword()
+			end,
+		},
+	}
+
 	--an area marked with this keyword grants concealment.
 	children[#children+1] = gui.Panel{
 		classes = {"formStackedRow"},
@@ -2148,10 +2170,13 @@ local SetData = function(tableName, keywordPanel, keyid)
 			text = "Concealment",
 			change = function(element)
 				keyword.concealment = element.value
+				concealmentKeywordsRow:SetClass("collapsed", not element.value)
 				UploadKeyword()
 			end,
 		},
 	}
+
+	children[#children+1] = concealmentKeywordsRow
 
 	--creatures in an area marked with this keyword are sheltered from the
 	--sky (the "Exposed To Sky" symbol), e.g. under a tree canopy, and weather

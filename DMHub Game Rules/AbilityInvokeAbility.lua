@@ -3413,7 +3413,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "abilities",
     label = "Use another ability",
-    desc = "Use an existing ability as part of this one, such as a free strike.",
+    desc = "Use an existing ability as part of this one.",
     sentence = { { text = "Then", bold = true }, " ", { slot = "who" }, " use ", { slot = "name" } },
     slots = {
         who = Block.WhoSlot(),
@@ -3441,7 +3441,7 @@ Block.RegisterBehaviorBlock{
     family = "step",
     group = "abilities",
     label = "Use a standard ability",
-    desc = "Use a standard ability as part of this one, such as Shift or Spend a Recovery.",
+    desc = "Use a standard ability as part of this one.",
     sentence = { { text = "Then", bold = true }, " ", { slot = "who" }, " use ", { slot = "ability" } },
     slots = {
         who = Block.WhoSlot(),

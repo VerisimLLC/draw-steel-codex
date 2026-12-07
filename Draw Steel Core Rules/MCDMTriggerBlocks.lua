@@ -7,6 +7,11 @@ local mod = dmhub.GetModLoading()
 --- @class TriggerBlocks
 TriggerBlocks = {}
 
+--- An event entry with the id each Draw Steel record kind saves it as.
+--- @class DSBlockTrigger: BlockTrigger
+--- @field ta? string the triggered ability event id ("losehitpoints"); nil when that kind has no such event
+--- @field prt? string the power roll trigger event id ("takedamage"); nil when that kind has no such event
+
 --In a power roll trigger's formulas, a plain name and Triggerer are the trigger's owner.
 --The creature that set it off is Caster or Target, depending on the event.
 
@@ -155,7 +160,7 @@ end
 
 --- Every event the editor offers: the list above with the engine's symbols, then
 --- any engine event the list does not name, worded with its own name.
---- @return BlockTrigger[]
+--- @return DSBlockTrigger[]
 function TriggerBlocks.Events()
     local engine = EngineEvents()
     local result = {}
@@ -198,10 +203,10 @@ Block.RegisterSource{ id = "ds.triggers", kind = "trigger", gather = TriggerBloc
 --- entry for it.
 --- @param kind string "ta" or "prt"
 --- @param engineId string
---- @return BlockTrigger|nil
+--- @return DSBlockTrigger|nil
 function TriggerBlocks.EventFor(kind, engineId)
     for _, entry in ipairs(Block.All("trigger")) do
-        --- @cast entry BlockTrigger
+        --- @cast entry DSBlockTrigger
         if entry[kind] == engineId then
             return entry
         end
@@ -450,7 +455,7 @@ FIELDS.event = KindField(
             return raw
         end
         for _, entry in ipairs(Block.All("trigger")) do
-            --- @cast entry BlockTrigger
+            --- @cast entry DSBlockTrigger
             if entry.id == value then
                 return entry[kind]
             end
@@ -1176,7 +1181,7 @@ local function EventOptions(kind, person)
         local result = {}
         local engine = kind == "ta" and EngineEvents() or {}
         for _, entry in ipairs(Block.All("trigger")) do
-            --- @cast entry BlockTrigger
+            --- @cast entry DSBlockTrigger
             if entry[kind] ~= nil and (entry.id == value or not HiddenEvent(engine, entry.ta)) then
                 --a named group draws a heading in the menu.
                 result[#result + 1] = { id = entry.id, text = entry[person], group = entry.group or "Other" }
@@ -1239,7 +1244,7 @@ local function AffectsOptions(value, values)
     else
         local engineId = nil
         for _, event in ipairs(Block.All("trigger")) do
-            --- @cast event BlockTrigger
+            --- @cast event DSBlockTrigger
             if event.id == values.event then
                 engineId = event.ta
             end
@@ -2209,7 +2214,7 @@ local function ValueTests(symbols)
 end
 
 --- The scope of a triggered ability's condition for an event.
---- @param event BlockTrigger|nil
+--- @param event DSBlockTrigger|nil
 --- @return BlockTestScope
 local function TaScope(event)
     --- @type BlockTestRole[]
@@ -2263,7 +2268,7 @@ local function TaScope(event)
 end
 
 --- The scope of a power roll trigger's condition (targetFilter) for an event.
---- @param event BlockTrigger|nil
+--- @param event DSBlockTrigger|nil
 --- @return BlockTestScope
 local function PrtScope(event)
     local caster = { id = "caster", prefixes = { "caster" }, write = "Caster", name = "the creature using the ability", whose = "the creature using the ability's" }
@@ -2289,7 +2294,7 @@ function TriggerBlocks.ConditionScope(kind, eventId)
     local event = nil
     for _, entry in ipairs(Block.All("trigger")) do
         if entry.id == eventId then
-            event = entry --[[@as BlockTrigger]]
+            event = entry --[[@as DSBlockTrigger]]
         end
     end
     if kind == "prt" then
@@ -2316,7 +2321,7 @@ SLOTS.kind = {
         local hasAfter, hasDuring = false, false
         local raw = tostring(values.event or "")
         for _, event in ipairs(Block.All("trigger")) do
-            --- @cast event BlockTrigger
+            --- @cast event DSBlockTrigger
             if event.id == values.event then
                 hasAfter, hasDuring = event.ta ~= nil, event.prt ~= nil
             end

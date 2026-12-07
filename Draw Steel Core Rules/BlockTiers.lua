@@ -12,6 +12,13 @@ local mod = dmhub.GetModLoading()
  Rules are data: Block.RegisterTierRule adds one, or replaces the one with its id.
 ]]
 
+--- How a tier block maps to the tier grammar's segments (a block's `tier` field).
+--- @class BlockTierInfo
+--- @field kinds string[] the segment kinds it shows (rule ids, "todo", "empty")
+--- @field accepts? fun(values: table): boolean whether it shows a segment of one of its kinds (two blocks can split a kind)
+--- @field from? fun(values: table): table the block's values for a segment's values; the segment's values as they are when absent
+--- @field words? fun(values: table): string the tier words for edited values; absent, the values are the rule's own and its compile writes them
+
 --- One part of a tier, between semicolons.
 --- @class BlockTierSegment
 --- @field kind string the id of the rule that read it, "todo" for words no rule reads, "empty" for nothing

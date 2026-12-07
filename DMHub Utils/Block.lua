@@ -31,11 +31,11 @@ local mod = dmhub.GetModLoading()
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
 --- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
 --- @field help? string one line in the amount picker on what this box is for
---- @field who? string the picker's "Who:" line: whose numbers a plain name in this box reads ("Might is yours")
+--- @field who? string the picker's "Who:" line: whose numbers a plain name in this box reads ("your stats are yours")
 --- @field empty? string shown faintly when the value reads as nothing (an optional part: "+ duration")
 --- @field amount? boolean a "formula" slot that holds an amount: its picker lists the kinds of amount (a number, a stat, a stat with math, more as you level, depends on a test), and each number, stat and sign is changed on the block
 --- @field dice? boolean an amount that may be a dice roll: the picker adds "A dice roll"
---- @field names? string[] extra names an amount can be based on, beside the stats and Level ("Recovery Value")
+--- @field names? string[] extra names an amount can be based on, beside the stats and Level (a game system's own values)
 --- @field scope? fun(values: table): BlockTestScope|nil a "testFormula" slot whose names read differently from an ability's (a trigger's condition, where a bare name is yours): given the row's values, the scope its test picker and words use
 --- @field kinds? {name: string, example: string, value: string}[] the kinds a "formula" slot's picker lists when they are not the GoblinScript amounts (a tier's "3 + M"): one entry per kind, never one per value
 
@@ -70,7 +70,7 @@ local mod = dmhub.GetModLoading()
 --- @field claims? string[] the behaviour typeNames this block may read (others are never offered to it)
 --- @field read? fun(behavior: table, ctx: BlockContext): table|nil, table<string, BlockInstance[]>|nil the block's slot values for a saved behaviour, and the lists in its bodies; nil when it cannot show this one (it then opens as an Advanced block)
 --- @field write? fun(values: table, saved: table|nil, ctx: BlockContext, bodies: table<string, BlockInstance[]>): table a behaviour for the values and bodies; saved is a copy of the behaviour it was read from (keep every field the block does not claim), nil for a new block
---- @field tier? BlockTierInfo set on a block that shows one part of a power roll tier
+--- @field tier? BlockTierInfo set on a block that shows one part of a text its game system saves whole (a power roll tier); the host reads and writes it, not the block
 --- @field stub? boolean a placeholder with no record reading or writing yet
 --- @field unread? boolean holds saved words or data no block reads yet, kept as written (counted by /blockroundtrip as not read)
 --- @field split? BlockSplit a block whose options hold steps and save as record fields
@@ -216,17 +216,6 @@ local mod = dmhub.GetModLoading()
 --- @field read fun(record: table): BlockInstance[] the list as blocks; set instance.saved to keep what each was read from
 --- @field write fun(result: table, instances: BlockInstance[], record: table) writes the list into result (the copy being saved); record is the one opened
 
---- A way to gain a heroic resource.
---- @class BlockGainEvent
---- @field id string the editor's own id; saved data never holds it
---- @field trigger string the engine trigger it saves as
---- @field base? string a condition joined to the line's test
---- @field you string "you <you>"
---- @field other? string "you or an ally <other>"
---- @field words? table<string, string> how a test on one of the trigger's values reads
---- @field menu? boolean whether it is in the short menu
---- @field order? number
-
 --- A stat offered in every stat menu and formula.
 --- @class BlockStat
 --- @field id string
@@ -279,25 +268,16 @@ local mod = dmhub.GetModLoading()
 
 --- Wording for an engine trigger.
 --- One event a trigger can be set off by, as the trigger editor lists it.
---- A game system may store one event under two record kinds (Draw Steel: a
---- triggered ability and a power roll trigger), so an entry names each.
+--- A game system that saves events under more than one record kind adds a
+--- field per kind naming the event id it saves as.
 --- @class BlockTrigger
 --- @field id string the editor's own id for the event ("damaged"); saved data never holds it
 --- @field you string the event after "When you" ("take damage")
 --- @field other string the event after "When an ally" ("takes damage")
---- @field ta? string the triggered ability event id it saves as ("losehitpoints")
---- @field prt? string the power roll trigger event id it saves as ("takedamage")
 --- @field common? boolean in the first group of the event menu (the most used)
 --- @field group? string the heading it is listed under in the event menu ("Most used", "Movement")
 --- @field symbols? table<string, {name: string, type: string, desc?: string, prose?: string, options?: string}> what the event provides to formulas, by symbol id
 --- @field order? number
-
---- How a tier block maps to the tier grammar's segments (BlockTiers.lua).
---- @class BlockTierInfo
---- @field kinds string[] the segment kinds it shows (rule ids, "todo", "empty")
---- @field accepts? fun(values: table): boolean whether it shows a segment of one of its kinds (two blocks can split a kind)
---- @field from? fun(values: table): table the block's values for a segment's values; the segment's values as they are when absent
---- @field words? fun(values: table): string the tier words for edited values; absent, the values are the rule's own and its compile writes them
 
 --- What a block's read and write are given (BERecordCache builds it).
 --- @class BlockContext
@@ -363,7 +343,7 @@ local mod = dmhub.GetModLoading()
 Block = {}
 
 --- The registries, in the order Block.Kinds lists them.
-local KINDS = { "group", "host", "gainEvent", "stat", "test", "trigger", "wrapper", "recipe", "block" }
+local KINDS = { "group", "host", "stat", "test", "trigger", "wrapper", "recipe", "block" }
 
 --kind -> id -> entry.
 --- @type table<string, table<string, table>>
@@ -378,6 +358,9 @@ local g_lists = {}
 --- @type table<string, {id: string, kind: string, gather: fun(): table[]}>
 local g_sources = {}
 local g_nextSequence = 1
+--Rewordings waiting for their entry: kind -> id -> changes (see Block.Reword).
+--- @type table<string, table<string, table>>
+local g_rewords = {}
 
 for _, kind in ipairs(KINDS) do
     g_entries[kind] = {}
@@ -413,6 +396,26 @@ local function Validate(kind, entry, required)
     return true
 end
 
+--- Copies changes onto an entry: top-level fields, and each slot's fields.
+--- @param entry table
+--- @param changes table
+local function ApplyReword(entry, changes)
+    for key, value in pairs(changes) do
+        if key == "slots" and type(entry.slots) == "table" then
+            for slotId, slotChanges in pairs(value) do
+                local slot = entry.slots[slotId]
+                if type(slot) == "table" then
+                    for field, fieldValue in pairs(slotChanges) do
+                        slot[field] = fieldValue
+                    end
+                end
+            end
+        else
+            entry[key] = value
+        end
+    end
+end
+
 --- Stores an entry, replacing any entry with the same id.
 --- @param kind string
 --- @param entry table
@@ -420,6 +423,10 @@ local function Store(kind, entry)
     if g_sequence[kind][entry.id] == nil then
         g_sequence[kind][entry.id] = g_nextSequence
         g_nextSequence = g_nextSequence + 1
+    end
+    local reword = g_rewords[kind] ~= nil and g_rewords[kind][entry.id] or nil
+    if reword ~= nil then
+        ApplyReword(entry, reword)
     end
     g_entries[kind][entry.id] = entry
     g_lists = {}
@@ -438,17 +445,30 @@ function Block.RegisterGroup(entry)
     end
 end
 
+--- Changes the words of a registered entry, for a game system whose terms the
+--- shared registration avoids (a block's desc, search, a slot's help or names).
+--- It is kept, so an entry registered later (or again) gets it too.
+--- @param kind string one of Block.Kinds()
+--- @param id string
+--- @param changes table fields to set; slots = { slotId = { field = value } } changes slots
+function Block.Reword(kind, id, changes)
+    if g_entries[kind] == nil then
+        Report(string.format("Reword: no registry named '%s'", tostring(kind)))
+        return
+    end
+    g_rewords[kind] = g_rewords[kind] or {}
+    g_rewords[kind][id] = changes
+    local entry = g_entries[kind][id]
+    if entry ~= nil then
+        ApplyReword(entry, changes)
+        g_lists = {}
+    end
+end
+
 --- @param entry BlockHost
 function Block.RegisterHost(entry)
     if Validate("host", entry, { claims = "function" }) then
         Store("host", entry)
-    end
-end
-
---- @param entry BlockGainEvent
-function Block.RegisterGainEvent(entry)
-    if Validate("gainEvent", entry, { trigger = "string", you = "string" }) then
-        Store("gainEvent", entry)
     end
 end
 
@@ -1063,7 +1083,7 @@ end
 
 Block.RegisterGroup{ id = "stats", text = "Stats", color = "#3c5fa8", glyph = "gauge", order = 10, desc = "Change a stat, characteristics, speed." }
 Block.RegisterGroup{ id = "movement", text = "Movement", color = "#3c5fa8", glyph = "footprints-fill", order = 20, desc = "Move a creature." }
-Block.RegisterGroup{ id = "rolls", text = "Rolls and roll changes", color = "#7d4aa3", glyph = "dice-six", order = 30, desc = "Power roll, edges and banes, change the roll." }
+Block.RegisterGroup{ id = "rolls", text = "Rolls and roll changes", color = "#7d4aa3", glyph = "dice-six", order = 30, desc = "Rolls, and changes to a roll." }
 Block.RegisterGroup{ id = "defences", text = "Defences", color = "#2f6f6a", glyph = "shield", order = 40, desc = "Immunity, weakness, condition immunity." }
 Block.RegisterGroup{ id = "abilities", text = "Abilities", color = "#8b5434", glyph = "lightning", order = 50, desc = "Gain an ability, use a new ability." }
 Block.RegisterGroup{ id = "areas", text = "Areas", color = "#8b5434", glyph = "polygon", order = 60, desc = "Auras, summons." }
@@ -1074,8 +1094,7 @@ Block.RegisterGroup{ id = "choices", text = "Choices", color = "#3d7a3a", glyph 
 Block.RegisterGroup{ id = "harm", text = "Harm", color = "#a8343f", glyph = "sword", order = 110, desc = "Damage." }
 Block.RegisterGroup{ id = "conditions", text = "Conditions", color = "#8e3f86", glyph = "lock-simple", order = 120, desc = "Apply a condition, forced movement." }
 Block.RegisterGroup{ id = "effects", text = "Effects", color = "#2b6f86", glyph = "sparkle", order = 130, desc = "Ongoing effects." }
-Block.RegisterGroup{ id = "help", text = "Help", color = "#277057", glyph = "heart", order = 140, desc = "Heal, end effects, temporary Stamina." }
-Block.RegisterGroup{ id = "potency", text = "Potency", color = "#2c7391", glyph = "magnifying-glass-bold", order = 150, desc = "Potency checks." }
+Block.RegisterGroup{ id = "help", text = "Help", color = "#277057", glyph = "heart", order = 140, desc = "Heal, end effects." }
 Block.RegisterGroup{ id = "tests", text = "Requirements", color = "#4d6a8a", glyph = "check-square", order = 160, desc = "Requirement blocks: yes/no checks such as \"the target is prone\"." }
 Block.RegisterGroup{ id = "numbers", text = "Numbers", color = "#357a4d", glyph = "plus-minus", order = 170, desc = "Value pieces." }
 Block.RegisterGroup{ id = "growing", text = "Growing tables", color = "#8f3a2e", glyph = "stack-plus", order = 180, desc = "Rows unlocked by resource and level." }

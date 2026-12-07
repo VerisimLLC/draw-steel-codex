@@ -28,6 +28,23 @@ Block.RegisterSource{
     end,
 }
 
+--The shared blocks and groups avoid Draw Steel terms; these put them back.
+local DS_WHO = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's."
+Block.RegisterGroup{ id = "potency", text = "Potency", color = "#2c7391", glyph = "magnifying-glass-bold", order = 150, desc = "Potency checks." }
+Block.Reword("group", "rolls", { desc = "Power roll, edges and banes, change the roll." })
+Block.Reword("group", "help", { desc = "Heal, end effects, temporary Stamina." })
+Block.Reword("block", "ability.heal", {
+    desc = "The target regains Stamina.",
+    search = "stamina regain recover restore healing",
+    slots = { amount = { names = { "Recovery Value", "Cast.Damage Dealt" }, help = "How much Stamina each target regains.", who = DS_WHO } },
+})
+Block.Reword("block", "ability.resource", {
+    desc = "Gain or spend Heroic Resource, Malice, surges, Recoveries...",
+    slots = { quantity = { who = DS_WHO } },
+})
+Block.Reword("block", "ability.invokenamed", { desc = "Use an existing ability as part of this one, such as a free strike." })
+Block.Reword("block", "ability.invokestandard", { desc = "Use a standard ability as part of this one, such as Shift or Spend a Recovery." })
+
 --- The resources of a grouping, as slot options, by name.
 --- @param keep fun(resource: table): boolean
 --- @param none {id: string, text: string}

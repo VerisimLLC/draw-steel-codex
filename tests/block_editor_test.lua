@@ -78,6 +78,19 @@ Check(#Block.All("group") == before, "re-registering a group does not add one")
 Check(Block.GetGroup(firstId).text == "Replaced", "re-registering a group replaces it")
 Check(Block.All("group")[1].id == firstId, "a replaced group keeps its place")
 
+--a game system rewords a shared entry, before or after it is registered, and again on re-registration.
+Block.RegisterBlock{ id = "test.reword", family = "step", group = "harm", label = "Reword", desc = "Shared words.",
+    sentence = { "Gain ", { slot = "amount" } }, slots = { amount = { kind = "formula", default = "1", help = "Shared help." } } }
+Block.Reword("block", "test.reword", { desc = "System words.", slots = { amount = { help = "System help." } } })
+local reworded = Block.GetBlock("test.reword")
+Check(reworded ~= nil and reworded.desc == "System words." and reworded.slots.amount.help == "System help.", "Reword changes a registered entry and its slots")
+Check(reworded ~= nil and reworded.slots.amount.default == "1", "Reword keeps the slot fields it does not name")
+Block.Reword("group", "test.later", { desc = "System group." })
+Block.RegisterGroup{ id = "test.later", text = "Later", color = "#000000", desc = "Shared group." }
+Check(Block.GetGroup("test.later").desc == "System group.", "Reword waits for an entry registered later")
+Block.RegisterGroup{ id = "test.later", text = "Later", color = "#000000", desc = "Shared group." }
+Check(Block.GetGroup("test.later").desc == "System group.", "Reword applies again when the entry is registered again")
+
 --a bad registration is reported and skipped, never thrown.
 g_errors = {}
 --deliberately missing its text and colour.

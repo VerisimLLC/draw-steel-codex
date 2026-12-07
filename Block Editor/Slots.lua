@@ -683,7 +683,8 @@ local function AmountKinds(slot, query)
         return result
     end
     local named = SearchedName(slot, query)
-    local stat = named or "Might"
+    --with no search, "A stat" fills in the game's first stat (Level when it has none).
+    local stat = named or AmountNames(slot)[1]
     local result = {
         { name = T("blockeditor.amount.number"), example = T("blockeditor.amount.number_example"), action = "number", words = "number amount flat fixed" },
         {

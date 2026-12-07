@@ -3252,10 +3252,11 @@ function ActivatedAbility:FinishCast(casterToken, options)
 
 	GameSystem.OnEndCastActivatedAbility(casterToken, self, options)
 
-	--A cast cancelled before it paid was never used, so it must not set off "when you
-	--use an ability" triggers such as Bleeding. A cast that paid and then stopped still counts.
-	local cancelledUnpaid = options ~= nil and options.abort and not options.pay
-	if self:CountsAsRegularAbilityCast() and not cancelledUnpaid and casterToken ~= nil and casterToken.valid and casterToken.properties ~= nil then
+	--A cast that never paid was never used, so it must not set off "when you use an
+	--ability" triggers such as Bleeding: one cancelled before paying, or one whose power
+	--roll found no targets. A cast that paid and then stopped still counts.
+	local neverUsed = options ~= nil and not options.pay and (options.abort or options.rollSkippedNoTargets)
+	if self:CountsAsRegularAbilityCast() and not neverUsed and casterToken ~= nil and casterToken.valid and casterToken.properties ~= nil then
         local partOfAnother, outerAbility = self:GetAbilityEventNesting(casterToken, options)
         casterToken.properties:DispatchEvent("finishability", {usedability = self, cast = options.symbols and options.symbols.cast, partofanotherability = partOfAnother, outerability = outerAbility})
     end

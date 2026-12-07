@@ -4222,7 +4222,7 @@ local g_summonOptionsTime = -1
 --- is listed too, so it reads by its name.
 --- @param value? any the summon's monster
 --- @return {id: string, text: string}[]
-local function _summonOptions(value)
+local function SummonOptions(value)
     local now = dmhub.Time()
     if g_summonOptions == nil or now - g_summonOptionsTime >= SUMMON_OPTIONS_SECONDS then
         g_summonOptions = nil
@@ -4262,7 +4262,7 @@ local function _summonOptions(value)
     table.insert(monsters, 1, { id = "custom", text = "creatures a bestiary filter picks" })
     g_summonOptions = monsters
     g_summonOptionsTime = now
-    return _summonOptions(value)
+    return SummonOptions(value)
 end
 
 Block.RegisterBehaviorBlock{
@@ -4274,7 +4274,7 @@ Block.RegisterBehaviorBlock{
     sentence = { "Summon ", { slot = "count" }, " ", { slot = "creature" } },
     slots = {
         count = { kind = "formula", default = "1", options = {} },
-        creature = { kind = "choice", default = "custom", search = true, options = _summonOptions },
+        creature = { kind = "choice", default = "custom", search = true, options = SummonOptions },
     },
     fits = { "step" },
     order = 61,

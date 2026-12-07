@@ -13,13 +13,13 @@ BEShelf = {}
 --- @param decl BlockDecl
 --- @param kind string
 --- @return boolean
-local function _fitsKind(decl, kind)
+local function FitsKind(decl, kind)
     return table.contains(Block.AllFits(decl), kind)
 end
 
 --- The line under the search box that says where a clicked block will go.
 --- @return Panel
-local function _hintLabel()
+local function HintLabel()
     return gui.Label{
         classes = {"beShelfHint"},
         text = T("blockeditor.shelf.hint"),
@@ -39,7 +39,7 @@ end
 --- The shelf's search box.
 --- @param search fun(text: string) told the words typed, lower case and trimmed
 --- @return Panel
-local function _searchBox(search)
+local function SearchBox(search)
     return gui.SearchInput{
         --the options replace SearchInput's own classes, so it is named again.
         classes = {"searchInput", "beShelfSearch"},
@@ -56,7 +56,7 @@ end
 --- @param fits string|nil
 --- @param host BlockHost|nil
 --- @return BlockDecl[]
-local function _blocksFor(fits, host)
+local function BlocksFor(fits, host)
     local showStubs = host == nil or host.stub == true
     local result = {}
     for _, decl in ipairs(Block.All("block")) do
@@ -64,7 +64,7 @@ local function _blocksFor(fits, host)
         --a variant (BlockDecl.variantOf) is shown as the block it belongs to.
         if decl.shelf ~= false and (showStubs or not decl.stub) and decl.variantOf == nil then
             --its variants' lists count too ("Deal damage" goes in a tier as well).
-            if fits == nil or _fitsKind(decl, fits) then
+            if fits == nil or FitsKind(decl, fits) then
                 result[#result + 1] = decl
             end
         end
@@ -75,7 +75,7 @@ end
 --- One shelf row: grip, glyph and the block's name.
 --- @param decl BlockDecl
 --- @return Panel
-local function _row(decl)
+local function BlockRow(decl)
     local children = {
         gui.Panel{ classes = {"beGrip", "beShelfGrip"}, interactable = false },
     }
@@ -115,7 +115,7 @@ local function _row(decl)
         end,
         --with an insertion cursor, a block that cannot go there keeps its colour, outlined dashed.
         cursorChanged = function(element, cursor)
-            element:SetClass("beNoFit", cursor ~= nil and not _fitsKind(decl, cursor.kind))
+            element:SetClass("beNoFit", cursor ~= nil and not FitsKind(decl, cursor.kind))
         end,
     }
 end
@@ -130,7 +130,7 @@ end
 --- not list joins the category of its colour group, else a last "Other".
 --- @param host BlockHost
 --- @return {title: string, group: string, decls: BlockDecl[]}[]
-local function _categories(host)
+local function Categories(host)
     local result = {}
     local listed = {}
     local byGroup = {}
@@ -147,7 +147,7 @@ local function _categories(host)
         byGroup[category.group] = byGroup[category.group] or entry
     end
     local other = { title = T("blockeditor.shelf.other"), group = "advanced", decls = {} }
-    for _, decl in ipairs(_blocksFor(nil, host)) do
+    for _, decl in ipairs(BlocksFor(nil, host)) do
         if not listed[decl.id] then
             listed[decl.id] = true
             local entry = byGroup[decl.group] or other
@@ -163,8 +163,8 @@ end
 --- Builds the shelf column for a host with categories.
 --- @param host BlockHost
 --- @return Panel
-local function _categoryShelf(host)
-    local categories = _categories(host)
+local function CategoryShelf(host)
+    local categories = Categories(host)
     local query = ""
     --- @type string|nil the category whose blocks are showing
     local openCategory = nil
@@ -180,8 +180,8 @@ local function _categoryShelf(host)
 
     --- A row for a block, faded when it cannot go where the cursor is.
     local function Row(decl, kind)
-        local row = _row(decl)
-        row:SetClass("beNoFit", cursor ~= nil and not _fitsKind(decl, kind))
+        local row = BlockRow(decl)
+        row:SetClass("beNoFit", cursor ~= nil and not FitsKind(decl, kind))
         return row
     end
 
@@ -244,7 +244,7 @@ local function _categoryShelf(host)
             for _, blockId in ipairs(host.shelfCommon or {}) do
                 local decl = Block.GetBlock(blockId)
                 if decl ~= nil and decl.shelf ~= false and not decl.stub and decl.variantOf == nil then
-                    if _fitsKind(decl, "step") then
+                    if FitsKind(decl, "step") then
                         here[#here + 1] = decl
                     else
                         elsewhere[#elsewhere + 1] = decl
@@ -291,7 +291,7 @@ local function _categoryShelf(host)
                 }
                 if showElsewhere then
                     for _, decl in ipairs(elsewhere) do
-                        children[#children + 1] = _row(decl)
+                        children[#children + 1] = BlockRow(decl)
                     end
                 end
             end
@@ -300,7 +300,7 @@ local function _categoryShelf(host)
             local fitting = {}
             for _, category in ipairs(categories) do
                 for _, decl in ipairs(category.decls) do
-                    if _fitsKind(decl, kind) then
+                    if FitsKind(decl, kind) then
                         fitting[#fitting + 1] = decl
                     end
                 end
@@ -353,11 +353,11 @@ local function _categoryShelf(host)
             cursor = newCursor
             Rebuild()
         end,
-        _searchBox(function(text)
+        SearchBox(function(text)
             query = text
             Rebuild()
         end),
-        _hintLabel(),
+        HintLabel(),
         list,
     }
 end
@@ -367,7 +367,7 @@ end
 --- @return Panel
 function BEShelf.Create(host)
     if host ~= nil and host.shelfCategories ~= nil then
-        return _categoryShelf(host)
+        return CategoryShelf(host)
     end
     local sections = host ~= nil and host.shelfSections or nil
     if sections == nil or #sections == 0 then
@@ -376,10 +376,10 @@ function BEShelf.Create(host)
 
     local children = {}
     for _, section in ipairs(sections) do
-        local decls = _blocksFor(section.fits, host)
+        local decls = BlocksFor(section.fits, host)
         local rows = {}
         for _, decl in ipairs(decls) do
-            rows[#rows + 1] = _row(decl)
+            rows[#rows + 1] = BlockRow(decl)
         end
         --- @type Panel the section's rows, which its caret folds away
         local body = gui.Panel{
@@ -412,10 +412,10 @@ function BEShelf.Create(host)
 
     return gui.Panel{
         classes = {"beShelfColumn"},
-        _searchBox(function(text)
+        SearchBox(function(text)
             list:FireEventTree("shelfSearch", text)
         end),
-        _hintLabel(),
+        HintLabel(),
         list,
     }
 end

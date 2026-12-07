@@ -40,7 +40,7 @@ local mod = dmhub.GetModLoading()
 --- @param a any
 --- @param b any
 --- @return boolean
-local function _same(a, b)
+local function Same(a, b)
     if type(a) == "table" and type(b) == "table" then
         return Block.ValueSignature(a) == Block.ValueSignature(b)
     end
@@ -54,18 +54,18 @@ end
 --- @param a any
 --- @param b any
 --- @return boolean
-local function _sameSlotValue(slot, a, b)
+local function SameSlotValue(slot, a, b)
     if slot ~= nil and slot.kind == "formula" and type(a) == "string" and type(b) == "string" and Block.SameFormula ~= nil then
         return Block.SameFormula(a, b)
     end
-    return _same(a, b)
+    return Same(a, b)
 end
 
 --- A slot's value for a behaviour.
 --- @param behavior table
 --- @param codec BlockFieldCodec
 --- @return any
-local function _readField(behavior, codec)
+local function ReadField(behavior, codec)
     local value
     if codec.read ~= nil then
         value = codec.read(behavior)
@@ -85,13 +85,13 @@ end
 --- @param codec BlockFieldCodec
 --- @param value any
 --- @param always? boolean write a plain field even when the value is what it reads as unsaved
-local function _writeField(behavior, codec, value, always)
+local function WriteField(behavior, codec, value, always)
     if codec.write ~= nil then
         --what is saved already reads as this value: keep its own spelling
         --("2d10 +Agility") instead of the writer's rebuilt form.
         if codec.read ~= nil then
             local ok, current = pcall(codec.read, behavior)
-            if ok and current ~= nil and _same(current, value) then
+            if ok and current ~= nil and Same(current, value) then
                 return
             end
         end
@@ -99,7 +99,7 @@ local function _writeField(behavior, codec, value, always)
     elseif codec.field ~= nil then
         --nothing saved and the value is what an unsaved field reads as (the type's
         --default, else the block's): leave it unsaved.
-        if not always and rawget(behavior, codec.field) == nil and _same(value, _readField(behavior, codec)) then
+        if not always and rawget(behavior, codec.field) == nil and Same(value, ReadField(behavior, codec)) then
             return
         end
         behavior[codec.field] = type(value) == "table" and DeepCopy(value) or value
@@ -116,7 +116,7 @@ local g_creatorsCount = -1
 --- used (a float text's colour), and reading a field that was never set raises.
 --- @param typeName string
 --- @return table
-local function _newBehavior(typeName)
+local function NewBehavior(typeName)
     local abilityType = rawget(_G, "ActivatedAbility")
     --gathered again only when types were registered since (a mod that loads later): gathering
     --makes one sample of every type, so a type with no creator must not redo it each time.
@@ -155,7 +155,7 @@ function Block.RegisterBehaviorBlock(spec)
         end
         local values = {}
         for slotId, codec in pairs(fields) do
-            values[slotId] = _readField(behavior, codec)
+            values[slotId] = ReadField(behavior, codec)
         end
         local bodies = nil
         if spec.readBodies ~= nil then
@@ -170,7 +170,7 @@ function Block.RegisterBehaviorBlock(spec)
             if spec.new ~= nil then
                 behavior = spec.new()
             else
-                behavior = _newBehavior((spec.claims or {})[1] or "")
+                behavior = NewBehavior((spec.claims or {})[1] or "")
             end
         end
         --forced (the round-trip test) writes every slot, to prove each codec
@@ -181,8 +181,8 @@ function Block.RegisterBehaviorBlock(spec)
             --a new step saves every field it shows, even at its default: the game
             --reads these when the ability is used, and an unset field raises.
             local unset = isNew and codec.field ~= nil and codec.write == nil and value ~= nil and rawget(behavior, codec.field) == nil
-            if forced or unset or not _sameSlotValue((spec.slots or {})[slotId], value, _readField(behavior, codec)) then
-                _writeField(behavior, codec, value, unset)
+            if forced or unset or not SameSlotValue((spec.slots or {})[slotId], value, ReadField(behavior, codec)) then
+                WriteField(behavior, codec, value, unset)
             end
         end
         if spec.writeBodies ~= nil then

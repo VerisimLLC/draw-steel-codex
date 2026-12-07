@@ -39,7 +39,7 @@ local g_dragEnded = -1
 --- A panel's rectangle in screen space (y runs up; positions are centres).
 --- @param panel Panel
 --- @return number left, number right, number bottom, number top
-local function _rect(panel)
+local function Rect(panel)
     local pos = panel.positionInScreenSpace
     local halfW, halfH = panel.renderedWidth / 2, panel.renderedHeight / 2
     return pos.x - halfW, pos.x + halfW, pos.y - halfH, pos.y + halfH
@@ -49,7 +49,7 @@ end
 --- @param fits string[]
 --- @param kind string
 --- @return boolean
-local function _fitsKind(fits, kind)
+local function FitsKind(fits, kind)
     return #fits == 0 or table.contains(fits, kind)
 end
 
@@ -65,19 +65,19 @@ end
 --- @param kind string
 --- @param full boolean the list holds as many blocks as it may (BlockBody.max): nothing drops here
 --- @return Panel
-local function _sliver(ref, index, kind, full)
+local function Sliver(ref, index, kind, full)
     return gui.Panel{
         classes = {"beSliver"},
         interactable = false,
         data = { ref = ref, index = index, kind = kind, full = full },
         dragHint = function(element, fits)
-            element:SetClass("beSliverHint", fits ~= nil and not element.data.full and _fitsKind(fits, element.data.kind))
+            element:SetClass("beSliverHint", fits ~= nil and not element.data.full and FitsKind(fits, element.data.kind))
             if fits == nil then
                 element:SetClass("beSliverOpen", false)
             end
         end,
         collectSlivers = function(element, list, fits)
-            if not element.data.full and _fitsKind(fits, element.data.kind) then
+            if not element.data.full and FitsKind(fits, element.data.kind) then
                 list[#list + 1] = element
             end
         end,
@@ -92,11 +92,11 @@ end
 --- The blocks a list of one kind takes from the shelf, for its add row.
 --- @param kind string
 --- @return BlockDecl[]
-local function _fittingBlocks(kind)
+local function FittingBlocks(kind)
     local result = {}
     for _, decl in ipairs(Block.All("block")) do
         --- @cast decl BlockDecl
-        if decl.shelf ~= false and not decl.stub and _fitsKind(decl.fits or {}, kind) and #(decl.fits or {}) > 0 then
+        if decl.shelf ~= false and not decl.stub and FitsKind(decl.fits or {}, kind) and #(decl.fits or {}) > 0 then
             result[#result + 1] = decl
         end
     end
@@ -118,7 +118,7 @@ end
 --- @param index integer
 --- @param instance BlockInstance
 --- @return string|nil uid the placed block's uid
-local function _insert(model, ref, index, instance)
+local function Insert(model, ref, index, instance)
     if not BEState.Insert(model, ref, index, instance) then
         error("the list to add to is gone")
     end
@@ -130,7 +130,7 @@ end
 --- @param description string the undo step's name
 --- @param place fun(model: BERecordModel): string|nil changes the model; returns the placed block's uid
 --- @return string|nil placedUid nil when nothing was placed
-local function _place(element, description, place)
+local function Place(element, description, place)
     local placedUid = nil
     BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
         --- @cast state BEState
@@ -158,7 +158,7 @@ function BEStack.AppendAtCursor(element, blockId, cursor)
     if decl == nil then
         return false
     end
-    local placedUid = _place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
+    local placedUid = Place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
         local list = BEState.GetList(model, cursor.ref)
         if list == nil then
             return nil
@@ -172,7 +172,7 @@ function BEStack.AppendAtCursor(element, blockId, cursor)
             index = foundIndex + 1
         end
         local instance = Block.Instantiate(Block.ForKind(blockId, cursor.kind))
-        return instance ~= nil and _insert(model, cursor.ref, index, instance) or nil
+        return instance ~= nil and Insert(model, cursor.ref, index, instance) or nil
     end)
     if placedUid == nil then
         return false
@@ -190,13 +190,13 @@ function BEStack.AppendTo(element, blockId, ref)
     if decl == nil then
         return
     end
-    _place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
+    Place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
         local instance = Block.Instantiate(blockId)
         if instance == nil then
             return nil
         end
         local list = BEState.GetList(model, ref) or {}
-        return _insert(model, ref, #list + 1, instance)
+        return Insert(model, ref, #list + 1, instance)
     end)
 end
 
@@ -206,7 +206,7 @@ end
 --- @param ref BEListRef
 --- @param kind string
 function BEStack.AddPressed(element, ref, kind)
-    local decls = _fittingBlocks(kind)
+    local decls = FittingBlocks(kind)
     if #decls == 1 then
         BEStack.AppendTo(element, decls[1].id, ref)
         return
@@ -228,7 +228,7 @@ end
 --- @param ref BEListRef
 --- @param kind string
 --- @return Panel row, Panel label the row and the label holding its words
-local function _addRow(ref, kind)
+local function AddRow(ref, kind)
     local label = gui.Label{ classes = {"beAddText"}, text = T("blockeditor.add_here"), interactable = false }
     local row = gui.Panel{
         classes = {"beAddRow", "beAddRowInner"},
@@ -250,11 +250,11 @@ local g_addTexts = nil
 --- The add row's words for a kind of list: the host's (BlockHost.addTexts), or "add".
 --- @param kind string
 --- @return string
-local function _addText(kind)
+local function AddText(kind)
     local texts = g_addTexts
     return texts ~= nil and texts[kind] or T("blockeditor.add_here")
 end
-BEStack.AddText = _addText
+BEStack.AddText = AddText
 
 --- Builds a stack. The caller sends it "refreshStack" with its list.
 --- args.addRow: true ends the list with "+ add ...", "empty" only while the list is empty.
@@ -301,7 +301,7 @@ function BEStack.Create(args)
                 g_addTexts = host.decl.addTexts
             end
             local full = max ~= nil and #(list or {}) >= max
-            local children = { _sliver(ref, 1, kind, full) }
+            local children = { Sliver(ref, 1, kind, full) }
             local seen = {}
             for index, instance in ipairs(list or {}) do
                 local uid = instance.uid
@@ -317,7 +317,7 @@ function BEStack.Create(args)
                     end
                     if panel ~= nil then
                         children[#children + 1] = panel
-                        children[#children + 1] = _sliver(ref, index + 1, kind, full)
+                        children[#children + 1] = Sliver(ref, index + 1, kind, full)
                     end
                 end
             end
@@ -329,13 +329,13 @@ function BEStack.Create(args)
             --a list inside a block ends with "+ add ..." (a section's own list has its row below it).
             if args.addRow and ref.owner ~= nil then
                 if addRow == nil or not addRow.valid then
-                    addRow, addLabel = _addRow(ref, kind)
+                    addRow, addLabel = AddRow(ref, kind)
                     element.data.addRow = addRow
                     element.data.addLabel = addLabel
                 end
                 addRow:SetClass("collapsed", full or (args.addRow == "empty" and #(list or {}) > 0))
                 --the host is only reachable once the list is inside the editor.
-                addLabel.text = _addText(kind)
+                addLabel.text = AddText(kind)
                 children[#children + 1] = addRow
             end
             element.children = children
@@ -349,7 +349,7 @@ end
 --- Opens one sliver (or none) and closes the rest.
 --- @param drag BEDrag
 --- @param sliver Panel|nil
-local function _open(drag, sliver)
+local function Open(drag, sliver)
     if drag.open == sliver then
         return
     end
@@ -362,12 +362,12 @@ local function _open(drag, sliver)
     end
 end
 
---- The pointer, in the same screen units as _rect (y runs up), worked out
+--- The pointer, in the same screen units as Rect (y runs up), worked out
 --- from any panel. A drag reads it from the window: the ghost does not sit
 --- exactly under the pointer.
 --- @param panel Panel
 --- @return number x, number y
-local function _pointer(panel)
+local function Pointer(panel)
     local pos = panel.positionInScreenSpace
     --mousePoint runs 0-1 from the panel's bottom-left corner.
     local mouse = panel.mousePoint
@@ -382,11 +382,11 @@ end
 --- @param pointerX number
 --- @param pointerY number
 --- @return Panel|nil
-local function _gapUnder(drag, pointerX, pointerY)
+local function GapUnder(drag, pointerX, pointerY)
     local best, bestHeight = nil, nil
     for _, list in ipairs(drag.lists) do
         if list.stack.valid then
-            local left, right, bottom, top = _rect(list.stack)
+            local left, right, bottom, top = Rect(list.stack)
             --a little above and below the list still counts, for its first and last gaps.
             if pointerX >= left and pointerX <= right and pointerY >= bottom - DRAG.REACH and pointerY <= top + DRAG.REACH then
                 local height = top - bottom
@@ -402,7 +402,7 @@ local function _gapUnder(drag, pointerX, pointerY)
     local index = 1
     for _, child in ipairs(best.stack.children) do
         if child.valid and not child:HasClass("beSliver") and not child:HasClass("collapsed") then
-            local _, _, bottom, top = _rect(child)
+            local _, _, bottom, top = Rect(child)
             if (bottom + top) / 2 > pointerY then
                 index = index + 1
             end
@@ -419,7 +419,7 @@ end
 --- The top of the page's content and how far it can scroll (screen units).
 --- @param detail Panel the page's scrolling column
 --- @return number|nil top, number scrollable
-local function _content(detail)
+local function Content(detail)
     local first, last = nil, nil
     for _, child in ipairs(detail.children) do
         if child.valid and not child:HasClass("collapsed") then
@@ -430,8 +430,8 @@ local function _content(detail)
     if first == nil or last == nil then
         return nil, 0
     end
-    local _, _, _, top = _rect(first)
-    local _, _, bottom, _ = _rect(last)
+    local _, _, _, top = Rect(first)
+    local _, _, bottom, _ = Rect(last)
     return top, (top - bottom) - detail.renderedHeight
 end
 
@@ -441,8 +441,8 @@ end
 --- this scrolls it back. Auto-scroll clears contentTop to take a new place.
 --- @param drag BEDrag
 --- @param detail Panel the page's scrolling column
-local function _holdStill(drag, detail)
-    local top, scrollable = _content(detail)
+local function HoldStill(drag, detail)
+    local top, scrollable = Content(detail)
     if top == nil then
         return
     end
@@ -459,19 +459,19 @@ end
 
 --- One step of a drag: scroll near the detail column's edges, then open the
 --- gap under the pointer.
-local function _tick()
+local function Tick()
     local drag = g_drag
     if drag == nil or mod.unloaded or not drag.ghost.valid or not drag.controller.valid then
         return
     end
-    local pointerX, pointerY = _pointer(drag.controller)
+    local pointerX, pointerY = Pointer(drag.controller)
 
     --auto-scroll the detail column: vscrollPosition runs 1 (top) to 0 (bottom).
     local detail = drag.controller:Get("beDetailScroll")
     if detail ~= nil and detail.valid then
-        _holdStill(drag, detail)
-        local left, right, bottom, top = _rect(detail)
-        local _, scrollable = _content(detail)
+        HoldStill(drag, detail)
+        local left, right, bottom, top = Rect(detail)
+        local _, scrollable = Content(detail)
         if pointerX >= left and pointerX <= right and scrollable > 1 then
             local before = detail.vscrollPosition
             --a fixed distance per tick, so a long page does not race past.
@@ -491,15 +491,15 @@ local function _tick()
     --the open sliver keeps the drop while the pointer stays near it, so the
     --layout shifting as it opens cannot make it flicker.
     if drag.open ~= nil and drag.open.valid then
-        local left, right, bottom, top = _rect(drag.open)
+        local left, right, bottom, top = Rect(drag.open)
         if pointerX >= left and pointerX <= right and pointerY >= bottom - DRAG.STICK and pointerY <= top + DRAG.STICK then
             return
         end
     end
 
-    local gap = _gapUnder(drag, pointerX, pointerY)
+    local gap = GapUnder(drag, pointerX, pointerY)
     if gap ~= nil then
-        _open(drag, gap)
+        Open(drag, gap)
         return
     end
 
@@ -507,7 +507,7 @@ local function _tick()
     local best, bestDistance = nil, DRAG.REACH
     for _, sliver in ipairs(drag.slivers) do
         if sliver.valid then
-            local left, right, bottom, top = _rect(sliver)
+            local left, right, bottom, top = Rect(sliver)
             if pointerX >= left and pointerX <= right then
                 local distance = 0
                 if pointerY > top then
@@ -521,12 +521,12 @@ local function _tick()
             end
         end
     end
-    _open(drag, best)
+    Open(drag, best)
 end
 
 --- The drag ended: insert the block at the open sliver, if there is one.
 --- @param ghost Panel
-local function _drop(ghost)
+local function Drop(ghost)
     local drag = g_drag
     g_drag = nil
     g_dragEnded = dmhub.Time()
@@ -557,7 +557,7 @@ local function _drop(ghost)
         return
     end
     local description = source.moveUid ~= nil and T("blockeditor.change.move", { block = decl.label }) or T("blockeditor.change.add", { block = decl.label })
-    _place(controller, description, function(model)
+    Place(controller, description, function(model)
         local instance
         if source.moveUid ~= nil then
             --moving down its own list: the gap it leaves shifts the target up one.
@@ -571,7 +571,7 @@ local function _drop(ghost)
             instance = Block.Instantiate(Block.ForKind(source.blockId, target.data.kind))
         end
         --a failed insert raises, which puts a moved block back where it was.
-        return instance ~= nil and _insert(model, ref, index, instance) or nil
+        return instance ~= nil and Insert(model, ref, index, instance) or nil
     end)
 end
 
@@ -592,7 +592,7 @@ function BEStack.BeginDrag(row, source)
     g_drag = nil
 
     --the pointer in the window's own units, measured from its top-left corner.
-    local screenX, screenY = _pointer(row)
+    local screenX, screenY = Pointer(row)
     local rootPos = controller.positionInScreenSpace
     local pointerX = screenX - (rootPos.x - controller.renderedWidth / 2)
     local pointerY = (rootPos.y + controller.renderedHeight / 2) - screenY
@@ -618,15 +618,15 @@ function BEStack.BeginDrag(row, source)
         end,
         thinkTime = DRAG.TICK,
         think = function(element)
-            _tick()
+            Tick()
         end,
         dragging = function(element, target)
-            _tick()
+            Tick()
         end,
         drag = function(element, target)
             --where the pointer is now decides, not the last tick (a release can come between ticks).
-            _tick()
-            _drop(element)
+            Tick()
+            Drop(element)
         end,
         removeGhost = function(element)
             element:DestroySelf()
@@ -668,7 +668,7 @@ function BEStack.BeginDrag(row, source)
         slivers = allowed
     end
 
-    --the slivers grouped by the stack they are in, which is what _gapUnder searches.
+    --the slivers grouped by the stack they are in, which is what GapUnder searches.
     local lists = {}
     local byStack = {}
     for _, sliver in ipairs(slivers) do
@@ -714,10 +714,10 @@ function BEStack.Append(element, blockId)
     --the insertion cursor wins when the block fits there.
     local controller = BlockEditor._getController(element)
     local cursor = controller ~= nil and controller.data.cursor or nil
-    if cursor ~= nil and _fitsKind(fits, cursor.kind) and BEStack.AppendAtCursor(element, blockId, cursor) then
+    if cursor ~= nil and FitsKind(fits, cursor.kind) and BEStack.AppendAtCursor(element, blockId, cursor) then
         return
     end
-    _place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
+    Place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
         --the block, or its variant for the kind of list it goes in.
         local function Make(kind)
             return Block.Instantiate(Block.ForKind(blockId, kind))
@@ -726,13 +726,13 @@ function BEStack.Append(element, blockId)
         local host = BlockEditor._getHost(element)
         local sections = host ~= nil and host.decl ~= nil and host.decl.sections or {}
         for _, section in ipairs(sections) do
-            if section.stack ~= nil and _fitsKind(fits, section.fits or "") then
+            if section.stack ~= nil and FitsKind(fits, section.fits or "") then
                 local instance = Make(section.fits)
                 if instance == nil then
                     return nil
                 end
                 local ref = { field = section.stack }
-                return _insert(model, ref, #(BEState.GetList(model, ref) or {}) + 1, instance)
+                return Insert(model, ref, #(BEState.GetList(model, ref) or {}) + 1, instance)
             end
         end
         --a block for an inner list: the first body of that kind with room, in order.
@@ -741,12 +741,12 @@ function BEStack.Append(element, blockId)
             for _, placed in ipairs(list) do
                 local placedDecl = Block.GetBlock(placed.block)
                 for _, body in ipairs(placedDecl ~= nil and placedDecl.bodies or {}) do
-                    if _fitsKind(fits, body.fits) then
+                    if FitsKind(fits, body.fits) then
                         local ref = { field = field, owner = placed.uid, body = body.id }
                         local target = BEState.GetList(model, ref) or {}
                         local instance = (body.max == nil or #target < body.max) and Make(body.fits) or nil
                         if instance ~= nil then
-                            return _insert(model, ref, #target + 1, instance)
+                            return Insert(model, ref, #target + 1, instance)
                         end
                     end
                 end

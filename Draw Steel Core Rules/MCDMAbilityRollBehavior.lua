@@ -4620,7 +4620,7 @@ end
 --- The characteristic stats, from the Block stat registry (the Draw Steel
 --- characteristics, declared in MCDMAbilityBlocks.lua).
 --- @return BlockStat[]
-local function _characteristics()
+local function Characteristics()
     local result = {}
     for _, stat in ipairs(Block.All("stat")) do
         --- @cast stat BlockStat
@@ -4642,8 +4642,8 @@ local LIST_SEPARATOR = "|"
 --- The stat id of a characteristic's name ("Might" -> "mgt"), or nil.
 --- @param name string
 --- @return string|nil
-local function _statId(name)
-    for _, stat in ipairs(_characteristics()) do
+local function StatId(name)
+    for _, stat in ipairs(Characteristics()) do
         if string.lower(stat.words) == string.lower(name) then
             return stat.id
         end
@@ -4654,7 +4654,7 @@ end
 --- The stat ids in a value, in order ("mgt|agl" -> {"mgt", "agl"}).
 --- @param value any
 --- @return string[]
-local function _statList(value)
+local function StatList(value)
     local result = {}
     if type(value) == "string" and value ~= HIGHEST.id then
         for id in string.gmatch(value, "[^" .. LIST_SEPARATOR .. "]+") do
@@ -4670,7 +4670,7 @@ end
 --- "2", a monster's flat bonus). Nil when it is not 2d10 plus something.
 --- @param roll any
 --- @return string|nil
-local function _rollStat(roll)
+local function RollStat(roll)
     local dice, added, name = Block.SplitRoll(roll)
     if dice ~= "2d10" or added == nil then
         return nil
@@ -4679,7 +4679,7 @@ local function _rollStat(roll)
         if Block.NormName(name) == Block.NormName(HIGHEST.words) then
             return HIGHEST.id
         end
-        return _statId(name) or added
+        return StatId(name) or added
     end
     --"Might or Agility (or ...)": an "or" of characteristic names, each once.
     local ids = {}
@@ -4694,7 +4694,7 @@ local function _rollStat(roll)
         if node.k ~= "id" or node.path == nil or #node.path ~= 1 then
             return false
         end
-        local id = _statId(node.path[1])
+        local id = StatId(node.path[1])
         if id == nil or seen[id] then
             return false
         end
@@ -4713,12 +4713,12 @@ end
 --- "Might or Agility".
 --- @param statId any
 --- @return string|nil
-local function _statWords(statId)
+local function StatWords(statId)
     if statId == HIGHEST.id then
         return HIGHEST.words
     end
     local words = {}
-    for _, id in ipairs(_statList(statId)) do
+    for _, id in ipairs(StatList(statId)) do
         local stat = Block.Get("stat", id)
         if stat == nil then
             return nil
@@ -4746,12 +4746,12 @@ Block.RegisterBehaviorBlock{
             --roll as it is with one more characteristic ("Might or Agility").
             options = function(value)
                 local result = { { id = HIGHEST.id, text = HIGHEST.words, group = 1 } }
-                for _, stat in ipairs(_characteristics()) do
+                for _, stat in ipairs(Characteristics()) do
                     result[#result + 1] = { id = stat.id, text = stat.words, group = 2 }
                 end
                 --a typed bonus ("2") has no characteristics to add to.
-                local chosen = _statList(value)
-                if #chosen == 0 or _statWords(value) == nil then
+                local chosen = StatList(value)
+                if #chosen == 0 or StatWords(value) == nil then
                     return result
                 end
                 local taken = {}
@@ -4759,13 +4759,13 @@ Block.RegisterBehaviorBlock{
                     taken[id] = true
                 end
                 --the value itself, when it is a list, so it reads and shows as chosen.
-                if #chosen > 1 and _statWords(value) ~= nil then
-                    result[#result + 1] = { id = value, text = _statWords(value), group = 3 }
+                if #chosen > 1 and StatWords(value) ~= nil then
+                    result[#result + 1] = { id = value, text = StatWords(value), group = 3 }
                 end
-                for _, stat in ipairs(_characteristics()) do
+                for _, stat in ipairs(Characteristics()) do
                     if not taken[stat.id] then
                         local more = value .. LIST_SEPARATOR .. stat.id
-                        result[#result + 1] = { id = more, text = _statWords(more) or more, group = 3 }
+                        result[#result + 1] = { id = more, text = StatWords(more) or more, group = 3 }
                     end
                 end
                 return result
@@ -4782,7 +4782,7 @@ Block.RegisterBehaviorBlock{
     claims = { "ActivatedAbilityPowerRollBehavior" },
     accept = function(behavior)
         local tiers = rawget(behavior, "tiers")
-        return _rollStat(rawget(behavior, "roll")) ~= nil and type(tiers) == "table" and #tiers == 3
+        return RollStat(rawget(behavior, "roll")) ~= nil and type(tiers) == "table" and #tiers == 3
     end,
     new = function()
         return ActivatedAbilityPowerRollBehavior.new{ roll = "2d10 + " .. HIGHEST.words, tiers = { "", "", "" } }
@@ -4790,10 +4790,10 @@ Block.RegisterBehaviorBlock{
     fields = {
         stat = {
             read = function(behavior)
-                return _rollStat(rawget(behavior, "roll"))
+                return RollStat(rawget(behavior, "roll"))
             end,
             write = function(behavior, value)
-                local words = _statWords(value)
+                local words = StatWords(value)
                 if words == nil and value ~= nil and trim(tostring(value)) ~= "" then
                     words = trim(tostring(value))
                 end
@@ -4839,7 +4839,7 @@ end
 --- @return string
 function ActivatedAbilityPowerRollBehavior.BlockRollWord(instance)
     local value = (instance.values or {}).stat
-    return _statWords(value) or (value ~= nil and tostring(value)) or "?"
+    return StatWords(value) or (value ~= nil and tostring(value)) or "?"
 end
 
 --Tier blocks. Their values are the tier grammar's, except damage, whose
@@ -4847,13 +4847,13 @@ end
 
 --- @param values table
 --- @return table
-local function _damageFrom(values)
+local function DamageFrom(values)
     return { amount = Block.TierDamageAmount(values), damageType = values.damageType or "untyped" }
 end
 
 --- The damage types, as slot options; untyped reads as nothing.
 --- @return {id: string, text: string}[]
-local function _damageTypeOptions()
+local function DamageTypeOptions()
     local result = { { id = "untyped", text = "" } }
     for _, damageType in ipairs(Block.DamageTypes()) do
         result[#result + 1] = { id = damageType, text = damageType }
@@ -4881,14 +4881,14 @@ Block.RegisterBlock{
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage" },
     slots = {
         amount = { kind = "formula", style = "formula", default = "2 + M", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Damage", help = "How much damage this result deals.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
-        damageType = { kind = "choice", default = "untyped", options = _damageTypeOptions, empty = "+ type" },
+        damageType = { kind = "choice", default = "untyped", options = DamageTypeOptions, empty = "+ type" },
     },
     fits = { "tier" },
     order = 110,
     tier = {
         kinds = DAMAGE_KINDS,
         accepts = function(values) return not values.added end,
-        from = _damageFrom,
+        from = DamageFrom,
         words = function(values) return Block.TierDamageWords(values, false) end,
     },
 }
@@ -4902,14 +4902,14 @@ Block.RegisterBlock{
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage (added)" },
     slots = {
         amount = { kind = "formula", style = "formula", default = "2", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Extra damage", help = "How much damage this result adds.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
-        damageType = { kind = "choice", default = "untyped", options = _damageTypeOptions, empty = "+ type" },
+        damageType = { kind = "choice", default = "untyped", options = DamageTypeOptions, empty = "+ type" },
     },
     fits = { "tier" },
     order = 115,
     tier = {
         kinds = DAMAGE_KINDS,
         accepts = function(values) return values.added == true end,
-        from = _damageFrom,
+        from = DamageFrom,
         words = function(values) return Block.TierDamageWords(values, true) end,
     },
 }
@@ -4962,7 +4962,7 @@ Block.RegisterBlock{
 --- @param lookup string a Block.TierLookups key
 --- @param none? {id: string, text: string} an option for nothing, first
 --- @return fun(value?: any): {id: string, text: string}[]
-local function _lookupOptions(lookup, none)
+local function LookupOptions(lookup, none)
     return function(value)
         local result = {}
         local ok, rows = pcall(Block.TierLookups[lookup])
@@ -4996,8 +4996,8 @@ Block.RegisterBlock{
     desc = "Give the target a condition, such as slowed or prone, until it saves or for a set time.",
     sentence = { { slot = "condition" }, " ", { slot = "rider" }, " ", { slot = "duration" } },
     slots = {
-        condition = { kind = "choice", default = "", options = _lookupOptions("conditions") },
-        rider = { kind = "choice", default = "none", options = _lookupOptions("riders", { id = "none", text = "" }), empty = "+ rider" },
+        condition = { kind = "choice", default = "", options = LookupOptions("conditions") },
+        rider = { kind = "choice", default = "none", options = LookupOptions("riders", { id = "none", text = "" }), empty = "+ rider" },
         duration = {
             kind = "choice",
             default = "save ends",
@@ -5042,7 +5042,7 @@ Block.RegisterBlock{
     desc = "One of the compendium's ongoing effects: burning, hexed, a buff...",
     sentence = { { slot = "effect" }, " ", { slot = "duration" } },
     slots = {
-        effect = { kind = "choice", default = "", options = _lookupOptions("effects") },
+        effect = { kind = "choice", default = "", options = LookupOptions("effects") },
         duration = { kind = "choice", default = "save ends", options = { TIER_DURATIONS[2], TIER_DURATIONS[3], TIER_DURATIONS[4] } },
     },
     fits = { "tier" },

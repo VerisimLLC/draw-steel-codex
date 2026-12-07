@@ -3400,7 +3400,7 @@ end
 --- The kind of ability an invoke uses ("custom" when the field is absent).
 --- @param behavior table
 --- @return string
-local function _invokeType(behavior)
+local function InvokeType(behavior)
     local abilityType = rawget(behavior, "abilityType")
     if type(abilityType) ~= "string" then
         return "custom"
@@ -3423,7 +3423,7 @@ Block.RegisterBehaviorBlock{
     order = 52,
     claims = { "ActivatedAbilityInvokeAbilityBehavior" },
     accept = function(behavior)
-        return _invokeType(behavior) == "named"
+        return InvokeType(behavior) == "named"
     end,
     new = function()
         local behavior = ActivatedAbility.TypesById["invoke_ability"].createBehavior()
@@ -3451,7 +3451,7 @@ Block.RegisterBehaviorBlock{
     order = 54,
     claims = { "ActivatedAbilityInvokeAbilityBehavior" },
     accept = function(behavior)
-        return _invokeType(behavior) == "standard"
+        return InvokeType(behavior) == "standard"
     end,
     new = function()
         local behavior = ActivatedAbility.TypesById["invoke_ability"].createBehavior()
@@ -3480,7 +3480,7 @@ Block.RegisterBehaviorBlock{
     order = 50,
     claims = { "ActivatedAbilityInvokeAbilityBehavior" },
     accept = function(behavior)
-        return _invokeType(behavior) == "custom" and type(rawget(behavior, "customAbility")) == "table"
+        return InvokeType(behavior) == "custom" and type(rawget(behavior, "customAbility")) == "table"
     end,
     fields = {
         who = Block.WhoField(),

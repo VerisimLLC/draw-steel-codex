@@ -153,7 +153,7 @@ end
 
 --- The chrome: everything that follows the colour scheme.
 --- @return table[]
-local function _chromeStyles()
+local function ChromeStyles()
     local SIZES = BEStyles.SIZES
     return {
 
@@ -192,7 +192,7 @@ local PLATE_SEE = 0.86
 --- "UI blur" setting is on and high contrast is off (solid otherwise), as the
 --- character sheet's plates are.
 --- @return string
-local function _plateColor()
+local function PlateColor()
     --outside the app (the tests) there is no theme to resolve.
     if rawget(_G, "ThemeEngine") == nil or rawget(_G, "dmhub") == nil then
         return "@bg"
@@ -209,10 +209,10 @@ end
 --- The editor's chrome: window, title bar, section
 --- columns, section headers, add rows, slivers, shelf and checks.
 --- @return table[]
-local function _editorChromeStyles()
+local function EditorChromeStyles()
     local SIZES = BEStyles.SIZES
     local FIXED = BEStyles.FIXED
-    local plateColor = _plateColor()
+    local plateColor = PlateColor()
     return {
         {
             selectors = {"beWindow"},
@@ -1491,7 +1491,7 @@ end
 
 --- The editor's blocks, words and card: fixed colours, the same in every scheme.
 --- @return table[]
-local function _editorBlockStyles()
+local function EditorBlockStyles()
     local SIZES = BEStyles.SIZES
     local FIXED = BEStyles.FIXED
     return {
@@ -1956,7 +1956,7 @@ end
 
 --- The blocks and the book card: fixed colours, the same in every scheme.
 --- @return table[]
-local function _blockStyles()
+local function BlockStyles()
     local SIZES = BEStyles.SIZES
     local FIXED = BEStyles.FIXED
 
@@ -2098,14 +2098,14 @@ end
 ---     styles = ThemeEngine.MergeStyles(BEStyles.GetStyles())
 --- @return table[]
 function BEStyles.GetStyles()
-    local styles = _chromeStyles()
-    for _, rule in ipairs(_blockStyles()) do
+    local styles = ChromeStyles()
+    for _, rule in ipairs(BlockStyles()) do
         styles[#styles + 1] = rule
     end
-    for _, rule in ipairs(_editorChromeStyles()) do
+    for _, rule in ipairs(EditorChromeStyles()) do
         styles[#styles + 1] = rule
     end
-    for _, rule in ipairs(_editorBlockStyles()) do
+    for _, rule in ipairs(EditorBlockStyles()) do
         styles[#styles + 1] = rule
     end
     return styles

@@ -32,7 +32,7 @@ Block.RegisterSource{
 --- @param keep fun(resource: table): boolean
 --- @param none {id: string, text: string}
 --- @return {id: string, text: string}[]
-local function _resourceOptions(keep, none)
+local function ResourceOptions(keep, none)
     local result = {}
     for id, resource in unhidden_pairs(dmhub.GetTable(CharacterResource.tableName) or {}) do
         local ok, kept = pcall(keep, resource)
@@ -49,14 +49,14 @@ end
 --- or the one every resource has until it is given another.
 --- @param resource table
 --- @return string|nil
-local function _grouping(resource)
+local function Grouping(resource)
     return Block.FieldValue(resource, "grouping")
 end
 
 --- A record's game type name, or nil when it has none.
 --- @param record any
 --- @return string|nil
-local function _typeNameOf(record)
+local function TypeNameOf(record)
     local typeName = nil
     if type(record) == "table" or type(record) == "userdata" then
         --a game-typed record raises on a field it does not have.
@@ -71,7 +71,7 @@ end
 --- @param fieldName string
 --- @param value any
 --- @param original any
-local function _set(record, fieldName, value, original)
+local function Set(record, fieldName, value, original)
     if value == original then
         return
     end
@@ -93,7 +93,7 @@ end
 --- @param fieldName string
 --- @param default any what the field reads as when neither the record nor its type has a value
 --- @return BlockField
-local function _plainField(fieldName, default)
+local function PlainField(fieldName, default)
     return {
         touches = { fieldName },
         read = function(record)
@@ -104,7 +104,7 @@ local function _plainField(fieldName, default)
             return value
         end,
         write = function(record, value, original)
-            _set(record, fieldName, value, original)
+            Set(record, fieldName, value, original)
         end,
     }
 end
@@ -131,7 +131,7 @@ local TARGET_TYPE_FOR = {
 
 --- @param record table
 --- @return string
-local function _readDistance(record)
+local function ReadDistance(record)
     local targetType = Block.FieldValue(record, "targetType") or "self"
     if targetType == "target" then
         --the Melee / Ranged keyword decides, as the game's own card does
@@ -182,7 +182,7 @@ local SLOTS = {
         kind = "choice",
         default = "none",
         options = function()
-            return _resourceOptions(function(resource) return _grouping(resource) == "Actions" end, { id = "none", text = "no action" })
+            return ResourceOptions(function(resource) return Grouping(resource) == "Actions" end, { id = "none", text = "no action" })
         end,
     },
     cost = { kind = "number", default = 0 },
@@ -202,8 +202,8 @@ local SLOTS = {
         kind = "choice",
         default = "none",
         options = function()
-            return _resourceOptions(function(resource)
-                local grouping = _grouping(resource)
+            return ResourceOptions(function(resource)
+                local grouping = Grouping(resource)
                 return grouping ~= "Actions" and grouping ~= "Hidden"
             end, { id = "none", text = "nothing" })
         end,
@@ -265,22 +265,22 @@ local SLOTS = {
 --- The record's own fields, by the header slot that shows them.
 --- @type table<string, BlockField>
 local FIELDS = {
-    name = _plainField("name", ""),
-    category = _plainField("categorization", "Ability"),
-    action = _plainField("actionResourceId", "none"),
-    cost = _plainField("resourceNumber", 0),
-    resource = _plainField("resourceCost", "none"),
-    flavor = _plainField("flavor", ""),
+    name = PlainField("name", ""),
+    category = PlainField("categorization", "Ability"),
+    action = PlainField("actionResourceId", "none"),
+    cost = PlainField("resourceNumber", 0),
+    resource = PlainField("resourceCost", "none"),
+    flavor = PlainField("flavor", ""),
     --unset reads as "not automated", as the game's card does.
-    automation = _plainField("implementation", 1),
+    automation = PlainField("implementation", 1),
     --what does and doesn't work yet, shown with the card's automation level.
-    automationNotes = _plainField("implementationDetails", ""),
-    effect = _plainField("description", ""),
+    automationNotes = PlainField("implementationDetails", ""),
+    effect = PlainField("description", ""),
     --the card's own wording for distance and target, typed over on the card ("" uses the generated words).
-    rangeText = _plainField("rangeTextOverride", ""),
-    targetText = _plainField("targetTextOverride", ""),
-    range = _plainField("range", 1),
-    count = _plainField("numTargets", 1),
+    rangeText = PlainField("rangeTextOverride", ""),
+    targetText = PlainField("targetTextOverride", ""),
+    range = PlainField("range", 1),
+    count = PlainField("numTargets", 1),
     --the card's own wording for its other lines (category, keywords, action, power roll, tiers),
     --typed over on the card. Display only: the blocks and the game never read it.
     cardText = {
@@ -333,7 +333,7 @@ local FIELDS = {
         --melee and ranged differ only by range (1 is melee), so the range slot
         --is changed with the distance and saved by its own writer.
         touches = { "targetType" },
-        read = _readDistance,
+        read = ReadDistance,
         write = function(record, value, original)
             if value == original then
                 return
@@ -406,7 +406,7 @@ local FIELDS = {
 --- The ability's usage limit as saved, or the type's default ("none").
 --- @param record table
 --- @return table
-local function _limitOptions(record)
+local function LimitOptions(record)
     local options = nil
     --the ability's own reading; a trigger's record is not an ability and has no such method.
     pcall(function() options = record:GetUsageLimitOptions() end)
@@ -425,9 +425,9 @@ end
 --- @param record table
 --- @param key string "resourceRefreshType" or "charges"
 --- @param value any
-local function _writeLimit(record, key, value)
+local function WriteLimit(record, key, value)
     local saved = rawget(record, "usageLimitOptions")
-    local options = type(saved) == "table" and DeepCopy(saved) or DeepCopy(_limitOptions(record))
+    local options = type(saved) == "table" and DeepCopy(saved) or DeepCopy(LimitOptions(record))
     options[key] = value
     if options.resourceRefreshType ~= "none" then
         if options.charges == nil or tostring(options.charges) == "0" then
@@ -487,12 +487,12 @@ FIELDS.targetsAre = {
 FIELDS.limit = {
     touches = { "usageLimitOptions" },
     read = function(record)
-        local refresh = tostring(_limitOptions(record).resourceRefreshType or "none")
+        local refresh = tostring(LimitOptions(record).resourceRefreshType or "none")
         --"victory:3" (after 3 Victories) is the victory period with a count.
         return (string.match(refresh, "^([^:]+)")) or "none"
     end,
     write = function(record, value)
-        _writeLimit(record, "resourceRefreshType", value)
+        WriteLimit(record, "resourceRefreshType", value)
     end,
     changed = function(values, previous)
         --a new limit starts at one use, as the Advanced editor's does.
@@ -508,11 +508,11 @@ FIELDS.limit = {
 FIELDS.charges = {
     touches = { "usageLimitOptions" },
     read = function(record)
-        local charges = _limitOptions(record).charges
+        local charges = LimitOptions(record).charges
         return charges ~= nil and tostring(charges) or "0"
     end,
     write = function(record, value)
-        _writeLimit(record, "charges", tostring(value))
+        WriteLimit(record, "charges", tostring(value))
     end,
 }
 
@@ -520,7 +520,7 @@ FIELDS.charges = {
 --- @param model table
 --- @param slotId string
 --- @return string
-local function _text(model, slotId)
+local function Text(model, slotId)
     local value = (model.values or {})[slotId]
     return Block.SlotText({ id = "ability", family = "header", group = "header", label = "", sentence = {}, slots = SLOTS }, slotId, value)
 end
@@ -534,7 +534,7 @@ local AREA_DISTANCES = { burst = true, cube = true, line = true }
 --- @param model table
 --- @param slotIds string[]
 --- @return boolean
-local function _slotsChanged(model, slotIds)
+local function SlotsChanged(model, slotIds)
     local values, opened = model.values or {}, model.openValues or {}
     for _, slotId in ipairs(slotIds) do
         if Block.ValueSignature(values[slotId]) ~= Block.ValueSignature(opened[slotId]) then
@@ -550,9 +550,9 @@ end
 --- @param model table
 --- @param record table|nil
 --- @return string
-local function _cardDistance(model, record)
+local function CardDistance(model, record)
     local saved = record ~= nil and rawget(record, "rangeTextOverride") or nil
-    if type(saved) == "string" and string.find(saved, "%S") ~= nil and not _slotsChanged(model, { "distance", "range" }) then
+    if type(saved) == "string" and string.find(saved, "%S") ~= nil and not SlotsChanged(model, { "distance", "range" }) then
         return saved
     end
     local values = model.values or {}
@@ -584,7 +584,7 @@ local function _cardDistance(model, record)
     if type(words) == "string" and string.find(words, "%S") ~= nil then
         return words
     end
-    return string.format("%s %s", _text(model, "distance"), range)
+    return string.format("%s %s", Text(model, "distance"), range)
 end
 
 --- The card's target as the book prints it: the saved wording while the
@@ -593,9 +593,9 @@ end
 --- @param model table
 --- @param record table|nil
 --- @return string
-local function _cardTarget(model, record)
+local function CardTarget(model, record)
     local saved = record ~= nil and rawget(record, "targetTextOverride") or nil
-    if type(saved) == "string" and string.find(saved, "%S") ~= nil and not _slotsChanged(model, { "distance", "count", "target" }) then
+    if type(saved) == "string" and string.find(saved, "%S") ~= nil and not SlotsChanged(model, { "distance", "count", "target" }) then
         return saved
     end
     local values = model.values or {}
@@ -618,13 +618,13 @@ end
 --- @param list BlockInstance[]|nil
 --- @param blockId string
 --- @return BlockInstance|nil
-local function _findBlock(list, blockId)
+local function FindBlock(list, blockId)
     for _, instance in ipairs(list or {}) do
         if instance.block == blockId then
             return instance
         end
         for _, body in pairs(instance.bodies or {}) do
-            local found = _findBlock(body, blockId)
+            local found = FindBlock(body, blockId)
             if found ~= nil then
                 return found
             end
@@ -637,14 +637,14 @@ end
 --- @param list BlockInstance[]|nil
 --- @param blockId string
 --- @return integer
-local function _countBlocks(list, blockId)
+local function CountBlocks(list, blockId)
     local count = 0
     for _, instance in ipairs(list or {}) do
         if instance.block == blockId then
             count = count + 1
         end
         for _, body in pairs(instance.bodies or {}) do
-            count = count + _countBlocks(body, blockId)
+            count = count + CountBlocks(body, blockId)
         end
     end
     return count
@@ -653,13 +653,13 @@ end
 --- Whether a tier block is "Card text only", or holds one (a potency check around it).
 --- @param instance BlockInstance
 --- @return boolean
-local function _holdsNote(instance)
+local function HoldsNote(instance)
     if instance.block == "tier.note" then
         return true
     end
     for _, body in pairs(instance.bodies or {}) do
         for _, inner in ipairs(body) do
-            if _holdsNote(inner) then
+            if HoldsNote(inner) then
                 return true
             end
         end
@@ -671,7 +671,7 @@ end
 --- @param instance BlockInstance
 --- @param bodyId string
 --- @return boolean
-local function _isTierBody(instance, bodyId)
+local function IsTierBody(instance, bodyId)
     local decl = Block.GetBlock(instance.block)
     for _, body in ipairs(decl ~= nil and decl.bodies or {}) do
         if body.id == bodyId then
@@ -687,11 +687,11 @@ end
 --- @param list BlockInstance[]|nil
 --- @param inTier? boolean the list is a result's own blocks; steps outside a result are read apart from it
 --- @return integer afterNote, integer bare
-local function _tierProblems(list, inTier)
+local function TierProblems(list, inTier)
     local afterNote, bare = 0, 0
     for i, instance in ipairs(list or {}) do
         local values = instance.values or {}
-        if inTier and i < #list and _holdsNote(instance) then
+        if inTier and i < #list and HoldsNote(instance) then
             afterNote = afterNote + 1
         end
         if instance.block == "tier.condition" and values.duration == "none" and (values.rider == nil or values.rider == "none")
@@ -699,7 +699,7 @@ local function _tierProblems(list, inTier)
             bare = bare + 1
         end
         for bodyId, body in pairs(instance.bodies or {}) do
-            local notes, conditions = _tierProblems(body, _isTierBody(instance, bodyId))
+            local notes, conditions = TierProblems(body, IsTierBody(instance, bodyId))
             afterNote, bare = afterNote + notes, bare + conditions
         end
     end
@@ -709,7 +709,7 @@ end
 --- A tier's text as card parts, with a lone characteristic letter as a chip.
 --- @param text string
 --- @return (string|{chip: string})[]
-local function _tierParts(text)
+local function TierParts(text)
     local parts = {}
     local position = 1
     while true do
@@ -744,7 +744,7 @@ end
 --- "Effect:" on the first paragraph that has no label of its own.
 --- @param text string
 --- @return {label?: string, text: string}[]
-local function _effectParagraphs(text)
+local function EffectParagraphs(text)
     local result = {}
     for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
         line = string.gsub(line, "^%s+", "")
@@ -778,7 +778,7 @@ end
 --- A list of numbers as a key ("2,3"), or nil for none.
 --- @param list any
 --- @return string|nil
-local function _listKey(list)
+local function ListKey(list)
     if type(list) ~= "table" or #list == 0 then
         return nil
     end
@@ -792,7 +792,7 @@ end
 --- A key back to its list of numbers.
 --- @param key string|nil
 --- @return number[]|nil
-local function _keyList(key)
+local function KeyList(key)
     if key == nil then
         return nil
     end
@@ -807,10 +807,10 @@ end
 --- @param key string
 --- @param record table
 --- @return string
-local function _modeNames(key, record)
+local function ModeNames(key, record)
     local modeList = record ~= nil and rawget(record, "modeList") or nil
     local names = {}
-    for _, number in ipairs(_keyList(key) or {}) do
+    for _, number in ipairs(KeyList(key) or {}) do
         local mode = type(modeList) == "table" and modeList[number] or nil
         local text = mode ~= nil and rawget(mode, "text") or nil
         if number == -1 then
@@ -841,9 +841,9 @@ Block.RegisterBlock{
 --- @param key string "2" or "1,3"
 --- @param remap table<integer, integer|false>
 --- @return string|nil
-local function _remapModes(key, remap)
+local function RemapModes(key, remap)
     local numbers = {}
-    for _, number in ipairs(_keyList(key) or {}) do
+    for _, number in ipairs(KeyList(key) or {}) do
         local moved = remap[number]
         if moved == nil then
             moved = number
@@ -856,7 +856,7 @@ local function _remapModes(key, remap)
     if #numbers > 1 and numbers[1] == -1 then
         table.remove(numbers, 1)
     end
-    return _listKey(numbers)
+    return ListKey(numbers)
 end
 
 Block.RegisterWrapper{
@@ -870,10 +870,10 @@ Block.RegisterWrapper{
         if record == nil or not Block.FieldValue(record, "multipleModes") then
             return nil
         end
-        return _listKey(rawget(behavior, "modesSelected"))
+        return ListKey(rawget(behavior, "modesSelected"))
     end,
     values = function(key, ctx)
-        return { modes = key, mode = _modeNames(key, ctx.record) }
+        return { modes = key, mode = ModeNames(key, ctx.record) }
     end,
     keyOf = function(values, ctx)
         --options renumbered or taken out in Choose one when used: follow them.
@@ -881,23 +881,23 @@ Block.RegisterWrapper{
         if remap == nil or values.modes == nil then
             return values.modes
         end
-        return _remapModes(values.modes, remap)
+        return RemapModes(values.modes, remap)
     end,
     apply = function(behavior, key)
-        behavior.modesSelected = _keyList(key)
+        behavior.modesSelected = KeyList(key)
     end,
     --a step no block reads (an Advanced block) is never wrapped, but its modes still follow.
     rekey = function(behavior, ctx)
         local remap = ctx ~= nil and ctx.remap ~= nil and ctx.remap["ability.mode"] or nil
-        local key = _listKey(rawget(behavior, "modesSelected"))
+        local key = ListKey(rawget(behavior, "modesSelected"))
         if remap == nil or key == nil then
             return false
         end
-        local moved = _remapModes(key, remap)
+        local moved = RemapModes(key, remap)
         if moved == key then
             return false
         end
-        behavior.modesSelected = _keyList(moved)
+        behavior.modesSelected = KeyList(moved)
         return true
     end,
 }
@@ -918,7 +918,7 @@ local EXTRA_COST_CONDITION = "Heroic Resources Available to Spend >= %d"
 --- end of another with "and".
 --- @param condition any
 --- @return integer cost, string rest
-local function _extraCost(condition)
+local function ExtraCost(condition)
     if type(condition) ~= "string" then
         return 0, ""
     end
@@ -937,7 +937,7 @@ end
 --- @param rest string the condition without its cost
 --- @param cost integer
 --- @return string|nil
-local function _costCondition(rest, cost)
+local function CostCondition(rest, cost)
     local costText = cost > 0 and string.format(EXTRA_COST_CONDITION, cost) or nil
     if string.find(rest, "%S") == nil then
         return costText
@@ -963,7 +963,7 @@ local TARGETING_SLOTS = { "distance", "range", "count", "target" }
 --- Whether a placed step spends the Heroic Resource (an extra cost's own step).
 --- @param instance BlockInstance
 --- @return boolean
-local function _isCostStep(instance)
+local function IsCostStep(instance)
     local values = instance.values or {}
     return instance.block == "ability.resource" and values.mode == "expend" and values.resource == CharacterResource.heroicResourceId
 end
@@ -1007,7 +1007,7 @@ Block.RegisterBlock{
             for index, mode in ipairs(modeList) do
                 local option = Block.Instantiate("ability.option") --[[@as BlockInstance]]
                 option.values.name = tostring(rawget(mode, "text") or "")
-                option.values.cost = tostring((_extraCost(rawget(mode, "condition"))))
+                option.values.cost = tostring((ExtraCost(rawget(mode, "condition"))))
                 option.values.rules = tostring(rawget(mode, "rules") or "")
                 option.values.number = index
                 option.saved = DeepCopy(mode)
@@ -1048,7 +1048,7 @@ Block.RegisterBlock{
                     for _, step in ipairs((instance.bodies or {}).steps or {}) do
                         optionSteps[#optionSteps + 1] = step
                         --the Spend step that pays this option's cost is the one a new cost changes.
-                        if not costMatched[option] and _isCostStep(step) and tostring((step.values or {}).quantity) == option.values.cost then
+                        if not costMatched[option] and IsCostStep(step) and tostring((step.values or {}).quantity) == option.values.cost then
                             step.marks = step.marks or {}
                             step.marks.costStep = true
                             costMatched[option] = true
@@ -1140,9 +1140,9 @@ Block.RegisterBlock{
                     entry.rules = rules ~= "" and rules or nil
                 end
                 local cost = tonumber(values.cost) or 0
-                local savedCost, rest = _extraCost(rawget(entry, "condition"))
+                local savedCost, rest = ExtraCost(rawget(entry, "condition"))
                 if savedCost ~= cost then
-                    entry.condition = _costCondition(rest, cost)
+                    entry.condition = CostCondition(rest, cost)
                 end
                 local targets = ((option.bodies or {}).targets or {})[1]
                 if targets ~= nil then
@@ -1226,7 +1226,7 @@ Block.RegisterBlock{
         local steps = instance.bodies.steps
         --only the Spend step this cost made (or matched when opened): one the author added stays.
         for index, step in ipairs(steps) do
-            if step.marks ~= nil and step.marks.costStep and _isCostStep(step) then
+            if step.marks ~= nil and step.marks.costStep and IsCostStep(step) then
                 if cost > 0 then
                     step.values.quantity = tostring(cost)
                 elseif step.marks.costAdopted then
@@ -1243,7 +1243,7 @@ Block.RegisterBlock{
             --a Spend step the author already placed for this same cost becomes the cost's own,
             --so the option does not spend twice.
             for _, step in ipairs(steps) do
-                if _isCostStep(step) and step.values.who == "caster" and tonumber(step.values.quantity) == cost then
+                if IsCostStep(step) and step.values.who == "caster" and tonumber(step.values.quantity) == cost then
                     step.marks = step.marks or {}
                     step.marks.costStep = true
                     step.marks.costAdopted = true
@@ -1348,7 +1348,7 @@ Block.RegisterWrapper{
     order = 30,
     block = "ability.ontier",
     key = function(behavior)
-        return _listKey(rawget(behavior, "tiersSelected"))
+        return ListKey(rawget(behavior, "tiersSelected"))
     end,
     values = function(key)
         return { tiers = key }
@@ -1357,7 +1357,7 @@ Block.RegisterWrapper{
         return values.tiers
     end,
     apply = function(behavior, key)
-        behavior.tiersSelected = _keyList(key)
+        behavior.tiersSelected = KeyList(key)
     end,
 }
 
@@ -1381,7 +1381,7 @@ local g_testSpelling = {}
 --- The plain form of a test, remembering how it was spelled.
 --- @param test any
 --- @return string|nil
-local function _testKey(test)
+local function TestKey(test)
     if type(test) ~= "string" or string.find(test, "%S") == nil then
         return nil
     end
@@ -1397,13 +1397,13 @@ Block.RegisterWrapper{
     order = 40,
     block = "ability.onlyif",
     key = function(behavior)
-        return _testKey(rawget(behavior, "filterTarget"))
+        return TestKey(rawget(behavior, "filterTarget"))
     end,
     values = function(key)
         return { test = g_testSpelling[key] or key }
     end,
     keyOf = function(values)
-        local key = _testKey(values.test)
+        local key = TestKey(values.test)
         if key ~= nil then
             --the block's text is how a step moved into it is written.
             g_testSpelling[key] = values.test
@@ -1513,7 +1513,7 @@ local ABILITY_ROLES = {
 --- The roles a formula reads with.
 --- @param scope BlockTestScope|nil
 --- @return BlockTestRole[]
-local function _roles(scope)
+local function Roles(scope)
     return scope ~= nil and scope.roles or ABILITY_ROLES
 end
 
@@ -1521,8 +1521,8 @@ end
 --- @param id string|nil
 --- @param scope BlockTestScope|nil
 --- @return BlockTestRole
-local function _role(id, scope)
-    local roles = _roles(scope)
+local function Role(id, scope)
+    local roles = Roles(scope)
     for _, role in ipairs(roles) do
         if role.id == id then
             return role
@@ -1537,12 +1537,12 @@ end
 --- @return string|nil who the role's id
 --- @return string|nil prefix the prefix as written (nil when bare)
 --- @return string|nil field the name as written
-local function _subject(path, scope)
+local function Subject(path, scope)
     if type(path) ~= "table" or (#path ~= 1 and #path ~= 2) then
         return nil, nil, nil
     end
     local prefix = #path == 2 and NormName(path[1]) or ""
-    for _, role in ipairs(_roles(scope)) do
+    for _, role in ipairs(Roles(scope)) do
         for _, name in ipairs(role.prefixes) do
             if name == prefix then
                 if #path == 1 then
@@ -1559,7 +1559,7 @@ end
 --- @param values table
 --- @param field string
 --- @return BlockFormulaNode
-local function _subjectNode(values, field)
+local function SubjectNode(values, field)
     if values.prefix == nil then
         return { k = "id", path = { field } }
     end
@@ -1570,7 +1570,7 @@ end
 --- @param role BlockTestRole
 --- @param field string
 --- @return BlockFormulaNode
-local function _roleNode(role, field)
+local function RoleNode(role, field)
     if role.write == "" then
         return { k = "id", path = { field } }
     end
@@ -1581,15 +1581,15 @@ end
 --- @param id string|nil
 --- @param scope BlockTestScope|nil
 --- @return {name: string, whose: string, is: string, has: string, plural: boolean}
-local function _whoWords(id, scope)
-    local role = _role(id, scope)
+local function WhoWords(id, scope)
+    local role = Role(id, scope)
     return { name = role.name, whose = role.whose, is = role.plural and "are" or "is", has = role.plural and "have" or "has", plural = role.plural == true }
 end
 
 --- A test may arrive wrapped in "not": its inner node, and whether it was.
 --- @param node BlockFormulaNode
 --- @return BlockFormulaNode, boolean
-local function _unwrapNot(node)
+local function UnwrapNot(node)
     if node.k == "not" and node.a ~= nil then
         return node.a, true
     end
@@ -1600,7 +1600,7 @@ end
 --- @param node BlockFormulaNode
 --- @param negate boolean
 --- @return BlockFormulaNode
-local function _maybeNot(node, negate)
+local function MaybeNot(node, negate)
     if negate then
         return { k = "not", a = node }
     end
@@ -1610,7 +1610,7 @@ end
 --- The yes/no slot of a fact ("is" / "is not"), worded for who it is about.
 --- @param verb string "is" or "has"
 --- @return BlockSlot, BlockSlot for the target, for you
-local function _yesNoSlots(verb)
+local function YesNoSlots(verb)
     local target = verb == "is" and { "is", "is not" } or { "has", "does not have" }
     local you = verb == "is" and { "are", "are not" } or { "have", "do not have" }
     return { kind = "choice", default = "yes", options = { { id = "yes", text = target[1] }, { id = "no", text = target[2] } } },
@@ -1619,7 +1619,7 @@ end
 
 --- The condition names from the game's table, as a choice's options.
 --- @return {id: string, text: string}[]
-local function _conditionOptions()
+local function ConditionOptions()
     local result = {}
     for _, row in unhidden_pairs(dmhub.GetTable(CharacterCondition.tableName) or {}) do
         local name = Block.FieldValue(row, "name")
@@ -1650,8 +1650,8 @@ end
 --- A yes/no fact about the target or you ("the target is winded", "you are
 --- Strained"): one test per picker group, each reading its own facts.
 --- @param spec {id: string, group: string, groupHelp?: string, label: string, example?: string, search?: string, order: number, facts: {id: string, text: string}[], who: string}
-local function _factTest(spec)
-    local isTarget, isYou = _yesNoSlots("is")
+local function FactTest(spec)
+    local isTarget, isYou = YesNoSlots("is")
     local known = {}
     for _, fact in ipairs(spec.facts) do
         known[NormName(fact.id)] = fact.id
@@ -1666,15 +1666,15 @@ local function _factTest(spec)
         order = spec.order,
         slots = { fact = { kind = "choice", default = spec.facts[1].id, options = spec.facts }, isTarget = isTarget, isYou = isYou },
         make = function(scope)
-            local role = _role(spec.who == "you" and "you" or nil, scope)
-            return _roleNode(role, spec.facts[1].id)
+            local role = Role(spec.who == "you" and "you" or nil, scope)
+            return RoleNode(role, spec.facts[1].id)
         end,
         read = function(node, scope)
-            local inner, negated = _unwrapNot(node)
+            local inner, negated = UnwrapNot(node)
             if inner.k ~= "id" then
                 return nil
             end
-            local who, prefix, field = _subject(inner.path, scope)
+            local who, prefix, field = Subject(inner.path, scope)
             local fact = field ~= nil and known[NormName(field)] or nil
             if who == nil or fact == nil then
                 return nil
@@ -1684,21 +1684,21 @@ local function _factTest(spec)
             return { who = who, prefix = prefix, fact = fact, written = field, isTarget = answer, isYou = answer }
         end,
         words = function(values, scope)
-            local words = _whoWords(values.who, scope)
+            local words = WhoWords(values.who, scope)
             return { words.name, { slot = words.plural and "isYou" or "isTarget" }, { slot = "fact" } }
         end,
         write = function(values, node, scope)
-            local answer = _whoWords(values.who, scope).plural and values.isYou or values.isTarget
+            local answer = WhoWords(values.who, scope).plural and values.isYou or values.isTarget
             local field = (values.written ~= nil and NormName(values.written) == NormName(values.fact)) and values.written or values.fact
-            return _maybeNot(_subjectNode(values, field), answer == "no")
+            return MaybeNot(SubjectNode(values, field), answer == "no")
         end,
     }
 end
 
 --- "the target has the X condition / keyword / effect": a has test on one list.
 --- @param spec {id: string, group: string, groupHelp?: string, label: string, example?: string, search?: string, order: number, list: string, noun: string, value: BlockSlot, default: string}
-local function _hasTest(spec)
-    local hasTarget, hasYou = _yesNoSlots("has")
+local function HasTest(spec)
+    local hasTarget, hasYou = YesNoSlots("has")
     Block.RegisterTest{
         id = spec.id,
         group = spec.group,
@@ -1709,14 +1709,14 @@ local function _hasTest(spec)
         order = spec.order,
         slots = { value = spec.value, hasTarget = hasTarget, hasYou = hasYou },
         make = function(scope)
-            return { k = "has", l = _roleNode(_role(nil, scope), spec.list), r = { k = "str", v = spec.default } }
+            return { k = "has", l = RoleNode(Role(nil, scope), spec.list), r = { k = "str", v = spec.default } }
         end,
         read = function(node, scope)
-            local inner, negated = _unwrapNot(node)
+            local inner, negated = UnwrapNot(node)
             if inner.k ~= "has" or inner.l == nil or inner.l.k ~= "id" or inner.r == nil or inner.r.k ~= "str" then
                 return nil
             end
-            local who, prefix, field = _subject(inner.l.path, scope)
+            local who, prefix, field = Subject(inner.l.path, scope)
             if who == nil or NormName(field) ~= NormName(spec.list) then
                 return nil
             end
@@ -1725,12 +1725,12 @@ local function _hasTest(spec)
             return { who = who, prefix = prefix, field = field, value = inner.r.v, hasTarget = answer, hasYou = answer, notForm = negated, innerParens = negated and inner.parens or nil, kwText = inner.kwText, notKw = negated and node.kwText or nil }
         end,
         words = function(values, scope)
-            local words = _whoWords(values.who, scope)
+            local words = WhoWords(values.who, scope)
             return { words.name, { slot = words.plural and "hasYou" or "hasTarget" }, "the", { slot = "value" }, spec.noun }
         end,
         write = function(values, node, scope)
-            local answer = _whoWords(values.who, scope).plural and values.hasYou or values.hasTarget
-            local has = { k = "has", l = _subjectNode(values, values.field or spec.list), r = { k = "str", v = tostring(values.value or "") }, kwText = values.kwText, parens = values.innerParens }
+            local answer = WhoWords(values.who, scope).plural and values.hasYou or values.hasTarget
+            local has = { k = "has", l = SubjectNode(values, values.field or spec.list), r = { k = "str", v = tostring(values.value or "") }, kwText = values.kwText, parens = values.innerParens }
             --"not X has" stays that way; otherwise "has not".
             if answer == "no" and values.notForm then
                 return { k = "not", a = has, kwText = values.notKw }
@@ -1755,7 +1755,7 @@ Block.RegisterTest{
         return { k = "id", path = { "Enemy" } }
     end,
     read = function(node)
-        local inner, negated = _unwrapNot(node)
+        local inner, negated = UnwrapNot(node)
         if inner.k == "id" and #(inner.path or {}) == 1 and NormName(inner.path[1]) == "enemy" then
             return { side = negated and "ally" or "enemy", form = "enemy", written = inner.path[1] }
         end
@@ -1776,7 +1776,7 @@ Block.RegisterTest{
     end,
     write = function(values, node)
         if values.form == "friends" and values.call ~= nil then
-            return _maybeNot(DeepCopy(values.call), values.side == "enemy")
+            return MaybeNot(DeepCopy(values.call), values.side == "enemy")
         end
         if values.form == "is" and values.isNode ~= nil then
             local isNode = DeepCopy(values.isNode)
@@ -1786,19 +1786,19 @@ Block.RegisterTest{
                 isNode.neg = true
                 return isNode
             end
-            return _maybeNot(isNode, values.side == "ally")
+            return MaybeNot(isNode, values.side == "ally")
         end
-        return _maybeNot({ k = "id", path = { values.written or "Enemy" } }, values.side == "ally")
+        return MaybeNot({ k = "id", path = { values.written or "Enemy" } }, values.side == "ally")
     end,
 }
 
-_factTest{
+FactTest{
     id = "ds.kind", group = "Check what kind of creature", label = "The target is a minion, a hero or an object",
     search = "minion hero object leader solo kind type", order = 11, who = "target",
     facts = { { id = "Minion", text = "a minion" }, { id = "Hero", text = "a hero" }, { id = "Object", text = "an object" },
         { id = "Leader", text = "a leader" }, { id = "Solo", text = "a solo creature" } },
 }
-_hasTest{
+HasTest{
     id = "ds.keyword", group = "Check what kind of creature", label = "The target has a keyword (Undead...)",
     search = "keyword undead demon elemental type", order = 12, list = "Keywords", noun = "keyword",
     value = { kind = "text", default = "Undead", empty = "+ keyword" }, default = "Undead",
@@ -1816,20 +1816,20 @@ Block.RegisterTest{
         right = { kind = "formula", style = "formula", default = "1", options = {} },
     },
     make = function(scope)
-        return { k = "cmp", op = ">=", l = _roleNode(_role(nil, scope), "Level"), r = { k = "num", v = "1" } }
+        return { k = "cmp", op = ">=", l = RoleNode(Role(nil, scope), "Level"), r = { k = "num", v = "1" } }
     end,
     read = function(node, scope)
         if node.k ~= "cmp" or node.l == nil or node.l.k ~= "id" or node.r == nil then
             return nil
         end
-        local who, prefix, field = _subject(node.l.path, scope)
+        local who, prefix, field = Subject(node.l.path, scope)
         if who == nil then
             return nil
         end
         return { who = who, prefix = prefix, field = field, op = node.op, right = Block.PrintFormula(node.r), rightNode = DeepCopy(node.r) }
     end,
     words = function(values, scope)
-        local words = _whoWords(values.who, scope)
+        local words = WhoWords(values.who, scope)
         return { words.whose, { slot = "field" }, { slot = "op" }, { slot = "right" } }
     end,
     write = function(values, node)
@@ -1837,14 +1837,14 @@ Block.RegisterTest{
         if right == nil or Block.PrintFormula(right) ~= tostring(values.right) then
             right = Block.ParseFormula(tostring(values.right)) or { k = "num", v = tostring(values.right) }
         end
-        return { k = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, l = _subjectNode(values, values.field), r = right }
+        return { k = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, l = SubjectNode(values, values.field), r = right }
     end,
 }
-_hasTest{
+HasTest{
     id = "ds.condition", group = "Check a condition", groupHelp = "Prone, slowed, grabbed, and so on: pick which in the block.", label = "The target has a condition",
     search = "condition prone slowed grabbed restrained frightened taunted dazed weakened bleeding", order = 30,
     list = "Conditions", noun = "condition",
-    value = { kind = "choice", default = "Prone", options = _conditionOptions }, default = "Prone",
+    value = { kind = "choice", default = "Prone", options = ConditionOptions }, default = "Prone",
 }
 Block.RegisterTest{
     id = "ds.potency",
@@ -1866,7 +1866,7 @@ Block.RegisterTest{
         return { k = "not", a = { k = "call", path = { "Cast", "PassesPotency" }, args = { { k = "id", path = { "Target" } }, { k = "str", v = "M" } } } }
     end,
     read = function(node)
-        local inner, negated = _unwrapNot(node)
+        local inner, negated = UnwrapNot(node)
         local path = inner.path or {}
         if inner.k ~= "call" or #path ~= 2 or NormName(path[1]) ~= "cast" or NormName(path[2]) ~= "passespotency" then
             return nil
@@ -1900,21 +1900,21 @@ Block.RegisterTest{
         elseif values.n ~= nil then
             call.args[3] = Block.ParseFormula(tostring(values.n)) or { k = "num", v = tostring(values.n) }
         end
-        return _maybeNot(call, values.pass == "fails")
+        return MaybeNot(call, values.pass == "fails")
     end,
 }
-_factTest{
+FactTest{
     id = "ds.health", group = "Check health", groupHelp = "Winded, or how much Stamina is left.", label = "The target is winded, dying or dead",
     search = "winded bloodied half health stamina dying dead", order = 50, who = "target",
     facts = { { id = "Winded", text = "winded" }, { id = "Dying", text = "dying" }, { id = "Dead", text = "dead" } },
 }
-_factTest{
+FactTest{
     id = "ds.state", group = "Check effects", label = "The target is concealed, or affected by a save-ends effect",
     search = "save ends saving throw concealed hidden rampaging state", order = 61, who = "target",
     facts = { { id = "Save Ends Effects", text = "affected by an effect a saving throw can end" }, { id = "Concealed", text = "concealed" },
         { id = "Rampaging", text = "rampaging" } },
 }
-_hasTest{
+HasTest{
     id = "ds.effect", group = "Check effects", groupHelp = "Ongoing effects and effects a saving throw can end.", label = "The target has an ongoing effect",
     search = "ongoing effect buff marker", order = 60, list = "Ongoing Effects", noun = "effect",
     value = { kind = "text", default = "", empty = "+ effect name" }, default = "",
@@ -1952,7 +1952,7 @@ Block.RegisterTest{
         return { k = "cmp", op = values.op, l = DeepCopy(values.call), r = right }
     end,
 }
-_factTest{
+FactTest{
     id = "ds.strained", group = "Strained (Talent)", groupHelp = "Steps that only happen when you are, or are not, Strained. The card labels them 'Strained:'.", label = "You are Strained",
     search = "strained strain talent psionic", order = 80, who = "you",
     facts = { { id = "Strained", text = "Strained" } },
@@ -1978,7 +1978,7 @@ local FIRST_TABLES = { "classes", "subclasses" }
 --- Every table to look for abilities in: the class tables first, then every
 --- other table the game has, by name.
 --- @return string[]
-local function _abilityTables()
+local function AbilityTables()
     local result = {}
     local listed = {}
     for _, tableName in ipairs(FIRST_TABLES) do
@@ -2010,7 +2010,7 @@ local g_sources = setmetatable({}, { __mode = "k" })
 --- trip's report. An ability inside another (a follow-up) is checked as part
 --- of its parent; Hidden ones are the engine's own helpers.
 --- @return {record: table, where: string, group: string}[]
-local function _tableAbilities()
+local function TableAbilities()
     local result = {}
     local seen = {}
     local function Walk(obj, where, depth, source, path)
@@ -2018,7 +2018,7 @@ local function _tableAbilities()
             return
         end
         seen[obj] = true
-        local typeName = _typeNameOf(obj)
+        local typeName = TypeNameOf(obj)
         if typeName == "ActivatedAbility" then
             if rawget(obj, "categorization") ~= "Hidden" then
                 result[#result + 1] = { record = obj, where = where, group = source.tableid }
@@ -2036,7 +2036,7 @@ local function _tableAbilities()
             end
         end)
     end
-    for _, tableName in ipairs(_abilityTables()) do
+    for _, tableName in ipairs(AbilityTables()) do
         for key, row in unhidden_pairs(dmhub.GetTable(tableName) or {}) do
             local name = nil
             pcall(function() name = row.name end)
@@ -2052,7 +2052,7 @@ local function _tableAbilities()
             list = monster.info.properties.innateActivatedAbilities
         end)
         for _, ability in ipairs(type(list) == "table" and list or {}) do
-            if _typeNameOf(ability) == "ActivatedAbility" and rawget(ability, "categorization") ~= "Hidden" then
+            if TypeNameOf(ability) == "ActivatedAbility" and rawget(ability, "categorization") ~= "Hidden" then
                 result[#result + 1] = { record = ability, where = "monsters/" .. tostring(name), group = "monsters" }
             end
         end
@@ -2064,7 +2064,7 @@ end
 --- other way) the first row holding its guid, as the Advanced editor finds it.
 --- @param ability table
 --- @return {tableid: string, key: string, path: any[]}|nil
-local function _sourceOf(ability)
+local function SourceOf(ability)
     local source = g_sources[ability]
     if source ~= nil then
         return source
@@ -2085,8 +2085,8 @@ end
 --- "ActivatedAbility" and "Behavior" parts ("Apply Riders").
 --- @param step table
 --- @return string
-local function _stepName(step)
-    local typeName = _typeNameOf(step) or "Behavior"
+local function StepName(step)
+    local typeName = TypeNameOf(step) or "Behavior"
     local name = string.gsub(typeName, "^ActivatedAbility", "")
     name = string.gsub(name, "Behaviou?r$", "")
     name = string.gsub(name, "(%l)(%u)", "%1 %2")
@@ -2102,11 +2102,11 @@ end
 --- (ActivatedAbility:ShowEditCompendiumSourceDialog).
 --- @param ability table
 --- @return boolean
-local function _uploadOwner(ability)
+local function UploadOwner(ability)
     if rawget(ability, "guid") == nil then
         error("the ability has no guid, so where it is stored cannot be found")
     end
-    local source = _sourceOf(ability)
+    local source = SourceOf(ability)
     if source == nil then
         error(string.format("could not find which compendium entry holds '%s'", tostring(rawget(ability, "name"))))
     end
@@ -2132,7 +2132,7 @@ local function _uploadOwner(ability)
         end
         --switching an ability to a triggered ability keeps its guid: an editor still
         --holding the old kind must not write it over the new one.
-        if _typeNameOf(there) ~= _typeNameOf(ability) then
+        if TypeNameOf(there) ~= TypeNameOf(ability) then
             error(string.format("'%s' was changed to another kind since this editor opened it, so it was not saved. Open it again to edit it.", tostring(rawget(ability, "name"))))
         end
         SetObjectAtPath(item, source.path, ability)
@@ -2146,12 +2146,12 @@ end
 --- may no longer be the one in the table.
 --- @param ability table
 --- @return table|nil
-local function _locate(ability)
+local function Locate(ability)
     local guid = rawget(ability, "guid")
     if guid == nil then
         return nil
     end
-    local source = _sourceOf(ability)
+    local source = SourceOf(ability)
     if source == nil then
         return nil
     end
@@ -2179,7 +2179,7 @@ end
 --- @param slotId string
 --- @param words string
 --- @return string|nil
-local function _optionByText(slotId, words)
+local function OptionByText(slotId, words)
     local wanted = string.lower(trim(words or ""))
     for _, option in ipairs(Block.SlotOptions(SLOTS[slotId]) or {}) do
         if string.lower(option.text or "") == wanted or string.lower(tostring(option.id)) == wanted then
@@ -2193,7 +2193,7 @@ end
 --- @param added string what the roll adds to 2d10 ("Might", "Highest Characteristic")
 --- @param tiers string[]
 --- @return BlockInstance|nil
-local function _powerRollStep(added, tiers)
+local function PowerRollStep(added, tiers)
     local decl = Block.GetBlock("ability.powerroll")
     local behaviorType = rawget(_G, "ActivatedAbilityPowerRollBehavior")
     if decl == nil or decl.read == nil or behaviorType == nil then
@@ -2213,7 +2213,7 @@ end
 --- Sets the header values a starter or pasted text gives, keeping the rest.
 --- @param model table
 --- @param values table
-local function _setValues(model, values)
+local function SetValues(model, values)
     model.values = model.values or {}
     for key, value in pairs(values) do
         model.values[key] = value
@@ -2225,22 +2225,22 @@ local ABILITY_STARTERS = {
     {
         text = "Melee strike",
         apply = function(model)
-            _setValues(model, { action = _optionByText("action", "Main Action"), keywords = { "Melee", "Strike", "Weapon" }, distance = "melee", range = 1, count = 1, target = "creature" })
-            model.blocks = { _powerRollStep("Might", { "2 + M damage", "5 + M damage", "7 + M damage" }) }
+            SetValues(model, { action = OptionByText("action", "Main Action"), keywords = { "Melee", "Strike", "Weapon" }, distance = "melee", range = 1, count = 1, target = "creature" })
+            model.blocks = { PowerRollStep("Might", { "2 + M damage", "5 + M damage", "7 + M damage" }) }
         end,
     },
     {
         text = "Ranged strike",
         apply = function(model)
-            _setValues(model, { action = _optionByText("action", "Main Action"), keywords = { "Ranged", "Strike", "Weapon" }, distance = "ranged", range = 10, count = 1, target = "creature" })
-            model.blocks = { _powerRollStep("Agility", { "2 + A damage", "5 + A damage", "7 + A damage" }) }
+            SetValues(model, { action = OptionByText("action", "Main Action"), keywords = { "Ranged", "Strike", "Weapon" }, distance = "ranged", range = 10, count = 1, target = "creature" })
+            model.blocks = { PowerRollStep("Agility", { "2 + A damage", "5 + A damage", "7 + A damage" }) }
         end,
     },
     {
         text = "Area attack",
         apply = function(model)
-            _setValues(model, { action = _optionByText("action", "Main Action"), keywords = { "Area", "Magic" }, distance = "burst", range = 2, target = "enemy" })
-            model.blocks = { _powerRollStep("Reason", { "2 damage", "4 damage", "6 damage" }) }
+            SetValues(model, { action = OptionByText("action", "Main Action"), keywords = { "Area", "Magic" }, distance = "burst", range = 2, target = "enemy" })
+            model.blocks = { PowerRollStep("Reason", { "2 damage", "4 damage", "6 damage" }) }
         end,
     },
 }
@@ -2264,7 +2264,7 @@ local COUNT_WORDS = { one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
 --- @param model table
 --- @param text string
 --- @return string what was read, for the author
-local function _pasteAbility(model, text)
+local function PasteAbility(model, text)
     local lines = {}
     for line in string.gmatch((text or "") .. "\n", "([^\n]*)\n") do
         line = trim(string.gsub(line, "\r", ""))
@@ -2283,7 +2283,7 @@ local function _pasteAbility(model, text)
     if name ~= nil and name ~= "" then
         values.name = name
         values.cost = tonumber(cost)
-        values.resource = string.lower(resourceName) == "malice" and _optionByText("resource", "Malice") or _optionByText("resource", "Heroic Resource")
+        values.resource = string.lower(resourceName) == "malice" and OptionByText("resource", "Malice") or OptionByText("resource", "Heroic Resource")
         read[#read + 1] = "name and cost"
     else
         values.name = lines[1]
@@ -2315,7 +2315,7 @@ local function _pasteAbility(model, text)
             end
             table.sort(keywords)
             values.keywords = keywords
-            values.action = _optionByText("action", action)
+            values.action = OptionByText("action", action)
             read[#read + 1] = "keywords and action"
             index = index + 1
             break
@@ -2407,7 +2407,7 @@ local function _pasteAbility(model, text)
 
     local blocks = {}
     if rollAdded ~= nil then
-        local step = _powerRollStep(rollAdded, tiers)
+        local step = PowerRollStep(rollAdded, tiers)
         if step ~= nil then
             blocks[#blocks + 1] = step
             read[#read + 1] = "power roll"
@@ -2422,7 +2422,7 @@ local function _pasteAbility(model, text)
         read[#read + 1] = "effect text (on the card)"
     end
 
-    _setValues(model, values)
+    SetValues(model, values)
     model.blocks = blocks
     return "Read: " .. table.concat(read, ", ") .. "."
 end
@@ -2433,7 +2433,7 @@ end
 --- goes to the display-only cardText. Lines are found by how the card draws them.
 --- @param saved table the copy the tooltip was drawn from
 --- @return table[]
-local function _cardLines(saved)
+local function CardLines(saved)
     local name = tostring(Block.FieldValue(saved, "name") or "")
     local flavor = tostring(Block.FieldValue(saved, "flavor") or "")
     local description = trim(tostring(Block.FieldValue(saved, "description") or ""))
@@ -2590,18 +2590,18 @@ local AUTOMATION_NOTES_ROW = {
 local ABILITY_HOST
 ABILITY_HOST = {
     id = "ability",
-    upload = _uploadOwner,
-    locate = _locate,
+    upload = UploadOwner,
+    locate = Locate,
     title = "Edit Ability",
     claims = function(record)
-        return _typeNameOf(record) == "ActivatedAbility"
+        return TypeNameOf(record) == "ActivatedAbility"
     end,
     fields = FIELDS,
     stepsField = "behaviors",
     lists = { requirements = REQUIREMENTS },
     advancedBlock = "ability.advanced",
-    records = _tableAbilities,
-    stepName = _stepName,
+    records = TableAbilities,
+    stepName = StepName,
     sections = {
         {
             id = "what",
@@ -2682,10 +2682,10 @@ ABILITY_HOST = {
     --The flavor and effect text are typed over on the tooltip itself, where they
     --are drawn (MCDMActivatedAbility.lua's Render: "<i>flavor</i>", "<b>Effect: </b>...").
     cardLines = function(saved)
-        return _cardLines(saved)
+        return CardLines(saved)
     end,
     --"Quick start" above What it is, while the ability has no steps.
-    templates = { label = "Quick start", items = ABILITY_STARTERS, paste = _pasteAbility },
+    templates = { label = "Quick start", items = ABILITY_STARTERS, paste = PasteAbility },
     --how much the app runs it, beside the card that shows it.
     cardRows = {
         { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, hint = "The level of automation is noted to players." },
@@ -2708,46 +2708,46 @@ ABILITY_HOST = {
     },
     card = function(model, record)
         local values = model.values or {}
-        local title = _text(model, "name")
+        local title = Text(model, "name")
         local cost = tonumber(values.cost) or 0
         --a cost only means something with a resource to pay it in ("1 nothing" otherwise).
         if cost > 0 and values.resource ~= nil and values.resource ~= "none" then
-            title = string.format("%s (%d %s)", title, cost, _text(model, "resource"))
+            title = string.format("%s (%d %s)", title, cost, Text(model, "resource"))
         end
-        local action = _text(model, "action")
+        local action = Text(model, "action")
         --- @type BlockCard
         local card = {
             title = title,
             flavor = values.flavor,
             rows = {
-                { left = _text(model, "keywords"), right = string.upper(string.sub(action, 1, 1)) .. string.sub(action, 2), bold = true },
+                { left = Text(model, "keywords"), right = string.upper(string.sub(action, 1, 1)) .. string.sub(action, 2), bold = true },
                 {
-                    left = _cardDistance(model, record),
+                    left = CardDistance(model, record),
                     leftIcon = "triangle",
-                    right = _cardTarget(model, record),
+                    right = CardTarget(model, record),
                     rightIcon = "target",
                 },
             },
         }
         --the first power roll block, wherever it sits (it may be inside a wrapper).
-        local roll = _findBlock(model.blocks, "ability.powerroll")
+        local roll = FindBlock(model.blocks, "ability.powerroll")
         if roll ~= nil then
             card.roll = string.format("Power Roll + %s:", ActivatedAbilityPowerRollBehavior.BlockRollWord(roll))
             card.tiers = {}
             for i, text in ipairs(ActivatedAbilityPowerRollBehavior.BlockTierTexts(roll)) do
                 --"#" marks words the game skips but the card shows: drop the mark.
-                card.tiers[i] = { parts = _tierParts((string.gsub(text, "#%s*", ""))) }
+                card.tiers[i] = { parts = TierParts((string.gsub(text, "#%s*", ""))) }
             end
         else
             --a roll no block reads (2d10 + Reason Modifier, ...): the card reads the saved roll.
             for _, behavior in ipairs(record ~= nil and rawget(record, "behaviors") or {}) do
-                if _typeNameOf(behavior) == "ActivatedAbilityPowerRollBehavior" then
+                if TypeNameOf(behavior) == "ActivatedAbilityPowerRollBehavior" then
                     local savedRoll = tostring(rawget(behavior, "roll") or "")
                     local dice, added = Block.SplitRoll(savedRoll)
                     card.roll = (dice == "2d10" and ("Power Roll + " .. tostring(added)) or savedRoll) .. ":"
                     card.tiers = {}
                     for i, tier in ipairs(rawget(behavior, "tiers") or {}) do
-                        card.tiers[i] = { parts = _tierParts(tostring(tier)) }
+                        card.tiers[i] = { parts = TierParts(tostring(tier)) }
                     end
                     break
                 end
@@ -2756,7 +2756,7 @@ ABILITY_HOST = {
         local effect = type(values.effect) == "string" and values.effect or ""
         --with no description, each option with card text reads as the book prints it
         --("Spend 1 Ferocity: ..."); a description already holds them.
-        local chooser = string.find(effect, "%S") == nil and _findBlock(model.blocks, "ability.choose") or nil
+        local chooser = string.find(effect, "%S") == nil and FindBlock(model.blocks, "ability.choose") or nil
         for _, option in ipairs(chooser ~= nil and (chooser.bodies or {}).options or {}) do
             local optionValues = option.values or {}
             local rules = tostring(optionValues.rules or "")
@@ -2768,26 +2768,26 @@ ABILITY_HOST = {
             end
         end
         if effect ~= "" then
-            card.paragraphs = _effectParagraphs(effect)
+            card.paragraphs = EffectParagraphs(effect)
         end
         return card
     end,
     checks = function(model, record)
         --- @type BlockCheck[]
         local result = {}
-        local advanced = _countBlocks(model.blocks, "ability.advanced")
+        local advanced = CountBlocks(model.blocks, "ability.advanced")
         if advanced > 0 then
             local text = advanced == 1 and "One step can only be changed in the Advanced editor."
                 or string.format("%d steps can only be changed in the Advanced editor.", advanced)
             result[#result + 1] = { severity = "warning", text = text }
         end
-        local words = _countBlocks(model.blocks, Block.TIER_TEXT_BLOCK)
+        local words = CountBlocks(model.blocks, Block.TIER_TEXT_BLOCK)
         if words > 0 then
             local text = words == 1 and "One part of the tier text is words no block reads yet: it is kept as written."
                 or string.format("%d parts of the tier text are words no block reads yet: they are kept as written.", words)
             result[#result + 1] = { severity = "warning", text = text }
         end
-        local afterNote, bare = _tierProblems(model.blocks)
+        local afterNote, bare = TierProblems(model.blocks)
         if afterNote > 0 then
             local text = afterNote == 1 and "A result has blocks after Card text only: the game reads nothing after it, so they will not run. Move it to the end of its result."
                 or string.format("%d results have blocks after Card text only: the game reads nothing after it, so they will not run. Move it to the end of its result.", afterNote)
@@ -2810,7 +2810,7 @@ ABILITY_HOST = {
             result[#result + 1] = { severity = "warning", text = text }
         end
         local unnamed = 0
-        local chooser = _findBlock(model.blocks, "ability.choose")
+        local chooser = FindBlock(model.blocks, "ability.choose")
         for _, option in ipairs(chooser ~= nil and (chooser.bodies or {}).options or {}) do
             if tostring((option.values or {}).name or "") == "" then
                 unnamed = unnamed + 1
@@ -2839,37 +2839,37 @@ Block.RegisterHost(ABILITY_HOST)
 --- @class AbilityBlocks
 AbilityBlocks = {
     --- @type fun(record: table, fieldName: string, value: any, original: any)
-    Set = _set,
+    Set = Set,
     --- @type fun(fieldName: string, default: any): BlockField
-    PlainField = _plainField,
+    PlainField = PlainField,
     Slots = SLOTS,
     Fields = FIELDS,
     AutomationNotesRow = AUTOMATION_NOTES_ROW,
     --- @type fun(): string[]
-    Tables = _abilityTables,
+    Tables = AbilityTables,
     --- @type fun(record: table): boolean
-    UploadOwner = _uploadOwner,
+    UploadOwner = UploadOwner,
     --- @type fun(record: table): table|nil
-    Locate = _locate,
+    Locate = Locate,
     --- @type fun(step: table): string
-    StepName = _stepName,
+    StepName = StepName,
     --where a record is stored: the row it was listed from, or the one holding its guid and name.
     --- @type fun(record: table): {tableid: string, key: string, path: any[]}|nil
-    SourceOf = _sourceOf,
+    SourceOf = SourceOf,
     --the ability host as registered, for its shelf and add-row words.
     Host = ABILITY_HOST,
     --how a test reads names by a scope's roles (the trigger file's tests use them too).
     --- @type fun(path: string[]|nil, scope: BlockTestScope|nil): string|nil, string|nil, string|nil
-    Subject = _subject,
+    Subject = Subject,
     --- @type fun(id: string|nil, scope: BlockTestScope|nil): BlockTestRole
-    Role = _role,
+    Role = Role,
     --a test wrapped in "not": taking it off, putting it on, and its yes/no slots.
     --- @type fun(node: BlockFormulaNode): BlockFormulaNode, boolean
-    UnwrapNot = _unwrapNot,
+    UnwrapNot = UnwrapNot,
     --- @type fun(node: BlockFormulaNode, negate: boolean): BlockFormulaNode
-    MaybeNot = _maybeNot,
+    MaybeNot = MaybeNot,
     --- @type fun(verb: string): BlockSlot, BlockSlot
-    YesNoSlots = _yesNoSlots,
+    YesNoSlots = YesNoSlots,
     --the comparisons a number test offers, as slot options.
     COMPARE_OPS = COMPARE_OPS,
 }

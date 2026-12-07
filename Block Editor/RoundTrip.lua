@@ -19,7 +19,7 @@ local REPORT_DIFFS = 5
 
 --- The hosts the check covers: those that list their records.
 --- @return BlockHost[]
-local function _hosts()
+local function Hosts()
     local result = {}
     for _, host in ipairs(Block.All("host")) do
         --- @cast host BlockHost
@@ -35,7 +35,7 @@ end
 --- @return table|nil record, BlockHost|nil host
 function BERoundTrip.Find(name)
     local wanted = string.lower(name)
-    for _, host in ipairs(_hosts()) do
+    for _, host in ipairs(Hosts()) do
         local ok, records = pcall(host.records)
         for _, entry in ipairs(ok and records or {}) do
             local recordName = rawget(entry.record, "name")
@@ -52,7 +52,7 @@ end
 --- @param list BlockInstance[]|nil
 --- @param advancedBlock string|nil
 --- @return boolean advanced, boolean words
-local function _scan(list, advancedBlock)
+local function Scan(list, advancedBlock)
     local advanced, words = false, false
     for _, instance in ipairs(list or {}) do
         local decl = Block.GetBlock(instance.block)
@@ -62,7 +62,7 @@ local function _scan(list, advancedBlock)
             words = true
         end
         for _, body in pairs(instance.bodies or {}) do
-            local innerAdvanced, innerWords = _scan(body, advancedBlock)
+            local innerAdvanced, innerWords = Scan(body, advancedBlock)
             advanced = advanced or innerAdvanced
             words = words or innerWords
         end
@@ -74,12 +74,12 @@ end
 --- @param list BlockInstance[]|nil
 --- @param counts? table<string, integer>
 --- @return table<string, integer>
-local function _counts(list, counts)
+local function Counts(list, counts)
     counts = counts or {}
     for _, instance in ipairs(list or {}) do
         counts[instance.block] = (counts[instance.block] or 0) + 1
         for _, body in pairs(instance.bodies or {}) do
-            _counts(body, counts)
+            Counts(body, counts)
         end
     end
     return counts
@@ -109,7 +109,7 @@ function BERoundTrip._check(host, entry, forced, report)
         else
             diff = { error = tostring(result) }
         end
-        local advanced, words = _scan(model.blocks, host.advancedBlock)
+        local advanced, words = Scan(model.blocks, host.advancedBlock)
         if not advanced then
             report.allBlocks = report.allBlocks + 1
             group.allBlocks = group.allBlocks + 1
@@ -117,7 +117,7 @@ function BERoundTrip._check(host, entry, forced, report)
                 report.allRead = report.allRead + 1
             end
         end
-        for blockId, count in pairs(_counts(model.blocks)) do
+        for blockId, count in pairs(Counts(model.blocks)) do
             report.blocks[blockId] = (report.blocks[blockId] or 0) + count
         end
         for slotId, _ in pairs(model.locked or {}) do
@@ -143,7 +143,7 @@ end
 --- @return {total: integer, identical: integer, allBlocks: integer, allRead: integer, blocks: table<string, integer>, locked: table<string, integer>, failures: {name: string, where: string, diff: string}[], groups: table<string, {total: integer, identical: integer, allBlocks: integer}>}
 function BERoundTrip.Run(forced)
     local report = { total = 0, identical = 0, allBlocks = 0, allRead = 0, blocks = {}, locked = {}, failures = {}, groups = {} }
-    local hosts = _hosts()
+    local hosts = Hosts()
     if #hosts == 0 then
         dmhub.Error("BlockEditor: no host lists its records for the round trip.")
         return report

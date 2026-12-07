@@ -38,7 +38,7 @@ end
 --- link back to the saved step it was read from (inside it too).
 --- @param instance BlockInstance
 --- @return BlockInstance
-local function _freshCopy(instance)
+local function FreshCopy(instance)
     local copy = DeepCopy(instance)
     local function Clear(item)
         item.uid = nil
@@ -65,7 +65,7 @@ end
 --- @param fits string[] the kinds of list it goes in
 --- @param current BlockInstance[] the list it is in now
 --- @return {label: string, ref: BEListRef}[]
-local function _moveTargets(model, hostDecl, uid, fits, current)
+local function MoveTargets(model, hostDecl, uid, fits, current)
     local function Fits(kind)
         return table.contains(fits, kind)
     end
@@ -112,7 +112,7 @@ end
 --- @param list BlockInstance[] the list the block is in
 --- @return string|nil kind nil when the list was not found
 --- @return integer|nil max nil when the list has no limit
-local function _listLimits(model, hostDecl, list)
+local function ListLimits(model, hostDecl, list)
     for _, section in ipairs(hostDecl ~= nil and hostDecl.sections or {}) do
         if section.stack ~= nil and model[section.stack] == list then
             return section.fits or "step", nil
@@ -148,7 +148,7 @@ end
 --- @param decl BlockDecl|nil
 --- @param kind string|nil nil (the list's kind is not known) allows it
 --- @return boolean
-local function _goesIn(decl, kind)
+local function GoesIn(decl, kind)
     local fits = decl ~= nil and decl.fits or {}
     return kind == nil or #fits == 0 or table.contains(fits, kind)
 end
@@ -158,7 +158,7 @@ end
 --- @param element Panel the gear
 --- @param uid string
 --- @param label string the block's name, for the undo step
-local function _openBlockMenu(element, uid, label)
+local function OpenBlockMenu(element, uid, label)
     local function Run(description, fn)
         element.popup = nil
         BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
@@ -189,7 +189,7 @@ local function _openBlockMenu(element, uid, label)
     --what the block's own list takes, so the menu offers nothing the list cannot hold.
     local listKind, listMax = nil, nil
     if model ~= nil then
-        listKind, listMax = _listLimits(model, host ~= nil and host.decl or nil, list)
+        listKind, listMax = ListLimits(model, host ~= nil and host.decl or nil, list)
     end
     local listFull = listMax ~= nil and #list >= listMax
 
@@ -219,7 +219,7 @@ local function _openBlockMenu(element, uid, label)
                 Run(T("blockeditor.change.duplicate", { block = label }), function(changed)
                     local found, foundList, foundIndex = BEState.FindInstance(changed, uid)
                     if found ~= nil and foundList ~= nil and foundIndex ~= nil then
-                        table.insert(foundList, foundIndex + 1, _freshCopy(found))
+                        table.insert(foundList, foundIndex + 1, FreshCopy(found))
                     end
                 end)
             end,
@@ -232,7 +232,7 @@ local function _openBlockMenu(element, uid, label)
     local hostDecl = host ~= nil and host.decl or nil
     if decl ~= nil and model ~= nil then
         local position = 3
-        for _, target in ipairs(_moveTargets(model, hostDecl, uid, decl.fits or {}, list)) do
+        for _, target in ipairs(MoveTargets(model, hostDecl, uid, decl.fits or {}, list)) do
             table.insert(entries, position, {
                 text = T("blockeditor.menu.move_to", { list = target.label }),
                 group = "moveto",
@@ -268,7 +268,7 @@ local function _openBlockMenu(element, uid, label)
                     insideKind = body.fits
                 end
             end
-            if wrapDecl ~= nil and wrapDecl.shelf ~= false and _goesIn(wrapDecl, listKind) and _goesIn(decl, insideKind) then
+            if wrapDecl ~= nil and wrapDecl.shelf ~= false and GoesIn(wrapDecl, listKind) and GoesIn(decl, insideKind) then
                 entries[#entries + 1] = {
                     text = T("blockeditor.menu.wrap", { block = wrapDecl.label }),
                     group = "wrap",
@@ -295,7 +295,7 @@ local function _openBlockMenu(element, uid, label)
         local inside = (instance.bodies or {})[ownWrapper.body or "steps"] or {}
         local room = listMax == nil or #list - 1 + #inside <= listMax
         for _, step in ipairs(inside) do
-            room = room and _goesIn(Block.GetBlock(step.block), listKind)
+            room = room and GoesIn(Block.GetBlock(step.block), listKind)
         end
         entries[#entries + 1] = {
             text = T("blockeditor.menu.unwrap"),
@@ -346,7 +346,7 @@ end
 --- @param instance BlockInstance
 --- @param width string
 --- @return Panel
-local function _sentence(decl, instance, width)
+local function Sentence(decl, instance, width)
     local uid = instance.uid or ""
     return BESlots.SentenceRow{
         decl = decl,
@@ -408,7 +408,7 @@ function BEBlockPanel.Create(instance)
         }
     end
     local sentenceIndex = #headChildren + 1
-    headChildren[sentenceIndex] = _sentence(decl, instance, sentenceWidth)
+    headChildren[sentenceIndex] = Sentence(decl, instance, sentenceWidth)
     --a step no block reads: a button to the Advanced editor, where the editor
     --around this one offers it (the ability editor's Simple tab).
     if decl.tag ~= nil then
@@ -434,7 +434,7 @@ function BEBlockPanel.Create(instance)
     headChildren[#headChildren + 1] = gui.Panel{
         classes = {"beGear"},
         press = function(element)
-            _openBlockMenu(element, uid, decl.label)
+            OpenBlockMenu(element, uid, decl.label)
         end,
     }
     --the whole block, declared first so the head's click can find its list.
@@ -532,7 +532,7 @@ function BEBlockPanel.Create(instance)
             for i, child in ipairs(headPanel.children) do
                 list[i] = child
             end
-            list[sentenceIndex] = _sentence(decl, newInstance, sentenceWidth)
+            list[sentenceIndex] = Sentence(decl, newInstance, sentenceWidth)
             headPanel.children = list
             for bodyId, stack in pairs(bodyStacks) do
                 stack:FireEvent("refreshStack", (newInstance.bodies or {})[bodyId] or {})

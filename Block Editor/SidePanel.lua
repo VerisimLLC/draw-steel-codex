@@ -22,7 +22,7 @@ BESidePanel = {}
 --- each side), the card plate's (32 left, 8 right) and its border. Worked out when
 --- drawn, since the column grows with Font Size while the icon rail is off.
 --- @return number
-local function _sideCardWidth()
+local function SideCardWidth()
     return BEStyles.ColumnWidth("EDITOR_SIDE_WIDTH") - 66
 end
 
@@ -39,7 +39,7 @@ local CARD = {
 --- One line of card text in the book font.
 --- @param args table gui.Label fields
 --- @return Panel
-local function _cardText(args)
+local function CardText(args)
     args.classes = args.classes or {"beCardText"}
     --inline: MergeStyles swaps a font name it does not know for the default.
     args.fontFace = CARD.FONT
@@ -52,7 +52,7 @@ end
 --- @param children Panel[]
 --- @param args? table extra gui.Panel fields
 --- @return Panel
-local function _line(children, args)
+local function Line(children, args)
     local options = {
         classes = {"beCardLine"},
         width = "100%",
@@ -73,7 +73,7 @@ end
 --- @param bold? boolean
 --- @param right boolean
 --- @return Panel
-local function _rowCell(text, icon, bold, right)
+local function RowCell(text, icon, bold, right)
     local children = {}
     if icon ~= nil then
         children[#children + 1] = gui.Panel{
@@ -82,7 +82,7 @@ local function _rowCell(text, icon, bold, right)
             interactable = false,
         }
     end
-    children[#children + 1] = _cardText{
+    children[#children + 1] = CardText{
         width = "auto",
         maxWidth = icon ~= nil and 120 or 150,
         textWrap = true,
@@ -103,7 +103,7 @@ end
 --- A tier's text: words and characteristic chips in a wrapping row.
 --- @param parts (string|{chip?: string, box?: string})[]
 --- @return Panel
-local function _tierText(parts)
+local function TierText(parts)
     local children = {}
     for _, part in ipairs(parts) do
         if type(part) == "table" and part.box ~= nil then
@@ -140,7 +140,7 @@ local function _tierText(parts)
             }
         else
             for spaces, word in string.gmatch(part, "(%s*)(%S+)") do
-                children[#children + 1] = _cardText{
+                children[#children + 1] = CardText{
                     width = "auto",
                     halign = "left",
                     lmargin = (spaces ~= "" and #children > 0) and 4 or 0,
@@ -179,10 +179,10 @@ function BESidePanel.Card(card)
     end
 
     local headerLines = {
-        _line({ _cardText{ fontSize = CARD.TITLE_SIZE, bold = true, text = card.title } }),
+        Line({ CardText{ fontSize = CARD.TITLE_SIZE, bold = true, text = card.title } }),
     }
     if card.flavor ~= nil and card.flavor ~= "" then
-        headerLines[#headerLines + 1] = _line({ _cardText{ text = "<i>" .. card.flavor .. "</i>" } }, {
+        headerLines[#headerLines + 1] = Line({ CardText{ text = "<i>" .. card.flavor .. "</i>" } }, {
             border = {x1 = 0, x2 = 0, y1 = 1, y2 = 0},
             borderColor = ink,
             bpad = 3,
@@ -191,9 +191,9 @@ function BESidePanel.Card(card)
         })
     end
     for _, row in ipairs(card.rows or {}) do
-        headerLines[#headerLines + 1] = _line({
-            _rowCell(row.left, row.leftIcon, row.bold, false),
-            _rowCell(row.right, row.rightIcon, row.bold, true),
+        headerLines[#headerLines + 1] = Line({
+            RowCell(row.left, row.leftIcon, row.bold, false),
+            RowCell(row.right, row.rightIcon, row.bold, true),
         }, { tmargin = 2 })
     end
 
@@ -228,9 +228,9 @@ function BESidePanel.Card(card)
         },
     }
     if card.roll ~= nil then
-        children[#children + 1] = _line({ _cardText{ bold = true, text = card.roll } }, { bmargin = 3 })
+        children[#children + 1] = Line({ CardText{ bold = true, text = card.roll } }, { bmargin = 3 })
         for i, tier in ipairs(card.tiers or {}) do
-            children[#children + 1] = _line({
+            children[#children + 1] = Line({
                 gui.Label{
                     classes = {"beCardText"},
                     fontFace = CARD.GLYPH_FONT,
@@ -241,7 +241,7 @@ function BESidePanel.Card(card)
                     text = CARD.TIER_GLYPHS[i] or "",
                     interactable = false,
                 },
-                _tierText(tier.parts or {}),
+                TierText(tier.parts or {}),
             }, { tmargin = 3 })
         end
     end
@@ -254,7 +254,7 @@ function BESidePanel.Card(card)
         if paragraph.label ~= nil and paragraph.label ~= "" then
             text = string.format("<b>%s</b> %s", paragraph.label, text)
         end
-        children[#children + 1] = _line({ _cardText{ text = text } }, { tmargin = i == 1 and 8 or 4 })
+        children[#children + 1] = Line({ CardText{ text = text } }, { tmargin = i == 1 and 8 or 4 })
     end
 
     return gui.Panel{
@@ -270,7 +270,7 @@ end
 --- says it as well as its colour does) and a sentence.
 --- @param check BlockCheck
 --- @return Panel
-local function _issue(check)
+local function Issue(check)
     return gui.Panel{
         classes = {"beIssue"},
         gui.Panel{ classes = {"beIssueDot", check.severity}, interactable = false },
@@ -286,7 +286,7 @@ local CARD_INPUT = { CHAR_WIDTH = 6.6, LINE_HEIGHT = 18, PAD = 8, MIN = 64, MAX 
 --- about twelve (past that it scrolls).
 --- @param input Input
 --- @param text string
-local function _fitCardInput(input, text)
+local function FitCardInput(input, text)
     local width = input.selfStyle.width
     if type(width) ~= "number" then
         width = 300
@@ -307,7 +307,7 @@ end
 --- box takes its place. A change saves as one undo step; Escape cancels.
 --- @param line Panel the card's label (or the "+ add" link)
 --- @param entry {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, multiline?: boolean}
-local function _editCardLine(line, entry)
+local function EditCardLine(line, entry)
     local parent = line.parent
     if parent == nil then
         return
@@ -365,7 +365,7 @@ local function _editCardLine(line, entry)
         edit = function(element)
             --- @cast element Input
             if entry.multiline then
-                _fitCardInput(element, element.text or "")
+                FitCardInput(element, element.text or "")
             end
         end,
         submit = function()
@@ -398,7 +398,7 @@ local function _editCardLine(line, entry)
         if type(width) == "number" and width > 40 then
             input.selfStyle.width = width
         end
-        _fitCardInput(input, entry.value or "")
+        FitCardInput(input, entry.value or "")
     end
     line:SetClass("collapsed", true)
     local children = parent.children
@@ -416,7 +416,7 @@ end
 --- @param text string
 --- @return string[] words
 --- @return string[] spaced the same words with their leading spaces
-local function _splitWords(text)
+local function SplitWords(text)
     local words, spaced = {}, {}
     for space, word in string.gmatch(text, "(%s*)(%S+)") do
         --compared without case or punctuation, so "Weapon," still matches "Weapon".
@@ -435,8 +435,8 @@ end
 --- @param fill string the highlight colour
 --- @return string
 function BESidePanel.MarkChangedWords(text, generated, fill)
-    local words, spaced = _splitWords(text)
-    local others = _splitWords(generated)
+    local words, spaced = SplitWords(text)
+    local others = SplitWords(generated)
     --lengths[i][j]: the longest common run of words[i..] and others[j..].
     local lengths = {}
     for i = #words + 1, 1, -1 do
@@ -490,7 +490,7 @@ end
 --- @param card Panel the drawn card
 --- @param entries {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, generated?: string}[]
 --- @return Panel[] links to add under the card
-local function _editableCard(card, entries)
+local function EditableCard(card, entries)
     local found = {}
     local claimed = {}
     local function Prepare(label, entry)
@@ -510,7 +510,7 @@ local function _editableCard(card, entries)
         end
         label.events = {
             press = function(element)
-                _editCardLine(element, entry)
+                EditCardLine(element, entry)
             end,
             linger = function(element)
                 BlockEditor.Tooltip(T("blockeditor.card.edit", { what = entry.what }))(element)
@@ -544,7 +544,7 @@ local function _editableCard(card, entries)
                 classes = {"beCardAdd"},
                 text = entry.empty,
                 press = function(element)
-                    _editCardLine(element, entry)
+                    EditCardLine(element, entry)
                 end,
             }
         end
@@ -573,7 +573,7 @@ function BESidePanel.Create(host)
             if record ~= nil and (host.preview ~= nil or rawget(_G, "CreateAbilityTooltip") ~= nil) then
                 local ok, result = pcall(function()
                     saved = BERecordCache.Save(model, record, host)
-                    local options = { width = _sideCardWidth(), halign = "left", valign = "top" }
+                    local options = { width = SideCardWidth(), halign = "left", valign = "top" }
                     --a host whose records are not abilities draws its own preview (or none).
                     if host.preview ~= nil then
                         return host.preview(saved, options, model)
@@ -600,7 +600,7 @@ function BESidePanel.Create(host)
                     local ok, entries = pcall(host.cardLines, saved, model)
                     --no lines (a trigger with its card off): nothing to type over, so no hint.
                     if ok and type(entries) == "table" and #entries > 0 then
-                        links = _editableCard(tooltip, entries)
+                        links = EditableCard(tooltip, entries)
                         --said above the card, with a pencil, so it is read before the card is.
                         parts[#parts + 1] = gui.Panel{
                             classes = {"beCardEditHint"},
@@ -658,7 +658,7 @@ function BESidePanel.Create(host)
                 end
                 if toFix == 0 then
                     --nothing to fix: one green tick, like any other check.
-                    plate[#plate + 1] = _issue({ severity = "success", text = T("blockeditor.check.ready") })
+                    plate[#plate + 1] = Issue({ severity = "success", text = T("blockeditor.check.ready") })
                 else
                     plate[#plate + 1] = gui.Label{
                         classes = {"beStatusLine", "danger"},
@@ -667,7 +667,7 @@ function BESidePanel.Create(host)
                     }
                 end
                 for _, check in ipairs(checks) do
-                    plate[#plate + 1] = _issue(check)
+                    plate[#plate + 1] = Issue(check)
                 end
                 children[#children + 1] = gui.Panel{ classes = {"bePlate"}, children = plate }
             end

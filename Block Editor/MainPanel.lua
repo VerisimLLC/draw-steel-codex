@@ -58,8 +58,8 @@ local STATUS_EVENT = "refreshEditorStatus"
 --- the object the record holds. Values are copied, so later edits never share
 --- tables with the editor.
 --- @type fun(live: table, saved: table)
-local _writeInto
-_writeInto = function(live, saved)
+local WriteInto
+WriteInto = function(live, saved)
     local stale = {}
     for key, _ in pairs(live) do
         if type(key) ~= "string" or not string.starts_with(key, "_tmp_") then
@@ -75,7 +75,7 @@ _writeInto = function(live, saved)
         if type(key) ~= "string" or not string.starts_with(key, "_tmp_") then
             local current = rawget(live, key)
             if type(value) == "table" and type(current) == "table" and getmetatable(current) == getmetatable(value) then
-                _writeInto(current, value)
+                WriteInto(current, value)
             else
                 live[key] = DeepCopy(value)
             end
@@ -87,7 +87,7 @@ end
 --- @param decl BlockHost
 --- @param options {embedded?: boolean, changed?: fun(record: table), switch?: table, kindChanged?: fun(container: table)}
 --- @return BlockEditorHost
-local function _recordHost(decl, options)
+local function RecordHost(decl, options)
     --- @type table<string, table> the live record of each model, by model id
     local live = {}
     --- @type table<string, table> a copy of each record as this editor last saw or wrote it, to tell
@@ -190,7 +190,7 @@ local function _recordHost(decl, options)
                 if switched ~= nil and kindSwitch ~= nil then
                     --a switched copy: put the saved record back in its container and write that.
                     local full = kindSwitch.wrap(DeepCopy(switched.base), saved, switched.kind)
-                    _writeInto(record, full)
+                    WriteInto(record, full)
                     switched.base = DeepCopy(full)
                     if switched.kind ~= switched.startKind then
                         if kindSwitch.afterSave ~= nil then
@@ -200,7 +200,7 @@ local function _recordHost(decl, options)
                         kindSaved = true
                     end
                 else
-                    _writeInto(record, saved)
+                    WriteInto(record, saved)
                 end
                 --the partner record beside it (a trigger's card): written, added or taken away.
                 if partnerSpec ~= nil then
@@ -218,7 +218,7 @@ local function _recordHost(decl, options)
                     if partner ~= nil then
                         local added = partnerAdded ~= nil
                         local base = (not added and model.partnerSource ~= nil) and model.partnerSource or DeepCopy(partner)
-                        _writeInto(partner, BERecordCache.SavePartner(model, base, decl, added))
+                        WriteInto(partner, BERecordCache.SavePartner(model, base, decl, added))
                     end
                 end
                 if options.embedded then
@@ -240,7 +240,7 @@ local function _recordHost(decl, options)
             end)
 
             if not ok or result == false then
-                _writeInto(record, recordBefore)
+                WriteInto(record, recordBefore)
                 if switched ~= nil and switchedBefore ~= nil then
                     switched.base = switchedBefore.base
                     switched.startKind = switchedBefore.startKind
@@ -251,16 +251,16 @@ local function _recordHost(decl, options)
                     elseif partnerRemoved and partnerCopy ~= nil and partnerSpec.create ~= nil then
                         local madeAgain, again = pcall(partnerSpec.create, record)
                         if madeAgain and type(again) == "table" then
-                            _writeInto(again, partnerCopy)
+                            WriteInto(again, partnerCopy)
                         end
                     elseif partnerBefore ~= nil and partnerCopy ~= nil and not partnerRemoved then
-                        _writeInto(partnerBefore, partnerCopy)
+                        WriteInto(partnerBefore, partnerCopy)
                         --a kind switch's afterSave may have taken the card out of its list
                         --(a trigger made an ability): the record is a trigger again, so it goes back.
                         if kindSaved and partnerSpec.create ~= nil and BERecordCache.FindPartner(record, decl) == nil then
                             local madeAgain, again = pcall(partnerSpec.create, record)
                             if madeAgain and type(again) == "table" then
-                                _writeInto(again, partnerCopy)
+                                WriteInto(again, partnerCopy)
                             end
                         end
                     end
@@ -292,7 +292,7 @@ end
 --- fields): its id and name, and no blocks.
 --- @param record table
 --- @return BERecordModel
-local function _emptyModel(record)
+local function EmptyModel(record)
     local id, name = nil, nil
     --a game-typed record raises on a field it does not have.
     pcall(function() id = record.guid end)
@@ -336,7 +336,7 @@ end
 --- Where a new window opens: the last one's place and size, kept on screen,
 --- or centred at the editor's own size.
 --- @return {x: number, y: number, width: number, height: number}
-local function _windowRect()
+local function WindowRect()
     local SIZES = BEStyles.SIZES
     local root = gamehud ~= nil and gamehud.parentPanel or nil
     local areaWidth, areaHeight = 1920, 1080
@@ -363,7 +363,7 @@ end
 --- @param fire fun(element: Panel, eventName: string) sends an event to the editor
 --- @param getState fun(element: Panel): BEState|nil the editor's state
 --- @return Panel[]
-local function _editTools(fire, getState)
+local function EditTools(fire, getState)
     local tools = {}
     tools[#tools + 1] = gui.Button{
         classes = {"sizeS"},
@@ -462,7 +462,7 @@ end
 --- @param decl BlockHost
 --- @param embedded boolean inside another editor: no title, tabs or Close (that editor has its own)
 --- @return Panel
-local function _titleBar(decl, embedded)
+local function TitleBar(decl, embedded)
     local tools = {}
     local toolbar = decl.toolbar
     if toolbar ~= nil then
@@ -503,7 +503,7 @@ local function _titleBar(decl, embedded)
             end,
         }
     end
-    for _, tool in ipairs(_editTools(_fireControllerEvent, _getState)) do
+    for _, tool in ipairs(EditTools(_fireControllerEvent, _getState)) do
         tools[#tools + 1] = tool
     end
     if not embedded then
@@ -585,7 +585,7 @@ end
 --- record: a note that fades after a few seconds, or, when this editor has
 --- changes of its own still to save, a choice between theirs and ours.
 --- @return Panel
-local function _noticeBar()
+local function NoticeBar()
     --- @type Panel
     local bar
     bar = gui.Panel{
@@ -687,7 +687,7 @@ end
 --- @param host BlockEditorHost
 --- @param state BEState
 --- @return table<string, table> current version by record id
-local function _changesElsewhere(host, state)
+local function ChangesElsewhere(host, state)
     local result = {}
     if host.changedElsewhere == nil then
         return result
@@ -707,7 +707,7 @@ end
 --- @param decl BlockHost
 --- @param id string
 --- @param current table
-local function _reloadRecord(state, host, decl, id, current)
+local function ReloadRecord(state, host, decl, id, current)
     local source = DeepCopy(current)
     local model = BERecordCache.Open(source, decl, BERecordCache.FindPartner(current, decl))
     model.savesUnchanged = BERecordCache.SavesUnchanged(model, source, decl)
@@ -736,7 +736,7 @@ end
 --- changes, or Keep editing (Escape). Enter saves.
 --- @param controller Panel the editor's controller
 --- @param proceed fun() closes (or switches) once the author has saved or discarded
-local function _askToSave(controller, proceed)
+local function AskToSave(controller, proceed)
     local dialog = nil
     --The prompt closes the topmost dialog after a button's click. Carrying on a
     --frame later lets it close itself first, not a dialog that proceed opens.
@@ -840,7 +840,7 @@ function BlockEditor.CreatePanel(record, options)
                 pcall(kindSwitch.afterOpen, model, options.switch.kind)
             end
         else
-            model = _emptyModel(record)
+            model = EmptyModel(record)
         end
     end
     if decl == nil or model == nil then
@@ -849,7 +849,7 @@ function BlockEditor.CreatePanel(record, options)
     end
     --- @cast model BERecordModel
 
-    local host = _recordHost(decl, options)
+    local host = RecordHost(decl, options)
     --- @type table<string, table> per record, the other version the author has not yet chosen about
     local conflicts = {}
     local state = BEState.CreateNew(host)
@@ -908,13 +908,13 @@ function BlockEditor.CreatePanel(record, options)
     --- @type Panel
     local controller
     --- @type Panel the editor's own bar (hidden when the window around takes its buttons)
-    local titleBar = _titleBar(decl, embedded)
+    local titleBar = TitleBar(decl, embedded)
 
     --The window on its own floats over the game, where it can be moved,
     --resized and minimized; it opens where the last one was left.
     local window = nil
     if not embedded then
-        window = _windowRect()
+        window = WindowRect()
     end
     local minimizer = nil
     --- @type Panel[] the panels minimizing hid, shown again on restore
@@ -999,7 +999,7 @@ function BlockEditor.CreatePanel(record, options)
             end,
             headerTools = embedded and function()
                 titleBar:SetClass("collapsed", true)
-                local tools = _editTools(function(element, eventName)
+                local tools = EditTools(function(element, eventName)
                     if controller ~= nil and controller.valid then
                         controller:FireEvent(eventName)
                     end
@@ -1262,7 +1262,7 @@ function BlockEditor.CreatePanel(record, options)
                 return
             end
             ask.handled = true
-            _askToSave(element, ask.proceed)
+            AskToSave(element, ask.proceed)
         end,
 
         --- Sets or clears the insertion cursor (BECursor): where a shelf click adds.
@@ -1288,7 +1288,7 @@ function BlockEditor.CreatePanel(record, options)
                 return
             end
             if state:HasUnsaved() then
-                _askToSave(element, function()
+                AskToSave(element, function()
                     if element.valid then
                         element:DestroySelf()
                     end
@@ -1323,14 +1323,14 @@ function BlockEditor.CreatePanel(record, options)
             if mod.unloaded then
                 return
             end
-            for id, current in pairs(_changesElsewhere(host, state)) do
+            for id, current in pairs(ChangesElsewhere(host, state)) do
                 local model = state:Model(id)
                 local name = model ~= nil and model.name or ""
                 if state.dirty[id] == nil and not state.held[id] then
                     --nothing of ours is waiting: show theirs. A word being typed
                     --over is dropped first, as the page is about to be redrawn.
                     BESlots.CancelEdit()
-                    _reloadRecord(state, host, decl, id, current)
+                    ReloadRecord(state, host, decl, id, current)
                     element:FireEvent("editorRefresh")
                     --a conflict bar for another record stays up instead of this note.
                     if not state:AnyHeld() then
@@ -1356,7 +1356,7 @@ function BlockEditor.CreatePanel(record, options)
             state:Release(id)
             BESlots.CancelEdit()
             if current ~= nil then
-                _reloadRecord(state, host, decl, id, current)
+                ReloadRecord(state, host, decl, id, current)
             else
                 state.dirty[id] = nil
             end
@@ -1382,7 +1382,7 @@ function BlockEditor.CreatePanel(record, options)
         end,
 
         titleBar,
-        _noticeBar(),
+        NoticeBar(),
         gui.Panel{
             classes = {"beColumns", "beDropArea"},
             --a drop target, so a drag the ghost carries ends here.

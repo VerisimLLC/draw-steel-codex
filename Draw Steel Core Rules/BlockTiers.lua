@@ -226,7 +226,7 @@ end
 --- Whether a value is a nested tier segment.
 --- @param value any
 --- @return boolean
-local function _isSegment(value)
+local function IsSegment(value)
     return type(value) == "table" and type(value.kind) == "string" and type(value.values) == "table"
 end
 
@@ -242,7 +242,7 @@ local function Signature(value)
     if type(value) ~= "table" then
         return type(value) .. ":" .. tostring(value)
     end
-    if _isSegment(value) then
+    if IsSegment(value) then
         return "seg(" .. string.format("%q", value.kind) .. "|" .. Signature(value.values) .. ")"
     end
     --- @type table<string, any> each key's own signature -> its value
@@ -380,7 +380,7 @@ function Block.TierSegmentHasTodo(segment)
         return true
     end
     for _, value in pairs(segment.values or {}) do
-        if _isSegment(value) and Block.TierSegmentHasTodo(value) then
+        if IsSegment(value) and Block.TierSegmentHasTodo(value) then
             return true
         end
     end
@@ -854,7 +854,7 @@ Block.RegisterTierRule{
         local first, second = values.first, values.second
         --the first keeps the borrowed duration only while the second is a condition with the same one.
         local shared = false
-        if _isSegment(first) and first.values.sharedDuration and _isSegment(second) then
+        if IsSegment(first) and first.values.sharedDuration and IsSegment(second) then
             local condition = second
             if second.kind == "todo" then
                 --a condition block the author changed arrives as its new words.
@@ -876,7 +876,7 @@ Block.RegisterTierRule{
 --- The tier block for a segment: the first whose tier info takes its kind.
 --- @param segment BlockTierSegment
 --- @return BlockDecl|nil
-local function _tierBlockFor(segment)
+local function TierBlockFor(segment)
     for _, decl in ipairs(Block.All("block")) do
         --- @cast decl BlockDecl
         local info = decl.tier
@@ -900,7 +900,7 @@ Block.TIER_TEXT_BLOCK = "tier.text"
 --- @param segment BlockTierSegment
 --- @return BlockInstance
 function Block.TierInstance(segment)
-    local decl = _tierBlockFor(segment)
+    local decl = TierBlockFor(segment)
     local values, bodies = {}, nil
     if decl == nil then
         --a kind no block shows: its words, kept as written.
@@ -908,7 +908,7 @@ function Block.TierInstance(segment)
         values = { text = string.match(segment.text or "", "^%s*(.-)%.?%s*$") }
     else
         for key, value in pairs(segment.values) do
-            if _isSegment(value) then
+            if IsSegment(value) then
                 bodies = bodies or {}
                 bodies[key] = { Block.TierInstance(value) }
             else

@@ -754,7 +754,7 @@ end
 --- @param decl BlockDecl
 --- @param kind string
 --- @return boolean
-local function _ownFit(decl, kind)
+local function OwnFit(decl, kind)
     local fits = decl.fits or {}
     if #fits == 0 then
         return true
@@ -798,12 +798,12 @@ end
 --- @return string
 function Block.ForKind(blockId, kind)
     local decl = Block.GetBlock(blockId)
-    if decl == nil or kind == nil or _ownFit(decl, kind) then
+    if decl == nil or kind == nil or OwnFit(decl, kind) then
         return blockId
     end
     for _, other in ipairs(Block.All("block")) do
         --- @cast other BlockDecl
-        if other.variantOf == blockId and _ownFit(other, kind) then
+        if other.variantOf == blockId and OwnFit(other, kind) then
             return other.id
         end
     end

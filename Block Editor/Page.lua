@@ -17,7 +17,7 @@ BEPage.DETAIL_ID = "beDetailScroll"
 --- @param field string
 --- @param value any
 --- @param description string
-local function _setField(source, field, value, description)
+local function SetField(source, field, value, description)
     BlockEditor._fireControllerEvent(source, "editorChange", description, function(state)
         --- @cast state BEState
         local model = state:Model()
@@ -40,7 +40,7 @@ end
 --- hint. Turned off, with the reason, where the record cannot switch.
 --- @param spec {label: string, hint?: string, options: {id: string, text: string}[], current: string|nil, disabled?: string, onPick: fun(element: Panel, id: string)}
 --- @return Panel
-local function _switchRow(spec)
+local function SwitchRow(spec)
     local children = {
         gui.Panel{
             classes = {"beIsRow"},
@@ -84,7 +84,7 @@ end
 --- @param row BlockHeaderRow
 --- @param rule Panel|nil the hairline above it, hidden with it
 --- @return Panel
-local function _inputRow(row, rule)
+local function InputRow(row, rule)
     local spec = row.input
     --- @cast spec -nil
     --- Sets the field from the box, unless the box still holds what the field does.
@@ -92,7 +92,7 @@ local function _inputRow(row, rule)
         local state = BlockEditor._getState(element)
         local model = state ~= nil and state:Model() or nil
         if model ~= nil and tostring((model.values or {})[spec.field] or "") ~= element.text then
-            _setField(element, spec.field, element.text, T("blockeditor.change.edit", { what = spec.what or spec.field }))
+            SetField(element, spec.field, element.text, T("blockeditor.change.edit", { what = spec.what or spec.field }))
         end
     end
     local input = gui.Input{
@@ -142,7 +142,7 @@ end
 --- The fixed rows of a section: one coloured group, rows split by a hairline.
 --- @param rows BlockHeaderRow[]
 --- @return Panel
-local function _headerGroup(rows)
+local function HeaderGroup(rows)
     local children = {}
     for i, row in ipairs(rows) do
         --- @type Panel|nil the hairline above this row, hidden with it
@@ -152,7 +152,7 @@ local function _headerGroup(rows)
             children[#children + 1] = rule
         end
         if row.input ~= nil then
-            children[#children + 1] = _inputRow(row, rule)
+            children[#children + 1] = InputRow(row, rule)
         else
             children[#children + 1] = gui.Panel{
                 classes = {"beHeaderRow"},
@@ -178,7 +178,7 @@ local function _headerGroup(rows)
                             --room for the "i" (20 wide, 10 margin) inside the row.
                             width = row.hint ~= nil and "100%-32" or nil,
                             onChange = function(slotId, value, description, source)
-                                _setField(source, slotId, value, description)
+                                SetField(source, slotId, value, description)
                             end,
                         },
                         --what the row means, behind an "i" so it does not take a line of its own.
@@ -207,7 +207,7 @@ end
 --- @param fits string
 --- @param dashed? boolean
 --- @return Panel
-local function _addStepRow(text, field, fits, dashed)
+local function AddStepRow(text, field, fits, dashed)
     return gui.Panel{
         classes = {dashed and "beAddReq" or "beAddRow"},
         press = function(element)
@@ -222,13 +222,13 @@ end
 --- @param section BlockHostSection
 --- @param lead? Panel drawn first in the body (the kind switch, in the first section)
 --- @return Panel
-local function _section(section, lead)
+local function Section(section, lead)
     local body = {}
     if lead ~= nil then
         body[#body + 1] = lead
     end
     if section.rows ~= nil and #section.rows > 0 then
-        body[#body + 1] = _headerGroup(section.rows)
+        body[#body + 1] = HeaderGroup(section.rows)
     end
     if section.summary ~= nil then
         local summary = section.summary --[[@as fun(model: table): string|nil]]
@@ -259,7 +259,7 @@ local function _section(section, lead)
             stack,
         }
         if section.stackAddText ~= nil then
-            body[#body + 1] = _addStepRow(section.stackAddText, field, section.fits or "step", section.optional)
+            body[#body + 1] = AddStepRow(section.stackAddText, field, section.fits or "step", section.optional)
         end
     end
 
@@ -318,7 +318,7 @@ end
 --- which fills the record (one undo step); its report shows under the box.
 --- @param pill Panel the pill clicked (the box opens from it)
 --- @param paste fun(model: table, text: string): string
-local function _openPasteBox(pill, paste)
+local function OpenPasteBox(pill, paste)
     local input = gui.Input{
         classes = {"bePasteInput"},
         lineType = "MultiLineNewLine",
@@ -378,7 +378,7 @@ local function _openPasteBox(pill, paste)
 end
 
 --the side panel draws a host's card rows with the same rows the page uses.
-BEPage.HeaderGroup = _headerGroup
+BEPage.HeaderGroup = HeaderGroup
 
 --- "Quick start", above the page while the record has no steps: a section like
 --- the others (a header on a plate) with ordinary buttons: "Paste ability
@@ -386,7 +386,7 @@ BEPage.HeaderGroup = _headerGroup
 --- the record as one undo step.
 --- @param templates BlockTemplates
 --- @return Panel
-local function _templates(templates)
+local function Templates(templates)
     local buttons = {}
     --- A button in the title bar's style (Paste text, Undo).
     local function Button(text, click, tooltip)
@@ -408,7 +408,7 @@ local function _templates(templates)
     if templates.paste ~= nil then
         local paste = templates.paste --[[@as fun(model: table, text: string): string]]
         Button(T("blockeditor.paste.pill"), function(element)
-            _openPasteBox(element, paste)
+            OpenPasteBox(element, paste)
         end, T("blockeditor.paste.help"))
     end
     --- @type {button: Panel, when: fun(values: table): boolean}[] starters shown only for some records
@@ -469,23 +469,23 @@ end
 
 --- Builds the detail column for a host.
 --- @param host BlockHost
---- @param extra? {switch?: table} the kind switch row (see _switchRow), when the record can switch kind
+--- @param extra? {switch?: table} the kind switch row (see SwitchRow), when the record can switch kind
 --- @return Panel
 function BEPage.Create(host, extra)
     local children = {}
     --"This is an ability / a triggered ability" opens the first section (What it is),
     --rather than taking a plate of its own.
-    local switchRow = (extra ~= nil and extra.switch ~= nil) and _switchRow(extra.switch) or nil
+    local switchRow = (extra ~= nil and extra.switch ~= nil) and SwitchRow(extra.switch) or nil
     if switchRow ~= nil and #(host.sections or {}) == 0 then
         children[#children + 1] = gui.Panel{ classes = {"bePlate"}, switchRow }
         switchRow = nil
     end
     --"Quick start" first, so a new record reads it before anything else.
     if host.templates ~= nil then
-        children[#children + 1] = _templates(host.templates)
+        children[#children + 1] = Templates(host.templates)
     end
     for index, section in ipairs(host.sections or {}) do
-        children[#children + 1] = _section(section, index == 1 and switchRow or nil)
+        children[#children + 1] = Section(section, index == 1 and switchRow or nil)
     end
     return gui.Panel{
         id = BEPage.DETAIL_ID,

@@ -3980,7 +3980,7 @@ local ABILITY_WINDOW = {
 --the engine then holds text magnification at 1 and rail windows scale themselves
 --instead. 1 when off or unknown.
 --- @return number
-local function _abilityWindowScale()
+local function AbilityWindowScale()
 	local panelDocument = rawget(_G, "PanelDocument")
 	if panelDocument ~= nil and panelDocument.WindowUIScale ~= nil then
 		local ok, scale = pcall(panelDocument.WindowUIScale)
@@ -3995,7 +3995,7 @@ end
 --- The theme colour for a token as "#rrggbb", or nil when it is not a colour.
 --- @param token string
 --- @return string|nil
-local function _tokenHex(token)
+local function TokenHex(token)
 	local hex = ThemeEngine.ResolveTokens(token)
 	if type(hex) ~= "string" or string.sub(hex, 1, 1) ~= "#" or #hex < 7 then
 		return nil
@@ -4007,7 +4007,7 @@ end
 --- With on = false the window goes back to its framed look (the Advanced editor's).
 --- @param panel Panel
 --- @param on? boolean false to undo it
-local function _applyBackdrop(panel, on)
+local function ApplyBackdrop(panel, on)
 	--frost and frostShared are engine fields the stubs do not list.
 	local untyped = panel --[[@as any]]
 	if on == false then
@@ -4030,9 +4030,9 @@ local function _applyBackdrop(panel, on)
 	end)
 	--set on the panel itself: in its `style` table these would pass down to everything inside.
 	panel.selfStyle.bgimage = true
-	panel.selfStyle.bgcolor = _tokenHex("@bg") or "#0a0a0b"
+	panel.selfStyle.bgcolor = TokenHex("@bg") or "#0a0a0b"
 	panel.selfStyle.borderWidth = 1
-	panel.selfStyle.borderColor = _tokenHex("@borderSolid") or "#313134"
+	panel.selfStyle.borderColor = TokenHex("@borderSolid") or "#313134"
 end
 
 --- Opens the ability editor dialog on this ability. options also takes the
@@ -4078,7 +4078,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local minWidth, minHeight = 0, 0
 	--the window's zoom (Font Size in rail mode): its size is worked out in zoomed units,
 	--so a 140% window still fits the screen; its place stays in screen units.
-	local windowScale = floating and _abilityWindowScale() or 1
+	local windowScale = floating and AbilityWindowScale() or 1
 	if floating then
 		local root = gamehud ~= nil and gamehud.parentPanel or nil
 		if root ~= nil and root.valid then
@@ -4643,7 +4643,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			if not floating then
 				return
 			end
-			local scale = _abilityWindowScale()
+			local scale = AbilityWindowScale()
 			if element.data.windowScale == scale then
 				return
 			end
@@ -4683,7 +4683,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 			--true while a view with its own plates (the Simple tab) shows.
 			setBackdrop = function(seeThrough)
 				if floating and resultPanel ~= nil and resultPanel.valid then
-					_applyBackdrop(resultPanel, seeThrough == true)
+					ApplyBackdrop(resultPanel, seeThrough == true)
 					--the Simple tab fills the window right up to the header; the Advanced
 					--form keeps a margin inside its frame.
 					local content = resultPanel:Get("abilityWindowContent")

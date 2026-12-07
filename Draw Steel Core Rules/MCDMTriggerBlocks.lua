@@ -116,7 +116,7 @@ end
 --- The engine's events, by id (TriggeredAbility.triggers, which RegisterTrigger
 --- calls add to as well).
 --- @return table<string, table>
-local function _engineEvents()
+local function EngineEvents()
     local result = {}
     local list = rawget(_G, "TriggeredAbility") ~= nil and TriggeredAbility.triggers or nil
     for _, entry in ipairs(list or {}) do
@@ -130,7 +130,7 @@ end
 --- An engine event's symbols in the editor's shape, by symbol id.
 --- @param engine table|nil
 --- @return table<string, {name: string, type: string, desc?: string, prose?: string, options?: string}>|nil
-local function _symbols(engine)
+local function Symbols(engine)
     if engine == nil or type(engine.symbols) ~= "table" then
         return nil
     end
@@ -157,7 +157,7 @@ end
 --- any engine event the list does not name, worded with its own name.
 --- @return BlockTrigger[]
 function TriggerBlocks.Events()
-    local engine = _engineEvents()
+    local engine = EngineEvents()
     local result = {}
     local named = {}
     for index, event in ipairs(EVENTS) do
@@ -170,7 +170,7 @@ function TriggerBlocks.Events()
             group = event.group,
             common = event.group == EVENTS[1].group,
             order = index,
-            symbols = event.ta ~= nil and _symbols(engine[event.ta]) or nil,
+            symbols = event.ta ~= nil and Symbols(engine[event.ta]) or nil,
         }
         if event.ta ~= nil then
             named[event.ta] = true
@@ -181,7 +181,7 @@ function TriggerBlocks.Events()
     for id, def in pairs(engine) do
         if not named[id] then
             local words = string.lower(tostring(def.text or id))
-            extra[#extra + 1] = { id = "ta:" .. id, you = words, other = words, ta = id, group = "Other", symbols = _symbols(def) }
+            extra[#extra + 1] = { id = "ta:" .. id, you = words, other = words, ta = id, group = "Other", symbols = Symbols(def) }
         end
     end
     table.sort(extra, function(first, second) return first.id < second.id end)
@@ -218,7 +218,7 @@ end
 --- A power roll trigger's power modifier (where its roll changes, cost and keywords are), or nil.
 --- @param record table
 --- @return table|nil
-local function _powerModifier(record)
+local function PowerModifier(record)
     if TriggerBlocks.Kind(record) ~= "prt" then
         return nil
     end
@@ -232,8 +232,8 @@ end
 --- @param field string "customTrigger" or "triggerBefore"
 --- @param flag string the field that switches it on
 --- @return table|nil
-local function _switchedOn(record, field, flag)
-    local modifier = _powerModifier(record)
+local function SwitchedOn(record, field, flag)
+    local modifier = PowerModifier(record)
     if modifier == nil or rawget(modifier, flag) ~= true then
         return nil
     end
@@ -250,7 +250,7 @@ function TriggerBlocks.Inner(record)
         local inner = rawget(record, "triggeredAbility")
         return type(inner) == "table" and inner or nil
     end
-    return _switchedOn(record, "customTrigger", "hasCustomTrigger")
+    return SwitchedOn(record, "customTrigger", "hasCustomTrigger")
 end
 
 --- The inner ability holding a power roll trigger's before-the-roll blocks, or nil
@@ -258,7 +258,7 @@ end
 --- @param record table
 --- @return table|nil
 function TriggerBlocks.BeforeInner(record)
-    return _switchedOn(record, "triggerBefore", "hasTriggerBefore")
+    return SwitchedOn(record, "triggerBefore", "hasTriggerBefore")
 end
 
 --- "Who it affects" chosen while a power roll trigger had no follow-up to hold it, by the
@@ -270,8 +270,8 @@ local g_pendingAffects = setmetatable({}, { __mode = "k" })
 --- adds its first block. One left from before (its box unticked) is used again.
 --- @param result table
 --- @return table|nil
-local function _createFollowUp(result)
-    local modifier = _powerModifier(result)
+local function CreateFollowUp(result)
+    local modifier = PowerModifier(result)
     if modifier == nil then
         return nil
     end
@@ -291,8 +291,8 @@ end
 --- when the author adds its first block. One left from before is used again.
 --- @param result table
 --- @return table|nil
-local function _createBefore(result)
-    local modifier = _powerModifier(result)
+local function CreateBefore(result)
+    local modifier = PowerModifier(result)
     if modifier == nil then
         return nil
     end
@@ -312,7 +312,7 @@ end
 --- A triggered ability's inner ability.
 --- @param record table
 --- @return table|nil
-local function _triggeredAbilityOf(record)
+local function TriggeredAbilityOf(record)
     local inner = rawget(record, "triggeredAbility")
     return type(inner) == "table" and inner or nil
 end
@@ -324,7 +324,7 @@ end
 --- @param fromSaved fun(kind: string, saved: any): any the editor's value for a saved one
 --- @param toSaved fun(kind: string, value: any): any the saved value for the editor's (nil: this kind cannot save it)
 --- @return BlockField
-local function _kindField(ta, prt, fromSaved, toSaved)
+local function KindField(ta, prt, fromSaved, toSaved)
     local function Spec(record)
         local kind = TriggerBlocks.Kind(record)
         --- @type TriggerFieldSpec|nil
@@ -368,7 +368,7 @@ end
 --- The record itself.
 --- @param record table
 --- @return table
-local function _recordItself(record)
+local function RecordItself(record)
     return record
 end
 
@@ -376,7 +376,7 @@ end
 --- @param kind string
 --- @param saved any
 --- @return string
-local function _raw(kind, saved)
+local function Raw(kind, saved)
     return kind .. ":" .. tostring(saved)
 end
 
@@ -384,7 +384,7 @@ end
 --- @param kind string
 --- @param value any
 --- @return string|nil
-local function _unraw(kind, value)
+local function Unraw(kind, value)
     local prefix = kind .. ":"
     if type(value) == "string" and string.sub(value, 1, #prefix) == prefix then
         return string.sub(value, #prefix + 1)
@@ -400,7 +400,7 @@ local FIELDS = {}
 FIELDS.name = {
     touches = { "name" },
     read = function(record)
-        local inner = TriggerBlocks.Kind(record) == "ta" and _triggeredAbilityOf(record) or nil
+        local inner = TriggerBlocks.Kind(record) == "ta" and TriggeredAbilityOf(record) or nil
         local name = inner ~= nil and rawget(inner, "name") or nil
         if type(name) == "string" and name ~= "" then
             return name
@@ -408,7 +408,7 @@ FIELDS.name = {
         return Block.FieldValue(record, "name") or ""
     end,
     write = function(record, value, original)
-        local inner = TriggerBlocks.Kind(record) == "ta" and _triggeredAbilityOf(record) or nil
+        local inner = TriggerBlocks.Kind(record) == "ta" and TriggeredAbilityOf(record) or nil
         if inner == nil then
             --a power roll trigger's Advanced form shows its power modifier's name and keeps the two alike.
             local modifier = rawget(record, "powerRollModifier")
@@ -437,15 +437,15 @@ FIELDS.name = {
     end,
 }
 
-FIELDS.event = _kindField(
-    { get = _triggeredAbilityOf, field = "trigger", default = "losehitpoints" },
-    { get = _recordItself, field = "trigger", default = "takedamage" },
+FIELDS.event = KindField(
+    { get = TriggeredAbilityOf, field = "trigger", default = "losehitpoints" },
+    { get = RecordItself, field = "trigger", default = "takedamage" },
     function(kind, saved)
         local entry = TriggerBlocks.EventFor(kind, tostring(saved))
-        return entry ~= nil and entry.id or _raw(kind, saved)
+        return entry ~= nil and entry.id or Raw(kind, saved)
     end,
     function(kind, value)
-        local raw = _unraw(kind, value)
+        local raw = Unraw(kind, value)
         if raw ~= nil then
             return raw
         end
@@ -459,19 +459,19 @@ FIELDS.event = _kindField(
     end
 )
 
-FIELDS.who = _kindField(
-    { get = _triggeredAbilityOf, field = "subject", default = "self" },
-    { get = _recordItself, field = "targetType", default = "self" },
+FIELDS.who = KindField(
+    { get = TriggeredAbilityOf, field = "subject", default = "self" },
+    { get = RecordItself, field = "targetType", default = "self" },
     function(kind, saved)
         for _, who in ipairs(WHO) do
             if who[kind] == saved then
                 return who.id
             end
         end
-        return _raw(kind, saved)
+        return Raw(kind, saved)
     end,
     function(kind, value)
-        local raw = _unraw(kind, value)
+        local raw = Unraw(kind, value)
         if raw ~= nil then
             return raw
         end
@@ -488,19 +488,19 @@ FIELDS.who = _kindField(
 --- @param kind string
 --- @param value any
 --- @return any
-local function _asSaved(kind, value)
+local function AsSaved(kind, value)
     return value
 end
 
-FIELDS.range = _kindField(
-    { get = _triggeredAbilityOf, field = "subjectRange", default = "" },
-    { get = _recordItself, field = "range", default = "" },
-    _asSaved, _asSaved
+FIELDS.range = KindField(
+    { get = TriggeredAbilityOf, field = "subjectRange", default = "" },
+    { get = RecordItself, field = "range", default = "" },
+    AsSaved, AsSaved
 )
 
 --- The two action resources a triggered ability names, by the editor's word.
 --- @return table<string, string>
-local function _actionIds()
+local function ActionIds()
     local resource = rawget(_G, "CharacterResource")
     return {
         trigger = resource ~= nil and resource.triggerResourceId or "trigger",
@@ -509,42 +509,42 @@ local function _actionIds()
     }
 end
 
-FIELDS.action = _kindField(
-    { get = _triggeredAbilityOf, field = "actionResourceId", default = "none" },
-    { get = _recordItself, field = "type", default = "trigger" },
+FIELDS.action = KindField(
+    { get = TriggeredAbilityOf, field = "actionResourceId", default = "none" },
+    { get = RecordItself, field = "type", default = "trigger" },
     function(kind, saved)
         if kind == "prt" then
             if saved == "trigger" or saved == "free" or saved == "passive" then
                 return saved
             end
-            return _raw(kind, saved)
+            return Raw(kind, saved)
         end
-        for word, id in pairs(_actionIds()) do
+        for word, id in pairs(ActionIds()) do
             if id == saved then
                 return word
             end
         end
-        return _raw(kind, saved)
+        return Raw(kind, saved)
     end,
     function(kind, value)
-        local raw = _unraw(kind, value)
+        local raw = Unraw(kind, value)
         if raw ~= nil then
             return raw
         end
         if kind == "prt" then
             return value
         end
-        return _actionIds()[value]
+        return ActionIds()[value]
     end
 )
 
 --who its steps happen to: the inner ability's target type (kept as saved). A power roll
 --trigger with no live follow-up shows what its first steps will get: the target of an
 --unticked follow-up left from before (it is reused), else "you".
-local AFFECTS_FIELD = _kindField(
-    { get = _triggeredAbilityOf, field = "targetType", default = "self" },
+local AFFECTS_FIELD = KindField(
+    { get = TriggeredAbilityOf, field = "targetType", default = "self" },
     { get = TriggerBlocks.Inner, field = "targetType", default = "self" },
-    _asSaved, _asSaved
+    AsSaved, AsSaved
 )
 --- @type BlockField
 FIELDS.affects = {
@@ -556,7 +556,7 @@ FIELDS.affects = {
             end
             --shown before there are steps, so the author sees (and can change) who the
             --first block will land on, not find out in play.
-            local modifier = _powerModifier(record)
+            local modifier = PowerModifier(record)
             local dormant = modifier ~= nil and rawget(modifier, "customTrigger") or nil
             local saved = type(dormant) == "table" and Block.FieldValue(dormant, "targetType") or nil
             return saved or "self"
@@ -576,10 +576,10 @@ FIELDS.affects = {
 }
 
 --"Only triggers if". A power roll trigger's formula sees fewer names (see the top of this file).
-FIELDS.condition = _kindField(
-    { get = _triggeredAbilityOf, field = "conditionFormula", default = "" },
-    { get = _recordItself, field = "targetFilter", default = "" },
-    _asSaved, _asSaved
+FIELDS.condition = KindField(
+    { get = TriggeredAbilityOf, field = "conditionFormula", default = "" },
+    { get = RecordItself, field = "targetFilter", default = "" },
+    AsSaved, AsSaved
 )
 
 --Which kind the record is ("ta" or "prt"), so rows can show for one kind only. The
@@ -614,7 +614,7 @@ FIELDS.advancedOnly = {
 --- @param get fun(record: table): table|nil
 --- @param field BlockField
 --- @return BlockField
-local function _within(get, field)
+local function Within(get, field)
     return {
         touches = field.touches,
         changed = field.changed,
@@ -637,19 +637,19 @@ end
 --- A triggered ability's inner ability, only for that kind.
 --- @param record table
 --- @return table|nil
-local function _taOnly(record)
+local function TaOnly(record)
     if TriggerBlocks.Kind(record) ~= "ta" then
         return nil
     end
-    return _triggeredAbilityOf(record)
+    return TriggeredAbilityOf(record)
 end
 
 --a triggered ability's cost, keywords and usage limit are the ability's own fields.
-FIELDS.cost = _within(_taOnly, AbilityBlocks.Fields.cost)
+FIELDS.cost = Within(TaOnly, AbilityBlocks.Fields.cost)
 --how much the app runs: the inner ability's level (a power roll trigger has none).
-FIELDS.automation = _within(_taOnly, AbilityBlocks.Fields.automation)
-FIELDS.automationNotes = _within(_taOnly, AbilityBlocks.Fields.automationNotes)
-FIELDS.resource = _within(_taOnly, AbilityBlocks.Fields.resource)
+FIELDS.automation = Within(TaOnly, AbilityBlocks.Fields.automation)
+FIELDS.automationNotes = Within(TaOnly, AbilityBlocks.Fields.automationNotes)
+FIELDS.resource = Within(TaOnly, AbilityBlocks.Fields.resource)
 
 --- A triggered ability's usage limit. The game reads the inner ability's
 --- usageLimitOptions; the Advanced editor shows the modifier's own
@@ -659,14 +659,14 @@ FIELDS.resource = _within(_taOnly, AbilityBlocks.Fields.resource)
 --- @param modifierField string the modifier's own field
 --- @param key string the usageLimitOptions key
 --- @return BlockField
-local function _triggerLimit(inner, modifierField, key)
-    local field = _within(_taOnly, inner)
+local function TriggerLimit(inner, modifierField, key)
+    local field = Within(TaOnly, inner)
     return {
         touches = field.touches,
         changed = field.changed,
         read = field.read,
         write = function(record, value, original)
-            local ability = _taOnly(record)
+            local ability = TaOnly(record)
             if ability == nil then
                 return
             end
@@ -686,20 +686,20 @@ local function _triggerLimit(inner, modifierField, key)
         end,
     }
 end
-FIELDS.limit = _triggerLimit(AbilityBlocks.Fields.limit, "resourceRefreshType", "resourceRefreshType")
-FIELDS.charges = _triggerLimit(AbilityBlocks.Fields.charges, "numCharges", "charges")
+FIELDS.limit = TriggerLimit(AbilityBlocks.Fields.limit, "resourceRefreshType", "resourceRefreshType")
+FIELDS.charges = TriggerLimit(AbilityBlocks.Fields.charges, "numCharges", "charges")
 --keywords: the inner ability's, or the power modifier's.
-FIELDS.keywords = _within(function(record)
-    return _taOnly(record) or _powerModifier(record)
+FIELDS.keywords = Within(function(record)
+    return TaOnly(record) or PowerModifier(record)
 end, AbilityBlocks.Fields.keywords)
 --a power roll trigger's cost: "cost" spends Heroic Resource (or a monster's Malice), "epic" the epic resource.
-FIELDS.prtResource = _within(_powerModifier, AbilityBlocks.PlainField("resourceCostType", "none"))
-FIELDS.prtCost = _within(_powerModifier, AbilityBlocks.PlainField("resourceCostAmount", "1"))
+FIELDS.prtResource = Within(PowerModifier, AbilityBlocks.PlainField("resourceCostType", "none"))
+FIELDS.prtCost = Within(PowerModifier, AbilityBlocks.PlainField("resourceCostAmount", "1"))
 
 --Whether a triggered ability asks the player first (`mandatory`). The engine
 --stores true / false or a setting id; the editor's choices are strings, so
 --true reads as "auto" and false as "ask", and any other value as itself.
-FIELDS.askFirst = _within(_taOnly, {
+FIELDS.askFirst = Within(TaOnly, {
     touches = { "mandatory" },
     read = function(ability)
         local value = Block.FieldValue(ability, "mandatory")
@@ -727,11 +727,11 @@ FIELDS.askFirst = _within(_taOnly, {
 FIELDS.beforeCondition = {
     touches = { "powerRollModifier" },
     read = function(record)
-        local modifier = _powerModifier(record)
+        local modifier = PowerModifier(record)
         return modifier ~= nil and tostring(rawget(modifier, "triggerBeforeCondition") or "") or ""
     end,
     write = function(record, value, original)
-        local modifier = _powerModifier(record)
+        local modifier = PowerModifier(record)
         if modifier == nil then
             return
         end
@@ -757,7 +757,7 @@ TriggerBlocks.Fields = FIELDS
 --- @param value any
 --- @param text? string the current value's words
 --- @return {id: string, text: string}[]
-local function _withCurrent(options, value, text)
+local function WithCurrent(options, value, text)
     if value == nil then
         return options
     end
@@ -774,7 +774,7 @@ end
 --- The engine's roll modifications ("Edge", "Tier 3"...), as a choice.
 --- @param value any the saved one, kept in the menu when the list lacks it
 --- @return {id: string, text: string}[]
-local function _rollModOptions(value)
+local function RollModOptions(value)
     local result = {}
     local listed = {}
     local list = rawget(_G, "ActivatedAbilityPowerRollBehavior") ~= nil and ActivatedAbilityPowerRollBehavior.s_modificationTypes or {}
@@ -784,7 +784,7 @@ local function _rollModOptions(value)
             result[#result + 1] = { id = entry.id, text = string.lower(entry.text) }
         end
     end
-    return _withCurrent(result, value)
+    return WithCurrent(result, value)
 end
 
 --the potency changes the game has a setting for; any other amount is saved as a custom formula.
@@ -794,7 +794,7 @@ local POTENCY_SETTINGS = { ["1"] = true, ["2"] = true, ["-1"] = true, ["-2"] = t
 --- formula, or nil when it has none.
 --- @param modifier table
 --- @return string|nil
-local function _potencyAmount(modifier)
+local function PotencyAmount(modifier)
     local setting = rawget(modifier, "potencymod")
     if setting == nil or tostring(setting) == "" or setting == "none" then
         return nil
@@ -881,14 +881,14 @@ local ROLL_CHANGES = {
     {
         block = "trigger.roll.potency",
         read = function(modifier)
-            local amount = _potencyAmount(modifier)
+            local amount = PotencyAmount(modifier)
             return amount ~= nil and { amount = amount } or nil
         end,
         write = function(modifier, values)
             local amount = trim(tostring(values.amount or ""))
             --a leading plus is how an author writes a raise: the game's setting has none.
             amount = string.gsub(amount, "^%+%s*", "")
-            if amount == (_potencyAmount(modifier) or "") then
+            if amount == (PotencyAmount(modifier) or "") then
                 return
             end
             if amount == "" then
@@ -967,7 +967,7 @@ Block.RegisterBlock{
     id = "trigger.roll.mod", family = "rollchange", group = "rolls", label = "Edge or bane",
     desc = "Give the roll an edge or a bane, or set its tier.",
     sentence = { "The roll gets ", { slot = "modtype" } },
-    slots = { modtype = { kind = "choice", default = "bane", options = _rollModOptions } },
+    slots = { modtype = { kind = "choice", default = "bane", options = RollModOptions } },
     fits = { "rollchange" }, order = 20,
 }
 Block.RegisterBlock{
@@ -1004,7 +1004,7 @@ Block.RegisterBlock{
             kind = "choice",
             default = "none",
             options = function(value)
-                return _withCurrent(RETARGET_FROM, value)
+                return WithCurrent(RETARGET_FROM, value)
             end,
         },
     },
@@ -1034,7 +1034,7 @@ Block.RegisterBlock{
 local ROLL_CHANGE_LIST = {
     read = function(record)
         local result = {}
-        local modifier = _powerModifier(record)
+        local modifier = PowerModifier(record)
         if modifier == nil then
             return result
         end
@@ -1049,8 +1049,8 @@ local ROLL_CHANGE_LIST = {
     --writes the fields of each change present, and clears those taken away. A
     --change placed twice saves once (the first).
     write = function(result, instances, record)
-        local modifier = _powerModifier(result)
-        local opened = _powerModifier(record)
+        local modifier = PowerModifier(result)
+        local opened = PowerModifier(record)
         if modifier == nil then
             return
         end
@@ -1084,7 +1084,7 @@ local g_monsterRoots = setmetatable({}, { __mode = "k" })
 
 --- Every trigger modifier in the game's tables, then every monster's.
 --- @return {record: table, where: string, group: string}[]
-local function _tableTriggers()
+local function TableTriggers()
     local result = {}
     local seen = {}
     local function Walk(obj, where, depth, source, path)
@@ -1139,8 +1139,8 @@ end
 --- The resource's name for an action this editor has no word for ("Maneuver").
 --- @param value any "ta:<resource id>"
 --- @return string|nil
-local function _rawActionName(value)
-    local id = _unraw("ta", value) or _unraw("prt", value)
+local function RawActionName(value)
+    local id = Unraw("ta", value) or Unraw("prt", value)
     if id == nil then
         return nil
     end
@@ -1157,7 +1157,7 @@ end
 --- @param engine table<string, table> the engine's events, by id
 --- @param engineId string|nil
 --- @return boolean
-local function _hiddenEvent(engine, engineId)
+local function HiddenEvent(engine, engineId)
     local def = engineId ~= nil and engine[engineId] or nil
     if def == nil or type(def.hide) ~= "function" then
         return false
@@ -1171,26 +1171,26 @@ end
 --- @param kind string "ta" or "prt"
 --- @param person string "you" or "other"
 --- @return fun(value: any): {id: string, text: string, group?: integer}[]
-local function _eventOptions(kind, person)
+local function EventOptions(kind, person)
     return function(value)
         local result = {}
-        local engine = kind == "ta" and _engineEvents() or {}
+        local engine = kind == "ta" and EngineEvents() or {}
         for _, entry in ipairs(Block.All("trigger")) do
             --- @cast entry BlockTrigger
-            if entry[kind] ~= nil and (entry.id == value or not _hiddenEvent(engine, entry.ta)) then
+            if entry[kind] ~= nil and (entry.id == value or not HiddenEvent(engine, entry.ta)) then
                 --a named group draws a heading in the menu.
                 result[#result + 1] = { id = entry.id, text = entry[person], group = entry.group or "Other" }
             end
         end
-        local raw = _unraw(kind, value)
-        return _withCurrent(result, value, raw ~= nil and string.lower(raw) or nil)
+        local raw = Unraw(kind, value)
+        return WithCurrent(result, value, raw ~= nil and string.lower(raw) or nil)
     end
 end
 
 --- The "who sets it off" choices a kind can save.
 --- @param kind string
 --- @return fun(value: any): {id: string, text: string}[]
-local function _whoOptions(kind)
+local function WhoOptions(kind)
     return function(value)
         local result = {}
         for _, who in ipairs(WHO) do
@@ -1198,7 +1198,7 @@ local function _whoOptions(kind)
                 result[#result + 1] = { id = who.id, text = who.text }
             end
         end
-        return _withCurrent(result, value)
+        return WithCurrent(result, value)
     end
 end
 
@@ -1229,9 +1229,9 @@ local PRT_AFFECTS = { self = true, all = true, map = true, abilitycaster = true,
 --- @param value any
 --- @param values? table the row's values: kind, event and who
 --- @return {id: string, text: string}[]
-local function _affectsOptions(value, values)
+local function AffectsOptions(value, values)
     if values == nil then
-        return _withCurrent(AFFECTS, value)
+        return WithCurrent(AFFECTS, value)
     end
     local allowed = {}
     if values.kind == "prt" then
@@ -1246,7 +1246,7 @@ local function _affectsOptions(value, values)
         end
         local targetTypes = rawget(_G, "TriggeredAbility") ~= nil and TriggeredAbility.TargetTypes or nil
         if engineId == nil or targetTypes == nil then
-            return _withCurrent(AFFECTS, value)
+            return WithCurrent(AFFECTS, value)
         end
         local whoId = "self"
         for _, who in ipairs(WHO) do
@@ -1282,7 +1282,7 @@ local function _affectsOptions(value, values)
             result[#result + 1] = option
         end
     end
-    return _withCurrent(result, value)
+    return WithCurrent(result, value)
 end
 
 local SLOTS = {
@@ -1297,7 +1297,7 @@ local SLOTS = {
                 { id = "free", text = "free triggered action" },
                 { id = "passive", text = "passive trigger (no action)" },
             }
-            return _withCurrent(result, value, _rawActionName(value))
+            return WithCurrent(result, value, RawActionName(value))
         end,
     },
     cost = AbilityBlocks.Slots.cost,
@@ -1315,14 +1315,14 @@ local SLOTS = {
         },
     },
     prtCost = { kind = "formula", style = "formula", default = "1", options = {} },
-    who = { kind = "choice", default = "self", options = _whoOptions("ta") },
-    whoPrt = { kind = "choice", default = "self", options = _whoOptions("prt") },
+    who = { kind = "choice", default = "self", options = WhoOptions("ta") },
+    whoPrt = { kind = "choice", default = "self", options = WhoOptions("prt") },
     --no range saved means any distance ("within any number of squares").
     range = { kind = "formula", style = "formula", default = "10", empty = "any number of", options = {} },
-    event = { kind = "choice", default = "damaged", search = true, options = _eventOptions("ta", "other") },
-    eventYou = { kind = "choice", default = "damaged", search = true, options = _eventOptions("ta", "you") },
-    eventPrt = { kind = "choice", default = "damaged", options = _eventOptions("prt", "other") },
-    eventPrtYou = { kind = "choice", default = "damaged", options = _eventOptions("prt", "you") },
+    event = { kind = "choice", default = "damaged", search = true, options = EventOptions("ta", "other") },
+    eventYou = { kind = "choice", default = "damaged", search = true, options = EventOptions("ta", "you") },
+    eventPrt = { kind = "choice", default = "damaged", options = EventOptions("prt", "other") },
+    eventPrtYou = { kind = "choice", default = "damaged", options = EventOptions("prt", "you") },
     condition = {
         kind = "testFormula", style = "formula", default = "", empty = "+ requirement",
         who = "Checked when the event happens: a plain name is yours, Subject is the creature that set it off.",
@@ -1340,7 +1340,7 @@ local SLOTS = {
         kind = "choice",
         default = "auto",
         options = function(value)
-            return _withCurrent({
+            return WithCurrent({
                 { id = "ask", text = "asks the player first" },
                 { id = "auto", text = "happens automatically" },
                 { id = "local", text = "happens automatically, on this machine only" },
@@ -1352,7 +1352,7 @@ local SLOTS = {
     affects = {
         kind = "choice",
         default = "subject",
-        options = _affectsOptions,
+        options = AffectsOptions,
     },
 }
 
@@ -1384,7 +1384,7 @@ end
 --- @param values table
 --- @param slotId string
 --- @param value any
-local function _setWithMirrors(values, slotId, value)
+local function SetWithMirrors(values, slotId, value)
     values[slotId] = value
     for _, group in ipairs(MIRRORS) do
         for _, id in ipairs(group) do
@@ -1400,10 +1400,10 @@ end
 --- Sets several header values on a model, and the slots that mirror them.
 --- @param model table
 --- @param values table
-local function _setValues(model, values)
+local function SetValues(model, values)
     model.values = model.values or {}
     for slotId, value in pairs(values) do
-        _setWithMirrors(model.values, slotId, value)
+        SetWithMirrors(model.values, slotId, value)
     end
 end
 
@@ -1411,7 +1411,7 @@ end
 --- @param kind string
 --- @param also? fun(values: table): boolean
 --- @return fun(values: table): boolean
-local function _forKind(kind, also)
+local function ForKind(kind, also)
     return function(values)
         return values.kind == kind and (also == nil or also(values))
     end
@@ -1420,14 +1420,14 @@ end
 --- Whether the trigger is set off by you only (the row then reads "When you ...").
 --- @param values table
 --- @return boolean
-local function _byYou(values)
+local function ByYou(values)
     return values.who == "self"
 end
 
 --- Whether a resource is chosen, for the cost rows.
 --- @param slotId string
 --- @return fun(values: table): boolean
-local function _costs(slotId)
+local function Costs(slotId)
     return function(values)
         return values[slotId] ~= nil and values[slotId] ~= "none"
     end
@@ -1443,7 +1443,7 @@ end
 --- @param blockId string
 --- @param values? table
 --- @return BlockInstance|nil
-local function _block(blockId, values)
+local function NewBlock(blockId, values)
     local instance = Block.Instantiate(blockId)
     if instance ~= nil then
         for key, value in pairs(values or {}) do
@@ -1456,50 +1456,50 @@ end
 local TRIGGER_STARTERS = {
     {
         text = "Strike back when hit",
-        when = _forKind("ta"),
+        when = ForKind("ta"),
         apply = function(model)
-            _setValues(model, { event = "damaged", who = "self", action = "trigger", affects = "attacker", condition = "HasAttacker" })
-            model.blocks = { _block("ability.damage", { amount = "2" }) }
+            SetValues(model, { event = "damaged", who = "self", action = "trigger", affects = "attacker", condition = "HasAttacker" })
+            model.blocks = { NewBlock("ability.damage", { amount = "2" }) }
         end,
     },
     {
         text = "Help an ally who takes damage",
-        when = _forKind("ta"),
+        when = ForKind("ta"),
         apply = function(model)
-            _setValues(model, { event = "damaged", who = "ally", range = "5", action = "trigger", affects = "subject" })
-            model.blocks = { _block("ability.heal") }
+            SetValues(model, { event = "damaged", who = "ally", range = "5", action = "trigger", affects = "subject" })
+            model.blocks = { NewBlock("ability.heal") }
         end,
     },
     {
         text = "At the start of your turn",
-        when = _forKind("ta"),
+        when = ForKind("ta"),
         apply = function(model)
-            _setValues(model, { event = "startturn", who = "self", action = "passive", affects = "self" })
-            model.blocks = { _block("ability.resource") }
+            SetValues(model, { event = "startturn", who = "self", action = "passive", affects = "self" })
+            model.blocks = { NewBlock("ability.resource") }
         end,
     },
     {
         text = "Halve the damage",
-        when = _forKind("prt"),
+        when = ForKind("prt"),
         apply = function(model)
-            _setValues(model, { event = "damaged", who = "selfally", range = "1", action = "trigger" })
-            model.rollChanges = { _block("trigger.roll.damage", { multiplier = "half" }) }
+            SetValues(model, { event = "damaged", who = "selfally", range = "1", action = "trigger" })
+            model.rollChanges = { NewBlock("trigger.roll.damage", { multiplier = "half" }) }
         end,
     },
     {
         text = "Give an enemy's strike a bane",
-        when = _forKind("prt"),
+        when = ForKind("prt"),
         apply = function(model)
-            _setValues(model, { event = "struck", who = "self", action = "trigger" })
-            model.rollChanges = { _block("trigger.roll.mod", { modtype = "bane" }) }
+            SetValues(model, { event = "struck", who = "self", action = "trigger" })
+            model.rollChanges = { NewBlock("trigger.roll.mod", { modtype = "bane" }) }
         end,
     },
     {
         text = "Redirect a strike",
-        when = _forKind("prt"),
+        when = ForKind("prt"),
         apply = function(model)
-            _setValues(model, { event = "struck", who = "selfally", range = "5", action = "trigger" })
-            model.rollChanges = { _block("trigger.roll.target", { from = "distance", range = "5" }) }
+            SetValues(model, { event = "struck", who = "selfally", range = "5", action = "trigger" })
+            model.rollChanges = { NewBlock("trigger.roll.target", { from = "distance", range = "5" }) }
         end,
     },
 }
@@ -1510,28 +1510,28 @@ local SECTIONS = {
         title = "What it is",
         rows = {
             { id = "name", sentence = { { slot = "name" }, " is a ", { slot = "action" } }, slots = SLOTS },
-            { id = "cost", sentence = { "which costs ", { slot = "cost" }, " ", { slot = "resource" } }, slots = SLOTS, when = _forKind("ta", _costs("resource")) },
-            { id = "free", sentence = { "which costs ", { slot = "resource" } }, slots = SLOTS, when = _forKind("ta", function(values) return not _costs("resource")(values) end) },
-            { id = "prtcost", sentence = { "which costs ", { slot = "prtCost" }, " ", { slot = "prtResource" } }, slots = SLOTS, when = _forKind("prt", _costs("prtResource")) },
-            { id = "prtfree", sentence = { "which costs ", { slot = "prtResource" } }, slots = SLOTS, when = _forKind("prt", function(values) return not _costs("prtResource")(values) end) },
+            { id = "cost", sentence = { "which costs ", { slot = "cost" }, " ", { slot = "resource" } }, slots = SLOTS, when = ForKind("ta", Costs("resource")) },
+            { id = "free", sentence = { "which costs ", { slot = "resource" } }, slots = SLOTS, when = ForKind("ta", function(values) return not Costs("resource")(values) end) },
+            { id = "prtcost", sentence = { "which costs ", { slot = "prtCost" }, " ", { slot = "prtResource" } }, slots = SLOTS, when = ForKind("prt", Costs("prtResource")) },
+            { id = "prtfree", sentence = { "which costs ", { slot = "prtResource" } }, slots = SLOTS, when = ForKind("prt", function(values) return not Costs("prtResource")(values) end) },
             { id = "keywords", sentence = { "has the keywords ", { slot = "keywords" } }, slots = SLOTS },
-            { id = "nolimit", sentence = { "and has ", { slot = "limit" } }, slots = SLOTS, when = _forKind("ta", function(values) return values.limit == nil or values.limit == "none" end) },
-            { id = "limit", sentence = { "and can only be used ", { slot = "charges" }, " ", { slot = "limit" } }, slots = SLOTS, when = _forKind("ta", function(values) return values.limit ~= nil and values.limit ~= "none" end) },
+            { id = "nolimit", sentence = { "and has ", { slot = "limit" } }, slots = SLOTS, when = ForKind("ta", function(values) return values.limit == nil or values.limit == "none" end) },
+            { id = "limit", sentence = { "and can only be used ", { slot = "charges" }, " ", { slot = "limit" } }, slots = SLOTS, when = ForKind("ta", function(values) return values.limit ~= nil and values.limit ~= "none" end) },
         },
     },
     {
         id = "off",
         title = "What sets it off",
         rows = {
-            { id = "when", sentence = { "When ", { slot = "who" }, " ", { slot = "eventYou" } }, slots = SLOTS, when = _forKind("ta", _byYou) },
-            { id = "whenother", sentence = { "When ", { slot = "who" }, " within ", { slot = "range" }, " squares ", { slot = "event" } }, slots = SLOTS, when = _forKind("ta", function(values) return not _byYou(values) end) },
-            { id = "whenprt", sentence = { "When ", { slot = "whoPrt" }, " ", { slot = "eventPrtYou" } }, slots = SLOTS, when = _forKind("prt", _byYou) },
-            { id = "whenprtother", sentence = { "When ", { slot = "whoPrt" }, " within ", { slot = "range" }, " squares ", { slot = "eventPrt" } }, slots = SLOTS, when = _forKind("prt", function(values) return not _byYou(values) end) },
+            { id = "when", sentence = { "When ", { slot = "who" }, " ", { slot = "eventYou" } }, slots = SLOTS, when = ForKind("ta", ByYou) },
+            { id = "whenother", sentence = { "When ", { slot = "who" }, " within ", { slot = "range" }, " squares ", { slot = "event" } }, slots = SLOTS, when = ForKind("ta", function(values) return not ByYou(values) end) },
+            { id = "whenprt", sentence = { "When ", { slot = "whoPrt" }, " ", { slot = "eventPrtYou" } }, slots = SLOTS, when = ForKind("prt", ByYou) },
+            { id = "whenprtother", sentence = { "When ", { slot = "whoPrt" }, " within ", { slot = "range" }, " squares ", { slot = "eventPrt" } }, slots = SLOTS, when = ForKind("prt", function(values) return not ByYou(values) end) },
             --after the event (a triggered ability) or during the roll (a power roll trigger).
             { id = "timing", sentence = { "It happens ", { slot = "kind" } }, slots = SLOTS },
-            { id = "askfirst", sentence = { "It ", { slot = "askFirst" } }, slots = SLOTS, when = _forKind("ta") },
-            { id = "cond", sentence = { "Only triggers if ", { slot = "condition" } }, slots = SLOTS, when = _forKind("ta") },
-            { id = "condprt", sentence = { "Only triggers if ", { slot = "conditionPrt" } }, slots = SLOTS, when = _forKind("prt") },
+            { id = "askfirst", sentence = { "It ", { slot = "askFirst" } }, slots = SLOTS, when = ForKind("ta") },
+            { id = "cond", sentence = { "Only triggers if ", { slot = "condition" } }, slots = SLOTS, when = ForKind("ta") },
+            { id = "condprt", sentence = { "Only triggers if ", { slot = "conditionPrt" } }, slots = SLOTS, when = ForKind("prt") },
         },
     },
     --a power roll trigger only: blocks that run as the roll is made, before it is changed
@@ -1543,13 +1543,13 @@ local SECTIONS = {
         stack = "beforeBlocks",
         fits = "step",
         stackAddText = "add block",
-        when = _forKind("prt"),
+        when = ForKind("prt"),
         rows = {
-            { id = "beforecond", sentence = { "The roll only changes if ", { slot = "beforeCondition" }, ", checked after the blocks below" }, slots = SLOTS, when = _forKind("prt") },
+            { id = "beforecond", sentence = { "The roll only changes if ", { slot = "beforeCondition" }, ", checked after the blocks below" }, slots = SLOTS, when = ForKind("prt") },
         },
     },
     --a power roll trigger only: what it does to the roll it is set off by.
-    { id = "roll", title = "Change the roll", stack = "rollChanges", fits = "rollchange", stackAddText = "add roll change", when = _forKind("prt") },
+    { id = "roll", title = "Change the roll", stack = "rollChanges", fits = "rollchange", stackAddText = "add roll change", when = ForKind("prt") },
     {
         id = "affects",
         title = "Who it affects",
@@ -1599,7 +1599,7 @@ local ON_TARGET = { takedamage = true, strike = true, forcemoved = true }
 --- @param path string[]|nil
 --- @param wanted string[]
 --- @return boolean
-local function _samePath(path, wanted)
+local function SamePath(path, wanted)
     if type(path) ~= "table" or #path ~= #wanted then
         return false
     end
@@ -1614,7 +1614,7 @@ end
 --- The plain words for an event value.
 --- @param symbol {name: string, prose?: string}
 --- @return string
-local function _prose(symbol)
+local function Prose(symbol)
     if symbol.prose ~= nil and symbol.prose ~= "" then
         return symbol.prose
     end
@@ -1624,7 +1624,7 @@ end
 --- A role for a creature (or ability) the event names: "the attacker".
 --- @param name string
 --- @return BlockTestRole
-local function _symbolRole(name)
+local function SymbolRole(name)
     local words = NormName(name) == "usedability" and "the ability used" or ("the " .. string.lower(name))
     return { id = NormName(name), prefixes = { NormName(name) }, write = (string.gsub(name, "%s", "")), name = words, whose = words .. "'s" }
 end
@@ -1633,7 +1633,7 @@ end
 --- @param yes string
 --- @param no string
 --- @return BlockSlot
-local function _answer(yes, no)
+local function Answer(yes, no)
     return { kind = "choice", default = "yes", options = { { id = "yes", text = yes }, { id = "no", text = no } } }
 end
 
@@ -1643,19 +1643,19 @@ local _unwrapNot = AbilityBlocks.UnwrapNot
 --- "there is an attacker": a yes/no value of the event, bare or with "not".
 --- @param symbol {name: string, prose?: string}
 --- @return BlockTest
-local function _booleanTest(symbol)
+local function BooleanTest(symbol)
     local path = string.split(symbol.name, ".")
-    local prose = _prose(symbol)
+    local prose = Prose(symbol)
     return {
         id = "trigger.value." .. NormName(symbol.name),
         label = string.upper_first(prose),
-        slots = { answer = _answer(prose, "it is not true that " .. prose) },
+        slots = { answer = Answer(prose, "it is not true that " .. prose) },
         make = function()
             return { k = "id", path = path }
         end,
         read = function(node)
             local inner, negated = _unwrapNot(node)
-            if inner.k == "id" and _samePath(inner.path, path) then
+            if inner.k == "id" and SamePath(inner.path, path) then
                 return { answer = negated and "no" or "yes", written = inner.path }
             end
             return nil
@@ -1678,9 +1678,9 @@ local COMPARE_OPS = AbilityBlocks.COMPARE_OPS
 --- "the damage is at least 5": a number the event gives, compared.
 --- @param symbol {name: string, prose?: string}
 --- @return BlockTest
-local function _numberTest(symbol)
+local function NumberTest(symbol)
     local path = string.split(symbol.name, ".")
-    local prose = _prose(symbol)
+    local prose = Prose(symbol)
     return {
         id = "trigger.number." .. NormName(symbol.name),
         label = string.upper_first(prose) .. " is at least [ ]",
@@ -1692,7 +1692,7 @@ local function _numberTest(symbol)
             return { k = "cmp", op = ">=", l = { k = "id", path = path }, r = { k = "num", v = "1" } }
         end,
         read = function(node)
-            if node.k == "cmp" and node.l ~= nil and node.l.k == "id" and _samePath(node.l.path, path) and node.r ~= nil then
+            if node.k == "cmp" and node.l ~= nil and node.l.k == "id" and SamePath(node.l.path, path) and node.r ~= nil then
                 return { op = node.op, right = Block.PrintFormula(node.r), rightNode = DeepCopy(node.r), written = node.l.path }
             end
             return nil
@@ -1713,7 +1713,7 @@ end
 --- The choices for a text value, from the game's own list when the engine names one.
 --- @param options string|nil the symbol's valueOptionsSource
 --- @return BlockSlot
-local function _textValueSlot(options)
+local function TextValueSlot(options)
     if options == "damageTypes" and Block.DamageTypes ~= nil then
         return {
             kind = "choice",
@@ -1728,7 +1728,7 @@ local function _textValueSlot(options)
                         current = damageType
                     end
                 end
-                return _withCurrent(result, current)
+                return WithCurrent(result, current)
             end,
         }
     end
@@ -1739,14 +1739,14 @@ end
 --- as written: "Damage Type is fire" (bare) or Damage Type = "Fire" (quoted).
 --- @param symbol {name: string, prose?: string, options?: string}
 --- @return BlockTest
-local function _textTest(symbol)
+local function TextTest(symbol)
     local path = string.split(symbol.name, ".")
-    local prose = _prose(symbol)
-    local valueSlot = _textValueSlot(symbol.options)
+    local prose = Prose(symbol)
+    local valueSlot = TextValueSlot(symbol.options)
     return {
         id = "trigger.text." .. NormName(symbol.name),
         label = string.upper_first(prose) .. " is [ ]",
-        slots = { answer = _answer("is", "is not"), value = valueSlot },
+        slots = { answer = Answer("is", "is not"), value = valueSlot },
         make = function()
             return { k = "is", l = { k = "id", path = path }, r = { k = "str", v = tostring(valueSlot.default or "") }, neg = false }
         end,
@@ -1754,7 +1754,7 @@ local function _textTest(symbol)
             local inner, negated = _unwrapNot(node)
             local isForm = inner.k == "is"
             local cmpForm = inner.k == "cmp" and (inner.op == "=" or inner.op == "~=")
-            if not (isForm or cmpForm) or inner.l == nil or inner.l.k ~= "id" or not _samePath(inner.l.path, path) or inner.r == nil then
+            if not (isForm or cmpForm) or inner.l == nil or inner.l.k ~= "id" or not SamePath(inner.l.path, path) or inner.r == nil then
                 return nil
             end
             local value = nil
@@ -1810,19 +1810,19 @@ end
 --- "the damage's keywords include Melee": a set the event gives.
 --- @param symbol {name: string, prose?: string}
 --- @return BlockTest
-local function _setTest(symbol)
+local function SetTest(symbol)
     local path = string.split(symbol.name, ".")
-    local prose = _prose(symbol)
+    local prose = Prose(symbol)
     return {
         id = "trigger.set." .. NormName(symbol.name),
         label = string.upper_first(prose) .. " include [ ]",
-        slots = { answer = _answer("include", "do not include"), value = { kind = "text", default = "Melee", empty = "+ keyword" } },
+        slots = { answer = Answer("include", "do not include"), value = { kind = "text", default = "Melee", empty = "+ keyword" } },
         make = function()
             return { k = "has", l = { k = "id", path = path }, r = { k = "str", v = "Melee" }, neg = false }
         end,
         read = function(node)
             local inner, negated = _unwrapNot(node)
-            if inner.k ~= "has" or inner.l == nil or inner.l.k ~= "id" or not _samePath(inner.l.path, path) or inner.r == nil or inner.r.k ~= "str" then
+            if inner.k ~= "has" or inner.l == nil or inner.l.k ~= "id" or not SamePath(inner.l.path, path) or inner.r == nil or inner.r.k ~= "str" then
                 return nil
             end
             local no = (inner.neg == true) ~= negated
@@ -1849,7 +1849,7 @@ end
 --- @param node BlockFormulaNode|nil
 --- @param scope BlockTestScope|nil
 --- @return boolean
-local function _isYou(node, scope)
+local function IsYou(node, scope)
     if node == nil or node.k ~= "id" or #(node.path or {}) ~= 1 then
         return false
     end
@@ -1870,7 +1870,7 @@ end
 --- @param node BlockFormulaNode|nil
 --- @param scope BlockTestScope|nil
 --- @return BlockTestRole|nil
-local function _creatureRole(node, scope)
+local function CreatureRole(node, scope)
     if node == nil or node.k ~= "id" or #(node.path or {}) ~= 1 then
         return nil
     end
@@ -1890,7 +1890,7 @@ end
 --- The creature roles of a scope (not you, not an ability), as a choice.
 --- @param scope BlockTestScope|nil
 --- @return {id: string, text: string}[]
-local function _roleOptions(scope)
+local function RoleOptions(scope)
     local result = {}
     for _, role in ipairs(scope ~= nil and scope.roles or {}) do
         if role.id ~= "you" and not role.ability then
@@ -1902,11 +1902,11 @@ end
 
 --- "the attacker is you": Attacker = Self (either side, = or is, with or without not).
 --- @return BlockTest
-local function _isYouTest()
+local function IsYouTest()
     return {
         id = "trigger.isyou",
         label = "The triggering creature is you",
-        slots = { answer = _answer("is you", "is not you") },
+        slots = { answer = Answer("is you", "is not you") },
         make = function(scope)
             local role = AbilityBlocks.Role(nil, scope)
             return { k = "cmp", op = "=", l = { k = "id", path = { role.write } }, r = { k = "id", path = { "Self" } } }
@@ -1918,11 +1918,11 @@ local function _isYouTest()
             if not (isForm or cmpForm) then
                 return nil
             end
-            local role = _creatureRole(inner.l, scope)
-            local you = _isYou(inner.r, scope)
+            local role = CreatureRole(inner.l, scope)
+            local you = IsYou(inner.r, scope)
             if role == nil then
-                role = _creatureRole(inner.r, scope)
-                you = _isYou(inner.l, scope)
+                role = CreatureRole(inner.r, scope)
+                you = IsYou(inner.l, scope)
             end
             if role == nil or not you then
                 return nil
@@ -1962,11 +1962,11 @@ end
 
 --- "the attacker is your ally": Friends(Self, Attacker) in either order.
 --- @return BlockTest
-local function _allyTest()
+local function AllyTest()
     return {
         id = "trigger.ally",
         label = "The triggering creature is your ally",
-        slots = { answer = _answer("is your ally", "is not your ally") },
+        slots = { answer = Answer("is your ally", "is not your ally") },
         make = function(scope)
             local role = AbilityBlocks.Role(nil, scope)
             return { k = "call", path = { "Friends" }, args = { { k = "id", path = { "Self" } }, { k = "id", path = { role.write } } } }
@@ -1977,7 +1977,7 @@ local function _allyTest()
                 return nil
             end
             local a, b = inner.args[1], inner.args[2]
-            local role = (_isYou(a, scope) and _creatureRole(b, scope)) or (_isYou(b, scope) and _creatureRole(a, scope)) or nil
+            local role = (IsYou(a, scope) and CreatureRole(b, scope)) or (IsYou(b, scope) and CreatureRole(a, scope)) or nil
             if role == nil then
                 return nil
             end
@@ -1999,7 +1999,7 @@ end
 --- "the attacker's distance from you is at most 1": Distance(Attacker),
 --- Attacker.Distance(Self) or Self.Distance(Attacker), compared.
 --- @return BlockTest
-local function _distanceTest()
+local function DistanceTest()
     return {
         id = "trigger.distance",
         label = "The triggering creature is within [1] square of you",
@@ -2022,10 +2022,10 @@ local function _distanceTest()
             end
             local role = nil
             if #path == 1 then
-                role = _creatureRole(args[1], scope)
+                role = CreatureRole(args[1], scope)
             elseif #path == 2 then
                 local owner = { k = "id", path = { path[1] } }
-                role = (_isYou(args[1], scope) and _creatureRole(owner, scope)) or (_isYou(owner, scope) and _creatureRole(args[1], scope)) or nil
+                role = (IsYou(args[1], scope) and CreatureRole(owner, scope)) or (IsYou(owner, scope) and CreatureRole(args[1], scope)) or nil
             end
             if role == nil then
                 return nil
@@ -2054,7 +2054,7 @@ local ABILITY_FACTS = {
 --- @param path string[]|nil
 --- @param scope BlockTestScope|nil
 --- @return BlockTestRole|nil, string|nil
-local function _abilityField(path, scope)
+local function AbilityField(path, scope)
     if type(path) ~= "table" or #path ~= 2 then
         return nil, nil
     end
@@ -2074,7 +2074,7 @@ end
 --- The first ability role of a scope (for a new test).
 --- @param scope BlockTestScope|nil
 --- @return BlockTestRole|nil
-local function _firstAbility(scope)
+local function FirstAbility(scope)
     for _, role in ipairs(scope ~= nil and scope.roles or {}) do
         if role.ability then
             return role
@@ -2085,7 +2085,7 @@ end
 
 --- "the ability used is a free strike": Used Ability.Free Strike, with or without not.
 --- @return BlockTest
-local function _abilityKindTest()
+local function AbilityKindTest()
     local known = {}
     for _, fact in ipairs(ABILITY_FACTS) do
         known[NormName(fact.id)] = fact.id
@@ -2094,9 +2094,9 @@ local function _abilityKindTest()
         id = "trigger.abilitykind",
         label = "The ability used is a free strike",
         search = "free strike main action maneuver signature ability used",
-        slots = { answer = _answer("is", "is not"), fact = { kind = "choice", default = "Free Strike", options = ABILITY_FACTS } },
+        slots = { answer = Answer("is", "is not"), fact = { kind = "choice", default = "Free Strike", options = ABILITY_FACTS } },
         make = function(scope)
-            local role = _firstAbility(scope)
+            local role = FirstAbility(scope)
             return { k = "id", path = { role ~= nil and role.write or "UsedAbility", "Free Strike" } }
         end,
         read = function(node, scope)
@@ -2104,7 +2104,7 @@ local function _abilityKindTest()
             if inner.k ~= "id" then
                 return nil
             end
-            local role, field = _abilityField(inner.path, scope)
+            local role, field = AbilityField(inner.path, scope)
             local fact = field ~= nil and known[NormName(field)] or nil
             if role == nil or fact == nil then
                 return nil
@@ -2127,7 +2127,7 @@ end
 
 --- "the ability used's name is Hide": Used Ability.Name is "Hide" (or its category).
 --- @return BlockTest
-local function _abilityNameTest()
+local function AbilityNameTest()
     local fields = { { id = "Name", text = "name" }, { id = "Categorization", text = "category" } }
     local known = {}
     for _, field in ipairs(fields) do
@@ -2137,9 +2137,9 @@ local function _abilityNameTest()
         id = "trigger.abilityname",
         label = "The ability used's name is [ ]",
         search = "name category ability used heroic signature",
-        slots = { field = { kind = "choice", default = "Name", options = fields }, answer = _answer("is", "is not"), value = { kind = "text", default = "", empty = "+ name" } },
+        slots = { field = { kind = "choice", default = "Name", options = fields }, answer = Answer("is", "is not"), value = { kind = "text", default = "", empty = "+ name" } },
         make = function(scope)
-            local role = _firstAbility(scope)
+            local role = FirstAbility(scope)
             return { k = "is", l = { k = "id", path = { role ~= nil and role.write or "UsedAbility", "Name" } }, r = { k = "str", v = "" }, neg = false }
         end,
         read = function(node, scope)
@@ -2149,7 +2149,7 @@ local function _abilityNameTest()
             if not (isForm or cmpForm) or inner.l == nil or inner.l.k ~= "id" or inner.r == nil or inner.r.k ~= "str" then
                 return nil
             end
-            local role, field = _abilityField(inner.l.path, scope)
+            local role, field = AbilityField(inner.l.path, scope)
             if role == nil or field == nil or known[NormName(field)] == nil then
                 return nil
             end
@@ -2191,18 +2191,18 @@ end
 --- The tests an event's values give, by their kinds.
 --- @param symbols table[]
 --- @return BlockTest[]
-local function _valueTests(symbols)
+local function ValueTests(symbols)
     local result = {}
     for _, symbol in ipairs(symbols) do
         local kind = symbol.type
         if kind == "boolean" then
-            result[#result + 1] = _booleanTest(symbol)
+            result[#result + 1] = BooleanTest(symbol)
         elseif kind == "number" then
-            result[#result + 1] = _numberTest(symbol)
+            result[#result + 1] = NumberTest(symbol)
         elseif kind == "text" or kind == "string" then
-            result[#result + 1] = _textTest(symbol)
+            result[#result + 1] = TextTest(symbol)
         elseif kind == "set" then
-            result[#result + 1] = _setTest(symbol)
+            result[#result + 1] = SetTest(symbol)
         end
     end
     return result
@@ -2211,7 +2211,7 @@ end
 --- The scope of a triggered ability's condition for an event.
 --- @param event BlockTrigger|nil
 --- @return BlockTestScope
-local function _taScope(event)
+local function TaScope(event)
     --- @type BlockTestRole[]
     local roles = {
         { id = "subject", prefixes = { "subject" }, write = "Subject", name = "the triggering creature", whose = "the triggering creature's" },
@@ -2228,9 +2228,9 @@ local function _taScope(event)
     for _, key in ipairs(keys) do
         local symbol = eventSymbols[key]
         if symbol.type == "creature" then
-            roles[#roles + 1] = _symbolRole(symbol.name)
+            roles[#roles + 1] = SymbolRole(symbol.name)
         elseif symbol.type == "ability" then
-            local role = _symbolRole(symbol.name)
+            local role = SymbolRole(symbol.name)
             role.ability = true
             roles[#roles + 1] = role
         else
@@ -2248,14 +2248,14 @@ local function _taScope(event)
             symbols[#symbols + 1] = extra
         end
     end
-    local tests = _valueTests(symbols)
-    if _firstAbility({ id = "trigger", roles = roles }) ~= nil then
-        tests[#tests + 1] = _abilityKindTest()
-        tests[#tests + 1] = _abilityNameTest()
+    local tests = ValueTests(symbols)
+    if FirstAbility({ id = "trigger", roles = roles }) ~= nil then
+        tests[#tests + 1] = AbilityKindTest()
+        tests[#tests + 1] = AbilityNameTest()
     end
-    tests[#tests + 1] = _isYouTest()
-    tests[#tests + 1] = _distanceTest()
-    tests[#tests + 1] = _allyTest()
+    tests[#tests + 1] = IsYouTest()
+    tests[#tests + 1] = DistanceTest()
+    tests[#tests + 1] = AllyTest()
     return { id = "trigger", roles = roles, tests = tests, testsTitle = "About this event",
         testsHelp = "What the event that set it off gives: the creatures in it, and its values.",
         --the usual tests are about the triggering creature here, so their labels say so.
@@ -2265,7 +2265,7 @@ end
 --- The scope of a power roll trigger's condition (targetFilter) for an event.
 --- @param event BlockTrigger|nil
 --- @return BlockTestScope
-local function _prtScope(event)
+local function PrtScope(event)
     local caster = { id = "caster", prefixes = { "caster" }, write = "Caster", name = "the creature using the ability", whose = "the creature using the ability's" }
     local target = { id = "target", prefixes = { "target" }, write = "Target", name = "the ability's target", whose = "the ability's target's" }
     --the creature that set it off comes first: new tests are about it.
@@ -2276,7 +2276,7 @@ local function _prtScope(event)
         { id = "ability", prefixes = { "ability" }, write = "Ability", name = "the ability", whose = "the ability's", ability = true },
     }
     local first = string.upper_first(roles[1].name)
-    return { id = "powerroll", roles = roles, tests = { _isYouTest(), _distanceTest(), _allyTest() }, testsTitle = "About this roll",
+    return { id = "powerroll", roles = roles, tests = { IsYouTest(), DistanceTest(), AllyTest() }, testsTitle = "About this roll",
         testsHelp = "The creature using the ability, its target, and you.",
         labelWords = { { from = "The target's", to = first .. "'s" }, { from = "The target", to = first }, { from = "The triggering creature", to = first } } }
 end
@@ -2293,9 +2293,9 @@ function TriggerBlocks.ConditionScope(kind, eventId)
         end
     end
     if kind == "prt" then
-        return _prtScope(event)
+        return PrtScope(event)
     end
-    return _taScope(event)
+    return TaScope(event)
 end
 
 SLOTS.condition.scope = function(values)
@@ -2344,8 +2344,8 @@ SLOTS.kind = {
 --- The name a trigger's card is linked by.
 --- @param record table
 --- @return string
-local function _cardName(record)
-    local inner = TriggerBlocks.Kind(record) == "ta" and _triggeredAbilityOf(record) or nil
+local function CardName(record)
+    local inner = TriggerBlocks.Kind(record) == "ta" and TriggeredAbilityOf(record) or nil
     local name = inner ~= nil and rawget(inner, "name") or rawget(record, "name")
     return tostring(name or "")
 end
@@ -2375,7 +2375,7 @@ end
 --- trigger), else its monster, else the table row it is stored in.
 --- @param record table
 --- @return table|nil
-local function _rootOf(record)
+local function RootOf(record)
     record = g_liveOf[record] or record
     for _, modifier in ipairs(g_listOf[record] or {}) do
         if modifier == record then
@@ -2399,10 +2399,10 @@ end
 --- card in a sibling feature must be found too, not made a second time.
 --- @param record table
 --- @return table[]
-local function _searchRoots(record)
+local function SearchRoots(record)
     record = g_liveOf[record] or record
     local roots = {}
-    local near = _rootOf(record)
+    local near = RootOf(record)
     if near ~= nil then
         roots[#roots + 1] = near
     end
@@ -2425,7 +2425,7 @@ end
 --- inside root, until it returns true.
 --- @param root table
 --- @param visit fun(modifier: table, list: table, index: integer): boolean|nil
-local function _eachInList(root, visit)
+local function EachInList(root, visit)
     local seen = {}
     local stop = false
     local function Walk(obj, depth)
@@ -2455,7 +2455,7 @@ end
 --- @param modifier table
 --- @param name string in lower case
 --- @return boolean
-local function _isCardNamed(modifier, name)
+local function IsCardNamed(modifier, name)
     local behavior, ability = nil, nil
     pcall(function()
         behavior = rawget(modifier, "behavior")
@@ -2470,8 +2470,8 @@ end
 --- @param name string
 --- @return table|nil card
 --- @return boolean shared
-local function _cardAndSharers(live, name)
-    local roots = _searchRoots(live)
+local function CardAndSharers(live, name)
+    local roots = SearchRoots(live)
     local wanted = string.lower(name or "")
     local card, shared = nil, false
     if #roots == 0 or wanted == "" then
@@ -2480,11 +2480,11 @@ local function _cardAndSharers(live, name)
     live = g_liveOf[live] or live
     --the nearest list first, so a card right beside the trigger wins over one further away.
     for _, root in ipairs(roots) do
-        _eachInList(root, function(modifier)
+        EachInList(root, function(modifier)
             if modifier ~= live then
-                if _isCardNamed(modifier, wanted) then
+                if IsCardNamed(modifier, wanted) then
                     card = card or modifier
-                elseif TriggerBlocks.Kind(modifier) ~= nil and string.lower(_cardName(modifier)) == wanted then
+                elseif TriggerBlocks.Kind(modifier) ~= nil and string.lower(CardName(modifier)) == wanted then
                     shared = true
                 end
             end
@@ -2495,17 +2495,17 @@ local function _cardAndSharers(live, name)
 end
 
 --- The list a card sits in and its place, looked for everywhere the trigger's card
---- may be (given the trigger, then the card). Defined below, after _listHolding.
+--- may be (given the trigger, then the card). Defined below, after ListHolding.
 --- @type fun(record: table, card: table): table|nil, integer|nil
-local _cardHolder
+local CardHolder
 
 --- The list a modifier sits in inside its entry, and its place.
 --- @param root table
 --- @param target table
 --- @return table|nil, integer|nil
-local function _listHolding(root, target)
+local function ListHolding(root, target)
     local list, index = nil, nil
-    _eachInList(root, function(modifier, inList, at)
+    EachInList(root, function(modifier, inList, at)
         if modifier == target then
             list, index = inList, at
             return true
@@ -2515,9 +2515,9 @@ local function _listHolding(root, target)
     return list, index
 end
 
-_cardHolder = function(record, card)
-    for _, root in ipairs(_searchRoots(record)) do
-        local list, index = _listHolding(root, card)
+CardHolder = function(record, card)
+    for _, root in ipairs(SearchRoots(record)) do
+        local list, index = ListHolding(root, card)
         if list ~= nil then
             return list, index
         end
@@ -2533,15 +2533,15 @@ local g_cardOf = setmetatable({}, { __mode = "k" })
 --- The card of a live trigger: the display beside it with its name.
 --- @param record table
 --- @return table|nil
-local function _findCard(record)
+local function FindCard(record)
     local live = g_liveOf[record] or record
-    local card = _cardAndSharers(record, _cardName(record))
+    local card = CardAndSharers(record, CardName(record))
     if card == nil then
         --renamed since: the card it had, while that is still there under the old name
         --and no other trigger has taken the name.
         local known = g_cardOf[live]
-        if known ~= nil and _isCardNamed(known.card, known.name) and _cardHolder(record, known.card) ~= nil then
-            local _, shared = _cardAndSharers(record, known.name)
+        if known ~= nil and IsCardNamed(known.card, known.name) and CardHolder(record, known.card) ~= nil then
+            local _, shared = CardAndSharers(record, known.name)
             if not shared then
                 card = known.card
             end
@@ -2556,8 +2556,8 @@ end
 --- Takes a card away from beside a live trigger.
 --- @param record table
 --- @param card table
-local function _removeCard(record, card)
-    local list, index = _cardHolder(record, card)
+local function RemoveCard(record, card)
+    local list, index = CardHolder(record, card)
     if list ~= nil and index ~= nil then
         table.remove(list, index)
     end
@@ -2567,7 +2567,7 @@ end
 --- The card's type for a trigger's action.
 --- @param action any the editor's action value
 --- @return string
-local function _cardTypeFor(action)
+local function CardTypeFor(action)
     if action == "free" or action == "passive" then
         return action
     end
@@ -2578,7 +2578,7 @@ end
 --- @param first any
 --- @param second any
 --- @return boolean
-local function _sameKeywords(first, second)
+local function SameKeywords(first, second)
     if type(first) ~= "table" or type(second) ~= "table" or #first ~= #second then
         return false
     end
@@ -2593,12 +2593,12 @@ end
 --The card has its own type and keywords. While they match the trigger's they follow its
 --action and keywords, so the tooltip stays true; a card that differs on purpose is kept.
 FIELDS.action.changed = function(values, previous)
-    if values.cardType ~= nil and values.cardType == _cardTypeFor(previous) then
-        values.cardType = _cardTypeFor(values.action)
+    if values.cardType ~= nil and values.cardType == CardTypeFor(previous) then
+        values.cardType = CardTypeFor(values.action)
     end
 end
 FIELDS.keywords.changed = function(values, previous)
-    if values.cardKeywords ~= nil and _sameKeywords(values.cardKeywords, previous or {}) then
+    if values.cardKeywords ~= nil and SameKeywords(values.cardKeywords, previous or {}) then
         values.cardKeywords = DeepCopy(values.keywords or {})
     end
 end
@@ -2606,7 +2606,7 @@ end
 --- A card field: one of the display's own fields (ability.<field>).
 --- @param field string
 --- @return BlockField
-local function _cardField(field)
+local function CardField(field)
     return {
         touches = { "ability" },
         read = function(partner)
@@ -2642,14 +2642,14 @@ local CARD_KEYWORDS = {
 }
 
 local CARD_FIELDS = {
-    cardTrigger = _cardField("trigger"),
-    cardEffect = _cardField("effect"),
-    cardFlavor = _cardField("flavor"),
-    cardDistance = _cardField("distance"),
-    cardTarget = _cardField("target"),
+    cardTrigger = CardField("trigger"),
+    cardEffect = CardField("effect"),
+    cardFlavor = CardField("flavor"),
+    cardDistance = CardField("distance"),
+    cardTarget = CardField("target"),
     --shown in the card's heading; kept as saved.
-    cardCost = _cardField("cost"),
-    cardType = _cardField("type"),
+    cardCost = CardField("cost"),
+    cardType = CardField("type"),
     cardKeywords = CARD_KEYWORDS,
     --renaming the trigger renames its card, so the link holds.
     name = {
@@ -2679,44 +2679,44 @@ local CARD_FIELDS = {
 --- @param record table
 --- @return table|nil list
 --- @return number|nil index
-local function _cardPlace(record)
-    local root = _rootOf(record)
+local function CardPlace(record)
+    local root = RootOf(record)
     if root == nil then
         return nil, nil
     end
-    return _listHolding(root, g_liveOf[record] or record)
+    return ListHolding(root, g_liveOf[record] or record)
 end
 
 local CARD_NO_PLACE = "could not find where this trigger is kept, so its Display Tooltip cannot be added"
 
 --- @type BlockPartner
 local CARD = {
-    find = _findCard,
+    find = FindCard,
     fields = CARD_FIELDS,
     toggle = "card",
     canCreate = function(record)
-        local list, index = _cardPlace(record)
+        local list, index = CardPlace(record)
         if list == nil or index == nil then
             return CARD_NO_PLACE
         end
         return nil
     end,
     create = function(record)
-        local list, index = _cardPlace(record)
+        local list, index = CardPlace(record)
         if list == nil or index == nil then
             error(CARD_NO_PLACE)
         end
         local card = CharacterModifier.new{
             guid = dmhub.GenerateGuid(),
-            name = _cardName(record),
+            name = CardName(record),
             description = "",
             behavior = "triggerdisplay",
         }
         CharacterModifier.TypeInfo.triggerdisplay.init(card)
         local display = card.ability --[[@as TriggeredAbilityDisplay]]
-        display.name = _cardName(record)
+        display.name = CardName(record)
         --typed and tagged as the trigger is.
-        display.type = _cardTypeFor(FIELDS.action.read(record))
+        display.type = CardTypeFor(FIELDS.action.read(record))
         local keywords = {}
         for _, keyword in ipairs(FIELDS.keywords.read(record) or {}) do
             keywords[keyword] = true
@@ -2747,7 +2747,7 @@ local CARD = {
         table.insert(list, index + 1, card)
         return card
     end,
-    remove = _removeCard,
+    remove = RemoveCard,
 }
 
 SLOTS.card = {
@@ -2765,7 +2765,7 @@ SLOTS.card = {
 --- @param saved table the trigger as it would save
 --- @param options table
 --- @return Panel|nil
-local function _cardPreview(model, saved, options)
+local function CardPreview(model, saved, options)
     local values = model.values or {}
     local keywords = {}
     local listed = values.cardKeywords or values.keywords
@@ -2775,7 +2775,7 @@ local function _cardPreview(model, saved, options)
     local display = TriggeredAbilityDisplay.new{
         guid = "preview",
         name = tostring(values.name or ""),
-        type = values.cardType or _cardTypeFor(FIELDS.action.read(saved)),
+        type = values.cardType or CardTypeFor(FIELDS.action.read(saved)),
         cost = tostring(values.cardCost or ""),
         keywords = keywords,
         trigger = tostring(values.cardTrigger or ""),
@@ -2790,7 +2790,7 @@ end
 --- The card's lines the author types over in place.
 --- @param model table
 --- @return table[]
-local function _cardLines(model)
+local function CardLines(model)
     local values = (model or {}).values or {}
     if values.card ~= "on" then
         return {}
@@ -2823,11 +2823,11 @@ Block.RegisterHost{
     stepsField = "behaviors",
     stepsOwner = TriggerBlocks.Inner,
     --a power roll trigger with no follow-up gets one when its first block is added.
-    stepsCreate = _createFollowUp,
+    stepsCreate = CreateFollowUp,
     --a power roll trigger's before-the-roll blocks: a second list.
-    stepLists = { { field = "beforeBlocks", owner = TriggerBlocks.BeforeInner, create = _createBefore } },
+    stepLists = { { field = "beforeBlocks", owner = TriggerBlocks.BeforeInner, create = CreateBefore } },
     advancedBlock = "ability.advanced",
-    records = _tableTriggers,
+    records = TableTriggers,
     stepName = AbilityBlocks.StepName,
     --the card players see (the display), or with the toggle above it off, the card it would
     --get: never an ability card, which a trigger is not.
@@ -2835,18 +2835,18 @@ Block.RegisterHost{
         if model == nil or rawget(_G, "TriggeredAbilityDisplay") == nil then
             return nil
         end
-        return _cardPreview(model, saved, options)
+        return CardPreview(model, saved, options)
     end,
     --the card toggle sits right above the card it turns on or off.
     cardRows = {
         { id = "card", sentence = { "It ", { slot = "card" } }, slots = SLOTS, hint = "A tooltip is generated for the player." },
         --how much the app runs it (a power roll trigger has no such setting).
-        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, when = _forKind("ta"), hint = "The level of automation is noted to players." },
+        { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, when = ForKind("ta"), hint = "The level of automation is noted to players." },
         {
             id = "automationNotes",
             input = AbilityBlocks.AutomationNotesRow.input,
             when = function(values)
-                return _forKind("ta")(values) and AbilityBlocks.AutomationNotesRow.when(values)
+                return ForKind("ta")(values) and AbilityBlocks.AutomationNotesRow.when(values)
             end,
         },
     },
@@ -2873,7 +2873,7 @@ Block.RegisterHost{
         local affects = values.affects
         if affects ~= nil then
             local fits = false
-            for _, option in ipairs(_affectsOptions(nil, values)) do
+            for _, option in ipairs(AffectsOptions(nil, values)) do
                 fits = fits or option.id == affects
             end
             if not fits then
@@ -2900,7 +2900,7 @@ Block.RegisterHost{
         return result
     end,
     cardLines = function(saved, model)
-        return _cardLines(model)
+        return CardLines(model)
     end,
     --the ability host's shelf and add rows: a trigger's steps are an ability's steps.
     addTexts = AbilityBlocks.Host.addTexts,
@@ -2948,7 +2948,7 @@ local TRIGGER_TARGETS = {
 --- Which kind a modifier is: "ability", "triggered", or nil (neither).
 --- @param modifier table
 --- @return string|nil
-local function _kindOf(modifier)
+local function KindOf(modifier)
     local behavior = nil
     pcall(function() behavior = rawget(modifier, "behavior") end)
     if behavior == "activated" and type(rawget(modifier, "activatedAbility")) == "table" then
@@ -2962,7 +2962,7 @@ end
 --- The saved fields of a record, copied (everything but `_tmp_` fields).
 --- @param record table
 --- @return table
-local function _savedFields(record)
+local function SavedFields(record)
     local result = {}
     for key, value in pairs(record) do
         if type(key) ~= "string" or not string.starts_with(key, "_tmp_") then
@@ -2976,7 +2976,7 @@ end
 --- Abilities in monsters' own ability lists (the switch is off there).
 --- @param record table
 --- @return boolean
-local function _inMonsterList(record)
+local function InMonsterList(record)
     for _, monster in pairs(assets.monsters or {}) do
         local list = nil
         pcall(function() list = monster.info.properties.innateActivatedAbilities end)
@@ -2992,7 +2992,7 @@ end
 --- The `activated` modifier holding an ability, found through where it is stored.
 --- @param ability table
 --- @return table|nil
-local function _modifierHolding(ability)
+local function ModifierHolding(ability)
     local source = AbilityBlocks.SourceOf(ability)
     if source == nil or source.path == nil or #source.path == 0 then
         return nil
@@ -3004,7 +3004,7 @@ local function _modifierHolding(ability)
     end
     local parentPath = { table.unpack(source.path, 1, #source.path - 1) }
     local parent = #parentPath == 0 and item or GetObjectAtPath(item, parentPath)
-    if type(parent) == "table" and _kindOf(parent) == "ability" and rawget(parent, "activatedAbility") == ability then
+    if type(parent) == "table" and KindOf(parent) == "ability" and rawget(parent, "activatedAbility") == ability then
         return parent
     end
     return nil
@@ -3022,11 +3022,11 @@ local g_oldInner = setmetatable({}, { __mode = "k" })
 --- @param stash table what each kind dropped this session, to restore on switching back
 --- @param live table the live modifier it stands for
 --- @return table
-local function _convert(modifier, toKind, stash, live)
+local function ConvertModifier(modifier, toKind, stash, live)
     if live ~= nil and g_oldInner[live] == nil then
         g_oldInner[live] = rawget(live, "activatedAbility") or rawget(live, "triggeredAbility")
     end
-    local fromKind = _kindOf(modifier)
+    local fromKind = KindOf(modifier)
     if fromKind == nil or fromKind == toKind then
         return modifier
     end
@@ -3034,7 +3034,7 @@ local function _convert(modifier, toKind, stash, live)
         local ability = rawget(modifier, "activatedAbility")
         stash.ability = DeepCopy(ability)
         local trigger = TriggeredAbility.Create()
-        for key, value in pairs(_savedFields(ability)) do
+        for key, value in pairs(SavedFields(ability)) do
             trigger[key] = value
         end
         --a triggered ability's category is always "Triggered Ability" (the type's own).
@@ -3078,7 +3078,7 @@ local function _convert(modifier, toKind, stash, live)
         before.targetType = rawget(trigger, "targetType")
         before.actionResourceId = rawget(trigger, "actionResourceId")
         stash.triggered = before
-        local fields = _savedFields(trigger)
+        local fields = SavedFields(trigger)
         for _, key in ipairs(TRIGGER_ONLY) do
             fields[key] = nil
         end
@@ -3118,18 +3118,18 @@ Block.RegisterKindSwitch{
         { id = "ability", text = "an ability", host = "ability" },
         { id = "triggered", text = "a triggered ability", host = "trigger" },
     },
-    kindOf = _kindOf,
+    kindOf = KindOf,
     ownerOf = function(record, owner)
-        if owner ~= nil and _kindOf(owner) ~= nil then
+        if owner ~= nil and KindOf(owner) ~= nil then
             return owner
         end
-        if _kindOf(record) ~= nil then
+        if KindOf(record) ~= nil then
             return record
         end
-        return _modifierHolding(record)
+        return ModifierHolding(record)
     end,
     disabledReason = function(record)
-        if _inMonsterList(record) then
+        if InMonsterList(record) then
             return "A monster's abilities can't become triggered abilities here yet. Add a trigger to one of the monster's features instead."
         end
         return nil
@@ -3147,7 +3147,7 @@ Block.RegisterKindSwitch{
         end
         return saved
     end,
-    convert = _convert,
+    convert = ConvertModifier,
     --a new trigger shows a card when its action calls for one, unless one is found.
     afterOpen = function(model, kind)
         if kind ~= "triggered" or model.partnerSource ~= nil then
@@ -3173,15 +3173,15 @@ Block.RegisterKindSwitch{
         end
         local ability = rawget(live, "activatedAbility")
         local name = ability ~= nil and tostring(rawget(ability, "name") or "") or ""
-        local card, shared = _cardAndSharers(live, name)
-        if card == nil or shared or _kindOf(start) == "ability" then
+        local card, shared = CardAndSharers(live, name)
+        if card == nil or shared or KindOf(start) == "ability" then
             return
         end
-        _removeCard(live, card)
+        RemoveCard(live, card)
     end,
 }
 
-TriggerBlocks.ConvertKind = _convert
+TriggerBlocks.ConvertKind = ConvertModifier
 
 ----------------------------------------------------------------------------
 -- "It happens [after the event | during the roll]": a triggered ability or a
@@ -3215,7 +3215,7 @@ local NEAREST_WHO = { otherheroes = "ally", selfandheroes = "selfally", other = 
 --- Whether a saved setting holds something (not nil, false, "" or an empty table).
 --- @param value any
 --- @return boolean
-local function _isSet(value)
+local function IsSet(value)
     if value == nil or value == false or value == "" then
         return false
     end
@@ -3231,13 +3231,13 @@ end
 function TriggerBlocks.AdvancedOnly(record)
     local result = {}
     local kind = TriggerBlocks.Kind(record)
-    local holder = kind == "ta" and _triggeredAbilityOf(record) or record
+    local holder = kind == "ta" and TriggeredAbilityOf(record) or record
     if kind == nil or holder == nil then
         return result
     end
     for _, key in ipairs(ADVANCED_ONLY[kind]) do
         local value = rawget(holder, key)
-        if _isSet(value) and not (kind == "prt" and key == "damageType" and value == "all") then
+        if IsSet(value) and not (kind == "prt" and key == "damageType" and value == "all") then
             result[#result + 1] = key
         end
     end
@@ -3255,7 +3255,7 @@ function TriggerBlocks.ConvertTiming(record, toKind)
         return
     end
     if toKind == "prt" then
-        local inner = _triggeredAbilityOf(record)
+        local inner = TriggeredAbilityOf(record)
         record.triggeredAbility = nil
         --the usage limit the Advanced editor copies onto the modifier: a power roll trigger has none.
         record.resourceRefreshType = nil
@@ -3313,7 +3313,7 @@ end
 --- A new trigger of one kind, to read the editor's starting values from.
 --- @param kind string
 --- @return table
-local function _blankOf(kind)
+local function BlankOf(kind)
     local record = { behavior = kind == "prt" and "powertabletrigger" or "trigger" }
     if kind == "prt" then
         CharacterModifier.TypeInfo.powertabletrigger.init(record)
@@ -3330,7 +3330,7 @@ end
 --- @param toKind string
 --- @param eventId any the editor's event id
 --- @return string|nil the rewritten formula, or nil when a part can't be rewritten
-local function _rewriteRequirement(text, fromKind, toKind, eventId)
+local function RewriteRequirement(text, fromKind, toKind, eventId)
     text = tostring(text or "")
     if trim(text) == "" then
         return ""
@@ -3407,10 +3407,10 @@ function TriggerBlocks.SwitchTimingValues(values, previous)
     local stash = values.timingStash
     if type(stash) == "table" and stash.kind == toKind then
         if values.who == stash.mappedWho then
-            _setWithMirrors(values, "who", stash.who)
+            SetWithMirrors(values, "who", stash.who)
         end
         if values.condition == stash.mappedCondition then
-            _setWithMirrors(values, "condition", stash.condition)
+            SetWithMirrors(values, "condition", stash.condition)
         end
         if values.action == stash.mappedAction then
             values.action = stash.action
@@ -3433,20 +3433,20 @@ function TriggerBlocks.SwitchTimingValues(values, previous)
             mappedWho = "self"
         end
         local condition = values.condition
-        local mappedCondition = _rewriteRequirement(condition, previous, toKind, values.event) or ""
+        local mappedCondition = RewriteRequirement(condition, previous, toKind, values.event) or ""
         --an action the editor has no word for (kept as saved) is the old kind's own: a triggered action.
         local action = values.action
         local mappedAction = action
         if type(action) == "string" and string.sub(action, 1, #previous + 1) == previous .. ":" then
             mappedAction = "trigger"
         end
-        _setWithMirrors(values, "who", mappedWho)
-        _setWithMirrors(values, "condition", mappedCondition)
+        SetWithMirrors(values, "who", mappedWho)
+        SetWithMirrors(values, "condition", mappedCondition)
         values.action = mappedAction
         FIELDS.action.changed(values, action)
         values.timingStash = { kind = previous, who = who, condition = condition, mappedWho = mappedWho, mappedCondition = mappedCondition, action = action, mappedAction = mappedAction }
     end
-    local blank = _blankOf(toKind)
+    local blank = BlankOf(toKind)
     for slotId, field in pairs(FIELDS) do
         if values[slotId] == nil then
             local ok, value = pcall(field.read, blank)
@@ -3461,7 +3461,7 @@ end
 --- @param list {id: string, text: string}[]
 --- @param id any
 --- @return string
-local function _textOf(list, id)
+local function TextOf(list, id)
     for _, entry in ipairs(list) do
         if entry.id == id then
             return entry.text
@@ -3529,7 +3529,7 @@ function TriggerBlocks.TimingWarnings(model)
         result[#result + 1] = "Its action becomes a triggered action."
     end
     if type(stash) == "table" and stash.who ~= stash.mappedWho then
-        result[#result + 1] = string.format("Who sets it off changes from \"%s\" to \"%s\".", _textOf(WHO, stash.who), _textOf(WHO, stash.mappedWho))
+        result[#result + 1] = string.format("Who sets it off changes from \"%s\" to \"%s\".", TextOf(WHO, stash.who), TextOf(WHO, stash.mappedWho))
     end
     return result
 end

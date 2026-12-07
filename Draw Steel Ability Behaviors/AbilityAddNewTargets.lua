@@ -218,7 +218,7 @@ local ADD_TARGET_SHAPES = { target = true, all = true, cube = true, line = true,
 --- The targeting ability inside, whose fields the block shows.
 --- @param behavior table
 --- @return table|nil
-local function _targeting(behavior)
+local function Targeting(behavior)
     local targeting = Block.FieldValue(behavior, "targetingAbility")
     return type(targeting) == "table" and targeting or nil
 end
@@ -227,14 +227,14 @@ end
 --- @param field string
 --- @param default string
 --- @return BlockFieldCodec
-local function _targetingField(field, default)
+local function TargetingField(field, default)
     return {
         read = function(behavior)
-            local value = Block.FieldValue(_targeting(behavior) or {}, field)
+            local value = Block.FieldValue(Targeting(behavior) or {}, field)
             return value ~= nil and tostring(value) or default
         end,
         write = function(behavior, value)
-            local targeting = _targeting(behavior)
+            local targeting = Targeting(behavior)
             if targeting ~= nil then
                 targeting[field] = value
             end
@@ -279,7 +279,7 @@ Block.RegisterBehaviorBlock{
     claims = { "ActivatedAbilityAddNewTargetsBehavior" },
     --the targeting inside must be a plain shape with no steps of its own.
     accept = function(behavior)
-        local targeting = _targeting(behavior)
+        local targeting = Targeting(behavior)
         if targeting == nil then
             return false
         end
@@ -289,9 +289,9 @@ Block.RegisterBehaviorBlock{
     end,
     fields = {
         mode = { field = "targetMode", default = "add" },
-        count = _targetingField("numTargets", "1"),
-        shape = _targetingField("targetType", "target"),
-        range = _targetingField("range", "5"),
+        count = TargetingField("numTargets", "1"),
+        shape = TargetingField("targetType", "target"),
+        range = TargetingField("range", "5"),
         who = Block.WhoField(),
     },
 }

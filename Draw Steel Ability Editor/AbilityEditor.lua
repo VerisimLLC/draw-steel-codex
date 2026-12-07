@@ -5364,7 +5364,7 @@ local g_chosenView = setmetatable({}, { __mode = "k" })
 --- @param ability table
 --- @param views AbilityEditorView[]
 --- @return string
-local function _chosenView(ability, views)
+local function ChosenView(ability, views)
     local chosen = g_chosenView[ability]
     if chosen ~= nil then
         return chosen
@@ -5389,7 +5389,7 @@ end
 --- The registered views that can show this ability.
 --- @param ability table
 --- @return AbilityEditorView[]
-local function _availableViews(ability)
+local function AvailableViews(ability)
     local result = {}
     for _, view in ipairs(AbilityEditor._views) do
         local ok, available = pcall(view.available, ability)
@@ -5404,7 +5404,7 @@ end
 --- leaving the parent's other children where they are.
 --- @param root Panel
 --- @param regenerate fun(): Panel builds the whole editor again
-local function _rebuildInPlace(root, regenerate)
+local function RebuildInPlace(root, regenerate)
     local parent = root.parent
     if parent == nil then
         return
@@ -5437,12 +5437,12 @@ end
 --- @param getRoot fun(): Panel|nil
 --- @param regenerate fun(): Panel builds the whole editor again, on the newly chosen tab
 --- @return boolean waiting true when the switch waits for that answer
-local function _switchTab(record, id, getRoot, regenerate)
+local function SwitchTab(record, id, getRoot, regenerate)
     local root = getRoot()
     local ask = { handled = false, proceed = function()
         g_chosenView[record] = id
         if root ~= nil and root.valid then
-            _rebuildInPlace(root, regenerate)
+            RebuildInPlace(root, regenerate)
         end
     end }
     if root ~= nil and root.valid then
@@ -5461,7 +5461,7 @@ end
 --- @param getRoot fun(): Panel|nil
 --- @param regenerate fun(): Panel builds the whole editor again, on the newly chosen tab
 --- @return Panel
-local function _viewToggle(record, views, currentId, getRoot, regenerate)
+local function ViewToggle(record, views, currentId, getRoot, regenerate)
     local options = {}
     for _, view in ipairs(views) do
         options[#options + 1] = { id = view.id, text = view.label }
@@ -5477,7 +5477,7 @@ local function _viewToggle(record, views, currentId, getRoot, regenerate)
             if id == currentId then
                 return
             end
-            if _switchTab(record, id, getRoot, regenerate) then
+            if SwitchTab(record, id, getRoot, regenerate) then
                 --the toggle shows the open tab until the author answers.
                 element.value = currentId
             end
@@ -5494,7 +5494,7 @@ end
 --- @param subtitle string
 --- @param makeToggle? fun(): Panel the toggle, when there is more than one tab
 --- @return fun(): {title: string, subtitle: string, toggle: Panel|nil, tools: Panel|nil}
-local function _headerParts(hide, grow, title, subtitle, makeToggle)
+local function HeaderParts(hide, grow, title, subtitle, makeToggle)
     return function()
         for _, panel in ipairs(hide) do
             if panel.valid then
@@ -5529,7 +5529,7 @@ end
 --- @param getRoot fun(): Panel|nil
 --- @param regenerate fun(): Panel builds the whole editor again, on the newly chosen tab
 --- @return Panel
-local function _viewTabs(record, views, currentId, getRoot, regenerate)
+local function ViewTabs(record, views, currentId, getRoot, regenerate)
     local entries = {}
     for _, view in ipairs(views) do
         entries[#entries + 1] = { id = view.id, label = view.label, labelFor = view.labelFor, tooltip = view.tooltip }
@@ -5560,7 +5560,7 @@ local function _viewTabs(record, views, currentId, getRoot, regenerate)
                 if entry.id == currentId then
                     return
                 end
-                _switchTab(record, entry.id, getRoot, regenerate)
+                SwitchTab(record, entry.id, getRoot, regenerate)
             end,
         }
     end
@@ -5580,12 +5580,12 @@ end
 --- @param getRoot fun(): Panel|nil
 --- @param regenerate fun(): Panel
 --- @return fun()
-local function _showAdvanced(record, getRoot, regenerate)
+local function ShowAdvanced(record, getRoot, regenerate)
     return function()
         g_chosenView[record] = "advanced"
         local root = getRoot()
         if root ~= nil and root.valid then
-            _rebuildInPlace(root, regenerate)
+            RebuildInPlace(root, regenerate)
         end
     end
 end
@@ -5605,7 +5605,7 @@ end
 --- @param extra? {owner?: table, kindChanged?: fun(container: table)} the container and kind-change callback, for the kind switch
 --- @param getRoot? fun(): Panel|nil the editor's root, to find the window around it
 --- @return Panel
-local function _viewBody(record, view, showAdvanced, extra, getRoot)
+local function ViewBody(record, view, showAdvanced, extra, getRoot)
     extra = extra or {}
     local ok, body = pcall(view.create, record, {
         --a Save in the view: the window around (the ability dialog) is told, so a new
@@ -5643,7 +5643,7 @@ end
 --- @param args AbilityEditorFrameArgs
 --- @param body fun(getRoot: fun(): Panel|nil): Panel builds the chosen tab's body
 --- @return Panel
-local function _viewFrame(record, views, currentId, args, body)
+local function ViewFrame(record, views, currentId, args, body)
     --- @type Panel
     local root
     local function getRoot() return root end
@@ -5651,7 +5651,7 @@ local function _viewFrame(record, views, currentId, args, body)
         classes = {"nae-subtitle-label"},
         text = args.subtitle,
     }
-    local tabs = _viewTabs(record, views, currentId, getRoot, args.regenerate)
+    local tabs = ViewTabs(record, views, currentId, getRoot, args.regenerate)
     local strip = gui.Panel{
         classes = {"nae-title-strip"},
         children = {
@@ -5679,8 +5679,8 @@ local function _viewFrame(record, views, currentId, args, body)
         classes = {"nae-root", currentId ~= "advanced" and "nae-see" or nil},
         id = "abilityEditorRoot",
         data = {
-            headerParts = _headerParts({ strip, divider }, bodyPanel, args.title, args.subtitle, function()
-                return _viewToggle(record, views, currentId, getRoot, args.regenerate)
+            headerParts = HeaderParts({ strip, divider }, bodyPanel, args.title, args.subtitle, function()
+                return ViewToggle(record, views, currentId, getRoot, args.regenerate)
             end),
         },
         styles = { ThemeEngine.GetStyles(), ThemeEngine.MergeTokens(_editorStyles()) },
@@ -5703,14 +5703,14 @@ end
 --- @param views AbilityEditorView[]
 --- @param view AbilityEditorView
 --- @return Panel
-local function _viewRoot(ability, opts, views, view)
+local function ViewRoot(ability, opts, views, view)
     local function regenerate() return AbilityEditor.GenerateEditor(ability, opts) end
-    return _viewFrame(ability, views, view.id, {
+    return ViewFrame(ability, views, view.id, {
         title = ability.name or "(unnamed ability)",
         subtitle = "Ability Editor",
         regenerate = regenerate,
     }, function(getRoot)
-        return _viewBody(ability, view, _showAdvanced(ability, getRoot, regenerate), { owner = opts.owner, kindChanged = opts.kindChanged }, getRoot)
+        return ViewBody(ability, view, ShowAdvanced(ability, getRoot, regenerate), { owner = opts.owner, kindChanged = opts.kindChanged }, getRoot)
     end)
 end
 
@@ -5721,7 +5721,7 @@ end
 --- @param args AbilityEditorFrameArgs
 --- @return Panel
 function AbilityEditor.WrapWithViews(record, args)
-    local views = _availableViews(record)
+    local views = AvailableViews(record)
     local buildAdvanced = args.buildAdvanced
     if buildAdvanced == nil then
         error("AbilityEditor.WrapWithViews needs buildAdvanced")
@@ -5729,18 +5729,18 @@ function AbilityEditor.WrapWithViews(record, args)
     if #views == 0 then
         return buildAdvanced()
     end
-    local chosenId = _chosenView(record, views)
+    local chosenId = ChosenView(record, views)
     local chosen = nil
     for _, view in ipairs(views) do
         if view.id == chosenId then
             chosen = view
         end
     end
-    return _viewFrame(record, views, chosen ~= nil and chosen.id or "advanced", args, function(getRoot)
+    return ViewFrame(record, views, chosen ~= nil and chosen.id or "advanced", args, function(getRoot)
         if chosen == nil then
             return buildAdvanced()
         end
-        return _viewBody(record, chosen, _showAdvanced(record, getRoot, args.regenerate), args.viewOptions, getRoot)
+        return ViewBody(record, chosen, ShowAdvanced(record, getRoot, args.regenerate), args.viewOptions, getRoot)
     end)
 end
 
@@ -5770,11 +5770,11 @@ function AbilityEditor.GenerateEditor(ability, opts)
     local navButtons = {}
 
     -- Another view chosen as the tab (the Simple tab) replaces this editor.
-    local views = _availableViews(ability)
-    local chosenView = _chosenView(ability, views)
+    local views = AvailableViews(ability)
+    local chosenView = ChosenView(ability, views)
     for _, view in ipairs(views) do
         if view.id == chosenView then
-            return _viewRoot(ability, opts, views, view)
+            return ViewRoot(ability, opts, views, view)
         end
     end
 
@@ -6130,7 +6130,7 @@ function AbilityEditor.GenerateEditor(ability, opts)
     }
     local function Regenerate() return AbilityEditor.GenerateEditor(ability, opts) end
     local function GetRoot() return rootPanel end
-    local advancedTabs = #views > 0 and _viewTabs(ability, views, "advanced", GetRoot, Regenerate) or nil
+    local advancedTabs = #views > 0 and ViewTabs(ability, views, "advanced", GetRoot, Regenerate) or nil
     local advancedDivider = gui.MCDMDivider{
         layout = "line",
         width = "100%",
@@ -6178,8 +6178,8 @@ function AbilityEditor.GenerateEditor(ability, opts)
             ability = ability,
             selectedSectionId = sections[1].id,
             --the ability dialog shows the subtitle and tab toggle in its title bar.
-            headerParts = _headerParts({ titleStrip, advancedDivider }, bodyRow, ability.name or "(unnamed ability)", "Ability Editor", #views > 0 and function()
-                return _viewToggle(ability, views, "advanced", GetRoot, Regenerate)
+            headerParts = HeaderParts({ titleStrip, advancedDivider }, bodyRow, ability.name or "(unnamed ability)", "Ability Editor", #views > 0 and function()
+                return ViewToggle(ability, views, "advanced", GetRoot, Regenerate)
             end or nil),
         },
         -- Behaviour-driven preview invalidation. EditorItem change handlers

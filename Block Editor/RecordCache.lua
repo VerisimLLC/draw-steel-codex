@@ -38,7 +38,7 @@ local g_saveFailure = nil
 --- @param first any
 --- @param second any
 --- @return boolean
-local function _same(first, second)
+local function Same(first, second)
     if type(first) == "table" and type(second) == "table" then
         return dmhub.DeepEqual(first, second)
     end
@@ -64,21 +64,21 @@ end
 
 --- The registered wrappers, outer first.
 --- @return BlockWrapper[]
-local function _wrappers()
+local function Wrappers()
     return Block.All("wrapper") --[[@as BlockWrapper[] ]]
 end
 
 --- The split part of a placed block, when it is one (options holding steps).
 --- @param blockId string
 --- @return BlockSplit|nil
-local function _splitFor(blockId)
+local function SplitFor(blockId)
     local decl = Block.GetBlock(blockId)
     return decl ~= nil and decl.split or nil
 end
 
 --- The registered split blocks.
 --- @return BlockDecl[]
-local function _splitDecls()
+local function SplitDecls()
     local result = {}
     for _, decl in ipairs(Block.All("block")) do
         --- @cast decl BlockDecl
@@ -92,10 +92,10 @@ end
 --- Records what a freshly read block (and everything inside it) looks like,
 --- so saving can tell whether the author changed it.
 --- @param instance BlockInstance
-local function _remember(instance)
+local function Remember(instance)
     for _, list in pairs(instance.bodies or {}) do
         for _, inner in ipairs(list) do
-            _remember(inner)
+            Remember(inner)
         end
     end
     instance.openSignature = Block.InstanceSignature(instance)
@@ -106,7 +106,7 @@ end
 --- @param host BlockHost
 --- @param ctx BlockContext
 --- @return BlockInstance
-local function _openStep(behavior, host, ctx)
+local function OpenStep(behavior, host, ctx)
     local typeName = nil
     pcall(function() typeName = behavior.typeName end)
     if typeName ~= nil then
@@ -134,7 +134,7 @@ end
 --- @param forced? boolean
 --- @param result? table the copy being written, when saving
 --- @return BlockContext
-local function _context(host, record, forced, result)
+local function Context(host, record, forced, result)
     --- @type BlockContext
     local ctx
     ctx = {
@@ -143,11 +143,11 @@ local function _context(host, record, forced, result)
         forced = forced,
         result = result,
         OpenSteps = function(behaviors, nested)
-            return BERecordCache.OpenSteps(behaviors, host, _context(host, nested, forced))
+            return BERecordCache.OpenSteps(behaviors, host, Context(host, nested, forced))
         end,
         --a nested ability's writer passes its own copy, so record fields go into it.
         SaveSteps = function(instances, saved, nested)
-            return BERecordCache.SaveSteps(instances, saved, host, _context(host, nested, forced, nested))
+            return BERecordCache.SaveSteps(instances, saved, host, Context(host, nested, forced, nested))
         end,
     }
     return ctx
@@ -170,13 +170,13 @@ function BERecordCache.OpenSteps(behaviors, host, ctx)
         g_openLists[listId] = behaviors
     end
     for index, behavior in ipairs(behaviors or {}) do
-        local instance = _openStep(behavior, host, ctx)
+        local instance = OpenStep(behavior, host, ctx)
         instance.src = index
         instance.srcList = listId
         local keys = {}
         local context = {}
         if instance.block ~= host.advancedBlock then
-            for _, wrapper in ipairs(_wrappers()) do
+            for _, wrapper in ipairs(Wrappers()) do
                 local ok, key = pcall(wrapper.key, behavior, ctx)
                 if ok and key ~= nil then
                     keys[#keys + 1] = { wrapper = wrapper, key = key }
@@ -185,7 +185,7 @@ function BERecordCache.OpenSteps(behaviors, host, ctx)
             end
         end
         instance.openContext = context
-        _remember(instance)
+        Remember(instance)
 
         --keep the wrappers this step shares with the one before it; open the rest.
         local depth = 0
@@ -209,7 +209,7 @@ function BERecordCache.OpenSteps(behaviors, host, ctx)
     end
     --- @type table<string, boolean> split blocks that failed to open here
     local failed = {}
-    for _, decl in ipairs(_splitDecls()) do
+    for _, decl in ipairs(SplitDecls()) do
         local ok, gathered = pcall(decl.split.gather, top, behaviors, ctx)
         if not ok then
             failed[decl.id] = true
@@ -225,8 +225,8 @@ function BERecordCache.OpenSteps(behaviors, host, ctx)
         rawset(top, "splitFailed", failed)
     end
     for _, instance in ipairs(top) do
-        if instance.openSignature == nil and _splitFor(instance.block) ~= nil then
-            _remember(instance)
+        if instance.openSignature == nil and SplitFor(instance.block) ~= nil then
+            Remember(instance)
         end
     end
     return top
@@ -246,7 +246,7 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
     local seen = {}
     local prepared = {}
     for _, instance in ipairs(instances or {}) do
-        local split = _splitFor(instance.block)
+        local split = SplitFor(instance.block)
         if split ~= nil and split.prepare ~= nil and not prepared[instance.block] then
             prepared[instance.block] = true
             local ok, err = pcall(split.prepare, instance, ctx)
@@ -318,7 +318,7 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
         if behavior ~= nil then
             --only a wrapper the step was moved into or out of sets its field.
             local opened = instance.openContext or {}
-            for _, candidate in ipairs(_wrappers()) do
+            for _, candidate in ipairs(Wrappers()) do
                 if context[candidate.id] ~= opened[candidate.id] then
                     candidate.apply(behavior, context[candidate.id], ctx)
                     same = false
@@ -345,7 +345,7 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
     local function Walk(list, context, into, inSplit)
         for _, instance in ipairs(list or {}) do
             local wrapper = Block.WrapperFor(instance.block)
-            local split = _splitFor(instance.block)
+            local split = SplitFor(instance.block)
             if wrapper ~= nil then
                 local inner = {}
                 for wrapperId, key in pairs(context) do
@@ -415,7 +415,7 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
     end
     --a list whose split block was taken out: the record loses those fields.
     local splitFailed = instances ~= nil and rawget(instances, "splitFailed") or nil
-    for _, decl in ipairs(_splitDecls()) do
+    for _, decl in ipairs(SplitDecls()) do
         if not seen[decl.id] and not (type(splitFailed) == "table" and splitFailed[decl.id]) then
             local ok, err = pcall(decl.split.saveRecord, nil, ctx)
             if not ok then
@@ -429,7 +429,7 @@ end
 --- @param list BlockInstance[]|nil
 --- @param inSplit boolean inside a split block's options
 --- @return integer
-local function _countUnsaveable(list, inSplit)
+local function CountUnsaveable(list, inSplit)
     local count = 0
     local splits = {}
     for _, instance in ipairs(list or {}) do
@@ -443,7 +443,7 @@ local function _countUnsaveable(list, inSplit)
             splits[instance.block] = true
             --an option's other bodies (its targets) are saved by the split block itself.
             for _, option in ipairs((instance.bodies or {})[split.body] or {}) do
-                count = count + _countUnsaveable((option.bodies or {})[split.steps], true)
+                count = count + CountUnsaveable((option.bodies or {})[split.steps], true)
             end
         else
             local writable = decl ~= nil and (decl.write ~= nil or decl.tier ~= nil or Block.WrapperFor(instance.block) ~= nil)
@@ -451,7 +451,7 @@ local function _countUnsaveable(list, inSplit)
                 count = count + 1
             end
             for _, body in pairs(instance.bodies or {}) do
-                count = count + _countUnsaveable(body, inSplit)
+                count = count + CountUnsaveable(body, inSplit)
             end
         end
     end
@@ -464,7 +464,7 @@ end
 --- @param list BlockInstance[]|nil
 --- @return integer
 function BERecordCache.CountUnsaveable(list)
-    return _countUnsaveable(list, false)
+    return CountUnsaveable(list, false)
 end
 
 --- The table holding a record's steps: the record itself, or the ability
@@ -502,7 +502,7 @@ end
 --- @param model BERecordModel
 --- @param host BlockHost
 --- @param partner table|nil a copy of the partner record
-local function _openPartner(model, host, partner)
+local function OpenPartner(model, host, partner)
     local spec = host.partner
     if spec == nil then
         return
@@ -548,8 +548,8 @@ function BERecordCache.SavePartner(model, partner, host, forced)
         local value = model.values[slotId]
         if not (model.locked or {})[slotId] and value ~= nil then
             local ok, current = pcall(field.read, result)
-            local readsSame = ok and current ~= nil and _same(current, value)
-            if not readsSame and (forced or not _same(value, openValues[slotId])) then
+            local readsSame = ok and current ~= nil and Same(current, value)
+            if not readsSame and (forced or not Same(value, openValues[slotId])) then
                 field.write(result, value, openValues[slotId])
             end
         end
@@ -593,7 +593,7 @@ function BERecordCache.Open(record, host, partner)
             if wrote then
                 readOk, readBack = pcall(field.read, probe)
             end
-            if not readOk or not _same(readBack, value) then
+            if not readOk or not Same(readBack, value) then
                 locked[slotId] = true
             end
         end
@@ -601,7 +601,7 @@ function BERecordCache.Open(record, host, partner)
 
     local owner = BERecordCache.StepsOwner(record, host)
     local source = host.stepsField ~= nil and owner ~= nil and rawget(owner, host.stepsField) or nil
-    local steps = BERecordCache.OpenSteps(source, host, _context(host, owner or record))
+    local steps = BERecordCache.OpenSteps(source, host, Context(host, owner or record))
 
     local id, name = nil, nil
     pcall(function() id = record.guid end)
@@ -615,7 +615,7 @@ function BERecordCache.Open(record, host, partner)
         locked = locked,
         blocks = steps,
     }
-    _openPartner(model, host, partner ~= nil and DeepCopy(partner) or nil)
+    OpenPartner(model, host, partner ~= nil and DeepCopy(partner) or nil)
     --more lists of blocks in other inner abilities (BlockStepList), read like the main steps.
     for _, stepList in ipairs(host.stepLists or {}) do
         local ok, listOwner = pcall(stepList.owner, record)
@@ -623,7 +623,7 @@ function BERecordCache.Open(record, host, partner)
             listOwner = nil
         end
         local listSource = host.stepsField ~= nil and listOwner ~= nil and rawget(listOwner, host.stepsField) or nil
-        model[stepList.field] = BERecordCache.OpenSteps(listSource, host, _context(host, listOwner or record))
+        model[stepList.field] = BERecordCache.OpenSteps(listSource, host, Context(host, listOwner or record))
         model.lists = model.lists or {}
         model.lists[#model.lists + 1] = stepList.field
     end
@@ -635,7 +635,7 @@ function BERecordCache.Open(record, host, partner)
         end
         for index, instance in ipairs(instances) do
             instance.src = index
-            _remember(instance)
+            Remember(instance)
         end
         model[field] = instances
         model.lists = model.lists or {}
@@ -650,7 +650,7 @@ end
 --- taken out, moved or edited.
 --- @param instances BlockInstance[]|nil
 --- @return boolean
-local function _listChanged(instances)
+local function ListChanged(instances)
     for index, instance in ipairs(instances or {}) do
         if instance.src ~= index or not Block.InstanceUnchanged(instance) then
             return true
@@ -696,13 +696,13 @@ function BERecordCache.Save(model, record, host, forced)
             local readsSame = false
             if field.read ~= nil then
                 local ok, current = pcall(field.read, result)
-                readsSame = ok and current ~= nil and _same(current, value)
+                readsSame = ok and current ~= nil and Same(current, value)
             end
             if readsSame then
                 --nothing to write
             elseif forced or (reshaped and value ~= nil) then
                 field.write(result, value, NOT_OPENED)
-            elseif not _same(value, original) then
+            elseif not Same(value, original) then
                 field.write(result, value, original)
                 reshaped = reshaped or field.reshapes == true
             end
@@ -723,7 +723,7 @@ function BERecordCache.Save(model, record, host, forced)
         if ownerResult ~= nil then
             --a record rebuilt as another kind may have its steps' place only in the copy.
             local source = owner ~= nil and rawget(owner, host.stepsField) or {}
-            local out, untouched = BERecordCache.SaveSteps(model.blocks, source, host, _context(host, owner or ownerResult, forced, ownerResult))
+            local out, untouched = BERecordCache.SaveSteps(model.blocks, source, host, Context(host, owner or ownerResult, forced, ownerResult))
             --only a list that changed is replaced, so an untouched one keeps its own form.
             if not untouched then
                 ownerResult[host.stepsField] = out
@@ -748,7 +748,7 @@ function BERecordCache.Save(model, record, host, forced)
         end
         if listResult ~= nil and host.stepsField ~= nil then
             local source = listOwner ~= nil and rawget(listOwner, host.stepsField) or {}
-            local out, untouched = BERecordCache.SaveSteps(instances, source, host, _context(host, listOwner or listResult, forced, listResult))
+            local out, untouched = BERecordCache.SaveSteps(instances, source, host, Context(host, listOwner or listResult, forced, listResult))
             if not untouched then
                 listResult[host.stepsField] = out
             end
@@ -762,7 +762,7 @@ function BERecordCache.Save(model, record, host, forced)
         local instances = model[field] or {}
         --the last block taken out shifts nothing, so the count tells.
         local resized = #instances ~= ((model.listCounts or {})[field] or 0)
-        if forced or resized or _listChanged(instances) then
+        if forced or resized or ListChanged(instances) then
             local ok, err = pcall(list.write, result, instances, record)
             if not ok then
                 dmhub.Error(string.format("BlockEditor: writing the list '%s' failed: %s", field, tostring(err)))

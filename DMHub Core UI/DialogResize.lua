@@ -534,7 +534,7 @@ end
 --- Where the pointer is over a panel, in its screen units (y runs up).
 --- @param element Panel
 --- @return number, number
-local function _pointerAt(element)
+local function PointerAt(element)
     local pos = element.positionInScreenSpace
     local mouse = element.mousePoint
     return pos.x - element.renderedWidth / 2 + mouse.x * element.renderedWidth,
@@ -568,7 +568,7 @@ function gui.WindowMoveEvents(getWindow, options)
         if start == nil or window == nil or not window.valid then
             return
         end
-        local pointerX, pointerY = _pointerAt(element)
+        local pointerX, pointerY = PointerAt(element)
         local width = gui.WindowSize(window)
         local parent = window.parent
         local areaWidth = parent ~= nil and parent.renderedWidth or 1920
@@ -584,7 +584,7 @@ function gui.WindowMoveEvents(getWindow, options)
             if window == nil or not window.valid then
                 return
             end
-            local pointerX, pointerY = _pointerAt(element)
+            local pointerX, pointerY = PointerAt(element)
             start = { x = window.x, y = window.y, pointerX = pointerX, pointerY = pointerY }
             window:SetAsLastSibling()
         end,

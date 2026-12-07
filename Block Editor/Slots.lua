@@ -12,7 +12,7 @@ BESlots = {}
 --- The words of a text, each with whether a space came before it.
 --- @param text string
 --- @return {word: string, spaced: boolean}[], boolean trailingSpace
-local function _splitWords(text)
+local function SplitWords(text)
     local result = {}
     for spaces, word in string.gmatch(text, "(%s*)(%S+)") do
         result[#result + 1] = { word = word, spaced = spaces ~= "" }
@@ -23,7 +23,7 @@ end
 --- Text safe to put inside a label's rich text: an author's "<" would start a tag.
 --- @param text string
 --- @return string
-local function _escape(text)
+local function EscapeMarkup(text)
     return (string.gsub(text, "<", "<noparse><</noparse>"))
 end
 
@@ -33,7 +33,7 @@ end
 --- @param value any the slot's value, for options that build on it
 --- @param values? table the row's other values, for options that depend on them
 --- @return table[]
-local function _choices(slot, value, values)
+local function Choices(slot, value, values)
     local result = {}
     if slot.kind == "choice" or slot.kind == "formula" then
         local group = nil
@@ -107,7 +107,7 @@ local CHAR_WIDTH = 9
 --- @param value any the current value
 --- @param commit fun(value: any, source: Panel): boolean|nil source is the box, still inside the editor; return false when the text was not taken
 --- @param start? string what the box starts with, when not the value itself (kept even if not retyped)
-local function _editInPlace(word, value, commit, start)
+local function EditInPlace(word, value, commit, start)
     local row = word.parent
     local slotId = word.data ~= nil and word.data.slot or nil
     if row == nil or slotId == nil then
@@ -275,7 +275,7 @@ local MENU_KEYS = { UpArrow = -1, DownArrow = 1, Return = 0, KeypadEnter = 0 }
 --- @param searching? fun(): boolean whether a search is narrowing the list
 --- @param typing? fun(): boolean whether the author is typing in a box of the menu that needs these keys itself
 --- @return Panel
-local function _menuKeys(popup, searching, typing)
+local function MenuKeys(popup, searching, typing)
     local down = {}
     local index = nil
     return gui.Panel{
@@ -353,7 +353,7 @@ end
 --- @param press fun(element: Panel)
 --- @param disabled? boolean
 --- @return Panel
-local function _blockRow(group, text, desc, press, disabled)
+local function BlockRow(group, text, desc, press, disabled)
     local children = {}
     local glyph = BEStyles.Glyph(group)
     if glyph ~= nil then
@@ -363,8 +363,8 @@ local function _blockRow(group, text, desc, press, disabled)
     children[#children + 1] = gui.Panel{
         classes = {"beMenuBlockText"},
         interactable = false,
-        gui.Label{ classes = {"beShelfName"}, text = _escape(text), interactable = false },
-        desc ~= nil and desc ~= "" and gui.Label{ classes = {"beMenuBlockDesc"}, text = _escape(desc), interactable = false } or nil,
+        gui.Label{ classes = {"beShelfName"}, text = EscapeMarkup(text), interactable = false },
+        desc ~= nil and desc ~= "" and gui.Label{ classes = {"beMenuBlockDesc"}, text = EscapeMarkup(desc), interactable = false } or nil,
     }
     return gui.Panel{
         classes = {"beShelfRow", "beMenuBlockRow", "beMenuPick", BEStyles.GroupClass(group), disabled and "beMenuDisabled" or nil},
@@ -378,7 +378,7 @@ end
 --- squeezed back over the word (screen y counts up from the bottom).
 --- @param anchor Panel
 --- @return string valign
-local function _menuSide(anchor)
+local function MenuSide(anchor)
     local root = gamehud ~= nil and gamehud.parentPanel or nil
     local low = root ~= nil and anchor.positionInScreenSpace.y < root.renderedHeight / 2
     return low and "top" or "bottom"
@@ -387,14 +387,14 @@ end
 --- Shows a menu's panel beside the panel it came from, so the sentence stays in view.
 --- @param anchor Panel
 --- @param args {classes: string[], children: Panel[], width?: number}
-local function _openPopup(anchor, args)
+local function OpenPopup(anchor, args)
     anchor.popupsInheritStyles = true
     anchor.popupPositioning = "panel"
     anchor.popup = gui.Panel{
         classes = args.classes,
         width = args.width,
         halign = "center",
-        valign = _menuSide(anchor),
+        valign = MenuSide(anchor),
         interactable = true,
         swallowPress = true,
         children = args.children,
@@ -415,7 +415,7 @@ function BESlots.Menu(anchor, entries, options)
     local list
     --what the search box holds, so Enter can pick the first match.
     local query = ""
-    local keys = _menuKeys(function() return anchor.valid and anchor.popup or nil end, function() return query ~= "" end)
+    local keys = MenuKeys(function() return anchor.valid and anchor.popup or nil end, function() return query ~= "" end)
     local function Close()
         if anchor.valid then
             anchor.popup = nil
@@ -437,7 +437,7 @@ function BESlots.Menu(anchor, entries, options)
                     local entryHeading = entry.heading
                     if entryHeading ~= nil and entryHeading ~= heading then
                         heading = entryHeading
-                        rows[#rows + 1] = gui.Label{ classes = {"beMenuHeading"}, text = _escape(entryHeading), interactable = false }
+                        rows[#rows + 1] = gui.Label{ classes = {"beMenuHeading"}, text = EscapeMarkup(entryHeading), interactable = false }
                     elseif entry.divider and index > 1 and filter == "" then
                         rows[#rows + 1] = gui.Panel{ classes = {"beMenuDivider"}, interactable = false }
                     end
@@ -451,7 +451,7 @@ function BESlots.Menu(anchor, entries, options)
                         end
                     end
                     if entry.block ~= nil then
-                        rows[#rows + 1] = _blockRow(entry.block, text, entry.desc, Pick, entry.disabled)
+                        rows[#rows + 1] = BlockRow(entry.block, text, entry.desc, Pick, entry.disabled)
                     else
                         rows[#rows + 1] = gui.Panel{
                             classes = {"beMenuRow", "beMenuPick", entry.disabled and "beMenuDisabled" or nil},
@@ -460,9 +460,9 @@ function BESlots.Menu(anchor, entries, options)
                                 classes = {"beMenuLine"},
                                 interactable = false,
                                 gui.Panel{ classes = {"beMenuCheck", entry.current and "beMenuChecked" or nil}, interactable = false },
-                                gui.Label{ classes = {"beMenuText", entry.current and "beMenuCurrent" or nil, entry.disabled and "beMenuTextOff" or nil}, text = _escape(text), interactable = false },
+                                gui.Label{ classes = {"beMenuText", entry.current and "beMenuCurrent" or nil, entry.disabled and "beMenuTextOff" or nil}, text = EscapeMarkup(text), interactable = false },
                             },
-                            entry.desc ~= nil and gui.Label{ classes = {"beMenuDesc"}, text = _escape(entry.desc), interactable = false } or nil,
+                            entry.desc ~= nil and gui.Label{ classes = {"beMenuDesc"}, text = EscapeMarkup(entry.desc), interactable = false } or nil,
                         }
                     end
                 end
@@ -525,7 +525,7 @@ function BESlots.Menu(anchor, entries, options)
         children[#children + 1] = panel
     end
     children[#children + 1] = keys
-    _openPopup(anchor, { classes = {"beMenu"}, width = options.width, children = children })
+    OpenPopup(anchor, { classes = {"beMenu"}, width = options.width, children = children })
 end
 
 --- Turns entries in the engine's context-menu form ({text, check, disabled,
@@ -557,10 +557,10 @@ end
 --- @param value any the current value
 --- @param commit fun(value: any, source?: Panel)
 --- @param values? table the row's other values, for options that depend on them
-local function _openPicker(word, slot, value, commit, values)
+local function OpenPicker(word, slot, value, commit, values)
     local entries = {}
     local group = 1
-    for _, choice in ipairs(_choices(slot, value, values)) do
+    for _, choice in ipairs(Choices(slot, value, values)) do
         if choice == "-" then
             group = group + 1
         else
@@ -576,7 +576,7 @@ local function _openPicker(word, slot, value, commit, values)
                     if typed ~= nil then
                         --the box starts with the typed value it has, else the slot's example; text
                         --the slot does not accept puts the words back.
-                        _editInPlace(word, value, function(text, source)
+                        EditInPlace(word, value, function(text, source)
                             local accepted = typed.accept(tostring(text))
                             if accepted == nil then
                                 return false
@@ -584,7 +584,7 @@ local function _openPicker(word, slot, value, commit, values)
                             return commit(accepted, source)
                         end, (choice.check and value ~= nil and tostring(value) ~= "") and tostring(value) or typed.start)
                     elseif choice.action == "type" then
-                        _editInPlace(word, value, commit)
+                        EditInPlace(word, value, commit)
                     elseif choice.value ~= value then
                         commit(choice.value)
                     end
@@ -603,7 +603,7 @@ end
 --- @param value any
 --- @param commit fun(value: any)
 --- @param values? table the row's other values, for options that depend on them
-local function _openSearchPicker(word, slot, value, commit, values)
+local function OpenSearchPicker(word, slot, value, commit, values)
     local entries = {}
     for _, option in ipairs(Block.SlotOptions(slot, value, values)) do
         --numbered groups only order the list; named ones get a heading.
@@ -632,7 +632,7 @@ end
 --- the registered stats, Level, and the slot's own extra names.
 --- @param slot BlockSlot
 --- @return string[]
-local function _amountNames(slot)
+local function AmountNames(slot)
     local result = {}
     for _, stat in ipairs(Block.All("stat")) do
         --- @cast stat BlockStat
@@ -649,11 +649,11 @@ end
 --- @param slot BlockSlot
 --- @param query string lower case
 --- @return string|nil
-local function _searchedName(slot, query)
+local function SearchedName(slot, query)
     if query == "" then
         return nil
     end
-    local names = _amountNames(slot)
+    local names = AmountNames(slot)
     for _, name in ipairs(names) do
         if string.sub(string.lower(name), 1, #query) == query then
             return name
@@ -674,7 +674,7 @@ end
 --- @param slot BlockSlot
 --- @param query string lower case
 --- @return {name: string, example: string, value?: string, action?: string, words: string}[]
-local function _amountKinds(slot, query)
+local function AmountKinds(slot, query)
     if slot.kinds ~= nil then
         local result = {}
         for _, kind in ipairs(slot.kinds) do
@@ -682,7 +682,7 @@ local function _amountKinds(slot, query)
         end
         return result
     end
-    local named = _searchedName(slot, query)
+    local named = SearchedName(slot, query)
     local stat = named or "Might"
     local result = {
         { name = T("blockeditor.amount.number"), example = T("blockeditor.amount.number_example"), action = "number", words = "number amount flat fixed" },
@@ -716,7 +716,7 @@ end
 --- A picker's header.
 --- @param args {title: string, badge: string, help?: string, who?: string, now?: string, placeholder?: string, onSearch?: fun(query: string)}
 --- @return Panel
-local function _pickerHead(args)
+local function PickerHead(args)
     local children = {
         gui.Panel{
             classes = {"bePickTitleRow"},
@@ -729,10 +729,10 @@ local function _pickerHead(args)
     end
     --whose numbers a plain name reads, in a box of its own.
     if args.who ~= nil and args.who ~= "" then
-        children[#children + 1] = gui.Label{ classes = {"bePickWho"}, text = T("blockeditor.picker.who", { who = _escape(args.who) }), interactable = false }
+        children[#children + 1] = gui.Label{ classes = {"bePickWho"}, text = T("blockeditor.picker.who", { who = EscapeMarkup(args.who) }), interactable = false }
     end
     if args.now ~= nil and args.now ~= "" then
-        children[#children + 1] = gui.Label{ classes = {"beAmountNow"}, text = T("blockeditor.amount.now", { value = _escape(args.now) }), interactable = false }
+        children[#children + 1] = gui.Label{ classes = {"beAmountNow"}, text = T("blockeditor.amount.now", { value = EscapeMarkup(args.now) }), interactable = false }
     end
     if args.onSearch ~= nil then
         local onSearch = args.onSearch --[[@as fun(query: string)]]
@@ -754,14 +754,14 @@ local function _pickerHead(args)
 end
 
 --- One choice in a picker: a piece it builds (a test, a kind of amount), so it is
---- drawn as a block of its group (_blockRow), with its example under its name.
+--- drawn as a block of its group (BlockRow), with its example under its name.
 --- @param name string
 --- @param desc string|nil
 --- @param press fun(element: Panel)
 --- @param group string the block colour group ("tests", "numbers")
 --- @return Panel
-local function _pickerRow(name, desc, press, group)
-    return _blockRow(group, name, desc, press)
+local function PickerRow(name, desc, press, group)
+    return BlockRow(group, name, desc, press)
 end
 
 --- "Type a formula instead", folded at a picker's foot: a box checked as it is
@@ -770,7 +770,7 @@ end
 --- @param value any what the box starts with
 --- @param use fun(text: string)
 --- @return Panel foot, fun(): boolean typing whether the author is typing in the box
-local function _formulaFoot(word, value, use)
+local function FormulaFoot(word, value, use)
     --- @type Input
     local input
     --- @type Label
@@ -852,7 +852,7 @@ end
 --- @param slot BlockSlot
 --- @param value any the current value
 --- @param commit fun(value: any, source?: Panel) source is the box when the value was typed in place
-local function _openAmountPicker(word, slot, value, commit)
+local function OpenAmountPicker(word, slot, value, commit)
     local current = value ~= nil and tostring(value) or ""
 
     --- @type Panel
@@ -860,8 +860,8 @@ local function _openAmountPicker(word, slot, value, commit)
     --- @param query string
     local function Fill(query)
         local rows = {}
-        local named = slot.kinds == nil and _searchedName(slot, query) ~= nil
-        for _, kind in ipairs(_amountKinds(slot, query)) do
+        local named = slot.kinds == nil and SearchedName(slot, query) ~= nil
+        for _, kind in ipairs(AmountKinds(slot, query)) do
             --a search for a stat keeps the kinds that use one; any other search filters by words.
             local shown
             if query == "" then
@@ -872,12 +872,12 @@ local function _openAmountPicker(word, slot, value, commit)
                 shown = string.find(string.lower(kind.name) .. " " .. kind.words, query, 1, true) ~= nil
             end
             if shown then
-                rows[#rows + 1] = _pickerRow(kind.name, kind.example, function(element)
+                rows[#rows + 1] = PickerRow(kind.name, kind.example, function(element)
                     word.popup = nil
                     if kind.action == "number" then
                         --the box starts at 1 for an amount that is not a number yet.
                         local number = tonumber(current) ~= nil and current or "1"
-                        _editInPlace(word, current, commit, number)
+                        EditInPlace(word, current, commit, number)
                     elseif kind.value ~= current then
                         commit(kind.value)
                     end
@@ -894,10 +894,10 @@ local function _openAmountPicker(word, slot, value, commit)
 
     list = gui.Panel{ classes = {"beAmountList", "bePickList"}, vscroll = true }
     Fill("")
-    local foot, typing = _formulaFoot(word, value, function(text) commit(text) end)
+    local foot, typing = FormulaFoot(word, value, function(text) commit(text) end)
     --Up, Down and Enter work the list, as in every editor menu.
     local query = ""
-    local keys = _menuKeys(function() return word.valid and word.popup or nil end, function() return query ~= "" end, typing)
+    local keys = MenuKeys(function() return word.valid and word.popup or nil end, function() return query ~= "" end, typing)
     local function Search(text)
         query = text or ""
         Fill(query)
@@ -908,11 +908,11 @@ local function _openAmountPicker(word, slot, value, commit)
     if slot.dice then
         badge = T("blockeditor.amount.badge_dice")
     end
-    _openPopup(word, {
+    OpenPopup(word, {
         classes = {"beMenu", "beAmountPicker"},
         children = {
             keys,
-            _pickerHead{
+            PickerHead{
                 title = slot.title or T("blockeditor.amount.title"),
                 badge = badge,
                 help = slot.help,
@@ -931,7 +931,7 @@ end
 --- @param ast BlockFormulaNode
 --- @param path string[]
 --- @return BlockFormulaNode|nil
-local function _nodeAt(ast, path)
+local function NodeAt(ast, path)
     --- @type BlockFormulaNode|nil
     local node = ast
     for _, key in ipairs(path) do
@@ -945,7 +945,7 @@ end
 --- @param path string[]
 --- @param replacement BlockFormulaNode
 --- @return BlockFormulaNode
-local function _replaced(ast, path, replacement)
+local function Replaced(ast, path, replacement)
     if #path == 0 then
         replacement.comments = ast.comments
         return replacement
@@ -966,7 +966,7 @@ end
 --- formula; anything else shows as one piece typed as a formula.
 --- @param text string
 --- @return BlockFormulaNode|nil ast, {text: string, edit?: string, path?: string[]}[]|nil pieces
-local function _formulaPieces(text)
+local function FormulaPieces(text)
     local ast = Block.ParseFormula(text)
     if ast == nil then
         return nil, nil
@@ -1019,11 +1019,11 @@ end
 --- @param ast BlockFormulaNode the parsed value
 --- @param piece {text: string, edit?: string, path?: string[]}
 --- @param commit fun(value: any)
-local function _openPiecePicker(word, slot, value, ast, piece, commit)
+local function OpenPiecePicker(word, slot, value, ast, piece, commit)
     local path = piece.path or {}
     --- @param replacement BlockFormulaNode
     local function Put(replacement)
-        commit(Block.PrintFormula(_replaced(ast, path, replacement)))
+        commit(Block.PrintFormula(Replaced(ast, path, replacement)))
     end
     --- @param text string typed text for the piece
     --- @return boolean taken false when the text is not a formula, so the piece stays as it was
@@ -1036,12 +1036,12 @@ local function _openPiecePicker(word, slot, value, ast, piece, commit)
         return true
     end
     if piece.edit == "number" or piece.edit == "formula" then
-        _editInPlace(word, piece.text, PutText)
+        EditInPlace(word, piece.text, PutText)
         return
     end
     local entries = {}
     if piece.edit == "stat" then
-        for _, name in ipairs(_amountNames(slot)) do
+        for _, name in ipairs(AmountNames(slot)) do
             entries[#entries + 1] = { text = name, group = "1", check = name == piece.text, click = function()
                 word.popup = nil
                 if name ~= piece.text then
@@ -1050,7 +1050,7 @@ local function _openPiecePicker(word, slot, value, ast, piece, commit)
             end }
         end
     elseif piece.edit == "sign" then
-        local node = _nodeAt(ast, path)
+        local node = NodeAt(ast, path)
         local signs = {
             { op = "+", text = T("blockeditor.amount.sign_plus") },
             { op = "-", text = T("blockeditor.amount.sign_minus") },
@@ -1072,7 +1072,7 @@ local function _openPiecePicker(word, slot, value, ast, piece, commit)
     end
     entries[#entries + 1] = { text = T("blockeditor.amount.change"), group = "2", click = function()
         word.popup = nil
-        _openAmountPicker(word, slot, value, commit)
+        OpenAmountPicker(word, slot, value, commit)
     end }
     BESlots.Menu(word, BESlots.MenuEntries(entries))
 end
@@ -1089,7 +1089,7 @@ end
 --- @param text string
 --- @param scope? BlockTestScope what the formula's names mean (nil: as the tests expect)
 --- @return BlockFormulaNode|nil ast, {text: string, edit?: string, path: string[], test?: BlockTest, values?: table, slotId?: string}[]|nil pieces
-local function _testPieces(text, scope)
+local function TestPieces(text, scope)
     local ast = Block.ParseFormula(text)
     if ast == nil then
         return nil, nil
@@ -1131,7 +1131,7 @@ end
 --- A new test for "combine" to add beside the one there: the first test the picker lists.
 --- @param scope? BlockTestScope
 --- @return BlockFormulaNode
-local function _defaultTest(scope)
+local function DefaultTest(scope)
     for _, test in ipairs(Block.TestsFor(scope)) do
         if test.make ~= nil then
             local ok, node = pcall(test.make, scope)
@@ -1148,7 +1148,7 @@ end
 --- @param query string lower case
 --- @param scope? BlockTestScope
 --- @return {title: string, help?: string, tests: BlockTest[]}[]
-local function _testGroups(query, scope)
+local function TestGroups(query, scope)
     local groups = {}
     local byTitle = {}
     local own = {}
@@ -1187,11 +1187,11 @@ end
 --- @param typeInstead fun() types the part over in place
 --- @param who? string the slot's "Who:" line
 --- @param scope? BlockTestScope what the formula's names mean
-local function _openTestPicker(word, current, put, typeInstead, who, scope)
+local function OpenTestPicker(word, current, put, typeInstead, who, scope)
     --- @type Panel
     local list
     local function Row(name, example, pick)
-        return _pickerRow(name, example, function(element)
+        return PickerRow(name, example, function(element)
             word.popup = nil
             pick()
         end, "tests")
@@ -1200,9 +1200,9 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
         local rows = {}
         --combining leads every test picker: it keeps the test that is there.
         local combine = {
-            { T("blockeditor.test.all"), function() put({ k = "and", l = current ~= nil and DeepCopy(current) or _defaultTest(scope), r = _defaultTest(scope) }) end },
-            { T("blockeditor.test.any"), function() put({ k = "or", l = current ~= nil and DeepCopy(current) or _defaultTest(scope), r = _defaultTest(scope) }) end },
-            { T("blockeditor.test.not"), function() put({ k = "not", a = current ~= nil and DeepCopy(current) or _defaultTest(scope) }) end },
+            { T("blockeditor.test.all"), function() put({ k = "and", l = current ~= nil and DeepCopy(current) or DefaultTest(scope), r = DefaultTest(scope) }) end },
+            { T("blockeditor.test.any"), function() put({ k = "or", l = current ~= nil and DeepCopy(current) or DefaultTest(scope), r = DefaultTest(scope) }) end },
+            { T("blockeditor.test.not"), function() put({ k = "not", a = current ~= nil and DeepCopy(current) or DefaultTest(scope) }) end },
         }
         local combineShown = query == "" or string.find("combine all any not and or both either", query, 1, true) ~= nil
         if combineShown then
@@ -1212,10 +1212,10 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
                 rows[#rows + 1] = Row(entry[1], nil, entry[2])
             end
         end
-        for _, group in ipairs(_testGroups(query, scope)) do
+        for _, group in ipairs(TestGroups(query, scope)) do
             rows[#rows + 1] = gui.Label{ classes = {"beTestGroup"}, text = group.title, interactable = false }
             if group.help ~= nil then
-                rows[#rows + 1] = gui.Label{ classes = {"beTestGroupHelp"}, text = _escape(group.help), interactable = false }
+                rows[#rows + 1] = gui.Label{ classes = {"beTestGroupHelp"}, text = EscapeMarkup(group.help), interactable = false }
             end
             for _, test in ipairs(group.tests) do
                 --the label names the scope's own creatures where the scope asks.
@@ -1237,7 +1237,7 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
     end
     list = gui.Panel{ classes = {"beAmountList", "bePickList"}, vscroll = true }
     --a typed formula replaces this part; one that does not read is not used.
-    local foot, typing = _formulaFoot(word, current ~= nil and Block.PrintFormula(current) or "", function(text)
+    local foot, typing = FormulaFoot(word, current ~= nil and Block.PrintFormula(current) or "", function(text)
         local node = Block.ParseFormula(text)
         if node ~= nil then
             put(node)
@@ -1245,10 +1245,10 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
     end)
     --Up, Down and Enter work the list, as in every editor menu.
     local query = ""
-    local keys = _menuKeys(function() return word.valid and word.popup or nil end, function() return query ~= "" end, typing)
+    local keys = MenuKeys(function() return word.valid and word.popup or nil end, function() return query ~= "" end, typing)
     local children = {
         keys,
-        _pickerHead{
+        PickerHead{
             title = T("blockeditor.test.title"),
             badge = T("blockeditor.test.badge"),
             who = who,
@@ -1263,7 +1263,7 @@ local function _openTestPicker(word, current, put, typeInstead, who, scope)
         foot,
     }
     Fill("")
-    _openPopup(word, { classes = {"beMenu", "beAmountPicker"}, children = children })
+    OpenPopup(word, { classes = {"beMenu", "beAmountPicker"}, children = children })
 end
 
 --- The menu on "and" / "or" / "not": switch it, or take a part out.
@@ -1271,8 +1271,8 @@ end
 --- @param ast BlockFormulaNode
 --- @param path string[]
 --- @param commit fun(node: BlockFormulaNode)
-local function _openJoinMenu(word, ast, path, commit)
-    local node = _nodeAt(ast, path)
+local function OpenJoinMenu(word, ast, path, commit)
+    local node = NodeAt(ast, path)
     if node == nil then
         return
     end
@@ -1280,7 +1280,7 @@ local function _openJoinMenu(word, ast, path, commit)
     local function Add(text, build)
         entries[#entries + 1] = { text = text, click = function()
             word.popup = nil
-            commit(_replaced(ast, path, build()))
+            commit(Replaced(ast, path, build()))
         end }
     end
     if node.k == "and" or node.k == "or" then
@@ -1306,16 +1306,16 @@ end
 --- @param ast BlockFormulaNode
 --- @param commit fun(node: BlockFormulaNode, source?: Panel)
 --- @param scope? BlockTestScope
-local function _editTestSlot(word, piece, ast, commit, scope)
+local function EditTestSlot(word, piece, ast, commit, scope)
     local test = piece.test --[[@as BlockTest]]
     local slot = (test.slots or {})[piece.slotId] or { kind = "text" }
     --- @return boolean taken false when the test could not take the value
     local function Put(value, source)
         local values = DeepCopy(piece.values)
         values[piece.slotId] = value
-        local ok, node = pcall(test.write, values, _nodeAt(ast, piece.path), scope)
+        local ok, node = pcall(test.write, values, NodeAt(ast, piece.path), scope)
         if ok and node ~= nil then
-            commit(_replaced(ast, piece.path, node), source)
+            commit(Replaced(ast, piece.path, node), source)
             return true
         end
         dmhub.Error("BlockEditor: a test could not be rewritten: " .. tostring(node))
@@ -1334,17 +1334,17 @@ local function _editTestSlot(word, piece, ast, commit, scope)
         BESlots.Menu(word, BESlots.MenuEntries(entries))
         return
     end
-    _editInPlace(word, piece.values[piece.slotId] or "", Put)
+    EditInPlace(word, piece.values[piece.slotId] or "", Put)
 end
 
 --For tests/block_test_picker_test.lua: the reading of a test formula without drawing it.
-BESlots._testPieces = _testPieces
-BESlots._testGroups = _testGroups
+BESlots._testPieces = TestPieces
+BESlots._testGroups = TestGroups
 
 --For tests/block_amount_test.lua: the picker's logic without drawing it.
-BESlots._amountKinds = _amountKinds
-BESlots._formulaPieces = _formulaPieces
-BESlots._replaced = _replaced
+BESlots._amountKinds = AmountKinds
+BESlots._formulaPieces = FormulaPieces
+BESlots._replaced = Replaced
 
 --the word that last lit its row's slot, by row. Moving the pointer from one word of a
 --slot to the next sends "hover" to the new word before "dehover" to the old one, so a
@@ -1357,7 +1357,7 @@ local g_litBy = setmetatable({}, { __mode = "k" })
 --- @param row Panel the sentence row
 --- @param slotId string|nil nil clears
 --- @param source? Panel the word under the pointer that lit it
-local function _lightSlot(row, slotId, source)
+local function LightSlot(row, slotId, source)
     g_litBy[row] = slotId ~= nil and source or nil
     for _, child in ipairs(row.children) do
         local data = child.data
@@ -1369,10 +1369,10 @@ end
 
 --- The pointer left a word: clears its row's light unless another word lit it since.
 --- @param word Panel
-local function _unlightSlot(word)
+local function UnlightSlot(word)
     local row = word.parent
     if row ~= nil and g_litBy[row] == word then
-        _lightSlot(row, nil)
+        LightSlot(row, nil)
     end
 end
 
@@ -1380,8 +1380,8 @@ end
 --- @param text string
 --- @param args {gap: boolean, bold?: boolean, aside?: boolean, italic?: boolean}
 --- @return Panel
-local function _plainWord(text, args)
-    local shown = _escape(text)
+local function PlainWord(text, args)
+    local shown = EscapeMarkup(text)
     if args.italic or args.aside then
         shown = "<i>" .. shown .. "</i>"
     end
@@ -1404,14 +1404,14 @@ end
 --- @param value any
 --- @param onChange fun(slotId: string, value: any, description: string, source: Panel)
 --- @param gap boolean
-local function _chips(row, decl, slotId, slot, value, onChange, gap)
+local function Chips(row, decl, slotId, slot, value, onChange, gap)
     local chosen = type(value) == "table" and value or {}
     for i, item in ipairs(chosen) do
         local text = Block.SlotText(decl --[[@as BlockDecl]], slotId, item)
         local removeText = T("blockeditor.change.remove_chip", { what = text })
         row[#row + 1] = gui.Label{
             classes = {"beWord"},
-            text = _escape(text),
+            text = EscapeMarkup(text),
             lmargin = (i > 1 or gap) and BEStyles.SIZES.WORD_GAP or 0,
             lpad = 2,
             rpad = 2,
@@ -1440,7 +1440,7 @@ local function _chips(row, decl, slotId, slot, value, onChange, gap)
         }
         --a comma between keywords, as the card lists them.
         if i < #chosen then
-            row[#row + 1] = _plainWord(",", { gap = false })
+            row[#row + 1] = PlainWord(",", { gap = false })
         end
     end
 
@@ -1494,10 +1494,10 @@ function BESlots.SentenceRow(args)
 
     for _, run in ipairs(Block.Sentence(decl --[[@as BlockDecl]], values)) do
         if run.slot == nil then
-            local words, trailing = _splitWords(run.text)
+            local words, trailing = SplitWords(run.text)
             for i, entry in ipairs(words) do
                 local gap = #children > 0 and (entry.spaced or (i == 1 and pendingSpace))
-                children[#children + 1] = _plainWord(entry.word, {
+                children[#children + 1] = PlainWord(entry.word, {
                     gap = gap,
                     bold = run.bold,
                     aside = run.style == "aside",
@@ -1519,16 +1519,16 @@ function BESlots.SentenceRow(args)
             local gap = #children > 0 and pendingSpace
             if slot.kind == "fixed" then
                 --a value shown but not edited here (an Advanced block's summary).
-                for i, entry in ipairs(_splitWords(run.text)) do
-                    children[#children + 1] = _plainWord(entry.word, {
+                for i, entry in ipairs(SplitWords(run.text)) do
+                    children[#children + 1] = PlainWord(entry.word, {
                         gap = #children > 0 and (i > 1 or gap),
                         italic = args.italic,
                     })
                 end
             elseif slot.kind == "many" then
-                _chips(children, decl, slotId, slot, value, onChange, gap)
+                Chips(children, decl, slotId, slot, value, onChange, gap)
             else
-                local words = _splitWords(run.text)
+                local words = SplitWords(run.text)
                 --an optional slot that reads as nothing shows its placeholder, faint.
                 local empty = #words == 0
                 if empty then
@@ -1564,7 +1564,7 @@ function BESlots.SentenceRow(args)
                     end
                 end
                 if slot.kind == "testFormula" and not empty and value ~= nil then
-                    local testAst, testPieces = _testPieces(tostring(value), scope)
+                    local testAst, testPieces = TestPieces(tostring(value), scope)
                     if testAst ~= nil and testPieces ~= nil then
                         --- @param node BlockFormulaNode the whole new formula
                         --- @param source Panel
@@ -1574,13 +1574,13 @@ function BESlots.SentenceRow(args)
                         --- Types one part over in place; a part that does not parse is not
                         --- saved, and the words go back as they were.
                         local function TypePart(element, path, text)
-                            _editInPlace(element, text, function(typed, source)
+                            EditInPlace(element, text, function(typed, source)
                                 local parsed = Block.ParseFormula(tostring(typed))
                                 if parsed == nil then
                                     dmhub.Log(T("blockeditor.test.bad_formula", { text = tostring(typed) }))
                                     return false
                                 end
-                                CommitNode(_replaced(testAst, path, parsed), source)
+                                CommitNode(Replaced(testAst, path, parsed), source)
                                 return true
                             end)
                         end
@@ -1594,29 +1594,29 @@ function BESlots.SentenceRow(args)
                             end
                             children[#children + 1] = gui.Label{
                                 classes = pieceClasses,
-                                text = _escape(piece.text),
+                                text = EscapeMarkup(piece.text),
                                 lmargin = (#children > 0 and (i > 1 or gap)) and BEStyles.SIZES.WORD_GAP or 0,
                                 lpad = 2,
                                 rpad = 2,
                                 data = { slot = pieceId },
                                 hover = function(element)
-                                    _lightSlot(element.parent, pieceId, element)
+                                    LightSlot(element.parent, pieceId, element)
                                 end,
                                 dehover = function(element)
-                                    _unlightSlot(element)
+                                    UnlightSlot(element)
                                 end,
                                 press = function(element)
                                     if piece.edit == "test" then
-                                        local current = _nodeAt(testAst, piece.path)
-                                        _openTestPicker(element, current, function(node)
-                                            CommitNode(_replaced(testAst, piece.path, node), element)
+                                        local current = NodeAt(testAst, piece.path)
+                                        OpenTestPicker(element, current, function(node)
+                                            CommitNode(Replaced(testAst, piece.path, node), element)
                                         end, function()
                                             TypePart(element, piece.path, current ~= nil and Block.PrintFormula(current) or "")
                                         end, slot.who, scope)
                                     elseif piece.edit == "slot" then
-                                        _editTestSlot(element, piece, testAst, function(node, source) CommitNode(node, source or element) end, scope)
+                                        EditTestSlot(element, piece, testAst, function(node, source) CommitNode(node, source or element) end, scope)
                                     elseif piece.edit == "join" then
-                                        _openJoinMenu(element, testAst, piece.path, function(node) CommitNode(node, element) end)
+                                        OpenJoinMenu(element, testAst, piece.path, function(node) CommitNode(node, element) end)
                                     else
                                         TypePart(element, piece.path, piece.text)
                                     end
@@ -1630,30 +1630,30 @@ function BESlots.SentenceRow(args)
                 --number opens the kinds of amount instead).
                 local ast, pieces = nil, nil
                 if slot.amount and not empty and value ~= nil then
-                    ast, pieces = _formulaPieces(tostring(value))
+                    ast, pieces = FormulaPieces(tostring(value))
                 end
                 if ast ~= nil and pieces ~= nil and not (#pieces == 1 and pieces[1].edit == "number") then
                     for i, piece in ipairs(pieces) do
                         local pieceGap = #children > 0 and (i > 1 or gap)
                         if piece.edit == nil then
-                            children[#children + 1] = _plainWord(piece.text, { gap = pieceGap, italic = args.italic })
+                            children[#children + 1] = PlainWord(piece.text, { gap = pieceGap, italic = args.italic })
                         else
                             local pieceId = slotId .. "#" .. i
                             children[#children + 1] = gui.Label{
                                 classes = wordClasses,
-                                text = _escape(piece.text),
+                                text = EscapeMarkup(piece.text),
                                 lmargin = pieceGap and BEStyles.SIZES.WORD_GAP or 0,
                                 lpad = 2,
                                 rpad = 2,
                                 data = { slot = pieceId },
                                 hover = function(element)
-                                    _lightSlot(element.parent, pieceId, element)
+                                    LightSlot(element.parent, pieceId, element)
                                 end,
                                 dehover = function(element)
-                                    _unlightSlot(element)
+                                    UnlightSlot(element)
                                 end,
                                 press = function(element)
-                                    _openPiecePicker(element, slot, value, ast, piece, function(newValue) Commit(newValue, element) end)
+                                    OpenPiecePicker(element, slot, value, ast, piece, function(newValue) Commit(newValue, element) end)
                                 end,
                             }
                         end
@@ -1661,7 +1661,7 @@ function BESlots.SentenceRow(args)
                     words = {}
                 end
                 for i, entry in ipairs(words) do
-                    local shown = _escape(entry.word)
+                    local shown = EscapeMarkup(entry.word)
                     if args.italic then
                         shown = "<i>" .. shown .. "</i>"
                     end
@@ -1682,10 +1682,10 @@ function BESlots.SentenceRow(args)
                         rpad = i == #words and 2 or BEStyles.SIZES.WORD_GAP,
                         data = { slot = slotId },
                         hover = function(element)
-                            _lightSlot(element.parent, slotId, element)
+                            LightSlot(element.parent, slotId, element)
                         end,
                         dehover = function(element)
-                            _unlightSlot(element)
+                            UnlightSlot(element)
                         end,
                         press = function(element)
                             local function Done(newValue, source) Commit(newValue, source or element) end
@@ -1697,25 +1697,25 @@ function BESlots.SentenceRow(args)
                             --an empty test opens the test picker; one that does not parse is typed over.
                             if slot.kind == "testFormula" then
                                 if empty then
-                                    _openTestPicker(element, nil, function(node) Done(Block.PrintFormula(node), element) end, function()
-                                        _editInPlace(element, "", Done)
+                                    OpenTestPicker(element, nil, function(node) Done(Block.PrintFormula(node), element) end, function()
+                                        EditInPlace(element, "", Done)
                                     end, slot.who, scope)
                                 else
-                                    _editInPlace(element, value, Done)
+                                    EditInPlace(element, value, Done)
                                 end
                                 return
                             end
                             local typed = slot.kind == "text" or slot.kind == "number" or loneNumber or filledKinds
                                 or (slot.kind == "formula" and not slot.amount and slot.kinds == nil and #Block.SlotOptions(slot) == 0)
                             if typed then
-                                _editInPlace(element, empty and "" or value, Done)
+                                EditInPlace(element, empty and "" or value, Done)
                             elseif slot.amount or slot.kinds ~= nil then
-                                _openAmountPicker(element, slot, value, Done)
+                                OpenAmountPicker(element, slot, value, Done)
                             else
                                 if slot.search then
-                                    _openSearchPicker(element, slot, value, Done, values)
+                                    OpenSearchPicker(element, slot, value, Done, values)
                                 else
-                                    _openPicker(element, slot, value, Done, values)
+                                    OpenPicker(element, slot, value, Done, values)
                                 end
                             end
                         end,
@@ -1731,14 +1731,14 @@ function BESlots.SentenceRow(args)
                         hpad = 3,
                         data = { slot = slotId },
                         hover = function(element)
-                            _lightSlot(element.parent, slotId, element)
+                            LightSlot(element.parent, slotId, element)
                             BlockEditor.Tooltip(T("blockeditor.amount.fx_tooltip"))(element)
                         end,
                         dehover = function(element)
-                            _unlightSlot(element)
+                            UnlightSlot(element)
                         end,
                         press = function(element)
-                            _openAmountPicker(element, slot, value, function(newValue, source) Commit(newValue, source or element) end)
+                            OpenAmountPicker(element, slot, value, function(newValue, source) Commit(newValue, source or element) end)
                         end,
                     }
                 end

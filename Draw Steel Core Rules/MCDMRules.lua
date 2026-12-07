@@ -1588,7 +1588,10 @@ GameSystem.OnEndCastActivatedAbility = function(casterToken, ability, options)
     MonsterKnowledge.RecordAbilityUse(casterToken, ability)
 
 	if ability.categorization == "Signature Ability" and (ability:HasKeyword("Area") or ability:HasKeyword("Strike")) then
-		casterToken.properties:DispatchEvent("castsignature", {ability = ability, cast = options.symbols.cast})
+		--A signature strike can be part of another ability, such as the strike a Charge makes.
+		--The trigger's "Used Ability" symbol reads usedability. ability is still sent as before.
+		local partOfAnother, outerAbility = ability:GetAbilityEventNesting(casterToken, options)
+		casterToken.properties:DispatchEvent("castsignature", {ability = ability, usedability = ability, cast = options.symbols.cast, partofanotherability = partOfAnother, outerability = outerAbility})
 	end
 end
 

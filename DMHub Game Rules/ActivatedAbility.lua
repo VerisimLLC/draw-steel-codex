@@ -4543,9 +4543,7 @@ function ActivatedAbility:GetOuterAbility(casterToken, options)
 end
 
 --- True when this ability is being used as part of another ability of the same
---- creature (see GetOuterAbility). The use/finish events expose it as "Part Of
---- Another Ability", so a rule that happens once per action can count the outer
---- ability alone, while per-strike rules still fire.
+--- creature, such as the free strike inside a Charge (see GetOuterAbility).
 --- @param casterToken CharacterToken|nil
 --- @param options nil|table The cast options (options.symbols.cast is the cast this ability joined).
 --- @return boolean
@@ -4563,21 +4561,15 @@ function ActivatedAbility.NoOuterAbility()
     return ActivatedAbility.new{ name = "", behaviors = {} }
 end
 
---- The "Part Of Another Ability" and "Outer Ability" values for this ability's use/finish
---- events. The flag comes from IsPartOfAnotherAbility, so code that overrides that function
---- still decides it. If an override reports a nested cast but no outer cast is running, the
---- ability stands in as its own Outer Ability, so Bleeding skips it as it skipped every
---- nested ability before.
+--- The "Part Of Another Ability" and "Outer Ability" values for the events sent when this
+--- ability is used: use, finish, and use a signature attack or area.
 --- @param casterToken CharacterToken
 --- @param options nil|table The cast options.
 --- @return boolean partOfAnother
---- @return ActivatedAbility outerAbility NoOuterAbility() when the flag is not set.
+--- @return ActivatedAbility outerAbility NoOuterAbility() when it is not part of another ability.
 function ActivatedAbility:GetAbilityEventNesting(casterToken, options)
     local outerAbility = self:GetOuterAbility(casterToken, options)
-    if self:IsPartOfAnotherAbility(casterToken, options) then
-        return true, outerAbility or self
-    end
-    return false, ActivatedAbility.NoOuterAbility()
+    return outerAbility ~= nil, outerAbility or ActivatedAbility.NoOuterAbility()
 end
 
 --- @return boolean

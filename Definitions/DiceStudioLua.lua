@@ -24,6 +24,15 @@
 --- @field haloSoftness number Softness of the outline/halo outer edge, 0 (crisp outline) to 1 (soft glow).
 --- @field haloIntensity number HDR brightness multiplier of the outline/halo (higher = glows brighter).
 --- @field haloOutsideOnly boolean When true, the halo is drawn only outside the die's silhouette, as a glow around its edges. Use it on see-through dice: by default the halo is drawn behind the die body, which on a see-through die also fills the die's interior and covers the billboard glow.
+--- @field mossEnabled boolean Whether dice of this set grow moss tufts over their corners (the Reclaimed dice). The tufts stand off the die and break its outline. Its look is mossCoverage, mossReach, mossHeight, mossTuftSize, mossBrightness and the three mossColor* settings. Each die places its own moss. The die mesh must be readable (Read/Write on its model).
+--- @field mossCoverage number How much of the dice's corners grow moss, 0 (none) to 1 (every corner).
+--- @field mossReach number How far the moss creeps from a corner toward the face centres, 0 (the corner tips only) to 1 (over the whole die, numbers too).
+--- @field mossHeight number Height of the tallest moss tufts as a fraction of the die's radius, 0.02 to 0.3.
+--- @field mossTuftSize number Width of the moss tufts, 0.02 (fine) to 0.15 (big clumps), on a die of radius 1.
+--- @field mossBrightness number Brightness of the moss, 0 to 3.
+--- @field mossColorBase Color The moss's colour at its bed, against the die.
+--- @field mossColorMid Color The moss's colour halfway up its tufts.
+--- @field mossColorTip Color The moss's colour at the tips of its tufts.
 --- @field innerCoreAvailable boolean True when this dice set has a glass surface material (the default or any per-die override) that can show an inner core. The Inner Core is only drawn on dice whose surface is glass: the PBRTexturedMagicGlass, PBRTexturedLiquid, PBRTexturedParticleGlass and CagedFlame shaders.
 --- @field innerCoreEnabled boolean Whether dice of this set draw a glowing ember core inside them (the Black Ash II core). Only shown on dice whose surface material is glass (see innerCoreAvailable). Its look is innerCoreHeat, innerCoreIntensity, the three innerCoreColor* and the other innerCore* settings; a dice script can drive the heat per die with die.coreHeat.
 --- @field innerCoreHeat number How hot the inner core burns, 0 to 2: brightness and colour (deep red when cool, gold when hot). A dice script can override it per die with die.coreHeat.
@@ -50,6 +59,8 @@
 --- @field innerCoreGlitterColorDeep Color The ember glitter's coolest colour (dim flakes deep in the die).
 --- @field innerCoreGlitterColorHot Color The ember glitter's middle colour (hot flakes).
 --- @field innerCoreGlitterColorFlash Color The ember glitter's hottest colour, also the colour a flake flashes when it faces the viewer.
+--- @field innerCoreGlitterInertia number How far the ember glitter's liquid lags behind the die's turns and sloshes back into place, 0 to 1 (0 = it turns exactly with the die).
+--- @field innerCoreGlitterStir number How much tumbling speeds up the ember glitter's flow, 0 to 2 (0 = the same flow at all times). It calms over about a second once the die stops turning.
 --- @field smokeTrailEnabled boolean Whether soft smoke trails behind each die while it moves: hundreds of overlapping puffs laid along its path that swirl, spread and fade like real smoke. See smokeTrailColor/smokeTrailIntensity/smokeTrailStrands/smokeTrailWidth/smokeTrailLength/smokeTrailWander/smokeTrailOpacity/smokeTrailWisp.
 --- @field smokeTrailColor Color The smoke strands' color (HDR: values above 1 glow brighter).
 --- @field smokeTrailIntensity number HDR brightness multiplier of the smoke strands.

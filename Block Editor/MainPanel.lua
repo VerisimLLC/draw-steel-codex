@@ -255,6 +255,14 @@ local function _recordHost(decl, options)
                         end
                     elseif partnerBefore ~= nil and partnerCopy ~= nil and not partnerRemoved then
                         _writeInto(partnerBefore, partnerCopy)
+                        --a kind switch's afterSave may have taken the card out of its list
+                        --(a trigger made an ability): the record is a trigger again, so it goes back.
+                        if kindSaved and partnerSpec.create ~= nil and BERecordCache.FindPartner(record, decl) == nil then
+                            local madeAgain, again = pcall(partnerSpec.create, record)
+                            if madeAgain and type(again) == "table" then
+                                _writeInto(again, partnerCopy)
+                            end
+                        end
                     end
                 end
                 if not ok then
@@ -555,15 +563,6 @@ local function _titleBar(decl, embedded)
                 classes = {"tab", "selected"},
                 text = T("blockeditor.tab.simple"),
             },
-            gui.Label{
-                classes = {"tab"},
-                --wide enough for the name on one line.
-                width = 190,
-                text = T("blockeditor.tab.advanced"),
-                linger = function(element)
-                    BlockEditor.Tooltip(T("blockeditor.tab.advanced_tooltip"))(element)
-                end,
-            },
         },
         gui.Panel{
             width = "auto",
@@ -776,7 +775,12 @@ local function _askToSave(controller, proceed)
                 click = function()
                     local state = controller.valid and controller.data.state or nil
                     if state ~= nil then
+                        --a word being typed over belongs to the discarded edits.
+                        BESlots.CancelEdit()
                         state:Discard()
+                        --the records went back to what was saved: if the editor stays
+                        --open (Keep editing on the opener's own prompt), it shows that.
+                        controller:FireEvent("editorRefresh")
                     end
                     ProceedLater()
                 end,
@@ -922,14 +926,7 @@ function BlockEditor.CreatePanel(record, options)
             --everything but the title, its minimize and close buttons hides;
             --restoring shows only what minimizing hid (the notice bar stays as it was).
             onChange = function(on)
-                --A minimized window leaves the keyboard alone: Ctrl+Z, Ctrl+S and
-                --Escape go to the game, not to an editor the author cannot see.
-                if on then
-                    controller.inputEvents = {}
-                else
-                    controller.inputEvents = {"undo", "redo", "save"}
-                end
-                controller.captureEscape = not on
+                controller:FireEvent("editorSetMinimized", on)
                 --minimized, the title names the ability, so several minimized windows can be told apart.
                 local titleLabel = controller.children[1].children[1]
                 local model = state:Model()
@@ -1082,6 +1079,9 @@ function BlockEditor.CreatePanel(record, options)
         --- @param recordIds? string[] the records it touches; the one shown when absent
         editorChange = function(element, description, fn, recordIds)
             if not host.canWrite() then
+                --nothing changed: redraw anyway, so a box a word was typed in gives way
+                --to the words again (it expects the redraw a change brings).
+                element:FireEvent("editorRefresh")
                 return
             end
             local changed = state:Change(description, fn, recordIds)
@@ -1089,8 +1089,23 @@ function BlockEditor.CreatePanel(record, options)
                 element:FireEvent("editorRefresh", changed)
             elseif state.lastChangeFailed then
                 --rolled back: say so, or the click looks like it did nothing.
+                element:FireEvent("editorRefresh")
                 element:FireEventTree("editorNotice", "failed")
             end
+        end,
+
+        --- The window around this editor was minimized or restored (its own, or the
+        --- dialog it is embedded in). Minimized, it leaves the keyboard alone: Ctrl+Z,
+        --- Ctrl+S and Escape go to the game, not to an editor the author cannot see.
+        --- @param minimized boolean
+        editorSetMinimized = function(element, minimized)
+            if minimized then
+                element.inputEvents = {}
+            else
+                element.inputEvents = {"undo", "redo", "save"}
+            end
+            --inside another editor, Escape always belongs to that editor's dialog.
+            element.captureEscape = (not minimized) and not embedded
         end,
 
         editorUndo = function(element)

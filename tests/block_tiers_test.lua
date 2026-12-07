@@ -7,6 +7,16 @@
 
 local inApp = rawget(_G, "Block") ~= nil and Block.ParseTier ~= nil
 
+--- Sets a stand-in for something the files under test call. The name goes through
+--- a parameter so the type checker cannot follow it: a literal Install(_G, "DeepCopy", ...)
+--- reads as a second definition of the real helper and changes its type everywhere.
+--- @param target table _G, string or table
+--- @param name string
+--- @param value any
+local function Install(target, name, value)
+    rawset(target, name, value)
+end
+
 if not inApp then
     local function readSource(path)
         local f = assert(io.open(path, "rb"))
@@ -15,7 +25,7 @@ if not inApp then
         return source
     end
     local errors = {}
-    rawset(_G, "dmhub", {
+    Install(_G, "dmhub", {
         GetModLoading = function() return { unloaded = false } end,
         Error = function(message) errors[#errors + 1] = message end,
     })
@@ -101,7 +111,8 @@ local cases = {
     { "#narrative only; push 2", { "note" } },
     { "13 + A damage; M < Weak, #the target is suppressed (save ends); slide 1", { "damage", "potency" } },
     { "7 damage;# push or pull 3", { "damage", "note" } },
-    --"#" with no space before it and not first in the tier does not stop the game.
+    --"#" with no space before it and not first in the tier still reads as blocks here, but the
+    --game reads nothing after it: the editor warns about blocks after Card text only.
     { "7 damage;#aside; push 3", { "damage", "note", "forced" } },
     --a rider the game finds by its own words, whatever they start with.
     { "grabbed by Acidic Stun (save ends)", { "condition" } },
@@ -212,6 +223,22 @@ check("shared duration reads on the second", shared.values.second.values.duratio
 segments = Block.ParseTier("bleeding and slowed (save ends)")
 segments[1].values.second.values.condition = "c-weakened"
 check("shared duration is written once", Block.CompileTier(segments) == "bleeding and weakened (save ends)", Block.CompileTier(segments))
+check("shared duration round trip", Block.CompileTier(Block.ParseTier("26 damage; bleeding and slowed (save ends)")) == "26 damage; bleeding and slowed (save ends)")
+--the second no longer has that duration: the first is written with its own, or the game ignores it.
+segments = Block.ParseTier("bleeding and slowed (save ends)")
+segments[1].values.second.values.duration = "EoT"
+check("shared duration, second changed", Block.CompileTier(segments) == "bleeding (save ends) and slowed (EoT)", Block.CompileTier(segments))
+segments = Block.ParseTier("bleeding and slowed (save ends)")
+segments[1].values.second = Block.ParseTier("push 2")[1]
+check("shared duration, second replaced", Block.CompileTier(segments) == "bleeding (save ends) and push 2", Block.CompileTier(segments))
+check("that text reads back", Block.ParseTier("bleeding (save ends) and push 2")[1].kind == "both")
+--a condition block the author changed arrives as its new words: the same rule applies.
+segments = Block.ParseTier("bleeding and slowed (save ends)")
+segments[1].values.second = { kind = "todo", values = { text = "slowed (EoT)" } }
+check("shared duration, second retyped", Block.CompileTier(segments) == "bleeding (save ends) and slowed (EoT)", Block.CompileTier(segments))
+segments = Block.ParseTier("bleeding and slowed (save ends)")
+segments[1].values.second = { kind = "todo", values = { text = "weakened (save ends)" } }
+check("shared duration, second retyped with the same", Block.CompileTier(segments) == "bleeding and weakened (save ends)", Block.CompileTier(segments))
 check("needs a duration", Block.TierConditionNeedsDuration("c-slowed") and not Block.TierConditionNeedsDuration("c-grabbed"))
 
 --surges: a count the game cannot read is brought into what it can.
@@ -228,6 +255,7 @@ check("damage words letter", words("3 + M", "fire", false) == "3 + M fire damage
 check("damage words choice", words("5 + M or A", "untyped", false) == "5 + M or A damage")
 check("damage words braces kept", words("{2 * Reason}", "untyped", true) == "{2 * Reason} damage (added)")
 check("damage words formula braced", words("2 * Reason", "untyped", false) == "{2 * Reason} damage", words("2 * Reason", "untyped", false))
+check("damage words dice", words("1d6", "fire", false) == "1d6 fire damage" and words("2d6 + 3", "untyped", false) == "2d6 + 3 damage", words("2d6 + 3", "untyped", false))
 check("damage words name braced", words(" Might ", "holy", false) == "{Might} holy damage", words(" Might ", "holy", false))
 for _, amount in ipairs({ "9", "3 + M", "5 + M or A", "2 * Reason", "Might", "{Level}" }) do
     local written = words(amount, "fire", false)

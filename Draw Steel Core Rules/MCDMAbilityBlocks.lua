@@ -571,6 +571,19 @@ local function _cardDistance(model, record)
     elseif AREA_DISTANCES[distance] then
         return string.format("%s %s", range, distance)
     end
+    --a targeting the menu has no word for (a cone, self or an ally): the game's own words for it.
+    local words = nil
+    if record ~= nil and TARGET_TYPE_FOR[distance] == nil then
+        local kept = rawget(record, "rangeTextOverride")
+        pcall(function()
+            record.rangeTextOverride = ""
+            words = record:DescribeRange(nil)
+        end)
+        record.rangeTextOverride = kept
+    end
+    if type(words) == "string" and string.find(words, "%S") ~= nil then
+        return words
+    end
     return string.format("%s %s", _text(model, "distance"), range)
 end
 
@@ -654,24 +667,39 @@ local function _holdsNote(instance)
     return false
 end
 
+--- Whether a block's body holds tier blocks (a power roll's results, a potency check's inside).
+--- @param instance BlockInstance
+--- @param bodyId string
+--- @return boolean
+local function _isTierBody(instance, bodyId)
+    local decl = Block.GetBlock(instance.block)
+    for _, body in ipairs(decl ~= nil and decl.bodies or {}) do
+        if body.id == bodyId then
+            return body.fits == "tier"
+        end
+    end
+    return false
+end
+
 --- Counts two things the game silently ignores in tier blocks, in a list and
---- every list inside it: lists with a block after "Card text only" (the game
+--- every list inside it: results with a block after "Card text only" (the game
 --- stops reading a result there), and conditions that need a duration and have none.
 --- @param list BlockInstance[]|nil
+--- @param inTier? boolean the list is a result's own blocks; steps outside a result are read apart from it
 --- @return integer afterNote, integer bare
-local function _tierProblems(list)
+local function _tierProblems(list, inTier)
     local afterNote, bare = 0, 0
     for i, instance in ipairs(list or {}) do
         local values = instance.values or {}
-        if i < #list and _holdsNote(instance) then
+        if inTier and i < #list and _holdsNote(instance) then
             afterNote = afterNote + 1
         end
         if instance.block == "tier.condition" and values.duration == "none" and (values.rider == nil or values.rider == "none")
             and Block.TierConditionNeedsDuration(values.condition) then
             bare = bare + 1
         end
-        for _, body in pairs(instance.bodies or {}) do
-            local notes, conditions = _tierProblems(body)
+        for bodyId, body in pairs(instance.bodies or {}) do
+            local notes, conditions = _tierProblems(body, _isTierBody(instance, bodyId))
             afterNote, bare = afterNote + notes, bare + conditions
         end
     end
@@ -1201,6 +1229,10 @@ Block.RegisterBlock{
             if step.marks ~= nil and step.marks.costStep and _isCostStep(step) then
                 if cost > 0 then
                     step.values.quantity = tostring(cost)
+                elseif step.marks.costAdopted then
+                    --a step the author placed themselves is theirs again, not removed.
+                    step.marks.costStep = nil
+                    step.marks.costAdopted = nil
                 else
                     table.remove(steps, index)
                 end
@@ -1214,6 +1246,7 @@ Block.RegisterBlock{
                 if _isCostStep(step) and step.values.who == "caster" and tonumber(step.values.quantity) == cost then
                     step.marks = step.marks or {}
                     step.marks.costStep = true
+                    step.marks.costAdopted = true
                     return
                 end
             end

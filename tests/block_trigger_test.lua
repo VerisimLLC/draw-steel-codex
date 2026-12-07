@@ -41,9 +41,17 @@ local function Copy(t)
     return setmetatable(result, getmetatable(t))
 end
 
---Stand-ins for what the files under test call, set with rawset so the type
---checker does not take them for second definitions of the real globals.
-rawset(_G, "dmhub", {
+--- Sets a stand-in for something the files under test call. The name goes through
+--- a parameter so the type checker cannot follow it: a literal Install(_G, "DeepCopy", ...)
+--- reads as a second definition of the real helper and changes its type everywhere.
+--- @param target table _G, string or table
+--- @param name string
+--- @param value any
+local function Install(target, name, value)
+    rawset(target, name, value)
+end
+
+Install(_G, "dmhub", {
     GetModLoading = function() return { unloaded = false } end,
     Error = function(message) g_errors[#g_errors + 1] = message end,
     DeepEqual = Equal,
@@ -52,13 +60,13 @@ rawset(_G, "dmhub", {
     GetTable = function(tableName) return tableName == "classes" and rawget(_G, "g_testRows") or {} end,
     GenerateGuid = function() return "new-guid" end,
 })
-rawset(_G, "DeepCopy", Copy)
+Install(_G, "DeepCopy", Copy)
 --the engine's trim (the timing warnings use it).
-rawset(_G, "trim", function(text) return (string.gsub(text, "^%s*(.-)%s*$", "%1")) end)
-rawset(_G, "json", function() return "{}" end)
-rawset(_G, "unhidden_pairs", pairs)
-rawset(_G, "assets", { monsters = {} })
-rawset(_G, "CharacterModifier", {
+Install(_G, "trim", function(text) return (string.gsub(text, "^%s*(.-)%s*$", "%1")) end)
+Install(_G, "json", function() return "{}" end)
+Install(_G, "unhidden_pairs", pairs)
+Install(_G, "assets", { monsters = {} })
+Install(_G, "CharacterModifier", {
     new = function(fields) return fields end,
     TypeInfo = {
         powertabletrigger = { init = function(modifier) modifier.powerRollModifier = { modtype = "none", keywords = {} } end },
@@ -66,12 +74,12 @@ rawset(_G, "CharacterModifier", {
         triggerdisplay = { init = function(modifier) modifier.ability = { name = "", type = "trigger", trigger = "", effect = "" } end },
     },
 })
-rawset(_G, "CharacterResource", { triggerResourceId = "res-trigger", freeTriggeredActionResourceId = "res-free" })
+Install(_G, "CharacterResource", { triggerResourceId = "res-trigger", freeTriggeredActionResourceId = "res-free" })
 --the engine adds string.starts_with; plain Lua does not have it.
-rawset(string, "starts_with", function(text, prefix) return string.sub(text, 1, #prefix) == prefix end)
+Install(string, "starts_with", function(text, prefix) return string.sub(text, 1, #prefix) == prefix end)
 --more of the engine's helpers (DMHub Utils/Utils.lua) that plain Lua does not have.
-rawset(string, "upper_first", function(text) return (string.gsub(text, "^%l", string.upper)) end)
-rawset(string, "split", function(text, separator)
+Install(string, "upper_first", function(text) return (string.gsub(text, "^%l", string.upper)) end)
+Install(string, "split", function(text, separator)
     local result = {}
     for part in string.gmatch(text, "[^" .. (separator or " ") .. "]+") do
         result[#result + 1] = part
@@ -79,7 +87,7 @@ rawset(string, "split", function(text, separator)
     return result
 end)
 if table.contains == nil then
-    rawset(table, "contains", function(list, element)
+    Install(table, "contains", function(list, element)
         for _, entry in ipairs(list) do
             if entry == element then
                 return true
@@ -89,8 +97,8 @@ if table.contains == nil then
     end)
 end
 --the engine's Create marks the ability brand new, which opens the template picker.
-rawset(_G, "ActivatedAbility", { Create = function() return { _tmp_isNewAbility = true } end })
-rawset(_G, "TriggeredAbility", {
+Install(_G, "ActivatedAbility", { Create = function() return { _tmp_isNewAbility = true } end })
+Install(_G, "TriggeredAbility", {
     Create = function() return { trigger = "losehitpoints" } end,
     triggers = {
         { id = "losehitpoints", text = "Take Damage", symbols = {
@@ -165,7 +173,7 @@ local KEYWORDS = {
         record.keywords = map
     end,
 }
-rawset(_G, "AbilityBlocks", {
+Install(_G, "AbilityBlocks", {
     Set = Set,
     UnwrapNot = function(node)
         if node.k == "not" and node.a ~= nil then
@@ -229,7 +237,7 @@ local Damage = { typeName = "FakeDamageBehavior" }
 Damage.__index = Damage
 --a new step block makes its behaviour with the game type's new{}.
 Damage.new = function(fields) return setmetatable(fields, Damage) end
-rawset(_G, "FakeDamageBehavior", Damage)
+Install(_G, "FakeDamageBehavior", Damage)
 Block.RegisterBlock{
     id = "ability.advanced", family = "step", group = "advanced", label = "Advanced",
     sentence = { { slot = "summary" } }, slots = { summary = { kind = "fixed", default = "" } },
@@ -737,6 +745,21 @@ local toDuring = { values = { kind = "prt" }, savedValues = { kind = "ta" }, blo
 Check(SaysNothing(TriggerBlocks.TimingWarnings(toDuring)), "during the roll with no roll change or step: it says so too")
 toDuring.rollChanges = { { block = "trigger.roll.damage" } }
 Check(not SaysNothing(TriggerBlocks.TimingWarnings(toDuring)), "a roll change: no such warning")
+
+-- "Who it affects" on a power roll trigger with no live follow-up: the row shows what the
+-- first steps will get, and a choice made before the first block reaches the follow-up.
+local dormant = Copy(prt)
+dormant.powerRollModifier.hasCustomTrigger = false
+dormant.powerRollModifier.customTrigger.targetType = "abilitytarget"
+Check(TriggerBlocks.Fields.affects.read(dormant) == "abilitytarget", "an unticked follow-up's target shows, since its steps would reuse it")
+local noFollowUp = Copy(prt)
+noFollowUp.powerRollModifier = { modtype = "none", keywords = {} }
+Check(TriggerBlocks.Fields.affects.read(noFollowUp) == "self", "with no follow-up at all it reads as you")
+TriggerBlocks.Fields.affects.write(dormant, "self", "abilitytarget")
+Check(dormant.powerRollModifier.customTrigger.targetType == "abilitytarget", "choosing who it affects does not touch a switched-off follow-up by itself")
+local revived = host.stepsCreate(dormant)
+Check(revived ~= nil and dormant.powerRollModifier.hasCustomTrigger == true and revived.targetType == "self",
+    "the first block switches the follow-up on with the target the author chose")
 
 Check(#g_errors == 0, "no errors reported: " .. table.concat(g_errors, "; "))
 print("block_trigger_test: " .. g_checks .. " checks passed")

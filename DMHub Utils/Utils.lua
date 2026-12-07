@@ -1418,11 +1418,16 @@ function safe_toint(val)
     return num
 end
 
-function FindObjectPathByGuid(guid, obj, path)
+--- @param guid string
+--- @param obj any
+--- @param path? table filled with the keys leading to the match
+--- @param accept? fun(obj: table): boolean when given, a holder of the guid only counts if this says so (the search goes on past the others)
+--- @return boolean
+function FindObjectPathByGuid(guid, obj, path, accept)
     path = path or {}
     
     -- Check if current object has matching guid
-    if type(obj) == "table" and (rawget(obj, "guid") == guid or rawget(obj, "id") == guid) then
+    if type(obj) == "table" and (rawget(obj, "guid") == guid or rawget(obj, "id") == guid) and (accept == nil or accept(obj)) then
         return true
     end
     
@@ -1432,7 +1437,7 @@ function FindObjectPathByGuid(guid, obj, path)
         for k, v in pairs(obj) do
             if k ~= "_luaTable" and type(v) == "table" and not string.starts_with(tostring(k), "_tmp") then
                 path[#path+1] = k
-                local found = FindObjectPathByGuid(guid, v, path)
+                local found = FindObjectPathByGuid(guid, v, path, accept)
                 if found then
                     return true
                 end
@@ -1476,53 +1481,20 @@ function SetObjectAtPath(obj, path, value)
     return true
 end
 
---- Every path inside obj to a table holding this guid (not only the first).
---- @param guid string
---- @param obj table
---- @param path table the path to obj
---- @param out table[] the paths found are added here
-local function CollectPathsByGuid(guid, obj, path, out)
-    if rawget(obj, "guid") == guid or rawget(obj, "id") == guid then
-        out[#out + 1] = table.shallow_copy(path)
-    end
-    if #path >= 16 then
-        return
-    end
-    for key, child in pairs(obj) do
-        if key ~= "_luaTable" and type(child) == "table" and not string.starts_with(tostring(key), "_tmp") then
-            path[#path + 1] = key
-            CollectPathsByGuid(guid, child, path, out)
-            path[#path] = nil
-        end
-    end
-end
-
 --- The compendium entry holding an object with this guid AND this name, for
 --- content where several objects share one guid (the free strikes carry Ray of
---- Wrath's). Walks every table; use it only when the first match was the wrong one.
+--- Wrath's). Use it only when the first match was the wrong one.
 --- @param guid string
 --- @param name string|nil
 --- @return nil|{tableid: string, key: string, path: table}
 function FindCompendiumSourceByGuidAndName(guid, name)
-    if guid == nil then
+    local item, tableid, key, path = FindCompendiumItemOwningGuid(guid, function(obj)
+        return name == nil or rawget(obj, "name") == name
+    end)
+    if item == nil then
         return nil
     end
-    for _, tableid in ipairs(dmhub.GetTableTypes()) do
-        local dataTable = dmhub.GetTable(tableid)
-        for key, obj in unhidden_pairs(dataTable or {}) do
-            if type(obj) == "table" and not string.starts_with(tostring(key), "_tmp") then
-                local found = {}
-                CollectPathsByGuid(guid, obj, {}, found)
-                for _, path in ipairs(found) do
-                    local target = #path == 0 and obj or GetObjectAtPath(obj, path)
-                    if type(target) == "table" and (name == nil or rawget(target, "name") == name) then
-                        return { tableid = tableid, key = key, path = path }
-                    end
-                end
-            end
-        end
-    end
-    return nil
+    return { tableid = tableid, key = key, path = path }
 end
 
 --Tables that can own an ability, most likely first, so the common cases (class
@@ -1553,11 +1525,12 @@ local g_abilityOwnerTables = {
 --- rather than FindAbilityParentByGuid, which needs a domain hint and so only
 --- ever resolved class abilities.
 --- @param guid string guid (or id) of the object to locate
+--- @param accept? fun(obj: table): boolean when several objects share the guid: the one wanted
 --- @return nil|table item top-level compendium entry that owns the guid
 --- @return nil|string tableid the data table the entry lives in
 --- @return nil|string key the entry's key within that table
 --- @return nil|table path field names leading from the entry to the match
-function FindCompendiumItemOwningGuid(guid)
+function FindCompendiumItemOwningGuid(guid, accept)
     if guid == nil then
         return nil, nil, nil, nil
     end
@@ -1577,12 +1550,12 @@ function FindCompendiumItemOwningGuid(guid)
 
         for key, obj in unhidden_pairs(t) do
             if type(obj) == "table" and not string.starts_with(tostring(key), "_tmp") then
-                if key == guid or rawget(obj, "guid") == guid or rawget(obj, "id") == guid then
+                if (key == guid or rawget(obj, "guid") == guid or rawget(obj, "id") == guid) and (accept == nil or accept(obj)) then
                     return obj, tableid, key, {}
                 end
 
                 local path = {}
-                if FindObjectPathByGuid(guid, obj, path) then
+                if FindObjectPathByGuid(guid, obj, path, accept) then
                     return obj, tableid, key, path
                 end
             end

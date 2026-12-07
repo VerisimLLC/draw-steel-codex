@@ -582,7 +582,7 @@ local function _openPicker(word, slot, value, commit, values)
                                 return false
                             end
                             return commit(accepted, source)
-                        end, choice.check and tostring(value) or typed.start)
+                        end, (choice.check and value ~= nil and tostring(value) ~= "") and tostring(value) or typed.start)
                     elseif choice.action == "type" then
                         _editInPlace(word, value, commit)
                     elseif choice.value ~= value then

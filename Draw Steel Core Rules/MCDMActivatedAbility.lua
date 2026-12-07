@@ -3855,7 +3855,8 @@ function ActivatedAbility:DescribeRange(castingCreature, sys)
     --show the formula itself, as the override text does, not a made-up 1.
     local formula = self.range
     if castingCreature == nil and self:try_get("_tmp_boundCaster") == nil and type(formula) == "string"
-        and tonumber(formula) == nil and string.find(formula, "^%d") == nil and string.lower(formula) ~= "touch" then
+        and string.find(formula, "%S") ~= nil and tonumber(formula) == nil and string.find(formula, "^%d") == nil
+        and string.lower(formula) ~= "touch" then
         result = formula
     end
 

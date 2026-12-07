@@ -25,9 +25,19 @@ end
 --Stand-ins for what the files under test call, set with rawset so the type
 --checker does not take them for second definitions of the real globals.
 local g_text = {}
-rawset(_G, "dmhub", { GetModLoading = function() return {} end, Error = function(message) error(message) end })
-rawset(_G, "DeepCopy", Copy)
-rawset(_G, "UIText", {
+--- Sets a stand-in for something the files under test call. The name goes through
+--- a parameter so the type checker cannot follow it: a literal Install(_G, "DeepCopy", ...)
+--- reads as a second definition of the real helper and changes its type everywhere.
+--- @param target table _G, string or table
+--- @param name string
+--- @param value any
+local function Install(target, name, value)
+    rawset(target, name, value)
+end
+
+Install(_G, "dmhub", { GetModLoading = function() return {} end, Error = function(message) error(message) end })
+Install(_G, "DeepCopy", Copy)
+Install(_G, "UIText", {
     Define = function() return function(id, text) g_text[id] = text end end,
     T = function(id, args)
         local text = g_text[id] or id

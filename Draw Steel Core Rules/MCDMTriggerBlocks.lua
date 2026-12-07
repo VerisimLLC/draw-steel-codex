@@ -539,7 +539,8 @@ FIELDS.action = _kindField(
 )
 
 --who its steps happen to: the inner ability's target type (kept as saved). A power roll
---trigger with no follow-up has no steps, so it reads as nothing and its row is hidden.
+--trigger with no live follow-up shows what its first steps will get: the target of an
+--unticked follow-up left from before (it is reused), else "you".
 local AFFECTS_FIELD = _kindField(
     { get = _triggeredAbilityOf, field = "targetType", default = "self" },
     { get = TriggerBlocks.Inner, field = "targetType", default = "self" },
@@ -550,7 +551,15 @@ FIELDS.affects = {
     touches = AFFECTS_FIELD.touches,
     read = function(record)
         if TriggerBlocks.Inner(record) == nil then
-            return nil
+            if TriggerBlocks.Kind(record) ~= "prt" then
+                return nil
+            end
+            --shown before there are steps, so the author sees (and can change) who the
+            --first block will land on, not find out in play.
+            local modifier = _powerModifier(record)
+            local dormant = modifier ~= nil and rawget(modifier, "customTrigger") or nil
+            local saved = type(dormant) == "table" and Block.FieldValue(dormant, "targetType") or nil
+            return saved or "self"
         end
         return AFFECTS_FIELD.read(record)
     end,
@@ -2385,6 +2394,33 @@ local function _rootOf(record)
     return rows ~= nil and rows[source.key] or nil
 end
 
+--- Everywhere a live trigger's card may be kept, nearest first: its own list, then its
+--- monster or table row. The game links a card by name across the whole creature, so a
+--- card in a sibling feature must be found too, not made a second time.
+--- @param record table
+--- @return table[]
+local function _searchRoots(record)
+    record = g_liveOf[record] or record
+    local roots = {}
+    local near = _rootOf(record)
+    if near ~= nil then
+        roots[#roots + 1] = near
+    end
+    --- @type table|nil
+    local wide = g_monsterRoots[record]
+    if wide == nil then
+        local source = AbilityBlocks.SourceOf(record)
+        if source ~= nil then
+            local rows = dmhub.GetTable(source.tableid)
+            wide = rows ~= nil and rows[source.key] or nil
+        end
+    end
+    if wide ~= nil and wide ~= near then
+        roots[#roots + 1] = wide
+    end
+    return roots
+end
+
 --- Calls visit(modifier, list, index) for each modifier in a list anywhere
 --- inside root, until it returns true.
 --- @param root table
@@ -2435,25 +2471,33 @@ end
 --- @return table|nil card
 --- @return boolean shared
 local function _cardAndSharers(live, name)
-    local root = _rootOf(live)
+    local roots = _searchRoots(live)
     local wanted = string.lower(name or "")
     local card, shared = nil, false
-    if root == nil or wanted == "" then
+    if #roots == 0 or wanted == "" then
         return nil, false
     end
     live = g_liveOf[live] or live
-    _eachInList(root, function(modifier)
-        if modifier ~= live then
-            if _isCardNamed(modifier, wanted) then
-                card = card or modifier
-            elseif TriggerBlocks.Kind(modifier) ~= nil and string.lower(_cardName(modifier)) == wanted then
-                shared = true
+    --the nearest list first, so a card right beside the trigger wins over one further away.
+    for _, root in ipairs(roots) do
+        _eachInList(root, function(modifier)
+            if modifier ~= live then
+                if _isCardNamed(modifier, wanted) then
+                    card = card or modifier
+                elseif TriggerBlocks.Kind(modifier) ~= nil and string.lower(_cardName(modifier)) == wanted then
+                    shared = true
+                end
             end
-        end
-        return false
-    end)
+            return false
+        end)
+    end
     return card, shared
 end
+
+--- The list a card sits in and its place, looked for everywhere the trigger's card
+--- may be (given the trigger, then the card). Defined below, after _listHolding.
+--- @type fun(record: table, card: table): table|nil, integer|nil
+local _cardHolder
 
 --- The list a modifier sits in inside its entry, and its place.
 --- @param root table
@@ -2471,6 +2515,16 @@ local function _listHolding(root, target)
     return list, index
 end
 
+_cardHolder = function(record, card)
+    for _, root in ipairs(_searchRoots(record)) do
+        local list, index = _listHolding(root, card)
+        if list ~= nil then
+            return list, index
+        end
+    end
+    return nil, nil
+end
+
 --- The card each live trigger was last found with, and the name it had then. A trigger
 --- renamed since still finds its card, which is renamed with it on Save.
 --- @type table<table, {card: table, name: string}>
@@ -2486,8 +2540,7 @@ local function _findCard(record)
         --renamed since: the card it had, while that is still there under the old name
         --and no other trigger has taken the name.
         local known = g_cardOf[live]
-        local root = _rootOf(record)
-        if known ~= nil and root ~= nil and _isCardNamed(known.card, known.name) and _listHolding(root, known.card) ~= nil then
+        if known ~= nil and _isCardNamed(known.card, known.name) and _cardHolder(record, known.card) ~= nil then
             local _, shared = _cardAndSharers(record, known.name)
             if not shared then
                 card = known.card
@@ -2504,11 +2557,7 @@ end
 --- @param record table
 --- @param card table
 local function _removeCard(record, card)
-    local root = _rootOf(record)
-    local list, index = nil, nil
-    if root ~= nil then
-        list, index = _listHolding(root, card)
-    end
+    local list, index = _cardHolder(record, card)
     if list ~= nil and index ~= nil then
         table.remove(list, index)
     end
@@ -2611,12 +2660,14 @@ local CARD_FIELDS = {
         end,
         write = function(partner, value, original)
             local ability = rawget(partner, "ability")
-            if type(ability) ~= "table" or original == nil then
+            if type(ability) ~= "table" or value == nil then
                 return
             end
             --the link is by name in any case: a name that already matches is left as written.
+            --Any other name is brought back in line, also when the trigger was renamed
+            --somewhere else (the Advanced tab) and the card was only found by memory.
             local current = string.lower(tostring(rawget(ability, "name") or ""))
-            if current == string.lower(tostring(original)) and current ~= string.lower(tostring(value)) then
+            if current ~= string.lower(tostring(value)) then
                 ability.name = value
             end
         end,
@@ -2674,12 +2725,17 @@ local CARD = {
         --a new card starts as "Ranged 10 / One creature": say Self when the steps land on
         --the owner, and use the trigger's own range when it watches others in one.
         local affects = FIELDS.affects.read(record)
+        local who = FIELDS.who.read(record)
         local range = tonumber(FIELDS.range.read(record))
-        if affects == "self" or affects == "triggerer" then
+        --a power roll trigger on your own rolls is about you; its "affects" is "you" until
+        --the author picks, so it decides nothing. A triggered ability's own choice counts.
+        local aboutOwner = who == "self" and (TriggerBlocks.Kind(record) ~= "ta" or affects == "self" or affects == "triggerer")
+        if aboutOwner then
             display.distance = "Self"
             display.target = "Self"
-        elseif range ~= nil and FIELDS.who.read(record) ~= "self" then
-            display.distance = string.format("Ranged %d", range)
+        elseif range ~= nil and who ~= "self" then
+            --%s, not %d: a range like 2.5 must not make the Save fail.
+            display.distance = "Ranged " .. tostring(math.tointeger(range) or range)
         end
         --the same source and domains as the trigger, as content's cards have.
         for _, key in ipairs({ "source", "sourceguid", "domains" }) do

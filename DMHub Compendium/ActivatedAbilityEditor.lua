@@ -4368,6 +4368,8 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 				deleteButton:SetClass("collapsed", on)
 			end
 			mainFormPanel:SetClass("collapsed", on)
+			--the editor inside stops taking Ctrl+Z, Ctrl+S and Escape while it cannot be seen.
+			mainFormPanel:FireEventTree("editorSetMinimized", on)
 			closePanel:SetClass("collapsed", on or not hasBottomRow)
 			if resizeOverlay ~= nil then
 				resizeOverlay:SetClass("collapsed", on)
@@ -4439,10 +4441,9 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		--- @param danger? boolean true for the close button, which lights red
 		--- @return Panel
 		local function Control(icon, tip, press, danger)
-			return Tabletop.WindowControl{
+			local control = Tabletop.WindowControl{
 				icon = icon,
 				danger = danger,
-				click = press,
 				hover = function(element)
 					local text = tip
 					if type(text) == "function" then
@@ -4451,6 +4452,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					gui.Tooltip(text)(element)
 				end,
 			}
+			--the click is set here, not passed in: Tabletop's own click drops any press within
+			--0.6s of the last one on any window, which loses a quick Minimize then Restore.
+			control.events.click = press
+			return control
 		end
 
 		--maximize fills the screen area and restores the size and place it had.
@@ -4650,7 +4655,12 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		captureEscape = true,
 		escapePriority = EscapePriority.EXIT_MODAL_DIALOG,
 		escape = function(element)
-			element.data.askClose()
+			--the old dialog (the block editor setting off) closes on Escape without asking, as it always has.
+			if floating then
+				element.data.askClose()
+			else
+				element.data.close()
+			end
 		end,
 
 		data = {
@@ -4969,7 +4979,12 @@ function ActivatedAbility:FindCompendiumSource()
 		if cached == false then
 			return nil
 		end
-		if ResolveAbilitySource(cached, guid, name) ~= nil then
+		--an entry found by guid alone (see below) is checked the same way.
+		local wantName = name
+		if cached.guidOnly then
+			wantName = nil
+		end
+		if ResolveAbilitySource(cached, guid, wantName) ~= nil then
 			return cached
 		end
 	end
@@ -4987,6 +5002,11 @@ function ActivatedAbility:FindCompendiumSource()
 	if source == nil and item ~= nil then
 		source = FindCompendiumSourceByGuidAndName(guid, name)
 	end
+	--no holder has this name: the ability was renamed on a character. The guid alone
+	--still finds its source, as it always did.
+	if source == nil and item ~= nil then
+		source = { tableid = tableid, key = key, path = path, guidOnly = true }
+	end
 
 	g_abilitySourceCache[cacheKey] = source or false
 	return source
@@ -5000,7 +5020,12 @@ end
 function ActivatedAbility:ShowEditCompendiumSourceDialog(parentElement)
 	local guid = self:try_get("guid")
 	local source = self:FindCompendiumSource()
-	local original, item = ResolveAbilitySource(source, guid, self:try_get("name"))
+	--a source found by guid alone holds the ability under its compendium name.
+	local wantName = self:try_get("name")
+	if source ~= nil and source.guidOnly then
+		wantName = nil
+	end
+	local original, item = ResolveAbilitySource(source, guid, wantName)
 
 	if original == nil then
 		gui.ModalMessage{

@@ -42,18 +42,28 @@ local function Copy(t)
     return setmetatable(result, getmetatable(t))
 end
 
+--- Sets a stand-in for something the files under test call. The name goes through
+--- a parameter so the type checker cannot follow it: a literal Install(_G, "DeepCopy", ...)
+--- reads as a second definition of the real helper and changes its type everywhere.
+--- @param target table _G, string or table
+--- @param name string
+--- @param value any
+local function Install(target, name, value)
+    rawset(target, name, value)
+end
+
 --Stand-ins for what the files under test call, set with rawset so the type
 --checker does not take them for second definitions of the real globals.
-rawset(_G, "dmhub", {
+Install(_G, "dmhub", {
     GetModLoading = function() return { unloaded = false } end,
     Error = function(message) g_errors[#g_errors + 1] = message end,
     DeepEqual = Equal,
     GetDiff = function(a, b) return { before = a, after = b } end,
 })
-rawset(_G, "DeepCopy", Copy)
-rawset(_G, "json", function() return "{}" end)
+Install(_G, "DeepCopy", Copy)
+Install(_G, "json", function() return "{}" end)
 --the engine adds table.contains (DMHub Utils/Utils.lua); plain Lua does not have it.
-rawset(table, "contains", function(list, element)
+Install(table, "contains", function(list, element)
     for _, value in pairs(list) do
         if value == element then
             return true

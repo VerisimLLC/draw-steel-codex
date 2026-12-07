@@ -81,8 +81,6 @@ BEStyles.FIXED = {
     GRIP_REST = "#ffffff8c",
     ROW_RULE = "#00000047",
     CARD_HOVER = "#8c6a2426",
-    -- A card line that can be typed over, under the pointer.
-    CARD_LINE_HOVER = "#ffffff1a",
     -- Words of a card line the author typed over that differ from the generated wording.
     CARD_CHANGED = "#e4b45a52",
     SLIVER_HINT_FILL = "#ffffff12",
@@ -466,6 +464,16 @@ local function _editorChromeStyles()
         {
             selectors = {"beInfoIcon", "hover"},
             bgcolor = FIXED.BLOCK_TEXT,
+        },
+        --the same "i" on a theme plate (beside the kind switch): it follows the theme's
+        --text there, since near-white disappears on a light theme.
+        {
+            selectors = {"beInfoIcon", "beInfoIconPlate"},
+            bgcolor = "@fgMuted",
+        },
+        {
+            selectors = {"beInfoIcon", "beInfoIconPlate", "hover"},
+            bgcolor = "@fgStrong",
         },
         -- "This is [an ability | a triggered ability]"
         {
@@ -865,7 +873,8 @@ local function _editorChromeStyles()
         },
         {
             selectors = {"beCardEditable", "hover"},
-            bgcolor = FIXED.CARD_LINE_HOVER,
+            --the card is the game's own tooltip, drawn in the theme: a theme fill shows on a light one.
+            bgcolor = "@bgRaised",
         },
         {
             selectors = {"beCardEmpty"},

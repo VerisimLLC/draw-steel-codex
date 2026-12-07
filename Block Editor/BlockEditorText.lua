@@ -49,9 +49,6 @@ text("blockeditor.ask.body", [[You have changes you haven't saved.]])
 text("blockeditor.ask.save", [[Save]])
 text("blockeditor.ask.discard", [[Discard Simple editor changes]])
 text("blockeditor.ask.keep", [[Keep editing]])
-text("blockeditor.tab.advanced", [[Advanced editor]])
---Its tooltip while the tab is not connected yet.
-text("blockeditor.tab.advanced_tooltip", [[Opens today's editor on the same record. Not connected yet.]])
 --The two settings: the developer one (Settings > Developer) and the player one (Settings > General).
 text("blockeditor.setting.dev", [[Block Editor (in development)]])
 text("blockeditor.setting.dev_help", [[Adds a Simple tab to Edit Ability, where an ability is edited as blocks, makes the Edit Ability window movable, resizable and minimizable, and turns on /blockeditor and /blockroundtrip. Needs developer mode.]])

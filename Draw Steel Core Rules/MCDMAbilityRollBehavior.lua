@@ -4961,14 +4961,15 @@ Block.RegisterBlock{
 --- The conditions, riders or effects the tier grammar knows, as slot options.
 --- @param lookup string a Block.TierLookups key
 --- @param none? {id: string, text: string} an option for nothing, first
---- @return fun(): {id: string, text: string}[]
+--- @return fun(value?: any): {id: string, text: string}[]
 local function _lookupOptions(lookup, none)
-    return function()
+    return function(value)
         local result = {}
         local ok, rows = pcall(Block.TierLookups[lookup])
         for _, row in ipairs(ok and rows or {}) do
             local text = row.name or row.words
-            if type(text) == "string" then
+            --one the game does not read in tier text is only listed while it is the saved value.
+            if type(text) == "string" and (not row.unread or row.id == value) then
                 result[#result + 1] = { id = row.id, text = string.lower(text) }
             end
         end

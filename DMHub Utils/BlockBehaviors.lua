@@ -108,6 +108,8 @@ end
 
 --- @type table<string, fun(): table>|nil each behaviour type name -> the creator registered for it
 local g_creators = nil
+--how many types were registered when g_creators was gathered.
+local g_creatorsCount = -1
 
 --- A new behaviour of a type, with the defaults the Advanced editor gives one.
 --- A bare Type.new{} leaves out fields the game reads when the ability is
@@ -116,9 +118,12 @@ local g_creators = nil
 --- @return table
 local function _newBehavior(typeName)
     local abilityType = rawget(_G, "ActivatedAbility")
-    --gathered again when a type is missing: a mod that loads later may have registered it since.
-    if abilityType ~= nil and (g_creators == nil or g_creators[typeName] == nil) then
+    --gathered again only when types were registered since (a mod that loads later): gathering
+    --makes one sample of every type, so a type with no creator must not redo it each time.
+    local registered = abilityType ~= nil and #(abilityType.Types or {}) or 0
+    if abilityType ~= nil and (g_creators == nil or g_creatorsCount ~= registered) then
         g_creators = {}
+        g_creatorsCount = registered
         for _, entry in ipairs(abilityType.Types or {}) do
             if entry.createBehavior ~= nil then
                 local ok, sample = pcall(entry.createBehavior)

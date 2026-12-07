@@ -105,6 +105,7 @@ end
 --- @field id string
 --- @field name string
 --- @field indefinite? boolean a condition that needs no duration (grabbed); nil when not known
+--- @field unread? boolean a condition the game does not look for in tier text, so it is not offered
 
 --- @class BlockTierRider
 --- @field id string
@@ -121,7 +122,13 @@ Block.TierLookups = {
     conditions = function()
         local result = {}
         for id, row in unhidden_pairs(dmhub.GetTable(CharacterCondition.tableName) or {}) do
-            result[#result + 1] = { id = id, name = row.name, indefinite = row:try_get("indefiniteDuration", false) == true }
+            --the game only looks for conditions marked for power tables in tier text.
+            result[#result + 1] = {
+                id = id,
+                name = row.name,
+                indefinite = row:try_get("indefiniteDuration", false) == true,
+                unread = row:try_get("powertable", false) ~= true,
+            }
         end
         return result
     end,
@@ -228,20 +235,28 @@ end
 --- @param value any
 --- @return string
 local function Signature(value)
+    --strings are quoted, so one that contains "," or "=" never reads as two entries.
+    if type(value) == "string" then
+        return string.format("%q", value)
+    end
     if type(value) ~= "table" then
         return type(value) .. ":" .. tostring(value)
     end
     if _isSegment(value) then
-        return "seg(" .. value.kind .. "|" .. Signature(value.values) .. ")"
+        return "seg(" .. string.format("%q", value.kind) .. "|" .. Signature(value.values) .. ")"
     end
+    --- @type table<string, any> each key's own signature -> its value
+    local byKey = {}
     local keys = {}
-    for key in pairs(value) do
-        keys[#keys + 1] = key
+    for key, item in pairs(value) do
+        local keySignature = Signature(key)
+        byKey[keySignature] = item
+        keys[#keys + 1] = keySignature
     end
-    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    table.sort(keys)
     local parts = {}
-    for i, key in ipairs(keys) do
-        parts[i] = tostring(key) .. "=" .. Signature(value[key])
+    for i, keySignature in ipairs(keys) do
+        parts[i] = keySignature .. "=" .. Signature(byKey[keySignature])
     end
     return "{" .. table.concat(parts, ",") .. "}"
 end
@@ -307,8 +322,19 @@ end
 --- The words of one segment: its saved text when unchanged, else its rule's compile.
 --- @param segment BlockTierSegment
 --- @param defaultLead? string spaces before a new segment's words
+--- @param shared? boolean the part after it still carries the duration it borrowed ("bleeding and slowed (save ends)")
 --- @return string
-function Block.CompileTierSegment(segment, defaultLead)
+function Block.CompileTierSegment(segment, defaultLead, shared)
+    --a condition that borrowed the next one's duration is bare words ("bleeding"): once the
+    --next part no longer has that duration it is written with its own, or the game ignores it.
+    if segment.values ~= nil and segment.values.sharedDuration and not shared then
+        local values = {}
+        for key, value in pairs(segment.values) do
+            values[key] = value
+        end
+        values.sharedDuration = nil
+        return Block.CompileTierSegment({ kind = segment.kind, values = values, lead = segment.lead, trail = segment.trail }, defaultLead)
+    end
     if segment.text ~= nil and segment.openSignature == Signature(segment) then
         return segment.text
     end
@@ -605,6 +631,10 @@ local function IsPlainAmount(amount)
     if amount:match("^%d+$") ~= nil or amount:match("^%b{}$") ~= nil then
         return true
     end
+    --dice ("1d6", "2d6 + 3"): the game reads digits, d, + and - as written.
+    if amount:match("^%d[%d d+%-]*$") ~= nil then
+        return true
+    end
     local letters = amount:match("^%d+%s*%+%s*(.+)$")
     if letters == nil then
         return false
@@ -821,7 +851,18 @@ Block.RegisterTierRule{
         return { first = firstSegment, joiner = joiner, second = secondSegment }
     end,
     compile = function(values)
-        return Block.CompileTierSegment(values.first) .. (values.joiner or " and ") .. Block.CompileTierSegment(values.second)
+        local first, second = values.first, values.second
+        --the first keeps the borrowed duration only while the second is a condition with the same one.
+        local shared = false
+        if _isSegment(first) and first.values.sharedDuration and _isSegment(second) then
+            local condition = second
+            if second.kind == "todo" then
+                --a condition block the author changed arrives as its new words.
+                condition = Block.ParseTierSegment(tostring(second.values.text or ""))
+            end
+            shared = condition.kind == "condition" and condition.values.duration == first.values.duration
+        end
+        return Block.CompileTierSegment(first, nil, shared) .. (values.joiner or " and ") .. Block.CompileTierSegment(second)
     end,
 }
 

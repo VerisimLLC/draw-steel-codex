@@ -151,6 +151,15 @@ ActivatedAbilityRelocateCreatureBehavior.vicinity = 0
 ActivatedAbilityRelocateCreatureBehavior.vicinityFilter = ""
 ActivatedAbilityRelocateCreatureBehavior.targetPassedSquares = false
 ActivatedAbilityRelocateCreatureBehavior.movementType = "teleport"
+
+--The kinds of movement, shared by the Advanced editor's dropdown and the block's "how" slot.
+ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions = {
+	{id = "teleport", text = "Teleport"},
+	{id = "relocate", text = "Relocate"},
+	{id = "move", text = "Move"},
+	{id = "shift", text = "Shift"},
+	{id = "jump", text = "Jump"},
+}
 ActivatedAbilityRelocateCreatureBehavior.expendFullMovement = false
 
 --If set, a teleport made by this behavior is the creature's own movement (Cinder Step from
@@ -1279,13 +1288,7 @@ function ActivatedAbilityRelocateCreatureBehavior:EditorItems(parentPanel)
 
 		gui.Dropdown{
 			classes = "formDropdown",
-			options = {
-				{id = "teleport", text = "Teleport"},
-				{id = "relocate", text = "Relocate"},
-				{id = "move", text = "Move"},
-				{id = "shift", text = "Shift"},
-				{id = "jump", text = "Jump"},
-			},
+			options = ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions,
 			idChosen = self.movementType,
 			change = function(element)
 				---@cast element Dropdown
@@ -1448,13 +1451,10 @@ Block.RegisterBehaviorBlock{
         how = {
             kind = "choice",
             default = "teleport",
-            options = {
-                { id = "teleport", text = "teleport" },
-                { id = "move", text = "move" },
-                { id = "shift", text = "shift" },
-                { id = "jump", text = "jump" },
-                { id = "relocate", text = "are moved" },
-            },
+            --the type's own list, so a movement kind added there shows here too.
+            options = Block.WordedOptions(ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions, {
+                relocate = "are moved",
+            }),
         },
         where = {
             kind = "choice",

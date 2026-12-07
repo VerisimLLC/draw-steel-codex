@@ -61,7 +61,7 @@ local function _switchRow(spec)
             },
             --the hint behind an "i" beside the switch, so it does not take a line of its own.
             spec.hint ~= nil and gui.Panel{
-                classes = {"beInfoIcon"},
+                classes = {"beInfoIcon", "beInfoIconPlate"},
                 linger = function(element)
                     BlockEditor.Tooltip(spec.hint)(element)
                 end,
@@ -105,6 +105,8 @@ local function _inputRow(row, rule)
         characterLimit = 2048,
         text = "",
         change = Commit,
+        --the engine would put the old text back on Escape, before the handler below keeps it.
+        restoreOriginalTextOnEscape = false,
         --Escape keeps what was typed and leaves the box. Without this it reached
         --the editor window, which closed and dropped the text.
         captureEscape = true,

@@ -54,6 +54,8 @@ local mod = dmhub.GetModLoading()
 --- @field lastUploadError table<string, string> record id -> why its last upload failed
 --- @field cannotSave table<string, string> record id -> why it cannot be saved: an upload that failed the same way twice. Shown as a check; the record stays unsaved
 --- @field lastChangeFailed? boolean the last Change raised and was rolled back
+--- @field clean table<string, BERecordModel|false> record id -> the model as it was when it last had nothing unsaved (false: it did not exist), which Discard puts back
+--- @field uploading? boolean UploadDirty is running: a Save fired from inside an upload does not start another
 BEState = {}
 BEState.__index = BEState
 
@@ -69,6 +71,7 @@ function BEState.CreateNew(host)
         undoStack = {},
         redoStack = {},
         dirty = {},
+        clean = {},
         held = {},
         lastUploadError = {},
         cannotSave = {},
@@ -157,6 +160,16 @@ function BEState:_snapshot(recordIds)
     return result
 end
 
+--- Remembers a record's model as it is now, if it has nothing unsaved: the
+--- state Discard goes back to. Call it just before the record is marked dirty.
+--- @param id string
+--- @param model BERecordModel|false|nil the model before the change; false or nil when it did not exist
+function BEState:_keepClean(id, model)
+    if self.dirty[id] == nil then
+        self.clean[id] = model ~= nil and model ~= false and DeepCopy(model) or false
+    end
+end
+
 --- Puts a snapshot back, and marks its records dirty.
 --- @param snapshot table<string, BERecordModel|false>
 function BEState:_restore(snapshot)
@@ -164,6 +177,7 @@ function BEState:_restore(snapshot)
     --an undo or redo after Discard is a new edit: it counts as unsaved again.
     self.discarded = nil
     for id, model in pairs(snapshot) do
+        self:_keepClean(id, self.models[id])
         if model == false then
             --the step created this record: undoing it is a soft delete, so the
             --same upload path removes it and redo can bring it back.
@@ -227,6 +241,7 @@ function BEState:Change(description, fn, recordIds)
 
     local now = dmhub.Time()
     for _, id in ipairs(recordIds) do
+        self:_keepClean(id, before[id])
         self.dirty[id] = now
     end
     return recordIds
@@ -298,6 +313,11 @@ end
 --- author's choice. A record whose upload fails stays unsaved.
 --- @return number count how many records were uploaded
 function BEState:UploadDirty()
+    --an upload can call back into the editor (the opener's "saved" handlers): a Save
+    --fired from there must not upload the same records a second time.
+    if self.uploading then
+        return 0
+    end
     local due = {}
     for id, _ in pairs(self.dirty) do
         if not self.held[id] then
@@ -308,6 +328,7 @@ function BEState:UploadDirty()
 
     local canWrite = self.host.canWrite()
     local uploaded = 0
+    self.uploading = true
     for _, id in ipairs(due) do
         local model = self.models[id]
         if model == nil then
@@ -335,6 +356,7 @@ function BEState:UploadDirty()
             end
         end
     end
+    self.uploading = nil
     return uploaded
 end
 
@@ -357,11 +379,29 @@ function BEState:SaveError()
     return nil
 end
 
---- Drops what is unsaved, so the close that follows writes nothing. The models
---- keep the edits, so the editor should close; a later edit counts as unsaved again.
+--- Drops what is unsaved: every unsaved record goes back to how it was when it
+--- last had nothing to save, so an editor that stays open shows what is kept.
+--- Undo and Redo are emptied, since their steps were the discarded edits.
+--- @return string[] changedIds the records put back, for the refresh
 function BEState:Discard()
+    local changed = {}
+    for id, _ in pairs(self.dirty) do
+        local clean = self.clean[id]
+        if clean == false then
+            --made by an unsaved step: it goes away with it.
+            self.models[id] = nil
+        elseif clean ~= nil then
+            self.models[id] = DeepCopy(clean)
+        end
+        changed[#changed + 1] = id
+    end
+    table.sort(changed)
     self.dirty = {}
+    self.clean = {}
+    self.undoStack = {}
+    self.redoStack = {}
     self.discarded = true
+    return changed
 end
 
 --- Whether the author has changes not yet saved.

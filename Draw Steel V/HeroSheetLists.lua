@@ -379,9 +379,9 @@ local function NewAbility(from)
                             return
                         end
                     end
-                    --not on the Hero any more (the add was undone while this window
-                    --was open): add it again, so Save never reports a save it skipped.
-                    props:AddInnateActivatedAbility(DeepCopy(ability))
+                    --not on the Hero any more (deleted from the sheet, or its add undone, while
+                    --this window was open): left off. Closing the window also lands here, and
+                    --must not bring a deleted ability back.
                 end,
             }
             HeroSheet.Saved()

@@ -8,9 +8,19 @@ local g_errors = {}
 local g_now = 0
 local g_failUpload = false
 
+--- Sets a stand-in for something the files under test call. The name goes through
+--- a parameter so the type checker cannot follow it: a literal Install(_G, "DeepCopy", ...)
+--- reads as a second definition of the real helper and changes its type everywhere.
+--- @param target table _G, string or table
+--- @param name string
+--- @param value any
+local function Install(target, name, value)
+    rawset(target, name, value)
+end
+
 --Stand-ins for what the files under test call, set with rawset so the type
 --checker does not take them for second definitions of the real globals.
-rawset(_G, "dmhub", {
+Install(_G, "dmhub", {
     GetModLoading = function() return {} end,
     Error = function(msg) g_errors[#g_errors + 1] = msg end,
     Log = function(msg) end,
@@ -28,7 +38,7 @@ local function Copy(t)
     end
     return result
 end
-rawset(_G, "DeepCopy", Copy)
+Install(_G, "DeepCopy", Copy)
 
 local g_checks = 0
 local function Check(condition, what)
@@ -144,7 +154,7 @@ Check(#demoChecks == 1 and demoChecks[1].severity == "warning", "the checks are 
 ----------------------------------------------------------------------------
 --State: undo, redo and uploads
 
-rawset(_G, "BlockEditor", { UNDO_LIMIT = 100 })
+Install(_G, "BlockEditor", { UNDO_LIMIT = 100 })
 dofile("Block Editor/State.lua")
 
 local uploads = {}
@@ -224,16 +234,24 @@ g_failUpload = true
 Check(state:Save() == 0 and state:IsDirty() and state.failedUploads == 1, "a failed save keeps the change unsaved")
 g_failUpload = false
 Check(state:Save() == 1 and #uploads == 3, "and the next Save sends it")
+local savedCount = #state:Model("a").blocks
 Add()
-state:Discard()
+Add()
+local discardedIds = state:Discard()
 Check(not state:HasUnsaved() and not state:IsDirty() and state.discarded, "Discard drops what is unsaved, so the close writes nothing")
+Check(#state:Model("a").blocks == savedCount and discardedIds[1] == "a", "Discard puts the record back as it was last saved, so an editor left open shows what is kept")
+Check(not state:CanUndo() and not state:CanRedo(), "and empties Undo and Redo: their steps were the discarded edits")
 Add()
 Check(state:HasUnsaved() and state.discarded == nil, "an edit after Discard counts as unsaved again")
-state:Discard()
 state:Undo()
-Check(state:HasUnsaved() and state.discarded == nil, "so does an undo after Discard")
+state:Discard()
+Check(#state:Model("a").blocks == savedCount, "an undone edit is discarded back to the saved state too")
+Add()
 state:Save()
 Check(not state:HasUnsaved(), "and Save writes it")
+Add()
+state:Discard()
+Check(#state:Model("a").blocks == savedCount + 1, "after a Save, Discard goes back to what that Save wrote")
 
 --a record held for "Use theirs / Keep mine" uploads nothing until released,
 --whatever happens meanwhile: edits, undo, redo or a forced upload (closing).

@@ -3,11 +3,21 @@
 --without the app: precedence, error messages, and that printing a parsed formula gives
 --its source back.
 
-rawset(_G, "dmhub", {
+--- Sets a stand-in for something the files under test call. The name goes through
+--- a parameter so the type checker cannot follow it: a literal Install(_G, "DeepCopy", ...)
+--- reads as a second definition of the real helper and changes its type everywhere.
+--- @param target table _G, string or table
+--- @param name string
+--- @param value any
+local function Install(target, name, value)
+    rawset(target, name, value)
+end
+
+Install(_G, "dmhub", {
     GetModLoading = function() return {} end,
     Error = function(msg) error(msg) end,
 })
-rawset(_G, "Block", {})
+Install(_G, "Block", {})
 
 dofile("DMHub Utils/BlockFormula.lua")
 

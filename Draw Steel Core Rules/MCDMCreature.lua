@@ -8085,6 +8085,68 @@ function creature:FinishDeathFromDamage(eventArg, info, note, instadeath, dispat
     end
 end
 
+--A wait on an event (DispatchEventAndWait, a Relentless death) sends it with a wait id
+--and reads its progress from the token, since the triggers may run on another machine.
+--These two say what to wait for and how far it has got; see creature:BeginEventWaitFire.
+
+--The TriggerEvent passes that will run this creature's triggers for the event, keyed as
+--creature:RecordEventWaitPass records them. Local-only triggers run in a pass on this
+--machine, the rest wherever the creature's prompts are answered (creature:DispatchEvent).
+--- @param self creature
+--- @param eventName string
+--- @param info table the event info
+--- @param waitid string
+--- @return table<string, boolean>
+local function ExpectedEventWaitPasses(self, eventName, info, waitid)
+    local targetsOther = info.subject ~= nil
+    local passKeys = {}
+    for _, entry in ipairs(self:GetActiveModifiers()) do
+        if entry.mod:HasTriggeredEvent(self, eventName, targetsOther, "localOnly") then
+            passKeys[waitid .. ":local"] = true
+        end
+        if entry.mod:HasTriggeredEvent(self, eventName, targetsOther, "skipLocal") then
+            passKeys[waitid .. ":main"] = true
+        end
+    end
+    return passKeys
+end
+
+--"done" once every expected pass has run and every trigger it fired has resolved; else
+--"dispatching", "prompt open" or "resolving" (a cast still running). Pass the live
+--properties: a synced write can replace the object the wait started from.
+--- @param props creature
+--- @param waitid string
+--- @param passKeys table<string, boolean> from ExpectedEventWaitPasses
+--- @return string
+local function EventWaitProgress(props, waitid, passKeys)
+    local passes = props:try_get("eventWaitPasses", {})
+    for passKey in pairs(passKeys) do
+        if passes[passKey] == nil then
+            return "dispatching"
+        end
+    end
+
+    local openCards = {}
+    for _, card in pairs(props:GetAvailableTriggers() or {}) do
+        local execSymbols = card:try_get("execSymbols")
+        if type(execSymbols) == "table" and execSymbols.eventwaitfireid ~= nil then
+            openCards[execSymbols.eventwaitfireid] = true
+        end
+    end
+
+    local acks = props:try_get("eventWaitAcks", {})
+    local progress = "done"
+    for fireid, fire in pairs(props:try_get("eventWaitFires", {})) do
+        if type(fire) == "table" and fire.waitid == waitid and acks[fireid] == nil then
+            if openCards[fireid] then
+                return "prompt open"
+            end
+            progress = "resolving"
+        end
+    end
+    return progress
+end
+
 --Relentless ("If X is reduced to 0 Stamina, they can make a free strike before dying. If the
 --target of the free strike is reduced to 0 Stamina, X is reduced to 1 Stamina instead.").
 --The free strike comes from the creature's own zerohitpoints trigger named "Relentless", and
@@ -8130,15 +8192,15 @@ function creature:DeferDeathForRelentless(eventArg, info, note, instadeath)
     --sends later are not mistaken for answers to this wait.
     local deathArg = table.shallow_copy(eventArg)
 
-    --Whichever machine resolves the trigger writes this id to eventWaitAcks when the
-    --cast finishes (or when the prompt is declined), so the wait works across machines.
+    --Each trigger this fires registers on the token and is acknowledged there when it
+    --resolves, on whichever machine runs it (see EventWaitProgress).
     eventArg.eventwaitid = waitid
     eventArg.eventwaitcharid = charid
+    local passKeys = ExpectedEventWaitPasses(self, "zerohitpoints", eventArg, waitid)
     self:DispatchEvent("zerohitpoints", eventArg)
 
     dmhub.Coroutine(function()
         local startTime = dmhub.Time()
-        local acked = false
         local sawActivity = false
         local idleSince = nil
         local outcome = nil
@@ -8151,7 +8213,7 @@ function creature:DeferDeathForRelentless(eventArg, info, note, instadeath)
                 outcome = "survived"
             else
                 local props = tok.properties
-                acked = acked or props:try_get("eventWaitAcks", {})[waitid] ~= nil
+                local progress = EventWaitProgress(props, waitid, passKeys)
 
                 --Busy: a prompt still up, an accepted trigger queued, or a cast by this creature.
                 local busy = ActivatedAbility.TokenHasOtherActiveCasts(tok) or ActivatedAbility.HasDeferredCastFor(tok)
@@ -8170,9 +8232,10 @@ function creature:DeferDeathForRelentless(eventArg, info, note, instadeath)
                     idleSince = nil
                 else
                     idleSince = idleSince or now
-                    if acked and now - idleSince >= 0.5 then
+                    if progress == "done" and now - idleSince >= 0.5 then
                         outcome = "resolved"
-                    elseif (not sawActivity) and now - startTime >= 3 then
+                    elseif (not sawActivity) and progress == "dispatching" and now - startTime >= 3 then
+                        --The pass that runs the triggers never reported back.
                         outcome = "nothing fired"
                     end
                 end
@@ -8656,10 +8719,8 @@ function creature:DispatchEventAndWait(eventName, info, opts)
     -- Check if there are any triggers for this event first
     local mods = self:GetActiveModifiers()
     local hasTrigger = false
-    local modName
     for i, mod in ipairs(mods) do
         if mod.mod:HasTriggeredEvent(self, eventName) then
-            modName = mod.mod.triggeredAbility.name
             hasTrigger = true
             break
         end
@@ -8671,13 +8732,9 @@ function creature:DispatchEventAndWait(eventName, info, opts)
         return
     end
 
-    --The trigger may run on another machine (the event is relayed to the
-    --player controlling this creature), so completion is signalled through the
-    --token rather than a local event: the event carries a wait id, and whichever
-    --client resolves it writes that id to eventWaitAcks (creature:AckEventWait).
-    --Before this, a Director starting a hero's turn waited on a local event the
-    --player's machine fired, never saw it, and the hero's beginturn never
-    --happened (bug report 33XSQWVM).
+    --The triggers may run on the machine of the player who controls this creature,
+    --so the wait is read from the token, not from a local event. The event carries a
+    --wait id; see creature:BeginEventWaitFire.
     local token = dmhub.LookupToken(self)
     local charid = token ~= nil and token.charid or nil
     if charid == nil then
@@ -8718,45 +8775,33 @@ function creature:DispatchEventAndWait(eventName, info, opts)
         return nil
     end
 
-    self:DispatchEvent(eventName, info)
+    --Every trigger must resolve, not just the first card to close. Heroes used to gain
+    --Heroic Resource before a "forgo it" effect such as Gloom Squad's landed: its card
+    --is cleared before its cast runs, and its automatic clean-up of old clones finished first.
+    local passKeys = ExpectedEventWaitPasses(self, eventName, info, waitid)
 
-    --Briefly wait for available triggers to populate
-    coroutine.yield(0.5)
+    self:DispatchEvent(eventName, info)
 
     --A prompt the player is still looking at is waited on indefinitely, as
     --before. Otherwise give up after this long, so a lost acknowledgement costs a
     --delay rather than the whole turn.
     local maxWaitWithoutPrompt = 180
-    local startTime = dmhub.Time()
+    local waitingSince = dmhub.Time()
 
-    local triggerId = nil
     local outcome = nil
     while outcome == nil do
         local props = Props()
+        local progress = props ~= nil and EventWaitProgress(props, waitid, passKeys) or nil
         if props == nil or mod.unloaded then
             outcome = "creature gone"
-        elseif props:try_get("eventWaitAcks", {})[waitid] ~= nil then
-            outcome = "acknowledged"
+        elseif progress == "done" then
+            outcome = "done"
         elseif not TurnStillCurrent() then
             outcome = "turn moved on"
-        else
-            local triggers = props:GetAvailableTriggers() or {}
-            if triggerId ~= nil then
-                --The prompt we were watching has been accepted or dismissed.
-                if triggers[triggerId] == nil then
-                    outcome = "prompt resolved"
-                end
-            else
-                for _, triggerInfo in pairs(triggers) do
-                    if triggerInfo.text == modName then
-                        triggerId = triggerInfo.id
-                        break
-                    end
-                end
-                if triggerId == nil and dmhub.Time() - startTime > maxWaitWithoutPrompt then
-                    outcome = "timed out"
-                end
-            end
+        elseif progress == "prompt open" then
+            waitingSince = dmhub.Time()
+        elseif dmhub.Time() - waitingSince > maxWaitWithoutPrompt then
+            outcome = "timed out while " .. tostring(progress)
         end
 
         if outcome == nil then
@@ -8764,7 +8809,7 @@ function creature:DispatchEventAndWait(eventName, info, opts)
         end
     end
 
-    if outcome ~= "acknowledged" and outcome ~= "prompt resolved" then
+    if outcome ~= "done" then
         printf("EVENTWAIT:: %s on %s stopped waiting: %s", eventName, tostring(token.name), outcome)
     end
 end

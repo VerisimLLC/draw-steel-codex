@@ -6551,6 +6551,8 @@ function creature:PumpRemoteInvokes()
 			if type(activityId) == "string" and type(reactionId) == "string" then
 				self:CompletePendingAIActivityReaction(activityId, reactionId)
 			end
+			--Release a turn start waiting on this trigger too.
+			self:AckEventWait(invoke:try_get("symbols"))
 		end
 	end
 end
@@ -12477,24 +12479,74 @@ end
 
 creature.debugTriggerHandler = false
 
---Acknowledges an event dispatched with DispatchEventAndWait (MCDMCreature.lua),
---which may be waiting on another machine. `context` is the event info or the
---trigger symbols built from it; the wait id and the waiting creature's charid
---ride in it. Only this creature's own triggers answer the wait, so a reaction
---on some other creature cannot end it early. Written to the token so the waiting
---client sees it whichever machine resolved the trigger.
-function creature:AckEventWait(context)
+--A wait on an event (DispatchEventAndWait or a Relentless death, MCDMCreature.lua) may
+--wait on another machine, so it reads its progress from the token: each trigger that
+--fires registers, then is acknowledged when it resolves. Only this creature's own
+--triggers count, never another's reaction.
+
+--The wait id, if `context` (event info or trigger symbols) belongs to a wait on this
+--creature's token. Returns the wait id and the token, or nil.
+--- @param context any
+--- @return string|nil waitid
+--- @return CharacterToken|nil token
+local function EventWaitOnThisToken(self, context)
     if type(context) ~= "table" then
-        return
+        return nil, nil
     end
     local waitid = rawget(context, "eventwaitid")
     local charid = rawget(context, "eventwaitcharid")
     if type(waitid) ~= "string" or type(charid) ~= "string" then
-        return
+        return nil, nil
     end
 
     local token = dmhub.LookupToken(self)
     if token == nil or not token.valid or token.charid ~= charid then
+        return nil, nil
+    end
+    return waitid, token
+end
+
+--Drops entries older than 5 minutes, so these tables stay small. An entry is a
+--timestamp, or a table with one.
+local function PruneEventWaitEntries(entries)
+    for key,entry in pairs(entries) do
+        local timestamp = type(entry) == "table" and entry.timestamp or entry
+        if type(timestamp) ~= "number" or TimestampAgeInSeconds(timestamp) > 300 then
+            entries[key] = nil
+        end
+    end
+end
+
+--A trigger of this creature fired for an event something waits on: give it an id and
+--register it, so the wait holds until it resolves. The id rides in `symbols` (that
+--trigger's own copy) to every machine that runs its prompt or cast.
+--- @param symbols table
+function creature:BeginEventWaitFire(symbols)
+    local waitid, token = EventWaitOnThisToken(self, symbols)
+    if waitid == nil or token == nil then
+        return
+    end
+
+    local fireid = dmhub.GenerateGuid()
+    symbols.eventwaitfireid = fireid
+    token:ModifyProperties{
+        description = "Trigger Fired",
+        undoable = false,
+        execute = function()
+            local fires = self:get_or_add("eventWaitFires", {})
+            PruneEventWaitEntries(fires)
+            fires[fireid] = {waitid = waitid, timestamp = dmhub.serverTimeMilliseconds}
+        end,
+    }
+end
+
+--A trigger registered by BeginEventWaitFire has resolved: its cast finished, or it
+--ended without one (declined, expired, nothing left to target).
+--- @param context any the trigger's symbols
+function creature:AckEventWait(context)
+    local waitid, token = EventWaitOnThisToken(self, context)
+    local fireid = type(context) == "table" and rawget(context, "eventwaitfireid") or nil
+    if waitid == nil or token == nil or type(fireid) ~= "string" then
         return
     end
 
@@ -12502,14 +12554,39 @@ function creature:AckEventWait(context)
         description = "Acknowledge Event",
         undoable = false,
         execute = function()
+            --An ack lives as long as its trigger's entry. Pruned by its own age, it
+            --could vanish while a slow answer to another prompt still holds the wait.
             local acks = self:get_or_add("eventWaitAcks", {})
-            --prune old acknowledgements so the table stays small.
-            for key,timestamp in pairs(acks) do
-                if type(timestamp) ~= "number" or TimestampAgeInSeconds(timestamp) > 300 then
-                    acks[key] = nil
+            local fires = self:try_get("eventWaitFires", {})
+            for ackedid in pairs(acks) do
+                if fires[ackedid] == nil then
+                    acks[ackedid] = nil
                 end
             end
-            acks[waitid] = dmhub.serverTimeMilliseconds
+            acks[fireid] = dmhub.serverTimeMilliseconds
+        end,
+    }
+end
+
+--A pass of TriggerEvent has run this creature's triggers for an event something waits
+--on. Every trigger it fired registered first, so once the waiter sees the pass it
+--knows every trigger it has to wait for. Local-only triggers run in their own pass.
+--- @param info any the event info
+--- @param localFilter nil|string the pass's filter (see TriggerEvent)
+function creature:RecordEventWaitPass(info, localFilter)
+    local waitid, token = EventWaitOnThisToken(self, info)
+    if waitid == nil or token == nil then
+        return
+    end
+
+    local passKey = waitid .. cond(localFilter == "localOnly", ":local", ":main")
+    token:ModifyProperties{
+        description = "Event Triggers Run",
+        undoable = false,
+        execute = function()
+            local passes = self:get_or_add("eventWaitPasses", {})
+            PruneEventWaitEntries(passes)
+            passes[passKey] = dmhub.serverTimeMilliseconds
         end,
     }
 end
@@ -12547,7 +12624,6 @@ function creature:TriggerEvent(eventName, info, alreadyTriggeredOnOthers, localF
 
 	local mods = self:GetActiveModifiers()
 	local result = false
-	local firedBefore = TriggeredAbility.FiredCount()
 
     --Remote (relayed) events always collect the per-ability gate results so
     --the TRIGGERRELAY:: trail shows why a relayed event did or did not prompt.
@@ -12564,14 +12640,9 @@ function creature:TriggerEvent(eventName, info, alreadyTriggeredOnOthers, localF
 		end
 	end
 
-	--A DispatchEventAndWait caller is waiting on this event, and none of this
-	--creature's triggers fired (every one failed a condition or gate), so
-	--nothing will finish to release it: release it now. The "localOnly" pass is
-	--skipped because the relayed "skipLocal" pass still has to run elsewhere.
-	if localFilter ~= "localOnly" and type(info) == "table" and rawget(info, "eventwaitid") ~= nil
-		and TriggeredAbility.FiredCount() == firedBefore then
-		self:AckEventWait(info)
-	end
+	--If a turn start waits on this event, record that this pass is done. The triggers
+	--it fired have registered by now, so the waiter knows what to wait for.
+	self:RecordEventWaitPass(info, localFilter)
 
 	result = self:RemoveOngoingEffectsOnTrigger(eventName, info) or result
 

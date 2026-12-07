@@ -18,18 +18,6 @@ local mod = dmhub.GetModLoading()
 --- @field abilityType? string Legacy ability type id from ActivatedAbility.StandardArgs ("none").
 TriggeredAbility = RegisterGameType("TriggeredAbility", "ActivatedAbility")
 
---How many triggered abilities have got past their gates and fired or prompted.
---creature:TriggerEvent compares it before and after evaluating an event to tell
---whether anything fired at all (CharacterModifier:TriggerEvent returns true even
---when the trigger's condition then fails). Kept in a local, not a field: reading
---an unset field on a game type raises.
-local g_triggersFiredCount = 0
-
---- @return integer
-function TriggeredAbility.FiredCount()
-    return g_triggersFiredCount
-end
-
 TriggeredAbility.categorization = "Triggered Ability"
 TriggeredAbility.despawnBehavior = "remove"
 TriggeredAbility.DespawnBehaviors = {
@@ -1972,8 +1960,11 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 		return
 	end
 
-    --Past every gate: this trigger fires or prompts. See TriggeredAbility.FiredCount.
-    g_triggersFiredCount = g_triggersFiredCount + 1
+    --Past every gate: this trigger fires or prompts. A turn start waiting on this event
+    --holds until the trigger is declined or its cast is done.
+    if rawget(symbols, "eventwaitid") ~= nil then
+        casterToken.properties:BeginEventWaitFire(symbols)
+    end
 
     if argOptions.debugLog then
         argOptions.debugLog[#argOptions.debugLog+1] = {
@@ -2085,6 +2076,15 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 			local function CompleteAIReaction()
 				if aiActivityId ~= nil and casterToken ~= nil and casterToken.valid then
 					casterToken.properties:CompletePendingAIActivityReaction(aiActivityId, guid)
+				end
+			end
+
+			--The prompt ended without a cast (declined, expired, nothing left to target),
+			--so no cast will finish to release what waits on it: release it here.
+			local function EndWithoutCast()
+				CompleteAIReaction()
+				if casterToken ~= nil and casterToken.valid then
+					casterToken.properties:AckEventWait(symbols)
 				end
 			end
 
@@ -2458,7 +2458,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 			if accepted and claimsTurn then
 				if not TriggeredAbility.WaitToClaimTurn(turnWatch) then
 					printf("TRIGGERGUARD:: prompt %s (%s) accepted too late to claim the turn; not cast", tostring(guid), tostring(self.name))
-					CompleteAIReaction()
+					EndWithoutCast()
 					return
 				end
 				if casterToken == nil or not casterToken.valid then
@@ -2502,7 +2502,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 
                 if #removes > 0 and #targets == 0 then
                     --no targets left, so cancel.
-					CompleteAIReaction()
+					EndWithoutCast()
                     return
                 end
 
@@ -2551,13 +2551,9 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 					end)
 				end
 			else
-				CompleteAIReaction()
-				--Declined with nothing to run: release a DispatchEventAndWait or Relentless
-				--death waiting on this event, which no cast will finish now.
-				if casterToken ~= nil and casterToken.valid and casterToken.properties ~= nil
-					and type(symbols) == "table" and rawget(symbols, "eventwaitid") ~= nil then
-					casterToken.properties:AckEventWait(symbols)
-				end
+				--Declined with nothing to run: release a turn start or Relentless death
+				--waiting on this event, which no cast will finish now.
+				EndWithoutCast()
 			end
 		end
 
@@ -2604,9 +2600,9 @@ local function CompleteAIReactionFromOptions(casterToken, argOptions)
 	end
 end
 
---A trigger fired by a DispatchEventAndWait event has finished (or been
---dismissed with On Dismiss behaviors): release the wait, which may be on
---another machine. See creature:AckEventWait.
+--A trigger fired by an event something waits on has finished its cast (or its
+--On Dismiss behaviors), or will never run it: release its part of the wait,
+--which may be on another machine. See creature:AckEventWait.
 local function AckEventWaitFromSymbols(casterToken, symbols)
 	if casterToken ~= nil and casterToken.valid and casterToken.properties ~= nil
 		and type(symbols) == "table" and rawget(symbols, "eventwaitid") ~= nil then
@@ -2702,6 +2698,7 @@ function TriggeredAbility:ExecuteTriggerCast(args)
 			argOptions.complete()
 		end
 		CompleteAIReactionFromOptions(casterToken, argOptions)
+		AckEventWaitFromSymbols(casterToken, symbols)
 		return
 	end
 
@@ -2854,6 +2851,7 @@ function TriggeredAbilityRemoteExecution:Invoke()
 			aiActivityId = self:try_get("aiActivityId", false),
 			aiReactionId = self:try_get("aiReactionId", false),
 		})
+		AckEventWaitFromSymbols(casterToken, self:try_get("symbols"))
 		return false
 	end
 
@@ -2876,6 +2874,7 @@ function TriggeredAbilityRemoteExecution:Invoke()
 			aiActivityId = self:try_get("aiActivityId", false),
 			aiReactionId = self:try_get("aiReactionId", false),
 		})
+		AckEventWaitFromSymbols(casterToken, symbols)
 		return false
 	end
 
@@ -3006,6 +3005,7 @@ function TriggeredAbility.ActivateOrphanedTrigger(casterToken, triggerid)
 	if characterModifier == nil then
 		printf("OrphanTrigger:: could not find triggered ability %s (%s) on the caster; canceling the prompt.", tostring(record.abilityName), tostring(record.abilityGuid))
 		CompleteAIReactionFromOptions(casterToken, aiReactionOptions)
+		AckEventWaitFromSymbols(casterToken, record.execSymbols)
 		return
 	end
 
@@ -3044,12 +3044,14 @@ function TriggeredAbility.ActivateOrphanedTrigger(casterToken, triggerid)
 		if not ok then
 			printf("OrphanTrigger:: failed to reconstruct context for %s: %s", tostring(record.abilityName), tostring(err))
 			CompleteAIReactionFromOptions(casterToken, aiReactionOptions)
+			AckEventWaitFromSymbols(casterToken, record.execSymbols)
 			return
 		end
 
 		if #targets == 0 then
 			printf("OrphanTrigger:: no surviving targets for %s; canceling the prompt.", tostring(record.abilityName))
 			CompleteAIReactionFromOptions(casterToken, aiReactionOptions)
+			AckEventWaitFromSymbols(casterToken, record.execSymbols)
 			return
 		end
 

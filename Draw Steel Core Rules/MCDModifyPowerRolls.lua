@@ -523,25 +523,39 @@ local function AbilityTarget(modifier)
 end
 
 --- Takes edges or banes off a roll text. Each source adds its own count, so the text
---- can read "2d10 + 2 1 edge 1 edge": Ignore Edges/Banes clears every count, and
---- Remove Edge/Bane takes one from the first count above 0.
+--- can read "2d10 + 2 1 bane 1 bane 1 bane".
+--- - ignore clears every count.
+--- - remove counts at most two (a double) and then takes one, so three banes and
+---   Remove Bane leave one bane, not two.
+--- - convert (Edge becomes Bane and the like) takes one from the full count: it replaces
+---   one source's edge or bane, so with three banes the other two still make a double bane.
 --- @param roll string
 --- @param word "edge"|"bane"
---- @param all boolean true clears every count (Ignore), false takes one (Remove)
+--- @param how "ignore"|"remove"|"convert"
 --- @return string
-local function TakeEdgesOrBanes(roll, word, all)
-    local taken = false
-    local result = string.gsub(roll, "(%d+)(%s+" .. word .. ")", function(count, spaceAndWord)
-        local amount = tonumber(count) or 0
-        if all then
-            return "0" .. spaceAndWord
+local function TakeEdgesOrBanes(roll, word, how)
+    local pattern = "(%d+)(%s+" .. word .. ")"
+    local total = 0
+    for count in string.gmatch(roll, pattern) do
+        total = total + (tonumber(count) or 0)
+    end
+    if total == 0 then
+        return roll
+    end
+    local remaining = 0
+    if how == "remove" then
+        remaining = math.min(total, 2) - 1
+    elseif how == "convert" then
+        remaining = total - 1
+    end
+    --The first count holds what remains; every other count becomes 0.
+    local first = true
+    local result = string.gsub(roll, pattern, function(_, spaceAndWord)
+        if first then
+            first = false
+            return tostring(remaining) .. spaceAndWord
         end
-        if not taken and amount > 0 then
-            taken = true
-            return tostring(amount - 1) .. spaceAndWord
-        end
-        --nil keeps this count as it is
-        return nil
+        return "0" .. spaceAndWord
     end)
     return result
 end
@@ -1005,10 +1019,16 @@ CharacterModifier.TypeInfo.power = {
         if modType == nil then
             return roll
         end
+        local how = "convert"
+        if modType.ignore_edges or modType.ignore_banes then
+            how = "ignore"
+        elseif modtype == "remove_edge" or modtype == "remove_bane" then
+            how = "remove"
+        end
         if modType.remove_edge or modType.ignore_edges then
-            roll = TakeEdgesOrBanes(roll, "edge", modType.ignore_edges == true)
+            roll = TakeEdgesOrBanes(roll, "edge", how)
         elseif modType.remove_bane or modType.ignore_banes then
-            roll = TakeEdgesOrBanes(roll, "bane", modType.ignore_banes == true)
+            roll = TakeEdgesOrBanes(roll, "bane", how)
         end
 
         return roll .. " " .. modType.mod

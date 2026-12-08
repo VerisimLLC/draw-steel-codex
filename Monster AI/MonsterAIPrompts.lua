@@ -254,8 +254,8 @@ local function SpeakBeforeFreeStrike(ai, token)
     if dying then
         lines = dyingFreeStrikeSpeech
     end
-    --No cast: this runs inside the cast that raised the prompt, and a Speech cast
-    --waits on triggers held back until that cast ends (SGR7XHNR).
+    --Show the bubble directly. A Speech cast here ran inside the ability that
+    --granted the strike, and the game paused for many seconds before the strike.
     ai:SpeakNow(token, lines, {dying = dying})
     MonsterAI.Sleep(0.5)
 end

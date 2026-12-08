@@ -86,28 +86,31 @@ end
 
 --- True if asking for this token's full sheet would open one for the local
 --- player, so a menu can leave "Character Sheet" out instead of offering a
---- click that is only refused. View access opens a sheet only where one has
---- a read-only mode: the Hero sheet window, or a game mode's own sheet.
+--- click that is only refused. It asks in the order the sheet itself does.
 --- @param token nil|CharacterToken
 --- @return boolean
 function CharacterPanel.CanOpenSheet(token)
     if token == nil then
         return false
     end
-    if not token.valid then
-        --the sheet does not turn these away (see SheetRefused in CharacterSheetFramework.lua).
+    --the sheet still opens for a token with no usable data, and always for
+    --one the player controls, even where a game mode (Encounter of the
+    --Week) reports their own token as view only.
+    if not token.valid or token.canControl then
+        return true
+    end
+    --a game mode's own sheet opens for anyone, whatever their access.
+    if GameHud.CustomInterfaceOwnsSheet(token) then
         return true
     end
     local access = CharacterPanel.TokenAccessLevel(token)
-    if access ~= "view" then
-        return access == "edit"
+    if access == "view" then
+        --only the Hero sheet window has a read-only mode. HeroSheet.lua
+        --(Draw Steel V) loads after this file, hence rawget.
+        local heroSheet = rawget(_G, "HeroSheet")
+        return heroSheet ~= nil and heroSheet.OwnsSheet(token)
     end
-    --HeroSheet.lua (Draw Steel V) loads after this file, hence rawget.
-    local heroSheet = rawget(_G, "HeroSheet")
-    if heroSheet ~= nil and heroSheet.OwnsSheet(token) then
-        return true
-    end
-    return GameHud.CustomInterfaceOwnsSheet(token)
+    return access == "edit"
 end
 
 --Remembers which party folders the local user has collapsed, on a per-user-per-game

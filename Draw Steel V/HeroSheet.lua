@@ -111,10 +111,10 @@ end
 
 --- True for a Hero the sheet's own lists (the switcher, the Windows menu)
 --- leave out: in the lobby, an Encounter of the Week town hero. Listed, it
---- opened here with every edit the town does not allow (R38MVNA4). Lobby
---- only: the tags can travel with an imported Hero, who must still show in
---- a real game.
---- @param token nil|CharacterToken
+--- opened here with every edit the town does not allow. Lobby only: the
+--- town's marks (eotwHero, eotwDraft) can travel with an imported Hero, who
+--- must still show in a real game.
+--- @param token CharacterToken
 --- @return boolean
 function HeroSheet.Unlisted(token)
     return dmhub.isLobbyGame and EotwRoster.IsTownCharacter(token)

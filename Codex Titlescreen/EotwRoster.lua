@@ -359,18 +359,15 @@ end
 --- town hero's working copy (eotwHero) or the town builder's unfinished hero
 --- (eotwDraft). The lobby's own hero lists leave these out, since the town
 --- edits them under its own rules.
---- @param tok nil|CharacterToken
+--- @param tok CharacterToken
 --- @return boolean
 function EotwRoster.IsTownCharacter(tok)
-    if tok == nil then
-        return false
+    if IsTownHero(tok) then
+        return true
     end
-    local result = false
-    pcall(function()
-        local props = tok.properties
-        result = rawget(props, "eotwHero") == true or rawget(props, "eotwDraft") == true
-    end)
-    return result
+    local draft = false
+    pcall(function() draft = rawget(tok.properties, "eotwDraft") == true end)
+    return draft
 end
 
 --- connection + sync --------------------------------------------------------

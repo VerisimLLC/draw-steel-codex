@@ -4773,9 +4773,9 @@ Block.RegisterBehaviorBlock{
         },
     },
     bodies = {
-        { id = "tier1", fits = "tier", label = "11 or lower", sublabel = "tier 1" },
-        { id = "tier2", fits = "tier", label = "12 to 16", sublabel = "tier 2" },
-        { id = "tier3", fits = "tier", label = "17 or higher", sublabel = "tier 3" },
+        { id = "tier1", fits = "tier", label = "Tier 1" },
+        { id = "tier2", fits = "tier", label = "Tier 2" },
+        { id = "tier3", fits = "tier", label = "Tier 3" },
     },
     fits = { "step" },
     order = 10,

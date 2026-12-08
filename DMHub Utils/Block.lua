@@ -904,6 +904,93 @@ function Block.ForKind(blockId, kind)
     return blockId
 end
 
+--- The other blocks a placed block could turn into when moved to a list it does
+--- not fit: its family (the block it is a variant of, and that block's variants).
+--- Only one that keeps every value the author set: a value only the old block
+--- has must still be its default, or the move would lose it. Blocks holding
+--- others never convert.
+--- @param instance BlockInstance
+--- @return BlockDecl[]
+local function ConvertibleTo(instance)
+    local decl = Block.GetBlock(instance.block)
+    if decl == nil or decl.bodies ~= nil then
+        return {}
+    end
+    local rootId = decl.variantOf or decl.id
+    local result = {}
+    for _, other in ipairs(Block.All("block")) do
+        --- @cast other BlockDecl
+        if other.id ~= decl.id and other.bodies == nil and (other.id == rootId or other.variantOf == rootId) then
+            local keepsAll = true
+            for slotId, slot in pairs(decl.slots or {}) do
+                local value = (instance.values or {})[slotId]
+                if (other.slots or {})[slotId] == nil and value ~= nil and not Block.SameValue(value, slot.default) then
+                    keepsAll = false
+                end
+            end
+            if keepsAll then
+                result[#result + 1] = other
+            end
+        end
+    end
+    return result
+end
+
+--- Every kind of list a placed block can be moved into: its own fits, and those
+--- of the blocks it can turn into on the way (a step's damage into a power roll
+--- tier). An empty list means any list.
+--- @param instance BlockInstance
+--- @return string[]
+function Block.MoveFits(instance)
+    local decl = Block.GetBlock(instance.block)
+    if decl == nil or decl.fits == nil or #decl.fits == 0 then
+        return {}
+    end
+    local result = {}
+    local seen = {}
+    local function Add(fits)
+        for _, fit in ipairs(fits or {}) do
+            if not seen[fit] then
+                seen[fit] = true
+                result[#result + 1] = fit
+            end
+        end
+    end
+    Add(decl.fits)
+    for _, other in ipairs(ConvertibleTo(instance)) do
+        Add(other.fits)
+    end
+    return result
+end
+
+--- A placed block as it should be in a list of a kind: itself when it fits,
+--- else a new block of its family that fits, carrying the values they share.
+--- Nil when nothing fits without losing a value (Block.MoveFits offers no such list).
+--- @param instance BlockInstance
+--- @param kind string
+--- @return BlockInstance|nil
+function Block.ConvertForKind(instance, kind)
+    local decl = Block.GetBlock(instance.block)
+    if decl == nil or OwnFit(decl, kind) then
+        return instance
+    end
+    for _, other in ipairs(ConvertibleTo(instance)) do
+        if OwnFit(other, kind) then
+            local converted = Block.Instantiate(other.id)
+            if converted == nil then
+                return nil
+            end
+            for slotId, value in pairs(instance.values or {}) do
+                if (other.slots or {})[slotId] ~= nil then
+                    converted.values[slotId] = DeepCopy(value)
+                end
+            end
+            return converted
+        end
+    end
+    return nil
+end
+
 --- The host that edits a record, or nil when no registered host claims it.
 --- @param record table
 --- @return BlockHost|nil

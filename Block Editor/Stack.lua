@@ -567,6 +567,14 @@ local function Drop(ghost)
                 index = index - 1
             end
             instance = BEState.Remove(model, source.moveUid)
+            --dropped where only its variant fits: it becomes that variant (a step's damage in a tier).
+            if instance ~= nil then
+                instance = Block.ConvertForKind(instance, target.data.kind)
+                if instance == nil then
+                    --raising undoes the step, so the block goes back where it was.
+                    error("the block does not fit there")
+                end
+            end
         else
             instance = Block.Instantiate(Block.ForKind(source.blockId, target.data.kind))
         end
@@ -634,21 +642,35 @@ function BEStack.BeginDrag(row, source)
     }
 
     --a new block also drops where one of its variants fits (it becomes that one);
-    --a block being moved stays itself. A block that names no fits goes in any list:
-    --an empty list says so (Block.FitsList), which its variants' fits must not narrow.
+    --a block being moved may too, when it would keep all its values (Block.MoveFits).
+    --A block that names no fits goes in any list: an empty list says so (Block.FitsList),
+    --which its variants' fits must not narrow.
     local fits = decl.fits or {}
     if source.moveUid == nil and #fits > 0 then
         fits = Block.AllFits(decl)
+    elseif source.moveUid ~= nil then
+        local state = BlockEditor.GetState(controller)
+        local model = state ~= nil and state:Model() or nil
+        local moving = model ~= nil and BEState.FindInstance(model, source.moveUid) or nil
+        if moving ~= nil then
+            fits = Block.MoveFits(moving)
+        end
     end
     local slivers = {}
     controller:FireEventTree("collectSlivers", slivers, fits)
+    --- @type Panel[] gaps that fit but take no drop, so they show no hint either
+    local excluded = {}
     --a block never drops into a list inside itself, however deep: the list
-    --would be taken out along with the block.
+    --would be taken out along with the block. Nor into the gaps just above and
+    --below it, which are where it already is: letting go there changes nothing.
     if source.moveUid ~= nil then
         local inside = { [source.moveUid] = true }
         local state = BlockEditor.GetState(controller)
         local model = state ~= nil and state:Model() or nil
-        local moved = model ~= nil and BEState.FindInstance(model, source.moveUid) or nil
+        local moved, ownList, ownIndex = nil, nil, nil
+        if model ~= nil then
+            moved, ownList, ownIndex = BEState.FindInstance(model, source.moveUid)
+        end
         if moved ~= nil then
             Block.EachInstance({ moved }, function(placed)
                 if placed.uid ~= nil then
@@ -659,8 +681,13 @@ function BEStack.BeginDrag(row, source)
         local allowed = {}
         for _, sliver in ipairs(slivers) do
             local owner = sliver.data.ref.owner
-            if owner == nil or not inside[owner] then
+            local index = sliver.data.index
+            local beside = ownList ~= nil and model ~= nil and (index == ownIndex or index == ownIndex + 1)
+                and BEState.GetList(model, sliver.data.ref) == ownList
+            if (owner == nil or not inside[owner]) and not beside then
                 allowed[#allowed + 1] = sliver
+            else
+                excluded[#excluded + 1] = sliver
             end
         end
         slivers = allowed
@@ -694,6 +721,9 @@ function BEStack.BeginDrag(row, source)
     controller:AddChild(ghost)
     ghost:SetAsLastSibling()
     controller:FireEventTree("dragHint", fits)
+    for _, sliver in ipairs(excluded) do
+        sliver:SetClass("beSliverHint", false)
+    end
     --the block being moved fades, so it reads as the one in hand.
     controller:FireEventTree("dragSource", source.moveUid)
     row:transferDragTo(ghost)

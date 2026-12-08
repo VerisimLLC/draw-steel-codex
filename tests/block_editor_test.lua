@@ -157,6 +157,23 @@ Check(#hitFits == 2 and hitFits[1] == "step" and hitFits[2] == "tier", "a block 
 Check(Block.ForKind("test.hit", "step") == "test.hit" and Block.ForKind("test.hit", "tier") == "test.tierhit", "adding it puts in the version that fits the list")
 Check(Block.ForKind("test.hit", "other") == "test.hit", "a list neither fits keeps the block itself")
 
+--moving a placed block: it may turn into its variant, keeping the values they share,
+--but only when no value it alone has was changed from its default.
+Block.RegisterBlock{ id = "test.zap", family = "step", group = "harm", label = "Zap", sentence = { "Zap" }, fits = { "step" },
+    slots = { amount = { kind = "formula", default = "2" }, who = { kind = "choice", default = "targets" } } }
+Block.RegisterBlock{ id = "test.tierzap", family = "step", group = "harm", label = "Zap", sentence = { "Zap (tier)" }, fits = { "tier" }, variantOf = "test.zap",
+    slots = { amount = { kind = "formula", default = "2" } } }
+local zap = { block = "test.zap", values = { amount = "5", who = "targets" } }
+local zapFits = Block.MoveFits(zap)
+Check(#zapFits == 2 and zapFits[1] == "step" and zapFits[2] == "tier", "a placed block can move where its variant fits")
+local converted = Block.ConvertForKind(zap, "tier")
+Check(converted ~= nil and converted.block == "test.tierzap" and converted.values.amount == "5", "moved into a tier, it becomes the tier version with its amount")
+Check(Block.ConvertForKind(zap, "step") == zap, "moved within the lists it fits, it stays itself")
+local aimed = { block = "test.zap", values = { amount = "5", who = "self" } }
+Check(#Block.MoveFits(aimed) == 1 and Block.ConvertForKind(aimed, "tier") == nil, "a block whose own value would be lost cannot turn into its variant")
+local back = Block.ConvertForKind({ block = "test.tierzap", values = { amount = "7" } }, "step")
+Check(back ~= nil and back.block == "test.zap" and back.values.amount == "7", "a tier version moved out becomes the step again")
+
 --hosts: the first that claims a record edits it.
 Block.RegisterHost{ id = "test.host", tableName = "tests", claims = function(record) return record.kind == "test" end }
 Check(Block.FindHost({ kind = "test" }).id == "test.host", "a host claims its record")

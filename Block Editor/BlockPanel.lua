@@ -64,7 +64,7 @@ end
 --- @param uid string the block being moved
 --- @param fits string[] the kinds of list it goes in (none: any)
 --- @param current BlockInstance[] the list it is in now
---- @return {label: string, ref: BEListRef}[]
+--- @return {label: string, ref: BEListRef, kind: string}[]
 local function MoveTargets(model, hostDecl, uid, fits, current)
     local function Fits(kind)
         return Block.FitsList(fits, kind)
@@ -80,7 +80,7 @@ local function MoveTargets(model, hostDecl, uid, fits, current)
             shown = ok and value == true
         end
         if shown and section.stack ~= nil and Fits(section.fits or BEState.DEFAULT_KIND) and model[section.stack] ~= current then
-            result[#result + 1] = { label = section.title, ref = { field = section.stack } }
+            result[#result + 1] = { label = section.title, ref = { field = section.stack }, kind = section.fits or BEState.DEFAULT_KIND }
         end
     end
     --- Adds every block's inner list, at any depth, that this block could move into.
@@ -98,7 +98,7 @@ local function MoveTargets(model, hostDecl, uid, fits, current)
                         local label = body.label ~= nil
                             and T("blockeditor.menu.move_part", { block = otherDecl.label, part = body.label })
                             or T("blockeditor.menu.move_inside", { block = otherDecl.label })
-                        result[#result + 1] = { label = label, ref = { field = field, owner = other.uid, body = body.id } }
+                        result[#result + 1] = { label = label, ref = { field = field, owner = other.uid, body = body.id }, kind = body.fits }
                     end
                     Walk(list, field)
                 end
@@ -238,14 +238,21 @@ local function OpenBlockMenu(element, uid, label)
     local hostDecl = host ~= nil and host.decl or nil
     if decl ~= nil and model ~= nil then
         local position = 3
-        for _, target in ipairs(MoveTargets(model, hostDecl, uid, decl.fits or {}, list)) do
+        local placed = BEState.FindInstance(model, uid)
+        local moveFits = placed ~= nil and Block.MoveFits(placed) or (decl.fits or {})
+        for _, target in ipairs(MoveTargets(model, hostDecl, uid, moveFits, list)) do
             table.insert(entries, position, {
                 text = T("blockeditor.menu.move_to", { list = target.label }),
                 group = "moveto",
                 click = function()
                     Run(T("blockeditor.change.move", { block = label }), function(changed)
                         local moved = BEState.Remove(changed, uid)
+                        --a list only its variant fits: it becomes that variant (a step's damage in a tier).
                         if moved ~= nil then
+                            moved = Block.ConvertForKind(moved, target.kind)
+                            if moved == nil then
+                                error("the block does not fit there")
+                            end
                             local destination = BEState.GetList(changed, target.ref)
                             --raising undoes the whole step, so the block goes back where it was.
                             if not BEState.Insert(changed, target.ref, #(destination or {}) + 1, moved) then
@@ -513,7 +520,7 @@ function BEBlockPanel.Create(instance, options)
                         end
                     end,
                     gui.Label{ classes = {"beTierName"}, text = body.label, interactable = false },
-                    gui.Label{ classes = {"beTierSub"}, text = body.sublabel or "", interactable = false },
+                    gui.Label{ classes = {"beTierSub", cond(body.sublabel == nil, "collapsed")}, text = body.sublabel or "", interactable = false },
                     addLink,
                 },
                 stack,

@@ -11,6 +11,18 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/../tools/team-notes/notes.py\"; [ -f \"$f\" ] && python \"$f\" hook; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

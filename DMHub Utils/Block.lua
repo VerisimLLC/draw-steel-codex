@@ -70,7 +70,7 @@ local mod = dmhub.GetModLoading()
 --- @field claims? string[] the behaviour typeNames this block may read (others are never offered to it)
 --- @field read? fun(behavior: table, ctx: BlockContext): table|nil, table<string, BlockInstance[]>|nil the block's slot values for a saved behaviour, and the lists in its bodies; nil when it cannot show this one (it then opens as an Advanced block)
 --- @field write? fun(values: table, saved: table|nil, ctx: BlockContext, bodies: table<string, BlockInstance[]>): table a behaviour for the values and bodies; saved is a copy of the behaviour it was read from (keep every field the block does not claim), nil for a new block
---- @field tier? BlockTierInfo set on a block that shows one part of a text its game system saves whole (a power roll tier); the host reads and writes it, not the block
+--- @field tier? table set on a block that shows one part of a text its game system saves whole (a power roll tier); the host reads and writes it, not the block. The game system that reads it defines its shape
 --- @field stub? boolean a placeholder with no record reading or writing yet
 --- @field unread? boolean holds saved words or data no block reads yet, kept as written (counted by /blockroundtrip as not read)
 --- @field split? BlockSplit a block whose options hold steps and save as record fields
@@ -114,6 +114,8 @@ local mod = dmhub.GetModLoading()
 --- @field rows? {left: string, right: string, leftIcon?: string, rightIcon?: string, bold?: boolean}[] two-column lines under the title
 --- @field roll? string the power roll line ("Power Roll + Might:")
 --- @field tiers? {parts: (string|{chip?: string, box?: string})[]}[] one per tier; a chip is a shaded characteristic letter, a box an outlined phrase (a potency, "M<WEAK")
+--- @field tierMarks? string[] the mark drawn beside each tier, in order; the tier's number when absent
+--- @field tierMarkFont? string the font tierMarks are drawn in (a glyph font); the card's own font when absent
 --- @field effect? {label: string, text: string} one paragraph (paragraphs wins when both are given)
 --- @field paragraphs? {label?: string, text: string}[] the effect as the book prints it: each its own paragraph, the label bold ("Effect:", "Strained:")
 
@@ -707,16 +709,16 @@ function Block.All(kind)
         end
     end
     local sequence = g_sequence[kind]
-    table.sort(list, function(a, b)
-        local orderA, orderB = a.order or 1000, b.order or 1000
-        if orderA ~= orderB then
-            return orderA < orderB
+    table.sort(list, function(first, second)
+        local firstOrder, secondOrder = first.order or 1000, second.order or 1000
+        if firstOrder ~= secondOrder then
+            return firstOrder < secondOrder
         end
-        local seqA, seqB = sequence[a.id] or math.huge, sequence[b.id] or math.huge
-        if seqA ~= seqB then
-            return seqA < seqB
+        local firstSequence, secondSequence = sequence[first.id] or math.huge, sequence[second.id] or math.huge
+        if firstSequence ~= secondSequence then
+            return firstSequence < secondSequence
         end
-        return a.id < b.id
+        return first.id < second.id
     end)
     g_lists[kind] = list
     return list
@@ -776,15 +778,7 @@ end
 --- @return boolean
 local function OwnFit(decl, kind)
     local fits = decl.fits or {}
-    if #fits == 0 then
-        return true
-    end
-    for _, fit in ipairs(fits) do
-        if fit == kind then
-            return true
-        end
-    end
-    return false
+    return #fits == 0 or table.contains(fits, kind)
 end
 
 --- Every kind of list a block goes in, its variants' (BlockDecl.variantOf) included.
@@ -809,6 +803,86 @@ function Block.AllFits(decl)
         end
     end
     return result
+end
+
+--- Whether a block can go in a list of a kind: by its own fits, or through one of
+--- its variants. A block that lists no fits goes in any list.
+--- @param decl BlockDecl
+--- @param kind string
+--- @return boolean
+function Block.Fits(decl, kind)
+    if OwnFit(decl, kind) then
+        return true
+    end
+    for _, other in ipairs(Block.All("block")) do
+        --- @cast other BlockDecl
+        if other.variantOf == decl.id and OwnFit(other, kind) then
+            return true
+        end
+    end
+    return false
+end
+
+--- Whether a list of fits (a block's own, or what a drag carries) takes a kind;
+--- an empty list takes any.
+--- @param fits string[]
+--- @param kind string
+--- @return boolean
+function Block.FitsList(fits, kind)
+    return #fits == 0 or table.contains(fits, kind)
+end
+
+--- The body lists of a placed block in a fixed order: its declaration's bodies
+--- first, then any others by id, so a walk visits them the same way every time.
+--- @param instance BlockInstance
+--- @return BlockInstance[][]
+function Block.BodiesInOrder(instance)
+    local result = {}
+    local bodies = instance.bodies
+    if bodies == nil then
+        return result
+    end
+    local seen = {}
+    local decl = Block.GetBlock(instance.block)
+    for _, body in ipairs(decl ~= nil and decl.bodies or {}) do
+        if bodies[body.id] ~= nil then
+            seen[body.id] = true
+            result[#result + 1] = bodies[body.id]
+        end
+    end
+    local rest = {}
+    for bodyId in pairs(bodies) do
+        if not seen[bodyId] then
+            rest[#rest + 1] = bodyId
+        end
+    end
+    table.sort(rest)
+    for _, bodyId in ipairs(rest) do
+        result[#result + 1] = bodies[bodyId]
+    end
+    return result
+end
+
+--- Visits every placed block in a list and in the blocks inside it, depth first.
+--- Stops as soon as visit returns something other than nil, and returns that.
+--- @param list BlockInstance[]|nil
+--- @param visit fun(instance: BlockInstance, list: BlockInstance[], index: integer): any
+--- @return any
+function Block.EachInstance(list, visit)
+    local items = list or {}
+    for index, instance in ipairs(items) do
+        local result = visit(instance, items, index)
+        if result ~= nil then
+            return result
+        end
+        for _, body in ipairs(Block.BodiesInOrder(instance)) do
+            result = Block.EachInstance(body, visit)
+            if result ~= nil then
+                return result
+            end
+        end
+    end
+    return nil
 end
 
 --- The block to put in a list of a kind when the author adds blockId: the block
@@ -884,26 +958,33 @@ end
 --- values always give the same string. Strings are quoted, so a string that
 --- contains "," or "=" can never read as two entries.
 --- @param value any
+--- @param special? fun(value: table): string|nil gives its own string for a table it recognises (nil: the usual one), at any depth
 --- @return string
-local function Signature(value)
+local function Signature(value, special)
     if type(value) == "string" then
         return string.format("%q", value)
     end
     if type(value) ~= "table" then
         return type(value) .. ":" .. tostring(value)
     end
+    if special ~= nil then
+        local own = special(value)
+        if own ~= nil then
+            return own
+        end
+    end
     --- @type table<string, any> each key's own signature -> its value
     local byKey = {}
     local keys = {}
     for key, item in pairs(value) do
-        local keySignature = Signature(key)
+        local keySignature = Signature(key, special)
         byKey[keySignature] = item
         keys[#keys + 1] = keySignature
     end
     table.sort(keys)
     local parts = {}
     for i, keySignature in ipairs(keys) do
-        parts[i] = keySignature .. "=" .. Signature(byKey[keySignature])
+        parts[i] = keySignature .. "=" .. Signature(byKey[keySignature], special)
     end
     return "{" .. table.concat(parts, ",") .. "}"
 end
@@ -934,9 +1015,10 @@ end
 
 --- A stable string for a plain value (tables by sorted keys).
 --- @param value any
+--- @param special? fun(value: table): string|nil gives its own string for a table it recognises (nil: the usual one), at any depth
 --- @return string
-function Block.ValueSignature(value)
-    return Signature(value)
+function Block.ValueSignature(value, special)
+    return Signature(value, special)
 end
 
 --- What a placed block shows: its block, values and (in order) the blocks in
@@ -1081,27 +1163,19 @@ end
 -- under white text, with a Phosphor glyph the codex ships (phosphor/<glyph>.png).
 ----------------------------------------------------------------------------
 
-Block.RegisterGroup{ id = "stats", text = "Stats", color = "#3c5fa8", glyph = "gauge", order = 10, desc = "Change a stat, characteristics, speed." }
 Block.RegisterGroup{ id = "movement", text = "Movement", color = "#3c5fa8", glyph = "footprints-fill", order = 20, desc = "Move a creature." }
 Block.RegisterGroup{ id = "rolls", text = "Rolls and roll changes", color = "#7d4aa3", glyph = "dice-six", order = 30, desc = "Rolls, and changes to a roll." }
-Block.RegisterGroup{ id = "defences", text = "Defences", color = "#2f6f6a", glyph = "shield", order = 40, desc = "Immunity, weakness, condition immunity." }
 Block.RegisterGroup{ id = "abilities", text = "Abilities", color = "#8b5434", glyph = "lightning", order = 50, desc = "Gain an ability, use a new ability." }
 Block.RegisterGroup{ id = "areas", text = "Areas", color = "#8b5434", glyph = "polygon", order = 60, desc = "Auras, summons." }
-Block.RegisterGroup{ id = "skills", text = "Skills, perks and languages", color = "#5d6a1c", glyph = "book-open", order = 70, desc = "Skills, perks, languages." }
-Block.RegisterGroup{ id = "resources", text = "Class and resources", color = "#8a6a20", glyph = "coin", order = 80, desc = "Resources, gains, kits, reminders." }
+Block.RegisterGroup{ id = "resources", text = "Class and resources", color = "#8a6a20", glyph = "coin", order = 80, desc = "Resources, gains, reminders." }
 Block.RegisterGroup{ id = "logic", text = "Logic", color = "#a8501d", glyph = "arrow-elbow-right-down-bold", order = 90, desc = "Only if, choose one when used, remember." }
-Block.RegisterGroup{ id = "choices", text = "Choices", color = "#3d7a3a", glyph = "list-bullets", order = 100, desc = "The player picks." }
 Block.RegisterGroup{ id = "harm", text = "Harm", color = "#a8343f", glyph = "sword", order = 110, desc = "Damage." }
 Block.RegisterGroup{ id = "conditions", text = "Conditions", color = "#8e3f86", glyph = "lock-simple", order = 120, desc = "Apply a condition, forced movement." }
 Block.RegisterGroup{ id = "effects", text = "Effects", color = "#2b6f86", glyph = "sparkle", order = 130, desc = "Ongoing effects." }
 Block.RegisterGroup{ id = "help", text = "Help", color = "#277057", glyph = "heart", order = 140, desc = "Heal, end effects." }
 Block.RegisterGroup{ id = "tests", text = "Requirements", color = "#4d6a8a", glyph = "check-square", order = 160, desc = "Requirement blocks: yes/no checks such as \"the target is prone\"." }
 Block.RegisterGroup{ id = "numbers", text = "Numbers", color = "#357a4d", glyph = "plus-minus", order = 170, desc = "Value pieces." }
-Block.RegisterGroup{ id = "growing", text = "Growing tables", color = "#8f3a2e", glyph = "stack-plus", order = 180, desc = "Rows unlocked by resource and level." }
-Block.RegisterGroup{ id = "recipes", text = "Your recipes", color = "#7a4f8f", glyph = "star", order = 190, desc = "Saved features." }
 Block.RegisterGroup{ id = "display", text = "Display", color = "#6b6258", glyph = "eye", order = 200, desc = "Card text the game does not apply." }
-Block.RegisterGroup{ id = "scripts", text = "Scripts", color = "#55524c", glyph = "code", order = 210, desc = "Scripts." }
-Block.RegisterGroup{ id = "unique", text = "Unique", color = "#6a5a3c", glyph = "diamond", order = 220, desc = "One-offs." }
 Block.RegisterGroup{ id = "advanced", text = "Advanced", color = "#5b564e", glyph = "gear-six-fill", order = 230, desc = "Records no block shows." }
 --Header lines never move and have no glyph.
 Block.RegisterGroup{ id = "header", text = "Header lines", color = "#3b4757", order = 240, desc = "Fixed \"what it is\" lines." }

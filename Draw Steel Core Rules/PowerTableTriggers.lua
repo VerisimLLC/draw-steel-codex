@@ -194,7 +194,7 @@ end
 
 --- What the Edit Ability dialog is given for a power roll trigger, in place of an ability:
 --- the two things the dialog asks of what it edits.
---- @class PowerRollTriggerDialogItem : ActivatedAbility
+--- @class PowerRollTriggerDialogItem
 --- @field name string the trigger's name, read live
 --- @field GenerateEditor fun(self: PowerRollTriggerDialogItem, options: table): Panel
 

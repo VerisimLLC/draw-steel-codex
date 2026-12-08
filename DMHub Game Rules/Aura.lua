@@ -2476,6 +2476,20 @@ end
 --wording. Off by default so no existing ability changes behavior.
 ActivatedAbilityAuraBehavior.replacePrevious = false
 
+--How long a placed aura lasts (the behavior's duration field), shared by the
+--Advanced editor's dropdown and the Block Editor's "duration" slot.
+ActivatedAbilityAuraBehavior.durationOptions = {
+    { id = "none", text = "Indefinite" },
+    { id = "endcast", text = "Until Ability Ends" },
+    { id = "endturn", text = "Until End of Turn" },
+    { id = "nextturn", text = "Until Start of Next Turn" },
+    { id = "endnextturn", text = "Until End of Next Turn" },
+    { id = "endround", text = "Until End of Round" },
+    { id = "endnextround", text = "Until End of Next Round" },
+    { id = "eoe", text = "Until End of Encounter" },
+    { id = "persistence", text = "While Persisting" },
+}
+
 --- Removes auras this caster previously placed with this same ability.
 --- Matches on both the ability guid stamped at placement time and the caster id:
 --- the ability guid keeps one aura ability from purging a different one, and the
@@ -4043,17 +4057,18 @@ Block.RegisterBehaviorBlock{
         duration = {
             kind = "choice",
             default = "none",
-            options = {
-                { id = "none", text = "with no end" },
-                { id = "endcast", text = "until the ability ends" },
-                { id = "endturn", text = "until the end of the turn" },
-                { id = "nextturn", text = "until the start of your next turn" },
-                { id = "endnextturn", text = "until the end of your next turn" },
-                { id = "endround", text = "until the end of the round" },
-                { id = "endnextround", text = "until the end of the next round" },
-                { id = "eoe", text = "until the end of the encounter" },
-                { id = "persistence", text = "while you persist it" },
-            },
+            --the type's own list, reworded to read in the sentence.
+            options = Block.WordedOptions(ActivatedAbilityAuraBehavior.durationOptions, {
+                none = "with no end",
+                endcast = "until the ability ends",
+                endturn = "until the end of the turn",
+                nextturn = "until the start of your next turn",
+                endnextturn = "until the end of your next turn",
+                endround = "until the end of the round",
+                endnextround = "until the end of the next round",
+                eoe = "until the end of the encounter",
+                persistence = "while you persist it",
+            }),
         },
     },
     fits = { "step" },

@@ -37,28 +37,28 @@ local mod = dmhub.GetModLoading()
 --- @field writeBodies? fun(behavior: table, bodies: table<string, BlockInstance[]>, ctx: BlockContext) writes its bodies back into the behaviour
 
 --- Whether two plain values are equal (tables compared deeply).
---- @param a any
---- @param b any
+--- @param first any
+--- @param second any
 --- @return boolean
-local function Same(a, b)
-    if type(a) == "table" and type(b) == "table" then
-        return Block.ValueSignature(a) == Block.ValueSignature(b)
+local function Same(first, second)
+    if type(first) == "table" and type(second) == "table" then
+        return dmhub.DeepEqual(first, second)
     end
-    return a == b
+    return first == second
 end
 
 --- Whether a slot's new value is the one saved: formula slots compare by
 --- meaning (Block.SameFormula), so "Might*2" retyped as "Might * 2" keeps the
 --- saved spelling.
 --- @param slot BlockSlot|nil
---- @param a any
---- @param b any
+--- @param first any
+--- @param second any
 --- @return boolean
-local function SameSlotValue(slot, a, b)
-    if slot ~= nil and slot.kind == "formula" and type(a) == "string" and type(b) == "string" and Block.SameFormula ~= nil then
-        return Block.SameFormula(a, b)
+local function SameSlotValue(slot, first, second)
+    if slot ~= nil and slot.kind == "formula" and type(first) == "string" and type(second) == "string" and Block.SameFormula ~= nil then
+        return Block.SameFormula(first, second)
     end
-    return Same(a, b)
+    return Same(first, second)
 end
 
 --- A slot's value for a behaviour.
@@ -303,12 +303,12 @@ function Block.TableOptions(tableName, none, groups)
                 result[#result + 1] = option
             end
         end
-        table.sort(result, function(a, b)
-            local rankA, rankB = rank[a] or 0, rank[b] or 0
-            if rankA ~= rankB then
-                return rankA < rankB
+        table.sort(result, function(first, second)
+            local firstRank, secondRank = rank[first] or 0, rank[second] or 0
+            if firstRank ~= secondRank then
+                return firstRank < secondRank
             end
-            return a.text < b.text
+            return first.text < second.text
         end)
         if none ~= nil then
             table.insert(result, 1, none)

@@ -953,7 +953,7 @@ Block.RegisterBehaviorBlock{
     group = "resources",
     label = "Gain or spend a resource",
     desc = "Gain or spend one of a creature's resources.",
-    search = "cost pay lose refund victories",
+    search = "cost pay lose refund",
     sentence = { { slot = "mode" }, " ", { slot = "quantity" }, " ", { slot = "resource" }, " for ", { slot = "who" } },
     slots = {
         mode = { kind = "choice", default = "replenish", options = { { id = "replenish", text = "Gain" }, { id = "expend", text = "Spend" } } },

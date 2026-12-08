@@ -1115,8 +1115,10 @@ function ActivatedAbility:RenderVariesWithDifferentModes()
 end
 
 --- The author's own wording for one line of the ability card, typed over in the
---- ability editor (keys: category, keywords, action, roll, tier1-3). Display only:
---- nothing in play reads it. nil when the line shows the generated words.
+--- ability editor (keys: category, keywords, action, roll, tier1-3). It changes
+--- only the words: players see this text on the card in play, but rolls and
+--- effects still use the ability's real settings and tiers, so the two can
+--- disagree. nil when the line shows the generated words.
 --- @param key string
 --- @return string|nil
 function ActivatedAbility:CardTextOverride(key)
@@ -3851,11 +3853,12 @@ function ActivatedAbility:DescribeRange(castingCreature, sys)
 
     local result = MeasurementSystem.NativeToDisplayString(range, sys)
 
-    --with nobody casting it (compendium, editor) a formula range has no number yet:
-    --show the formula itself, as the override text does, not a made-up 1.
+    --With nobody casting it (compendium, editor) only a plain number (or "touch")
+    --has a value; anything else ("Reach + 1", "1 + Reach") shows as written, as the
+    --override text does, rather than a number guessed from it.
     local formula = self.range
     if castingCreature == nil and self:try_get("_tmp_boundCaster") == nil and type(formula) == "string"
-        and string.find(formula, "%S") ~= nil and tonumber(formula) == nil and string.find(formula, "^%d") == nil
+        and string.find(formula, "%S") ~= nil and tonumber(formula) == nil
         and string.lower(formula) ~= "touch" then
         result = formula
     end

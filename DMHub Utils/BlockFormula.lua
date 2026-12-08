@@ -20,30 +20,30 @@ local mod = dmhub.GetModLoading()
  prose; this one does not depend on it.
 ]]
 
---- One node of a parsed formula. Which fields are set depends on k:
----  num, dice, str, param: v (the text; a str without its quotes, a param without << >>)
+--- One node of a parsed formula. Which fields are set depends on kind:
+---  num, dice, str, param: value (the text; a str without its quotes, a param without << >>)
 ---  id: path (the dotted names, "Self.Maximum Stamina" is {"Self", "Maximum Stamina"})
 ---  call: path, args (Target.PassesPotency("M", 2))
 ---  field: of (a call node), name (a field read after a call: Count(x).Total)
----  bin: op ("+", "-", "*", "/"), l, r; unary = true for a leading minus (l is then num 0)
----  cmp: op (">=", "<=", "~=", "=", "<", ">"), l, r
----  and, or: l, r
----  not: a
----  has, is: l, r, neg (true for "is not" / "has not")
----  when: v, c, e (v when c else e; e is nil without an else)
+---  bin: op ("+", "-", "*", "/"), left, right; unary = true for a leading minus (left is then num 0)
+---  cmp: op (">=", "<=", "~=", "=", "<", ">"), left, right
+---  and, or: left, right
+---  not: operand (the node it negates)
+---  has, is: left, right, neg (true for "is not" / "has not")
+---  when: value, condition, elseValue (value when condition else elseValue; elseValue is nil without an else)
 --- @class BlockFormulaNode
---- @field k string
---- @field v? string|BlockFormulaNode
+--- @field kind string
+--- @field value? string|BlockFormulaNode
 --- @field path? string[]
 --- @field args? BlockFormulaNode[]
 --- @field of? BlockFormulaNode
 --- @field name? string
 --- @field op? string
---- @field l? BlockFormulaNode
---- @field r? BlockFormulaNode
---- @field a? BlockFormulaNode
---- @field c? BlockFormulaNode
---- @field e? BlockFormulaNode
+--- @field left? BlockFormulaNode
+--- @field right? BlockFormulaNode
+--- @field operand? BlockFormulaNode
+--- @field condition? BlockFormulaNode
+--- @field elseValue? BlockFormulaNode
 --- @field neg? boolean
 --- @field unary? boolean
 --- @field parens? integer how many ( ) the author wrapped it in; printed back as written
@@ -193,7 +193,7 @@ local function Parse(src)
         local left = WhenExpr()
         while IsOp("+") or IsOp("-") do
             local operator = Take().v
-            left = { k = "bin", op = operator, l = left, r = WhenExpr() }
+            left = { kind = "bin", op = operator, left = left, right = WhenExpr() }
         end
         return left
     end
@@ -202,11 +202,11 @@ local function Parse(src)
     WhenExpr = function()
         local value = Logic()
         if IsKw("when") then
-            local node = { k = "when", v = value, kwText = KeywordText(Take()) }
-            node.c = Logic()
+            local node = { kind = "when", value = value, kwText = KeywordText(Take()) }
+            node.condition = Logic()
             if IsKw("else") then
                 node.elseText = KeywordText(Take())
-                node.e = WhenExpr()
+                node.elseValue = WhenExpr()
             end
             value = node
         end
@@ -217,7 +217,7 @@ local function Parse(src)
         local left = Compare()
         while IsKw("and") or IsKw("or") do
             local token = Take()
-            left = { k = token.v, l = left, r = Compare(), kwText = KeywordText(token) }
+            left = { kind = token.v, left = left, right = Compare(), kwText = KeywordText(token) }
         end
         return left
     end
@@ -225,13 +225,13 @@ local function Parse(src)
     Compare = function()
         if IsKw("not") then
             local token = Take()
-            return { k = "not", a = Compare(), kwText = KeywordText(token) }
+            return { kind = "not", operand = Compare(), kwText = KeywordText(token) }
         end
         local left = Multiply()
         local token = Peek()
         if token ~= nil and token.t == "op" and (token.v == ">=" or token.v == "<=" or token.v == ">" or token.v == "<" or token.v == "=" or token.v == "~=") then
             Take()
-            local node = { k = "cmp", op = token.v, l = left, r = Multiply() }
+            local node = { kind = "cmp", op = token.v, left = left, right = Multiply() }
             if token.src ~= token.v then
                 node.opText = token.src
             end
@@ -244,7 +244,7 @@ local function Parse(src)
         local left = IsHas()
         while IsOp("*") or IsOp("/") do
             local operator = Take().v
-            left = { k = "bin", op = operator, l = left, r = IsHas() }
+            left = { kind = "bin", op = operator, left = left, right = IsHas() }
         end
         return left
     end
@@ -253,12 +253,12 @@ local function Parse(src)
         local left = Unary()
         if IsKw("has") or IsKw("is") then
             local token = Take()
-            local node = { k = token.v, neg = false, l = left, kwText = KeywordText(token) }
+            local node = { kind = token.v, neg = false, left = left, kwText = KeywordText(token) }
             if IsKw("not") then
                 node.notText = KeywordText(Take())
                 node.neg = true
             end
-            node.r = Unary()
+            node.right = Unary()
             left = node
         end
         return left
@@ -267,7 +267,7 @@ local function Parse(src)
     Unary = function()
         if IsOp("-") then
             Take()
-            return { k = "bin", op = "-", unary = true, l = { k = "num", v = "0" }, r = Unary() }
+            return { kind = "bin", op = "-", unary = true, left = { kind = "num", value = "0" }, right = Unary() }
         end
         return Primary()
     end
@@ -287,7 +287,7 @@ local function Parse(src)
             Fail("The formula ends too early")
         end
         if token.t == "num" or token.t == "dice" or token.t == "str" or token.t == "param" then
-            return { k = token.t, v = token.v }
+            return { kind = token.t, value = token.v }
         end
         if token.t == "op" and token.v == "(" then
             local inner = Add()
@@ -318,14 +318,14 @@ local function Parse(src)
                     Fail("A ( is not closed")
                 end
                 Take()
-                local node = { k = "call", path = path, args = args }
+                local node = { kind = "call", path = path, args = args }
                 while IsOp(".") do
                     Take()
-                    node = { k = "field", of = node, name = NameAfterDot() }
+                    node = { kind = "field", of = node, name = NameAfterDot() }
                 end
                 return node
             end
-            return { k = "id", path = path }
+            return { kind = "id", path = path }
         end
         if token.t == "kw" then
             Fail("Unexpected word '" .. token.v .. "'. Names containing has, is, not, and, or are read as operators; write them without spaces (HasAttacker)")
@@ -349,7 +349,7 @@ local function Precedence(node, canonical)
     if (not canonical) and (node.parens or 0) > 0 then
         return 10
     end
-    local kind = node.k
+    local kind = node.kind
     if kind == "bin" then
         if node.unary then
             return 8
@@ -406,15 +406,15 @@ end
 --- @param canonical? boolean
 --- @return string
 Print = function(node, canonical)
-    local kind = node.k
+    local kind = node.kind
     --- @type string
     local text
     if kind == "num" or kind == "dice" then
-        text = node.v --[[@as string]]
+        text = node.value --[[@as string]]
     elseif kind == "str" then
-        text = '"' .. node.v .. '"'
+        text = '"' .. node.value .. '"'
     elseif kind == "param" then
-        text = "<<" .. node.v .. ">>"
+        text = "<<" .. node.value .. ">>"
     elseif kind == "id" then
         text = Path(node.path, canonical)
     elseif kind == "call" then
@@ -426,26 +426,26 @@ Print = function(node, canonical)
     elseif kind == "field" then
         text = Print(node.of, canonical) .. "." .. Name(node.name, canonical)
     elseif kind == "bin" and node.unary then
-        text = "-" .. Child(node.r, 8, canonical)
+        text = "-" .. Child(node.right, 8, canonical)
     elseif kind == "bin" then
         local own = Precedence(node, true)
-        text = Child(node.l, own, canonical) .. " " .. node.op .. " " .. Child(node.r, own + 1, canonical)
+        text = Child(node.left, own, canonical) .. " " .. node.op .. " " .. Child(node.right, own + 1, canonical)
     elseif kind == "cmp" then
-        text = Child(node.l, 6, canonical) .. " " .. Word(node.opText, node.op, canonical) .. " " .. Child(node.r, 6, canonical)
+        text = Child(node.left, 6, canonical) .. " " .. Word(node.opText, node.op, canonical) .. " " .. Child(node.right, 6, canonical)
     elseif kind == "and" or kind == "or" then
-        text = Child(node.l, 4, canonical) .. " " .. Word(node.kwText, kind, canonical) .. " " .. Child(node.r, 5, canonical)
+        text = Child(node.left, 4, canonical) .. " " .. Word(node.kwText, kind, canonical) .. " " .. Child(node.right, 5, canonical)
     elseif kind == "not" then
-        text = Word(node.kwText, "not", canonical) .. " " .. Child(node.a, 5, canonical)
+        text = Word(node.kwText, "not", canonical) .. " " .. Child(node.operand, 5, canonical)
     elseif kind == "has" or kind == "is" then
-        text = Child(node.l, 8, canonical) .. " " .. Word(node.kwText, kind, canonical)
+        text = Child(node.left, 8, canonical) .. " " .. Word(node.kwText, kind, canonical)
         if node.neg then
             text = text .. " " .. Word(node.notText, "not", canonical)
         end
-        text = text .. " " .. Child(node.r, 8, canonical)
+        text = text .. " " .. Child(node.right, 8, canonical)
     elseif kind == "when" then
-        text = Child(node.v, 4, canonical) .. " " .. Word(node.kwText, "when", canonical) .. " " .. Child(node.c, 4, canonical)
-        if node.e ~= nil then
-            text = text .. " " .. Word(node.elseText, "else", canonical) .. " " .. Child(node.e, 3, canonical)
+        text = Child(node.value, 4, canonical) .. " " .. Word(node.kwText, "when", canonical) .. " " .. Child(node.condition, 4, canonical)
+        if node.elseValue ~= nil then
+            text = text .. " " .. Word(node.elseText, "else", canonical) .. " " .. Child(node.elseValue, 3, canonical)
         end
     else
         text = "?"
@@ -523,15 +523,15 @@ end
 
 --- Whether two formulas mean the same ("Might*2" and "Might * 2"); texts that
 --- are not formulas must match exactly.
---- @param a any
---- @param b any
+--- @param first any
+--- @param second any
 --- @return boolean
-function Block.SameFormula(a, b)
-    if a == b then
+function Block.SameFormula(first, second)
+    if first == second then
         return true
     end
-    local canonicalA, canonicalB = Block.FormulaCanonical(a), Block.FormulaCanonical(b)
-    return canonicalA ~= nil and canonicalA == canonicalB
+    local firstCanonical, secondCanonical = Block.FormulaCanonical(first), Block.FormulaCanonical(second)
+    return firstCanonical ~= nil and firstCanonical == secondCanonical
 end
 
 --- A roll of dice plus something ("2d10 + Might", "2d10 + Might or Agility"),
@@ -544,16 +544,16 @@ function Block.SplitRoll(text)
         return nil, nil, nil
     end
     local ast = Block.ParseFormula(text)
-    if ast == nil or ast.k ~= "bin" or ast.op ~= "+" or ast.unary or ast.parens then
+    if ast == nil or ast.kind ~= "bin" or ast.op ~= "+" or ast.unary or ast.parens then
         return nil, nil, nil
     end
-    local dice, added = ast.l, ast.r
-    if dice == nil or dice.k ~= "dice" or added == nil then
+    local dice, added = ast.left, ast.right
+    if dice == nil or dice.kind ~= "dice" or added == nil then
         return nil, nil, nil
     end
     local name = nil
-    if added.k == "id" and added.path ~= nil and #added.path == 1 and not added.parens then
+    if added.kind == "id" and added.path ~= nil and #added.path == 1 and not added.parens then
         name = added.path[1]
     end
-    return tostring(dice.v), Block.PrintFormula(added), name
+    return tostring(dice.value), Block.PrintFormula(added), name
 end

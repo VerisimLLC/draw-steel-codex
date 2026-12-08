@@ -105,7 +105,7 @@ local WHO = {
 
 --- The record kind a trigger modifier is: "ta" (triggered ability), "prt"
 --- (power roll trigger) or nil (not a trigger).
---- @param record table
+--- @param record CharacterModifier
 --- @return string|nil
 function TriggerBlocks.Kind(record)
     local behavior = nil
@@ -248,7 +248,7 @@ end
 
 --- The inner ability holding a trigger's steps: the triggered ability, or a power
 --- roll trigger's follow-up (nil while it has none, or it is switched off).
---- @param record table
+--- @param record CharacterModifier
 --- @return table|nil
 function TriggerBlocks.Inner(record)
     if TriggerBlocks.Kind(record) == "ta" then
@@ -274,7 +274,7 @@ local g_pendingAffects = setmetatable({}, { __mode = "k" })
 --- Switches on a power roll trigger's follow-up in the copy being saved, when the author
 --- adds its first block. One left from before (its box unticked) is used again.
 --- @param result table
---- @return table|nil
+--- @return TriggeredAbility|nil
 local function CreateFollowUp(result)
     local modifier = PowerModifier(result)
     if modifier == nil then
@@ -295,7 +295,7 @@ end
 --- Switches on a power roll trigger's before-the-roll ability in the copy being saved,
 --- when the author adds its first block. One left from before is used again.
 --- @param result table
---- @return table|nil
+--- @return TriggeredAbility|nil
 local function CreateBefore(result)
     local modifier = PowerModifier(result)
     if modifier == nil then
@@ -395,6 +395,19 @@ local function Unraw(kind, value)
         return string.sub(value, #prefix + 1)
     end
     return nil
+end
+
+--- What a choice reads as ("an ally").
+--- @param list {id: string, text: string}[]
+--- @param id any
+--- @return string
+local function TextOf(list, id)
+    for _, entry in ipairs(list) do
+        if entry.id == id then
+            return entry.text
+        end
+    end
+    return tostring(id)
 end
 
 local FIELDS = {}
@@ -580,7 +593,7 @@ FIELDS.affects = {
     end,
 }
 
---"Only triggers if". A power roll trigger's formula sees fewer names (see the top of this file).
+--"Only triggers if". A power roll trigger's formula can read fewer names than a triggered ability's.
 FIELDS.condition = KindField(
     { get = TriggeredAbilityOf, field = "conditionFormula", default = "" },
     { get = RecordItself, field = "targetFilter", default = "" },
@@ -1075,9 +1088,6 @@ local ROLL_CHANGE_LIST = {
     end,
 }
 
-TriggerBlocks.RollChanges = ROLL_CHANGES
-TriggerBlocks.Who = WHO
-
 ----------------------------------------------------------------------------
 -- Listing every trigger, for /blockroundtrip and /blockeditor by name.
 ----------------------------------------------------------------------------
@@ -1091,49 +1101,28 @@ local g_monsterRoots = setmetatable({}, { __mode = "k" })
 --- @return {record: table, where: string, group: string}[]
 local function TableTriggers()
     local result = {}
+    --shared by every walk, so a trigger reached from two places is listed once.
     local seen = {}
-    local function Walk(obj, where, depth, source, path)
-        if (type(obj) ~= "table" and type(obj) ~= "userdata") or depth > 18 or seen[obj] then
-            return
+    AbilityBlocks.WalkTables(18, function(obj, path, source)
+        if TriggerBlocks.Kind(obj) == nil then
+            return false
         end
-        seen[obj] = true
-        if TriggerBlocks.Kind(obj) ~= nil then
-            result[#result + 1] = { record = obj, where = where, group = source.tableid }
-            if source.key ~= nil then
-                AbilityBlocks.RememberSource(obj, { tableid = source.tableid, key = source.key, path = path })
-            elseif source.root ~= nil then
-                g_monsterRoots[obj] = source.root
-            end
-            return
-        end
-        pcall(function()
-            for key, value in pairs(obj) do
-                if type(value) == "table" then
-                    local inner = { table.unpack(path) }
-                    inner[#inner + 1] = key
-                    Walk(value, where, depth + 1, source, inner)
-                end
-            end
-        end)
-    end
-    for _, tableName in ipairs(AbilityBlocks.Tables()) do
-        for key, row in unhidden_pairs(dmhub.GetTable(tableName) or {}) do
-            local name = nil
-            pcall(function() name = row.name end)
-            Walk(row, string.format("%s/%s", tableName, tostring(name)), 0, { tableid = tableName, key = key }, {})
-        end
-    end
+        result[#result + 1] = { record = obj, where = source.where, group = source.tableid }
+        AbilityBlocks.RememberSource(obj, { tableid = source.tableid, key = source.key, path = path })
+        return true
+    end, seen)
     --monsters are assets, not table rows: checked, but not saved yet.
-    for _, monster in pairs(assets.monsters or {}) do
-        local name, properties = nil, nil
-        pcall(function()
-            name = monster.name
-            properties = monster.info.properties
-        end)
-        if properties ~= nil then
-            Walk(properties, "monsters/" .. tostring(name), 0, { tableid = "monsters", root = properties }, {})
-        end
-    end
+    AbilityBlocks.EachMonster(function(properties, name)
+        AbilityBlocks.WalkRecord(properties, 18, function(obj)
+            if TriggerBlocks.Kind(obj) == nil then
+                return false
+            end
+            result[#result + 1] = { record = obj, where = "monsters/" .. tostring(name), group = "monsters" }
+            g_monsterRoots[obj] = properties
+            return true
+        end, seen)
+        return false
+    end)
     return result
 end
 
@@ -1634,16 +1623,56 @@ local function SymbolRole(name)
     return { id = NormName(name), prefixes = { NormName(name) }, write = (string.gsub(name, "%s", "")), name = words, whose = words .. "'s" }
 end
 
---- A test's "is" / "is not" style choice.
---- @param yes string
---- @param no string
---- @return BlockSlot
-local function Answer(yes, no)
-    return { kind = "choice", default = "yes", options = { { id = "yes", text = yes }, { id = "no", text = no } } }
+--Shared with the ability editor's tests, so both read and write "not" and yes/no the same way.
+local Answer = AbilityBlocks.YesNoSlot
+local UnwrapNot = AbilityBlocks.UnwrapNot
+local MaybeNot = AbilityBlocks.MaybeNot
+
+--- Reads "X is Y", "X = Y" or "X ~= Y", maybe inside a "not": whether the test as
+--- a whole means "is not". Nil when the node is none of these forms.
+--- @param inner BlockFormulaNode the node with any "not" taken off
+--- @param negated boolean whether it had a "not"
+--- @return boolean|nil
+local function ReadEquality(inner, negated)
+    local isForm = inner.kind == "is"
+    local cmpForm = inner.kind == "cmp" and (inner.op == "=" or inner.op == "~=")
+    if not (isForm or cmpForm) then
+        return nil
+    end
+    local no = (isForm and inner.neg == true) or (cmpForm and inner.op == "~=")
+    if negated then
+        no = not no
+    end
+    return no
 end
 
---Shared with the ability editor's tests, so both read a leading "not" the same way.
-local _unwrapNot = AbilityBlocks.UnwrapNot
+--- Writes an "is" / "=" test back as it was read by ReadEquality, now meaning
+--- "is not" when no is true. A test written "not (X is Y)" keeps its "not" and
+--- flips the inside, and "!=" keeps its spelling while the answer is unchanged.
+--- @param result BlockFormulaNode a copy of the inner node, changed in place
+--- @param no boolean
+--- @param notForm boolean|nil it was read inside a "not"
+--- @param notKw string|nil how that "not" was spelled
+--- @return BlockFormulaNode
+local function WriteEquality(result, no, notForm, notKw)
+    local inside = no
+    if notForm then
+        inside = not no
+    end
+    if result.kind == "is" then
+        result.neg = inside
+    else
+        local op = inside and "~=" or "="
+        if op ~= result.op then
+            result.op = op
+            result.opText = nil
+        end
+    end
+    if notForm then
+        return { kind = "not", operand = result, kwText = notKw }
+    end
+    return result
+end
 
 --- "there is an attacker": a yes/no value of the event, bare or with "not".
 --- @param symbol {name: string, prose?: string}
@@ -1656,11 +1685,11 @@ local function BooleanTest(symbol)
         label = string.upper_first(prose),
         slots = { answer = Answer(prose, "it is not true that " .. prose) },
         make = function()
-            return { k = "id", path = path }
+            return { kind = "id", path = path }
         end,
         read = function(node)
-            local inner, negated = _unwrapNot(node)
-            if inner.k == "id" and SamePath(inner.path, path) then
+            local inner, negated = UnwrapNot(node)
+            if inner.kind == "id" and SamePath(inner.path, path) then
                 return { answer = negated and "no" or "yes", written = inner.path }
             end
             return nil
@@ -1669,11 +1698,7 @@ local function BooleanTest(symbol)
             return { { slot = "answer" } }
         end,
         write = function(values)
-            local id = { k = "id", path = values.written or path }
-            if values.answer == "no" then
-                return { k = "not", a = id }
-            end
-            return id
+            return MaybeNot({ kind = "id", path = values.written or path }, values.answer == "no")
         end,
     }
 end
@@ -1694,11 +1719,11 @@ local function NumberTest(symbol)
             right = { kind = "formula", style = "formula", default = "1", options = {} },
         },
         make = function()
-            return { k = "cmp", op = ">=", l = { k = "id", path = path }, r = { k = "num", v = "1" } }
+            return { kind = "cmp", op = ">=", left = { kind = "id", path = path }, right = { kind = "num", value = "1" } }
         end,
         read = function(node)
-            if node.k == "cmp" and node.l ~= nil and node.l.k == "id" and SamePath(node.l.path, path) and node.r ~= nil then
-                return { op = node.op, right = Block.PrintFormula(node.r), rightNode = DeepCopy(node.r), written = node.l.path }
+            if node.kind == "cmp" and node.left ~= nil and node.left.kind == "id" and SamePath(node.left.path, path) and node.right ~= nil then
+                return { op = node.op, right = Block.PrintFormula(node.right), rightNode = DeepCopy(node.right), written = node.left.path }
             end
             return nil
         end,
@@ -1706,11 +1731,7 @@ local function NumberTest(symbol)
             return { prose, { slot = "op" }, { slot = "right" } }
         end,
         write = function(values, node)
-            local right = values.rightNode
-            if right == nil or Block.PrintFormula(right) ~= tostring(values.right) then
-                right = Block.ParseFormula(tostring(values.right)) or { k = "num", v = tostring(values.right) }
-            end
-            return { k = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, l = { k = "id", path = values.written or path }, r = right }
+            return AbilityBlocks.WriteCompare(values, node, { kind = "id", path = values.written or path })
         end,
     }
 end
@@ -1753,26 +1774,21 @@ local function TextTest(symbol)
         label = string.upper_first(prose) .. " is [ ]",
         slots = { answer = Answer("is", "is not"), value = valueSlot },
         make = function()
-            return { k = "is", l = { k = "id", path = path }, r = { k = "str", v = tostring(valueSlot.default or "") }, neg = false }
+            return { kind = "is", left = { kind = "id", path = path }, right = { kind = "str", value = tostring(valueSlot.default or "") }, neg = false }
         end,
         read = function(node)
-            local inner, negated = _unwrapNot(node)
-            local isForm = inner.k == "is"
-            local cmpForm = inner.k == "cmp" and (inner.op == "=" or inner.op == "~=")
-            if not (isForm or cmpForm) or inner.l == nil or inner.l.k ~= "id" or not SamePath(inner.l.path, path) or inner.r == nil then
+            local inner, negated = UnwrapNot(node)
+            local no = ReadEquality(inner, negated)
+            if no == nil or inner.left == nil or inner.left.kind ~= "id" or not SamePath(inner.left.path, path) or inner.right == nil then
                 return nil
             end
             local value = nil
-            if inner.r.k == "str" then
-                value = inner.r.v
-            elseif inner.r.k == "id" and #(inner.r.path or {}) == 1 then
-                value = inner.r.path[1]
+            if inner.right.kind == "str" then
+                value = inner.right.value
+            elseif inner.right.kind == "id" and #(inner.right.path or {}) == 1 then
+                value = inner.right.path[1]
             else
                 return nil
-            end
-            local no = (isForm and inner.neg == true) or (cmpForm and inner.op == "~=")
-            if negated then
-                no = not no
             end
             return { answer = no and "no" or "yes", value = value, node = DeepCopy(inner), notForm = negated }
         end,
@@ -1782,32 +1798,14 @@ local function TextTest(symbol)
         write = function(values)
             local result = DeepCopy(values.node)
             if result == nil then
-                result = { k = "is", l = { k = "id", path = path }, r = { k = "str", v = "" }, neg = false }
+                result = { kind = "is", left = { kind = "id", path = path }, right = { kind = "str", value = "" }, neg = false }
             end
-            if result.r ~= nil and result.r.k == "id" then
-                result.r = { k = "id", path = { tostring(values.value) } }
+            if result.right ~= nil and result.right.kind == "id" then
+                result.right = { kind = "id", path = { tostring(values.value) } }
             else
-                result.r = { k = "str", v = tostring(values.value) }
+                result.right = { kind = "str", value = tostring(values.value) }
             end
-            local no = values.answer == "no"
-            --written "not (X is Y)": keep the "not", flip the inside.
-            local inside = no
-            if values.notForm then
-                inside = not no
-            end
-            if result.k == "is" then
-                result.neg = inside
-            else
-                local op = inside and "~=" or "="
-                if op ~= result.op then
-                    result.op = op
-                    result.opText = nil
-                end
-            end
-            if values.notForm then
-                return { k = "not", a = result }
-            end
-            return result
+            return WriteEquality(result, values.answer == "no", values.notForm, nil)
         end,
     }
 end
@@ -1823,26 +1821,26 @@ local function SetTest(symbol)
         label = string.upper_first(prose) .. " include [ ]",
         slots = { answer = Answer("include", "do not include"), value = { kind = "text", default = "Melee", empty = "+ keyword" } },
         make = function()
-            return { k = "has", l = { k = "id", path = path }, r = { k = "str", v = "Melee" }, neg = false }
+            return { kind = "has", left = { kind = "id", path = path }, right = { kind = "str", value = "Melee" }, neg = false }
         end,
         read = function(node)
-            local inner, negated = _unwrapNot(node)
-            if inner.k ~= "has" or inner.l == nil or inner.l.k ~= "id" or not SamePath(inner.l.path, path) or inner.r == nil or inner.r.k ~= "str" then
+            local inner, negated = UnwrapNot(node)
+            if inner.kind ~= "has" or inner.left == nil or inner.left.kind ~= "id" or not SamePath(inner.left.path, path) or inner.right == nil or inner.right.kind ~= "str" then
                 return nil
             end
             local no = (inner.neg == true) ~= negated
-            return { answer = no and "no" or "yes", value = inner.r.v, node = DeepCopy(inner), notForm = negated }
+            return { answer = no and "no" or "yes", value = inner.right.value, node = DeepCopy(inner), notForm = negated }
         end,
         words = function(values)
             return { prose, { slot = "answer" }, { slot = "value" } }
         end,
         write = function(values)
-            local result = DeepCopy(values.node) or { k = "has", l = { k = "id", path = path }, r = { k = "str", v = "" } }
-            result.r = { k = "str", v = tostring(values.value) }
+            local result = DeepCopy(values.node) or { kind = "has", left = { kind = "id", path = path }, right = { kind = "str", value = "" } }
+            result.right = { kind = "str", value = tostring(values.value) }
             local no = values.answer == "no"
             if values.notForm then
                 result.neg = not no
-                return { k = "not", a = result }
+                return { kind = "not", operand = result }
             end
             result.neg = no
             return result
@@ -1855,7 +1853,7 @@ end
 --- @param scope BlockTestScope|nil
 --- @return boolean
 local function IsYou(node, scope)
-    if node == nil or node.k ~= "id" or #(node.path or {}) ~= 1 then
+    if node == nil or node.kind ~= "id" or #(node.path or {}) ~= 1 then
         return false
     end
     local role = AbilityBlocks.Role("you", scope)
@@ -1876,7 +1874,7 @@ end
 --- @param scope BlockTestScope|nil
 --- @return BlockTestRole|nil
 local function CreatureRole(node, scope)
-    if node == nil or node.k ~= "id" or #(node.path or {}) ~= 1 then
+    if node == nil or node.kind ~= "id" or #(node.path or {}) ~= 1 then
         return nil
     end
     local name = NormName(node.path[1])
@@ -1892,19 +1890,6 @@ local function CreatureRole(node, scope)
     return nil
 end
 
---- The creature roles of a scope (not you, not an ability), as a choice.
---- @param scope BlockTestScope|nil
---- @return {id: string, text: string}[]
-local function RoleOptions(scope)
-    local result = {}
-    for _, role in ipairs(scope ~= nil and scope.roles or {}) do
-        if role.id ~= "you" and not role.ability then
-            result[#result + 1] = { id = role.id, text = role.name }
-        end
-    end
-    return result
-end
-
 --- "the attacker is you": Attacker = Self (either side, = or is, with or without not).
 --- @return BlockTest
 local function IsYouTest()
@@ -1914,27 +1899,22 @@ local function IsYouTest()
         slots = { answer = Answer("is you", "is not you") },
         make = function(scope)
             local role = AbilityBlocks.Role(nil, scope)
-            return { k = "cmp", op = "=", l = { k = "id", path = { role.write } }, r = { k = "id", path = { "Self" } } }
+            return { kind = "cmp", op = "=", left = { kind = "id", path = { role.write } }, right = { kind = "id", path = { "Self" } } }
         end,
         read = function(node, scope)
-            local inner, negated = _unwrapNot(node)
-            local isForm = inner.k == "is"
-            local cmpForm = inner.k == "cmp" and (inner.op == "=" or inner.op == "~=")
-            if not (isForm or cmpForm) then
+            local inner, negated = UnwrapNot(node)
+            local no = ReadEquality(inner, negated)
+            if no == nil then
                 return nil
             end
-            local role = CreatureRole(inner.l, scope)
-            local you = IsYou(inner.r, scope)
+            local role = CreatureRole(inner.left, scope)
+            local you = IsYou(inner.right, scope)
             if role == nil then
-                role = CreatureRole(inner.r, scope)
-                you = IsYou(inner.l, scope)
+                role = CreatureRole(inner.right, scope)
+                you = IsYou(inner.left, scope)
             end
             if role == nil or not you then
                 return nil
-            end
-            local no = (isForm and inner.neg == true) or (cmpForm and inner.op == "~=")
-            if negated then
-                no = not no
             end
             return { role = role.id, answer = no and "no" or "yes", node = DeepCopy(inner), notForm = negated }
         end,
@@ -1942,25 +1922,7 @@ local function IsYouTest()
             return { AbilityBlocks.Role(values.role, scope).name, { slot = "answer" } }
         end,
         write = function(values)
-            local result = DeepCopy(values.node)
-            local no = values.answer == "no"
-            if values.notForm then
-                no = not no
-            end
-            if result.k == "is" then
-                result.neg = no
-            else
-                local op = no and "~=" or "="
-                --"!=" stays "!=" while the answer is unchanged.
-                if op ~= result.op then
-                    result.op = op
-                    result.opText = nil
-                end
-            end
-            if values.notForm then
-                return { k = "not", a = result }
-            end
-            return result
+            return WriteEquality(DeepCopy(values.node), values.answer == "no", values.notForm, nil)
         end,
     }
 end
@@ -1974,15 +1936,15 @@ local function AllyTest()
         slots = { answer = Answer("is your ally", "is not your ally") },
         make = function(scope)
             local role = AbilityBlocks.Role(nil, scope)
-            return { k = "call", path = { "Friends" }, args = { { k = "id", path = { "Self" } }, { k = "id", path = { role.write } } } }
+            return { kind = "call", path = { "Friends" }, args = { { kind = "id", path = { "Self" } }, { kind = "id", path = { role.write } } } }
         end,
         read = function(node, scope)
-            local inner, negated = _unwrapNot(node)
-            if inner.k ~= "call" or #(inner.path or {}) ~= 1 or NormName(inner.path[1]) ~= "friends" or #(inner.args or {}) ~= 2 then
+            local inner, negated = UnwrapNot(node)
+            if inner.kind ~= "call" or #(inner.path or {}) ~= 1 or NormName(inner.path[1]) ~= "friends" or #(inner.args or {}) ~= 2 then
                 return nil
             end
-            local a, b = inner.args[1], inner.args[2]
-            local role = (IsYou(a, scope) and CreatureRole(b, scope)) or (IsYou(b, scope) and CreatureRole(a, scope)) or nil
+            local firstArg, secondArg = inner.args[1], inner.args[2]
+            local role = (IsYou(firstArg, scope) and CreatureRole(secondArg, scope)) or (IsYou(secondArg, scope) and CreatureRole(firstArg, scope)) or nil
             if role == nil then
                 return nil
             end
@@ -1994,7 +1956,7 @@ local function AllyTest()
         write = function(values)
             local call = DeepCopy(values.call)
             if values.answer == "no" then
-                return { k = "not", a = call, kwText = values.notKw }
+                return { kind = "not", operand = call, kwText = values.notKw }
             end
             return call
         end,
@@ -2015,13 +1977,13 @@ local function DistanceTest()
         },
         make = function(scope)
             local role = AbilityBlocks.Role(nil, scope)
-            return { k = "cmp", op = "<=", l = { k = "call", path = { "Distance" }, args = { { k = "id", path = { role.write } } } }, r = { k = "num", v = "1" } }
+            return { kind = "cmp", op = "<=", left = { kind = "call", path = { "Distance" }, args = { { kind = "id", path = { role.write } } } }, right = { kind = "num", value = "1" } }
         end,
         read = function(node, scope)
-            if node.k ~= "cmp" or node.l == nil or node.l.k ~= "call" or node.r == nil then
+            if node.kind ~= "cmp" or node.left == nil or node.left.kind ~= "call" or node.right == nil then
                 return nil
             end
-            local path, args = node.l.path or {}, node.l.args or {}
+            local path, args = node.left.path or {}, node.left.args or {}
             if NormName(path[#path]) ~= "distance" or #args ~= 1 then
                 return nil
             end
@@ -2029,20 +1991,19 @@ local function DistanceTest()
             if #path == 1 then
                 role = CreatureRole(args[1], scope)
             elseif #path == 2 then
-                local owner = { k = "id", path = { path[1] } }
+                local owner = { kind = "id", path = { path[1] } }
                 role = (IsYou(args[1], scope) and CreatureRole(owner, scope)) or (IsYou(owner, scope) and CreatureRole(args[1], scope)) or nil
             end
             if role == nil then
                 return nil
             end
-            return { role = role.id, op = node.op, right = Block.PrintFormula(node.r), call = DeepCopy(node.l) }
+            return { role = role.id, op = node.op, right = Block.PrintFormula(node.right), call = DeepCopy(node.left) }
         end,
         words = function(values, scope)
             return { AbilityBlocks.Role(values.role, scope).whose, "distance from you", { slot = "op" }, { slot = "right" } }
         end,
         write = function(values, node)
-            local right = Block.ParseFormula(tostring(values.right)) or { k = "num", v = tostring(values.right) }
-            return { k = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, l = DeepCopy(values.call), r = right }
+            return AbilityBlocks.WriteCompare(values, node, DeepCopy(values.call))
         end,
     }
 end
@@ -2102,11 +2063,11 @@ local function AbilityKindTest()
         slots = { answer = Answer("is", "is not"), fact = { kind = "choice", default = "Free Strike", options = ABILITY_FACTS } },
         make = function(scope)
             local role = FirstAbility(scope)
-            return { k = "id", path = { role ~= nil and role.write or "UsedAbility", "Free Strike" } }
+            return { kind = "id", path = { role ~= nil and role.write or "UsedAbility", "Free Strike" } }
         end,
         read = function(node, scope)
-            local inner, negated = _unwrapNot(node)
-            if inner.k ~= "id" then
+            local inner, negated = UnwrapNot(node)
+            if inner.kind ~= "id" then
                 return nil
             end
             local role, field = AbilityField(inner.path, scope)
@@ -2121,9 +2082,9 @@ local function AbilityKindTest()
         end,
         write = function(values)
             local field = (values.written ~= nil and NormName(values.written) == NormName(values.fact)) and values.written or values.fact
-            local id = { k = "id", path = { values.prefix, field } }
+            local id = { kind = "id", path = { values.prefix, field } }
             if values.answer == "no" then
-                return { k = "not", a = id, kwText = values.notKw }
+                return { kind = "not", operand = id, kwText = values.notKw }
             end
             return id
         end,
@@ -2145,24 +2106,19 @@ local function AbilityNameTest()
         slots = { field = { kind = "choice", default = "Name", options = fields }, answer = Answer("is", "is not"), value = { kind = "text", default = "", empty = "+ name" } },
         make = function(scope)
             local role = FirstAbility(scope)
-            return { k = "is", l = { k = "id", path = { role ~= nil and role.write or "UsedAbility", "Name" } }, r = { k = "str", v = "" }, neg = false }
+            return { kind = "is", left = { kind = "id", path = { role ~= nil and role.write or "UsedAbility", "Name" } }, right = { kind = "str", value = "" }, neg = false }
         end,
         read = function(node, scope)
-            local inner, negated = _unwrapNot(node)
-            local isForm = inner.k == "is"
-            local cmpForm = inner.k == "cmp" and (inner.op == "=" or inner.op == "~=")
-            if not (isForm or cmpForm) or inner.l == nil or inner.l.k ~= "id" or inner.r == nil or inner.r.k ~= "str" then
+            local inner, negated = UnwrapNot(node)
+            local no = ReadEquality(inner, negated)
+            if no == nil or inner.left == nil or inner.left.kind ~= "id" or inner.right == nil or inner.right.kind ~= "str" then
                 return nil
             end
-            local role, field = AbilityField(inner.l.path, scope)
+            local role, field = AbilityField(inner.left.path, scope)
             if role == nil or field == nil or known[NormName(field)] == nil then
                 return nil
             end
-            local no = (isForm and inner.neg == true) or (cmpForm and inner.op == "~=")
-            if negated then
-                no = not no
-            end
-            return { role = role.id, field = known[NormName(field)], written = field, answer = no and "no" or "yes", value = inner.r.v, node = DeepCopy(inner), notForm = negated, notKw = negated and node.kwText or nil }
+            return { role = role.id, field = known[NormName(field)], written = field, answer = no and "no" or "yes", value = inner.right.value, node = DeepCopy(inner), notForm = negated, notKw = negated and node.kwText or nil }
         end,
         words = function(values, scope)
             return { AbilityBlocks.Role(values.role, scope).whose, { slot = "field" }, { slot = "answer" }, { slot = "value" } }
@@ -2170,25 +2126,9 @@ local function AbilityNameTest()
         write = function(values)
             local result = DeepCopy(values.node)
             local field = (values.written ~= nil and NormName(values.written) == NormName(values.field)) and values.written or values.field
-            result.l = { k = "id", path = { result.l.path[1], field } }
-            result.r = { k = "str", v = tostring(values.value) }
-            local inside = values.answer == "no"
-            if values.notForm then
-                inside = not inside
-            end
-            if result.k == "is" then
-                result.neg = inside
-            else
-                local op = inside and "~=" or "="
-                if op ~= result.op then
-                    result.op = op
-                    result.opText = nil
-                end
-            end
-            if values.notForm then
-                return { k = "not", a = result, kwText = values.notKw }
-            end
-            return result
+            result.left = { kind = "id", path = { result.left.path[1], field } }
+            result.right = { kind = "str", value = tostring(values.value) }
+            return WriteEquality(result, values.answer == "no", values.notForm, values.notKw)
         end,
     }
 end
@@ -2327,9 +2267,9 @@ SLOTS.kind = {
             end
         end
         --an event the editor has no word for is kept as saved, so it keeps its kind.
-        if string.sub(raw, 1, 3) == "ta:" then
+        if Unraw("ta", raw) ~= nil then
             hasAfter = true
-        elseif string.sub(raw, 1, 4) == "prt:" then
+        elseif Unraw("prt", raw) ~= nil then
             hasDuring = true
         end
         return {
@@ -2368,13 +2308,16 @@ local g_listOf = setmetatable({}, { __mode = "k" })
 --- its Display Tooltip is found, added and taken away right beside it. Call it when
 --- building the trigger's form; without it only triggers kept in a compendium table or
 --- listed from a monster can find their card.
---- @param modifier table the live trigger modifier
---- @param list table the list holding it
+--- @param modifier CharacterModifier the live trigger modifier
+--- @param list CharacterModifier[] the list holding it
 function TriggerBlocks.RememberList(modifier, list)
     if type(modifier) == "table" and type(list) == "table" then
         g_listOf[modifier] = list
     end
 end
+
+--the feature editor names each trigger's list, so its tooltip card is edited in the same feature.
+CharacterFeature.OnEditModifier("triggerblocks", TriggerBlocks.RememberList)
 
 --- Where a live trigger is kept: the list its opener named (while it still holds the
 --- trigger), else its monster, else the table row it is stored in.
@@ -2739,7 +2682,7 @@ local CARD = {
             display.distance = "Self"
             display.target = "Self"
         elseif range ~= nil and who ~= "self" then
-            --%s, not %d: a range like 2.5 must not make the Save fail.
+            --A range like 2.5 stays as written.
             display.distance = "Ranged " .. tostring(math.tointeger(range) or range)
         end
         --the same source and domains as the trigger, as content's cards have.
@@ -2857,6 +2800,8 @@ Block.RegisterHost{
     },
     sections = SECTIONS,
     partner = CARD,
+    --the ability host's Draw Steel examples in the amount and test pickers.
+    pickerWords = AbilityBlocks.Host.pickerWords,
     templates = {
         label = "Quick start",
         items = TRIGGER_STARTERS,
@@ -2882,12 +2827,7 @@ Block.RegisterHost{
                 fits = fits or option.id == affects
             end
             if not fits then
-                local words = tostring(affects)
-                for _, option in ipairs(AFFECTS) do
-                    if option.id == affects then
-                        words = option.text
-                    end
-                end
+                local words = TextOf(AFFECTS, affects)
                 result[#result + 1] = { severity = "warning", text = string.format("Who it affects: \"%s\" doesn't apply to this event. Pick someone else.", words) }
             end
         end
@@ -2951,7 +2891,7 @@ local TRIGGER_TARGETS = {
 }
 
 --- Which kind a modifier is: "ability", "triggered", or nil (neither).
---- @param modifier table
+--- @param modifier CharacterModifier
 --- @return string|nil
 local function KindOf(modifier)
     local behavior = nil
@@ -2982,16 +2922,12 @@ end
 --- @param record table
 --- @return boolean
 local function InMonsterList(record)
-    for _, monster in pairs(assets.monsters or {}) do
-        local list = nil
-        pcall(function() list = monster.info.properties.innateActivatedAbilities end)
-        for _, ability in ipairs(type(list) == "table" and list or {}) do
-            if ability == record then
-                return true
-            end
-        end
-    end
-    return false
+    local found = false
+    AbilityBlocks.EachMonster(function(properties)
+        found = table.contains(AbilityBlocks.MonsterAbilities(properties), record)
+        return found
+    end)
+    return found
 end
 
 --- The `activated` modifier holding an ability, found through where it is stored.
@@ -3009,7 +2945,7 @@ local function ModifierHolding(ability)
     end
     local parentPath = { table.unpack(source.path, 1, #source.path - 1) }
     local parent = #parentPath == 0 and item or GetObjectAtPath(item, parentPath)
-    if type(parent) == "table" and KindOf(parent) == "ability" and rawget(parent, "activatedAbility") == ability then
+    if type(parent) == "table" and KindOf(parent --[[@as CharacterModifier]]) == "ability" and rawget(parent, "activatedAbility") == ability then
         return parent
     end
     return nil
@@ -3022,11 +2958,11 @@ local g_oldInner = setmetatable({}, { __mode = "k" })
 
 --- Converts a copy of a modifier to the other kind. An ability that becomes a trigger keeps
 --- its distance, targets and steps and asks the player first; its category does not carry.
---- @param modifier table a copy; changed and returned
+--- @param modifier CharacterModifier a copy; changed and returned
 --- @param toKind string "ability" or "triggered"
 --- @param stash table what each kind dropped this session, to restore on switching back
---- @param live table the live modifier it stands for
---- @return table
+--- @param live CharacterModifier the live modifier it stands for
+--- @return CharacterModifier
 local function ConvertModifier(modifier, toKind, stash, live)
     if live ~= nil and g_oldInner[live] == nil then
         g_oldInner[live] = rawget(live, "activatedAbility") or rawget(live, "triggeredAbility")
@@ -3185,8 +3121,6 @@ Block.RegisterKindSwitch{
         RemoveCard(live, card)
     end,
 }
-
-TriggerBlocks.ConvertKind = ConvertModifier
 
 ----------------------------------------------------------------------------
 -- "It happens [after the event | during the roll]": a triggered ability or a
@@ -3360,13 +3294,13 @@ local function RewriteRequirement(text, fromKind, toKind, eventId)
     --- @param node BlockFormulaNode
     --- @return BlockFormulaNode|nil
     local function Convert(node)
-        if node.k == "and" or node.k == "or" then
-            local left, right = Convert(node.l), Convert(node.r)
+        if node.kind == "and" or node.kind == "or" then
+            local left, right = Convert(node.left), Convert(node.right)
             if left == nil or right == nil then
                 return nil
             end
             local copy = DeepCopy(node)
-            copy.l, copy.r = left, right
+            copy.left, copy.right = left, right
             return copy
         end
         local test, values = Block.ReadTest(node, fromScope)
@@ -3460,19 +3394,6 @@ function TriggerBlocks.SwitchTimingValues(values, previous)
             end
         end
     end
-end
-
---- What a choice reads as ("an ally").
---- @param list {id: string, text: string}[]
---- @param id any
---- @return string
-local function TextOf(list, id)
-    for _, entry in ipairs(list) do
-        if entry.id == id then
-            return entry.text
-        end
-    end
-    return tostring(id)
 end
 
 --- The checks' lines while the timing differs from the last Save: what Save drops

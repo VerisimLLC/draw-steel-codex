@@ -85,12 +85,12 @@ function Block.TierRules()
     for _, rule in pairs(g_rules) do
         list[#list + 1] = rule
     end
-    table.sort(list, function(a, b)
-        local orderA, orderB = a.order or 1000, b.order or 1000
-        if orderA ~= orderB then
-            return orderA < orderB
+    table.sort(list, function(first, second)
+        local firstOrder, secondOrder = first.order or 1000, second.order or 1000
+        if firstOrder ~= secondOrder then
+            return firstOrder < secondOrder
         end
-        return g_ruleSequence[a.id] < g_ruleSequence[b.id]
+        return g_ruleSequence[first.id] < g_ruleSequence[second.id]
     end)
     g_ruleList = list
     return list
@@ -237,35 +237,22 @@ local function IsSegment(value)
     return type(value) == "table" and type(value.kind) == "string" and type(value.values) == "table"
 end
 
+--- A nested segment's own string: its kind and values only, so its saved text and
+--- spacing never make it look changed. Nil for any other table.
+--- @param value table
+--- @return string|nil
+local function SegmentSignature(value)
+    if IsSegment(value) then
+        return "seg(" .. string.format("%q", value.kind) .. "|" .. Block.ValueSignature(value.values, SegmentSignature) .. ")"
+    end
+    return nil
+end
+
 --- A stable string for a value, so "were these values changed?" is one compare.
---- A nested segment counts by its kind and values only.
 --- @param value any
 --- @return string
 local function Signature(value)
-    --strings are quoted, so one that contains "," or "=" never reads as two entries.
-    if type(value) == "string" then
-        return string.format("%q", value)
-    end
-    if type(value) ~= "table" then
-        return type(value) .. ":" .. tostring(value)
-    end
-    if IsSegment(value) then
-        return "seg(" .. string.format("%q", value.kind) .. "|" .. Signature(value.values) .. ")"
-    end
-    --- @type table<string, any> each key's own signature -> its value
-    local byKey = {}
-    local keys = {}
-    for key, item in pairs(value) do
-        local keySignature = Signature(key)
-        byKey[keySignature] = item
-        keys[#keys + 1] = keySignature
-    end
-    table.sort(keys)
-    local parts = {}
-    for i, keySignature in ipairs(keys) do
-        parts[i] = keySignature .. "=" .. Signature(byKey[keySignature])
-    end
-    return "{" .. table.concat(parts, ",") .. "}"
+    return Block.ValueSignature(value, SegmentSignature)
 end
 
 --- Reads the words of one part (no semicolons) into a segment. Rules that hold
@@ -335,10 +322,7 @@ function Block.CompileTierSegment(segment, defaultLead, shared)
     --a condition that borrowed the next one's duration is bare words ("bleeding"): once the
     --next part no longer has that duration it is written with its own, or the game ignores it.
     if segment.values ~= nil and segment.values.sharedDuration and not shared then
-        local values = {}
-        for key, value in pairs(segment.values) do
-            values[key] = value
-        end
+        local values = table.shallow_copy(segment.values)
         values.sharedDuration = nil
         return Block.CompileTierSegment({ kind = segment.kind, values = values, lead = segment.lead, trail = segment.trail }, defaultLead)
     end
@@ -874,10 +858,9 @@ Block.RegisterTierRule{
 }
 
 ----------------------------------------------------------------------------
--- Power roll tiers as blocks. Each segment of a tier (BlockTiers.lua) becomes
--- one tier block, chosen by the segment's kind (BlockDecl.tier). A segment
--- that holds others (a potency check, "X and Y") holds them in bodies named
--- after the value they came from.
+-- Power roll tiers as blocks. Each part of a tier becomes one tier block; a
+-- part holding others (a potency check, "X and Y") holds them in bodies named
+-- after its value.
 ----------------------------------------------------------------------------
 
 --- The tier block for a segment: the first whose tier info takes its kind.
@@ -1006,15 +989,24 @@ end
 --- @param instances BlockInstance[]|nil
 --- @return boolean
 function Block.TierHasText(instances)
-    for _, instance in ipairs(instances or {}) do
+    local found = Block.EachInstance(instances, function(instance)
         if instance.block == Block.TIER_TEXT_BLOCK then
             return true
         end
-        for _, list in pairs(instance.bodies or {}) do
-            if Block.TierHasText(list) then
-                return true
-            end
-        end
+        return nil
+    end)
+    return found == true
+end
+
+--- The damage types as choice options for a block slot, led by an option for
+--- no type (shown as nothing). noneId is the value a record stores for that:
+--- an ability's damage stores "" and a tier's damage stores "untyped".
+--- @param noneId string
+--- @return {id: string, text: string}[]
+function Block.DamageTypeOptions(noneId)
+    local result = { { id = noneId, text = "" } }
+    for _, damageType in ipairs(Block.DamageTypes()) do
+        result[#result + 1] = { id = damageType, text = damageType }
     end
-    return false
+    return result
 end

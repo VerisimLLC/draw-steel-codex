@@ -1482,8 +1482,8 @@ function SetObjectAtPath(obj, path, value)
 end
 
 --- The compendium entry holding an object with this guid AND this name, for
---- content where several objects share one guid (the free strikes carry Ray of
---- Wrath's). Use it only when the first match was the wrong one.
+--- content where several objects share one guid (an object copied from another
+--- keeps the original's guid). Use it only when the first match was the wrong one.
 --- @param guid string
 --- @param name string|nil
 --- @return nil|{tableid: string, key: string, path: table}

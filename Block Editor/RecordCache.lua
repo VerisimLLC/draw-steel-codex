@@ -17,8 +17,8 @@ local mod = dmhub.GetModLoading()
 --- @class BERecordCache
 BERecordCache = {}
 
---Given to a header writer as the "opened" value when it must write whatever
---it is given (the lock probe, a forced save): equal to no value.
+--Passed as a writer's "opened" value to force the write: it equals no real
+--value, so the writer cannot skip by comparing.
 local NOT_OPENED = {}
 
 --The saved lists of steps opened so far, by id. A placed block remembers the id
@@ -93,12 +93,9 @@ end
 --- so saving can tell whether the author changed it.
 --- @param instance BlockInstance
 local function Remember(instance)
-    for _, list in pairs(instance.bodies or {}) do
-        for _, inner in ipairs(list) do
-            Remember(inner)
-        end
-    end
-    instance.openSignature = Block.InstanceSignature(instance)
+    Block.EachInstance({ instance }, function(placed)
+        placed.openSignature = Block.InstanceSignature(placed)
+    end)
 end
 
 --- Reads one saved behaviour into a placed block.
@@ -426,6 +423,9 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
     return out, untouched
 end
 
+--- Hand-written rather than Block.EachInstance: each level needs its own context
+--- (inside a split's options or not, the split blocks already in this list), and
+--- a split block's option bodies other than its steps are not walked.
 --- @param list BlockInstance[]|nil
 --- @param inSplit boolean inside a split block's options
 --- @return integer
@@ -434,7 +434,7 @@ local function CountUnsaveable(list, inSplit)
     local splits = {}
     for _, instance in ipairs(list or {}) do
         local decl = Block.GetBlock(instance.block)
-        local split = decl ~= nil and decl.split or nil
+        local split = SplitFor(instance.block)
         if split ~= nil then
             --a second one in a list, or one inside another's options, is not saved.
             if inSplit or splits[instance.block] then
@@ -465,6 +465,20 @@ end
 --- @return integer
 function BERecordCache.CountUnsaveable(list)
     return CountUnsaveable(list, false)
+end
+
+--- CountUnsaveable over every list of steps a model saves through block writers:
+--- its main steps and each of the host's stepLists (a power roll trigger's
+--- before-the-roll blocks). host.lists are not counted: their rows are written whole.
+--- @param model BERecordModel
+--- @param host BlockHost
+--- @return integer
+function BERecordCache.CountUnsaveableInModel(model, host)
+    local count = CountUnsaveable(model.blocks, false)
+    for _, stepList in ipairs(host.stepLists or {}) do
+        count = count + CountUnsaveable(model[stepList.field], false)
+    end
+    return count
 end
 
 --- The table holding a record's steps: the record itself, or the ability
@@ -753,7 +767,8 @@ function BERecordCache.Save(model, record, host, forced)
                 listResult[host.stepsField] = out
             end
         elseif #instances > 0 and stepList.create == nil then
-            --(a create hook that makes nothing is the record saying it has no such list: its checks warn.)
+            --No create hook: the record has no place for this list, so its blocks are not saved.
+            --(A create hook that returns nil is an intended refusal; the host's checks warn.)
             dmhub.Error(string.format("BlockEditor: this record has no place for the list '%s' yet, so it was not saved.", stepList.field))
         end
     end

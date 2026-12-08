@@ -29,7 +29,7 @@ if not inApp then
         GetModLoading = function() return { unloaded = false } end,
         Error = function(message) errors[#errors + 1] = message end,
     })
-    --the one helper BlockTiers uses from DMHub Utils/Utils.lua, which needs the engine to load.
+    --the helpers BlockTiers uses from DMHub Utils/Utils.lua, which needs the engine to load.
     if table.contains == nil then
         function table.contains(list, element)
             for _, value in pairs(list) do
@@ -39,6 +39,15 @@ if not inApp then
             end
             return false
         end
+    end
+    if table.shallow_copy == nil then
+        Install(table, "shallow_copy", function(source)
+            local result = {}
+            for key, value in pairs(source) do
+                result[key] = value
+            end
+            return result
+        end)
     end
     assert(load(readSource("DMHub Utils/Block.lua"), "Block.lua"))()
     assert(load(readSource("Draw Steel Core Rules/BlockTiers.lua"), "BlockTiers.lua"))()

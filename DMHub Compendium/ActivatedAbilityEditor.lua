@@ -2916,44 +2916,7 @@ function ActivatedAbilityBehavior:AuraEditor(parentPanel, list)
 		},
 		gui.Dropdown{
 			classes = "formDropdown",
-			options = {
-                {
-                    id = "none",
-                    text = "Indefinite",
-                },
-                {
-                    id = "endcast",
-                    text = "Until Ability Ends",
-                },
-				{
-					id = "endturn",
-					text = "Until End of Turn",
-				},
-                {
-                    id = "nextturn",
-                    text = "Until Start of Next Turn",
-                },
-                {
-                    id = "endnextturn",
-                    text = "Until End of Next Turn",
-                },
-                {
-                    id = "endround",
-                    text = "Until End of Round",
-                },
-                {
-                    id = "endnextround",
-                    text = "Until End of Next Round",
-                },
-                {
-                    id = "eoe",
-                    text = "Until End of Encounter",
-                },
-                {
-                    id = "persistence",
-                    text = "While Persisting",
-                },
-            },
+			options = ActivatedAbilityAuraBehavior.durationOptions,
 			idChosen = self.duration,
 			change = function(element)
 				---@cast element Dropdown
@@ -3966,9 +3929,7 @@ local ABILITY_WINDOW = {
 	WIDTH = 1600,
 	HEIGHT = 1000,
 	MIN_SCREEN_SHARE = 0.75,
-	--the narrowest the Simple editor's page column may get beside its fixed shelf and
-	--side panel, and the window's edges around the columns.
-	MIN_PAGE_WIDTH = 300,
+	--the window's edges around the content a view asks room for (its minWidth).
 	COLUMN_EDGES = 40,
 	MARGIN = 16,
 	TITLE_HEIGHT = 36,
@@ -4022,6 +3983,13 @@ local function ApplyBackdrop(panel, on)
 		panel.selfStyle.borderColor = nil
 		return
 	end
+	--the scheme's own colours; a scheme without plain colours for them keeps the framed look.
+	local backgroundColor = TokenHex("@bg")
+	local borderColor = TokenHex("@borderSolid")
+	if backgroundColor == nil or borderColor == nil then
+		ApplyBackdrop(panel, false)
+		return
+	end
 	--a plain solid backdrop for the Simple editor's plates, in place of the framed surface.
 	panel:SetClass("framedPanel", false)
 	pcall(function()
@@ -4030,9 +3998,9 @@ local function ApplyBackdrop(panel, on)
 	end)
 	--set on the panel itself: in its `style` table these would pass down to everything inside.
 	panel.selfStyle.bgimage = true
-	panel.selfStyle.bgcolor = TokenHex("@bg") or "#0a0a0b"
+	panel.selfStyle.bgcolor = backgroundColor
 	panel.selfStyle.borderWidth = 1
-	panel.selfStyle.borderColor = TokenHex("@borderSolid") or "#313134"
+	panel.selfStyle.borderColor = borderColor
 end
 
 --- Opens the ability editor dialog on this ability. options also takes the
@@ -4064,13 +4032,15 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	local dialogHeight = themed and "100%" or 980
 
 	--The sectioned editor can be a window you move, resize and minimize, opening
-	--where the last one was left. It comes with the Simple editor (the Block
-	--Editor's developer setting); otherwise it fills the screen.
+	--where the last one was left. It floats whenever one of its views (the Simple
+	--tab, say) asks for a content width; otherwise it fills the screen.
 	local floating = false
-	local blockEditor = rawget(_G, "BlockEditor")
+	--the widest content any view needs, so the window never crushes it.
+	local viewsMinWidth = nil
 	--the floating window's title bar buttons are the map window's, so it needs those loaded.
-	if themed and blockEditor ~= nil and rawget(_G, "Tabletop") ~= nil then
-		pcall(function() floating = blockEditor.SimpleEnabled() == true end)
+	if themed and abilityEditor.ViewsMinWidth ~= nil and rawget(_G, "Tabletop") ~= nil then
+		viewsMinWidth = abilityEditor.ViewsMinWidth()
+		floating = viewsMinWidth ~= nil
 	end
 	local dialogX, dialogY = nil, nil
 	local areaWidth, areaHeight = 1920, 1080
@@ -4089,19 +4059,10 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		local maxHeight = math.max(1, areaHeight - 2 * ABILITY_WINDOW.MARGIN)
 		--the area is in UI units, so the share scales with resolution and UI scale alike.
 		minWidth = math.floor(areaWidth * ABILITY_WINDOW.MIN_SCREEN_SHARE)
-		--never so narrow that the Simple editor's page column is crushed between its
-		--fixed shelf and side panel (a zoomed window in rail mode has less room).
-		local editorStyles = rawget(_G, "BEStyles")
-		local sizes = editorStyles ~= nil and editorStyles.SIZES or nil
-		if sizes ~= nil and sizes.EDITOR_SHELF_WIDTH ~= nil and sizes.EDITOR_SIDE_WIDTH ~= nil then
-			--the columns as drawn: they grow with Font Size while the icon rail is off.
-			local shelf, side = sizes.EDITOR_SHELF_WIDTH, sizes.EDITOR_SIDE_WIDTH
-			if editorStyles.ColumnWidth ~= nil then
-				shelf = editorStyles.ColumnWidth("EDITOR_SHELF_WIDTH")
-				side = editorStyles.ColumnWidth("EDITOR_SIDE_WIDTH")
-			end
-			local columns = shelf + side + ABILITY_WINDOW.MIN_PAGE_WIDTH + ABILITY_WINDOW.COLUMN_EDGES
-			minWidth = math.max(minWidth, columns)
+		--never narrower than the views' content plus the window's own edges
+		--(a zoomed window in rail mode has less room).
+		if viewsMinWidth ~= nil then
+			minWidth = math.max(minWidth, viewsMinWidth + ABILITY_WINDOW.COLUMN_EDGES)
 		end
 		minWidth = math.min(maxWidth, minWidth)
 		minHeight = math.min(maxHeight, math.floor(areaHeight * ABILITY_WINDOW.MIN_SCREEN_SHARE))
@@ -4499,23 +4460,12 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 		local closeButton = Control("window-chrome/chrome-close.png", "Close", function(element)
 			resultPanel.data.askClose()
 		end, true)
-		local barArgs = {
-			classes = {"abilityWindowHeader"},
-			width = "100%",
-			height = ABILITY_WINDOW.TITLE_HEIGHT,
-			halign = "center",
-			valign = "top",
-			flow = "horizontal",
-			bgimage = true,
-			draggable = true,
-			dragMove = false,
-			doubleclick = function(element)
-				minimizer.Toggle()
-			end,
-			--the theme's own rules first (the Simple / Advanced toggle needs them: a panel's
-			--styles replace what it inherits), then the map window's title bar button
-			--colours, then this bar's own.
-			styles = { ThemeEngine.GetStyles(), Tabletop.CaptionStyles(), ThemeEngine.MergeTokens({
+		--the theme's own rules first (the Simple / Advanced toggle needs them: a panel's
+		--styles replace what it inherits), then the map window's title bar button
+		--colours, then this bar's own. Resolved for the current colour scheme, so
+		--the bar reads them again when the scheme changes.
+		local function HeaderStyles()
+			return { ThemeEngine.GetStyles(), Tabletop.CaptionStyles(), ThemeEngine.MergeTokens({
 				{
 					selectors = {"abilityWindowHeader"},
 					bgcolor = "@bgAlt",
@@ -4532,7 +4482,36 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					italics = true,
 					color = "@fgMuted",
 				},
-			}) --[[@as table[] ]] },
+			}) --[[@as table[] ]] }
+		end
+		local themeSubscription = nil
+		local barArgs = {
+			classes = {"abilityWindowHeader"},
+			width = "100%",
+			height = ABILITY_WINDOW.TITLE_HEIGHT,
+			halign = "center",
+			valign = "top",
+			flow = "horizontal",
+			bgimage = true,
+			draggable = true,
+			dragMove = false,
+			doubleclick = function(element)
+				minimizer.Toggle()
+			end,
+			styles = HeaderStyles(),
+			create = function(element)
+				themeSubscription = ThemeEngine.OnThemeChanged(mod, function()
+					if element.valid then
+						element.styles = HeaderStyles()
+					end
+				end)
+			end,
+			destroy = function(element)
+				if themeSubscription ~= nil then
+					themeSubscription:Deregister()
+					themeSubscription = nil
+				end
+			end,
 			titleLabel,
 			(function()
 				--right after the name, so the toggle reads as part of the title.
@@ -4930,7 +4909,7 @@ local g_abilitySourceCache = {}
 --compendium entry holding it. Returns nil if the compendium has changed such
 --that the record no longer points at this ability. With a name, the stored
 --ability must also be called that: some content shares one guid between
---different abilities (the free strikes carry Ray of Wrath's).
+--different abilities (an ability copied from another keeps the original's guid).
 local function ResolveAbilitySource(source, abilityGuid, abilityName)
 	if source == nil then
 		return nil, nil

@@ -14,6 +14,17 @@ local mod = dmhub.GetModLoading()
 --- @class BERoundTrip
 BERoundTrip = {}
 
+--- What /blockroundtrip found, totalled over every record it checked.
+--- @class BERoundTripReport
+--- @field total integer records checked
+--- @field identical integer records that saved back identical
+--- @field allBlocks integer records that opened with no Advanced block
+--- @field allRead integer of those, records with nothing a block left unread (BlockDecl.unread)
+--- @field blocks table<string, integer> how many of each block were opened
+--- @field locked table<string, integer> how many records had each header slot locked
+--- @field failures {name: string, where: string, diff: string}[]
+--- @field groups table<string, {total: integer, identical: integer, allBlocks: integer}>
+
 --how many differences the report spells out.
 local REPORT_DIFFS = 5
 
@@ -48,40 +59,31 @@ function BERoundTrip.Find(name)
 end
 
 --- Whether a list (or anything inside it) holds an Advanced block, and
---- whether it holds tier words no tier block reads.
+--- whether it holds saved text no block reads (BlockDecl.unread).
 --- @param list BlockInstance[]|nil
 --- @param advancedBlock string|nil
---- @return boolean advanced, boolean words
+--- @return boolean advanced, boolean unread
 local function Scan(list, advancedBlock)
-    local advanced, words = false, false
-    for _, instance in ipairs(list or {}) do
+    local advanced, unread = false, false
+    Block.EachInstance(list, function(instance)
         local decl = Block.GetBlock(instance.block)
         if instance.block == advancedBlock then
             advanced = true
         elseif decl ~= nil and decl.unread then
-            words = true
+            unread = true
         end
-        for _, body in pairs(instance.bodies or {}) do
-            local innerAdvanced, innerWords = Scan(body, advancedBlock)
-            advanced = advanced or innerAdvanced
-            words = words or innerWords
-        end
-    end
-    return advanced, words
+    end)
+    return advanced, unread
 end
 
 --- How many of each block a list holds, inside other blocks too.
 --- @param list BlockInstance[]|nil
---- @param counts? table<string, integer>
 --- @return table<string, integer>
-local function Counts(list, counts)
-    counts = counts or {}
-    for _, instance in ipairs(list or {}) do
+local function Counts(list)
+    local counts = {}
+    Block.EachInstance(list, function(instance)
         counts[instance.block] = (counts[instance.block] or 0) + 1
-        for _, body in pairs(instance.bodies or {}) do
-            Counts(body, counts)
-        end
-    end
+    end)
     return counts
 end
 
@@ -89,8 +91,8 @@ end
 --- @param host BlockHost
 --- @param entry {record: table, where: string, group?: string}
 --- @param forced? boolean
---- @param report table
-function BERoundTrip._check(host, entry, forced, report)
+--- @param report BERoundTripReport
+local function CheckRecord(host, entry, forced, report)
     local ability = entry.record
     report.total = report.total + 1
     local groupId = entry.group or string.match(entry.where or "", "^([^/]+)") or "other"
@@ -109,11 +111,11 @@ function BERoundTrip._check(host, entry, forced, report)
         else
             diff = { error = tostring(result) }
         end
-        local advanced, words = Scan(model.blocks, host.advancedBlock)
+        local advanced, unread = Scan(model.blocks, host.advancedBlock)
         if not advanced then
             report.allBlocks = report.allBlocks + 1
             group.allBlocks = group.allBlocks + 1
-            if not words then
+            if not unread then
                 report.allRead = report.allRead + 1
             end
         end
@@ -140,8 +142,9 @@ end
 
 --- Runs the check over every host that lists its records.
 --- @param forced? boolean save every piece through its writer
---- @return {total: integer, identical: integer, allBlocks: integer, allRead: integer, blocks: table<string, integer>, locked: table<string, integer>, failures: {name: string, where: string, diff: string}[], groups: table<string, {total: integer, identical: integer, allBlocks: integer}>}
+--- @return BERoundTripReport
 function BERoundTrip.Run(forced)
+    --- @type BERoundTripReport
     local report = { total = 0, identical = 0, allBlocks = 0, allRead = 0, blocks = {}, locked = {}, failures = {}, groups = {} }
     local hosts = Hosts()
     if #hosts == 0 then
@@ -151,19 +154,19 @@ function BERoundTrip.Run(forced)
     for _, host in ipairs(hosts) do
         local listed, records = pcall(host.records)
         for _, entry in ipairs(listed and records or {}) do
-            BERoundTrip._check(host, entry, forced, report)
+            CheckRecord(host, entry, forced, report)
         end
     end
     return report
 end
 
 --- The report as lines of text.
---- @param report table from BERoundTrip.Run
+--- @param report BERoundTripReport from BERoundTrip.Run
 --- @param forced boolean
 --- @return string
 function BERoundTrip.Describe(report, forced)
     local lines = {
-        string.format("Block Editor round trip%s: %d of %d abilities save back identical; %d open with every step as a block (%d of them with every tier word read too).",
+        string.format("Block Editor round trip%s: %d of %d records save back identical; %d open with every step as a block (%d of them with all their saved text read too).",
             forced and " (forced through the writers)" or "", report.identical, report.total, report.allBlocks, report.allRead),
     }
     --one line per group (a table, or monsters), largest first.
@@ -171,7 +174,7 @@ function BERoundTrip.Describe(report, forced)
     for groupId, group in pairs(report.groups or {}) do
         groups[#groups + 1] = { id = groupId, group = group }
     end
-    table.sort(groups, function(a, b) return a.group.total > b.group.total end)
+    table.sort(groups, function(first, second) return first.group.total > second.group.total end)
     for _, entry in ipairs(groups) do
         local group = entry.group
         lines[#lines + 1] = string.format("  %s: %d of %d identical, %d fully as blocks", entry.id, group.identical, group.total, group.allBlocks)
@@ -180,7 +183,7 @@ function BERoundTrip.Describe(report, forced)
     for blockId, count in pairs(report.blocks or {}) do
         used[#used + 1] = { id = blockId, count = count }
     end
-    table.sort(used, function(a, b) return a.count > b.count end)
+    table.sort(used, function(first, second) return first.count > second.count end)
     local usedText = {}
     for i, entry in ipairs(used) do
         usedText[i] = string.format("%s %d", entry.id, entry.count)
@@ -208,10 +211,10 @@ end
 
 Commands.RegisterMacro{
     name = "blockroundtrip",
-    summary = "check every ability and trigger the Block Editor lists saves back unchanged (developers)",
-    doc = "Usage: /blockroundtrip [forced]\nOpens every ability and triggered ability the Block Editor lists as blocks and saves it back without an edit, and reports how many come back identical and how many open with every step as a block. \"forced\" saves every piece through its writer as if edited. Developer mode only.",
+    summary = "check every record the Block Editor lists saves back unchanged (developers)",
+    doc = "Usage: /blockroundtrip [forced]\nOpens every record the Block Editor's hosts list as blocks and saves it back without an edit, and reports how many come back identical and how many open with every step as a block. \"forced\" saves every piece through its writer as if edited. Developer mode only.",
     command = function(str)
-        if not BlockEditor._isDeveloper() then
+        if not BlockEditor.SimpleEnabled() then
             dmhub.Log("The Block Editor is in development: turn on developer mode and the Block Editor setting (developer settings) to run its checks.")
             return
         end

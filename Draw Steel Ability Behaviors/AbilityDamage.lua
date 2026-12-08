@@ -622,18 +622,14 @@ Block.RegisterBehaviorBlock{
     desc = "Deal damage to each target, or to you.",
     sentence = { "Deal ", { slot = "amount" }, " ", { slot = "damageType" }, " damage to ", { slot = "who" } },
     slots = {
-        amount = { kind = "formula", style = "formula", default = "2", amount = true, dice = true, title = "Damage", help = "How much damage each target takes.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        amount = { kind = "formula", style = "formula", default = "2", amount = true, dice = true, title = "Damage", help = "How much damage each target takes.", who = DSBlockWords.formulaWho },
         damageType = {
             kind = "choice",
             default = "",
             empty = "+ type",
             options = function()
                 --the game's own list (custom damage types included); "" is untyped.
-                local result = { { id = "", text = "" } }
-                for _, damageType in ipairs(Block.DamageTypes()) do
-                    result[#result + 1] = { id = damageType, text = damageType }
-                end
-                return result
+                return Block.DamageTypeOptions("")
             end,
         },
         who = Block.WhoSlot(),

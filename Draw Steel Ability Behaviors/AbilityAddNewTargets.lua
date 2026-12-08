@@ -213,7 +213,18 @@ end
 --Block Editor block (DMHub Utils/BlockBehaviors.lua): picks more targets (or
 --new ones in place of the old) partway through the ability, measured from
 --each of "who". Its prompt text and duplicate setting are kept as saved.
-local ADD_TARGET_SHAPES = { target = true, all = true, cube = true, line = true, self = true }
+--The targeting shapes the block offers, and (as a set) the ones it can open.
+local ADD_TARGET_SHAPE_OPTIONS = {
+    { id = "target", text = "creatures" },
+    { id = "all", text = "creatures in a burst" },
+    { id = "cube", text = "creatures in a cube" },
+    { id = "line", text = "creatures in a line" },
+    { id = "self", text = "the one choosing" },
+}
+local ADD_TARGET_SHAPES = {}
+for _, option in ipairs(ADD_TARGET_SHAPE_OPTIONS) do
+    ADD_TARGET_SHAPES[option.id] = true
+end
 
 --- The targeting ability inside, whose fields the block shows.
 --- @param behavior table
@@ -263,13 +274,7 @@ Block.RegisterBehaviorBlock{
         shape = {
             kind = "choice",
             default = "target",
-            options = {
-                { id = "target", text = "creatures" },
-                { id = "all", text = "creatures in a burst" },
-                { id = "cube", text = "creatures in a cube" },
-                { id = "line", text = "creatures in a line" },
-                { id = "self", text = "the one choosing" },
-            },
+            options = ADD_TARGET_SHAPE_OPTIONS,
         },
         range = { kind = "formula", default = "5", options = {} },
         who = Block.WhoSlot(),

@@ -4258,7 +4258,7 @@ local function SummonOptions(value)
             end
         end
     end
-    table.sort(monsters, function(a, b) return a.text < b.text end)
+    table.sort(monsters, function(first, second) return first.text < second.text end)
     table.insert(monsters, 1, { id = "custom", text = "creatures a bestiary filter picks" })
     g_summonOptions = monsters
     g_summonOptionsTime = now

@@ -28,8 +28,8 @@ local text = UIText.Define("BlockEditorText")
 -- (Block Editor/MainPanel.lua)
 ----------------------------------------------------------------------------
 
---The window's heading. {name} is the record being edited.
-text("blockeditor.title", [[Edit {name}]])
+--The window's heading when the kind of record has no title of its own.
+text("blockeditor.title_default", [[Edit]])
 --The two editor tabs. "Advanced editor" is the name of today's form editor
 --everywhere; do not reword it in one place only.
 text("blockeditor.tab.simple", [[Simple]])
@@ -49,10 +49,10 @@ text("blockeditor.ask.body", [[You have changes you haven't saved.]])
 text("blockeditor.ask.save", [[Save]])
 text("blockeditor.ask.discard", [[Discard Simple editor changes]])
 text("blockeditor.ask.keep", [[Keep editing]])
---The two settings: the developer one (Settings > Developer) and the player one (Settings > General).
+--The Block Editor's developer setting (Settings > Developer).
 text("blockeditor.setting.dev", [[Block Editor (in development)]])
 text("blockeditor.setting.dev_help", [[Adds a Simple tab to Edit Ability, where an ability is edited as blocks, makes the Edit Ability window movable, resizable and minimizable, and turns on /blockeditor and /blockroundtrip. Needs developer mode.]])
---The words joining the parts of a test ("prone and winded"). Short: they sit between the parts.
+--The words joining the parts of a test ("this and that"). Short: they sit between the parts.
 text("blockeditor.join.and", [[and]])
 text("blockeditor.join.or", [[or]])
 text("blockeditor.join.not", [[not]])
@@ -65,12 +65,10 @@ text("blockeditor.paste.pill", [[Paste ability text...]])
 text("blockeditor.card.edit", [[Click to change the {what}.]])
 text("blockeditor.card.hint_edit", [[Click any text to override it]])
 text("blockeditor.paste.title", [[Paste ability text]])
-text("blockeditor.paste.help", [[Copy an ability from a book, PDF or statblock. Its name, cost, keywords, distance, target and power roll become blocks; its effect text goes on the card.]])
-text("blockeditor.paste.placeholder", [[Raise Hell 5 Insight
-You rush through your enemies, leaving a blazing trail behind.
-Magic, Melee, Weapon Main action
-Self Self
-Effect: ...]])
+--The paste box's help line and the faint example in it, used only when the game
+--system gives none of its own (its own words name its rules).
+text("blockeditor.paste.help", [[Copy an ability's text from a book or PDF. The parts the editor can read become blocks.]])
+text("blockeditor.paste.placeholder", [[Paste the text here...]])
 text("blockeditor.paste.build", [[Build blocks]])
 text("blockeditor.paste.close", [[Close]])
 text("blockeditor.paste.failed", [[Could not read the text: {reason}]])
@@ -127,8 +125,8 @@ text("blockeditor.drop_here", [[Drop here]])
 text("blockeditor.menu.delete", [[Delete]])
 text("blockeditor.menu.move_up", [[Move up]])
 text("blockeditor.menu.move_down", [[Move down]])
---"Move to" a list elsewhere on the page, without dragging: a section, a power roll
---result ("Power roll: 11 or lower"), or the inside of a block ("inside Only if").
+--"Move to" a list elsewhere on the page, without dragging: a section, one part
+--of a block ("{block}: {part}"), or the inside of a block ("inside Only if").
 text("blockeditor.menu.move_to", [[Move to {list}]])
 text("blockeditor.menu.move_inside", [[inside {block}]])
 text("blockeditor.menu.move_part", [[{block}: {part}]])
@@ -174,7 +172,8 @@ text("blockeditor.test.badge", [[true / false]])
 text("blockeditor.picker.who", [[<b>Who:</b> {who}]])
 text("blockeditor.test.combine_help", [[Need several things at once, or any one of them.]])
 text("blockeditor.test.title", [[Only if...]])
-text("blockeditor.test.search", [[Search requirements (prone, enemy, level...)]])
+--The test picker's search box, when the game system gives no examples of its own.
+text("blockeditor.test.search", [[Search requirements...]])
 text("blockeditor.test.combine", [[Combine requirements]])
 text("blockeditor.test.all", [[All of these are true (and)]])
 text("blockeditor.test.any", [[Any of these is true (or)]])
@@ -187,22 +186,25 @@ text("blockeditor.test.drop_not", [[Take away "not"]])
 text("blockeditor.test.bad_formula", [[Block Editor: "{text}" is not a formula the game can read; the requirement was not changed.]])
 text("blockeditor.amount.fx_tooltip", [[Change what this amount is based on: a stat, more as you level, a requirement, a dice roll...]])
 text("blockeditor.amount.now", [[<b>Now:</b> {value}]])
-text("blockeditor.amount.search", [[What should it be based on? e.g. level, might]])
+--The amount picker's search box, when the game system gives no examples of its own.
+text("blockeditor.amount.search", [[What should it be based on? e.g. level]])
 text("blockeditor.amount.number", [[A number]])
 text("blockeditor.amount.number_example", [[3]])
 text("blockeditor.amount.stat", [[A stat]])
-text("blockeditor.amount.stat_example", [[your Might (any characteristic, Level...)]])
+--{stat} is the game's first stat (Level when it has none).
+text("blockeditor.amount.stat_example", [[your {stat} (or any other stat)]])
 text("blockeditor.amount.stat_found", [[your {stat}]])
 text("blockeditor.amount.math", [[A stat with math]])
-text("blockeditor.amount.math_example", [[your Level + 4, your Might * 2]])
+text("blockeditor.amount.math_example", [[your Level + 4, your {stat} * 2]])
 text("blockeditor.amount.math_found", [[your {stat} + 4, your {stat} * 2]])
 text("blockeditor.amount.level", [[More as you level]])
 text("blockeditor.amount.level_example", [[1, then 2 from 5th level]])
 text("blockeditor.amount.test", [[Depends on a requirement]])
-text("blockeditor.amount.test_example", [[2 if the target is winded, otherwise 1]])
+--Used when the game system gives no example of its own.
+text("blockeditor.amount.test_example", [[2 if a requirement is true, otherwise 1]])
 text("blockeditor.amount.dice", [[A dice roll]])
 text("blockeditor.amount.dice_example", [[1d6]])
---Words between the parts of "2 if Target.Winded otherwise 1" on a block.
+--Words between the parts of "2 if <requirement> otherwise 1" on a block.
 text("blockeditor.amount.if", [[if]])
 text("blockeditor.amount.otherwise", [[otherwise]])
 --The sign menu on a block's amount, and the way back to the kinds.
@@ -212,6 +214,14 @@ text("blockeditor.amount.sign_times", [[* times]])
 text("blockeditor.amount.sign_divide", [[/ divided by]])
 text("blockeditor.amount.change", [[Change what it is based on...]])
 text("blockeditor.check.ready", [[Ready to save]])
+--Why Save failed for a kind of record the floating window has no way to upload.
+text("blockeditor.save.not_supported", [[records of this kind cannot be saved from the Block Editor yet]])
+--Logged when the editor is asked to open a record no game system describes.
+text("blockeditor.no_host", [[The Block Editor has no host for this record yet.]])
+--The /blockeditor command's replies. {name} is what was typed after it.
+text("blockeditor.command.disabled", [[The Block Editor is in development: turn on developer mode and the Block Editor setting (Settings > Developer) to open it.]])
+text("blockeditor.command.usage", [[Usage: /blockeditor followed by the name of an ability.]])
+text("blockeditor.command.not_found", [[Nothing the Block Editor opens is called '{name}'.]])
 text("blockeditor.check.to_fix.one", [[{count} thing to fix before saving.]])
 text("blockeditor.check.to_fix.other", [[{count} things to fix before saving.]])
 text("blockeditor.check.cannot_save", [[Changes here cannot be saved: {reason}]])

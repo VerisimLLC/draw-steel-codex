@@ -9,14 +9,6 @@ local T = UIText.T
 --- @class BEShelf
 BEShelf = {}
 
---- Whether a block can go in a kind of list (as itself or one of its variants).
---- @param decl BlockDecl
---- @param kind string
---- @return boolean
-local function FitsKind(decl, kind)
-    return table.contains(Block.AllFits(decl), kind)
-end
-
 --- The line under the search box that says where a clicked block will go.
 --- @return Panel
 local function HintLabel()
@@ -64,7 +56,7 @@ local function BlocksFor(fits, host)
         --a variant (BlockDecl.variantOf) is shown as the block it belongs to.
         if decl.shelf ~= false and (showStubs or not decl.stub) and decl.variantOf == nil then
             --its variants' lists count too ("Deal damage" goes in a tier as well).
-            if fits == nil or FitsKind(decl, fits) then
+            if fits == nil or Block.Fits(decl, fits) then
                 result[#result + 1] = decl
             end
         end
@@ -115,7 +107,7 @@ local function BlockRow(decl)
         end,
         --with an insertion cursor, a block that cannot go there keeps its colour, outlined dashed.
         cursorChanged = function(element, cursor)
-            element:SetClass("beNoFit", cursor ~= nil and not FitsKind(decl, cursor.kind))
+            element:SetClass("beNoFit", cursor ~= nil and not Block.Fits(decl, cursor.kind))
         end,
     }
 end
@@ -181,7 +173,7 @@ local function CategoryShelf(host)
     --- A row for a block, faded when it cannot go where the cursor is.
     local function Row(decl, kind)
         local row = BlockRow(decl)
-        row:SetClass("beNoFit", cursor ~= nil and not FitsKind(decl, kind))
+        row:SetClass("beNoFit", cursor ~= nil and not Block.Fits(decl, kind))
         return row
     end
 
@@ -208,7 +200,7 @@ local function CategoryShelf(host)
 
     Rebuild = function()
         local children = {}
-        local kind = cursor ~= nil and cursor.kind or "step"
+        local kind = cursor ~= nil and cursor.kind or BEState.DEFAULT_KIND
         if query ~= "" then
             --a search lists every block whose name (first), hover text or search words match.
             local named, described = {}, {}
@@ -237,14 +229,14 @@ local function CategoryShelf(host)
             return
         end
 
-        if kind == "step" then
+        if kind == BEState.DEFAULT_KIND then
             --Common: the host's most-used blocks; those that only go in other
             --lists (a power roll tier) wait behind a toggle.
             local here, elsewhere = {}, {}
             for _, blockId in ipairs(host.shelfCommon or {}) do
                 local decl = Block.GetBlock(blockId)
                 if decl ~= nil and decl.shelf ~= false and not decl.stub and decl.variantOf == nil then
-                    if FitsKind(decl, "step") then
+                    if Block.Fits(decl, BEState.DEFAULT_KIND) then
                         here[#here + 1] = decl
                     else
                         elsewhere[#elsewhere + 1] = decl
@@ -300,7 +292,7 @@ local function CategoryShelf(host)
             local fitting = {}
             for _, category in ipairs(categories) do
                 for _, decl in ipairs(category.decls) do
-                    if FitsKind(decl, kind) then
+                    if Block.Fits(decl, kind) then
                         fitting[#fitting + 1] = decl
                     end
                 end
@@ -371,7 +363,7 @@ function BEShelf.Create(host)
     end
     local sections = host ~= nil and host.shelfSections or nil
     if sections == nil or #sections == 0 then
-        sections = { { title = T("blockeditor.shelf.blocks"), fits = "step" } }
+        sections = { { title = T("blockeditor.shelf.blocks"), fits = BEState.DEFAULT_KIND } }
     end
 
     local children = {}

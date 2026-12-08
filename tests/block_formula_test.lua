@@ -85,46 +85,46 @@ Check(Canonical("A AND B") == "A and B", "canonical keywords are lower case")
 
 do
     local ast = Block.ParseFormula("A and B or C = 1")
-    Check(ast ~= nil and ast.k == "or" and ast.l.k == "and" and ast.r.k == "cmp", "and/or chain left to right, comparison inside")
+    Check(ast ~= nil and ast.kind == "or" and ast.left.kind == "and" and ast.right.kind == "cmp", "and/or chain left to right, comparison inside")
     ast = Block.ParseFormula("not A = B")
-    Check(ast ~= nil and ast.k == "not" and ast.a.k == "cmp", "not reads the whole comparison")
+    Check(ast ~= nil and ast.kind == "not" and ast.operand.kind == "cmp", "not reads the whole comparison")
     ast = Block.ParseFormula("2 * Target has Bleeding")
-    Check(ast ~= nil and ast.k == "bin" and ast.r.k == "has", "has binds tighter than *")
+    Check(ast ~= nil and ast.kind == "bin" and ast.right.kind == "has", "has binds tighter than *")
     ast = Block.ParseFormula("1 + 2 when A else 3")
-    Check(ast ~= nil and ast.k == "bin" and ast.r.k == "when", "when binds tighter than +")
+    Check(ast ~= nil and ast.kind == "bin" and ast.right.kind == "when", "when binds tighter than +")
     ast = Block.ParseFormula("A when B else C when D else E")
-    Check(ast ~= nil and ast.k == "when" and ast.e.k == "when" and ast.e.e.k == "id", "when chains through else")
+    Check(ast ~= nil and ast.kind == "when" and ast.elseValue.kind == "when" and ast.elseValue.elseValue.kind == "id", "when chains through else")
     ast = Block.ParseFormula("Target.PassesPotency(\"M\", 2)")
-    Check(ast ~= nil and ast.k == "call" and #ast.path == 2 and #ast.args == 2 and ast.args[1].k == "str", "call with path and args")
+    Check(ast ~= nil and ast.kind == "call" and #ast.path == 2 and #ast.args == 2 and ast.args[1].kind == "str", "call with path and args")
     ast = Block.ParseFormula("Target is not Ally")
-    Check(ast ~= nil and ast.k == "is" and ast.neg == true, "is not sets neg")
+    Check(ast ~= nil and ast.kind == "is" and ast.neg == true, "is not sets neg")
     ast = Block.ParseFormula("-2")
-    Check(ast ~= nil and ast.k == "bin" and ast.unary == true and ast.l.v == "0" and ast.r.v == "2", "unary minus is 0 - x")
+    Check(ast ~= nil and ast.kind == "bin" and ast.unary == true and ast.left.value == "0" and ast.right.value == "2", "unary minus is 0 - x")
 end
 
 --A tree built by hand (as the block editor builds one) prints with the parentheses it needs.
 do
-    local sum = { k = "bin", op = "+", l = { k = "num", v = "1" }, r = { k = "num", v = "2" } }
-    local product = { k = "bin", op = "*", l = sum, r = { k = "id", path = { "Level" } } }
+    local sum = { kind = "bin", op = "+", left = { kind = "num", value = "1" }, right = { kind = "num", value = "2" } }
+    local product = { kind = "bin", op = "*", left = sum, right = { kind = "id", path = { "Level" } } }
     Check(Block.PrintFormula(product) == "(1 + 2) * Level", "built tree gets needed parentheses")
-    local negated = { k = "not", a = { k = "and", l = { k = "id", path = { "A" } }, r = { k = "id", path = { "B" } } } }
+    local negated = { kind = "not", operand = { kind = "and", left = { kind = "id", path = { "A" } }, right = { kind = "id", path = { "B" } } } }
     Check(Block.PrintFormula(negated) == "not (A and B)", "not over and is wrapped")
-    local compared = { k = "cmp", op = "=", l = { k = "not", a = { k = "id", path = { "A" } } }, r = { k = "id", path = { "B" } } }
+    local compared = { kind = "cmp", op = "=", left = { kind = "not", operand = { kind = "id", path = { "A" } } }, right = { kind = "id", path = { "B" } } }
     local reparsed = Block.ParseFormula(Block.PrintFormula(compared))
-    Check(reparsed ~= nil and reparsed.k == "cmp", "not on the left of a comparison is wrapped")
+    Check(reparsed ~= nil and reparsed.kind == "cmp", "not on the left of a comparison is wrapped")
 end
 
 --{notes} are skipped like the engine does, and kept on the root so they print back.
 do
     local ast = Block.ParseFormula("Level >= 2 {an upgrade {nested} at Level 2}")
-    Check(ast ~= nil and ast.k == "cmp" and #ast.comments == 1 and ast.comments[1].text == "an upgrade {nested} at Level 2", "trailing note kept")
+    Check(ast ~= nil and ast.kind == "cmp" and #ast.comments == 1 and ast.comments[1].text == "an upgrade {nested} at Level 2", "trailing note kept")
     --- @cast ast BlockFormulaNode
     Check(Block.PrintFormula(ast) == "Level >= 2 {an upgrade {nested} at Level 2}", "trailing note prints back")
     Check(Block.PrintFormula(ast, { canonical = true }) == "Level >= 2", "canonical print drops notes")
     ast = Block.ParseFormula("{lead} 1 + {mid} 2")
     Check(ast ~= nil and Block.PrintFormula(ast) == "{lead} 1 + 2 {mid}", "a note inside moves to the end")
     ast = Block.ParseFormula("Maximum {x} Stamina")
-    Check(ast ~= nil and ast.k == "id" and ast.path[1] == "Maximum Stamina", "a note between words keeps one name")
+    Check(ast ~= nil and ast.kind == "id" and ast.path[1] == "Maximum Stamina", "a note between words keeps one name")
     ast = Block.ParseFormula("3 {unclosed")
     Check(ast ~= nil and ast.comments[1].text == "unclosed", "an unclosed note runs to the end")
 end

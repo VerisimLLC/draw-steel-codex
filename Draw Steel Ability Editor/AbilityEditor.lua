@@ -5353,6 +5353,7 @@ end
 --- @field tooltip? string
 --- @field available fun(ability: table): boolean whether the view can show this ability
 --- @field create fun(ability: table, options: {changed: fun(), showAdvanced: fun(), owner?: table, kindChanged?: fun(container: table)}): Panel|nil builds the view; changed is called after it writes into the ability; showAdvanced switches this dialog to the Advanced editor tab; owner is the container the record sits in (an ability's modifier) and kindChanged is called after a Save that changed its kind
+--- @field minWidth? fun(): number|nil the narrowest content width the view can be drawn in, in UI units; nil while the view is switched off. A view that asks for a width opens the dialog as a movable, resizable window.
 
 AbilityEditor._views = AbilityEditor._views or {}
 --The tab chosen for each ability being edited (weak keys: an ability that is
@@ -5382,6 +5383,22 @@ function AbilityEditor.RegisterView(view)
         end
     end
     AbilityEditor._views[#AbilityEditor._views + 1] = view
+end
+
+--- The widest minWidth any registered view asks for, or nil when none asks.
+--- The edit dialog uses it to size its window and to decide whether it floats.
+--- @return number|nil
+function AbilityEditor.ViewsMinWidth()
+    local widest = nil
+    for _, view in ipairs(AbilityEditor._views) do
+        if view.minWidth ~= nil then
+            local ok, width = pcall(view.minWidth)
+            if ok and type(width) == "number" and (widest == nil or width > widest) then
+                widest = width
+            end
+        end
+    end
+    return widest
 end
 
 --The Simple tab (the Block Editor) registers itself from Block Editor/MainPanel.lua.
@@ -5646,12 +5663,12 @@ end
 local function ViewFrame(record, views, currentId, args, body)
     --- @type Panel
     local root
-    local function getRoot() return root end
+    local function GetRoot() return root end
     local subtitleLabel = gui.Label{
         classes = {"nae-subtitle-label"},
         text = args.subtitle,
     }
-    local tabs = ViewTabs(record, views, currentId, getRoot, args.regenerate)
+    local tabs = ViewTabs(record, views, currentId, GetRoot, args.regenerate)
     local strip = gui.Panel{
         classes = {"nae-title-strip"},
         children = {
@@ -5673,14 +5690,14 @@ local function ViewFrame(record, views, currentId, args, body)
         height = string.format("100%%-%d", LAYOUT.TITLE_HEIGHT + 12),
         halign = "left",
         valign = "top",
-        body(getRoot),
+        body(GetRoot),
     }
     root = gui.Panel{
         classes = {"nae-root", currentId ~= "advanced" and "nae-see" or nil},
         id = "abilityEditorRoot",
         data = {
             headerParts = HeaderParts({ strip, divider }, bodyPanel, args.title, args.subtitle, function()
-                return ViewToggle(record, views, currentId, getRoot, args.regenerate)
+                return ViewToggle(record, views, currentId, GetRoot, args.regenerate)
             end),
         },
         styles = { ThemeEngine.GetStyles(), ThemeEngine.MergeTokens(_editorStyles()) },
@@ -5704,13 +5721,13 @@ end
 --- @param view AbilityEditorView
 --- @return Panel
 local function ViewRoot(ability, opts, views, view)
-    local function regenerate() return AbilityEditor.GenerateEditor(ability, opts) end
+    local function Regenerate() return AbilityEditor.GenerateEditor(ability, opts) end
     return ViewFrame(ability, views, view.id, {
         title = ability.name or "(unnamed ability)",
         subtitle = "Ability Editor",
-        regenerate = regenerate,
+        regenerate = Regenerate,
     }, function(getRoot)
-        return ViewBody(ability, view, ShowAdvanced(ability, getRoot, regenerate), { owner = opts.owner, kindChanged = opts.kindChanged }, getRoot)
+        return ViewBody(ability, view, ShowAdvanced(ability, getRoot, Regenerate), { owner = opts.owner, kindChanged = opts.kindChanged }, getRoot)
     end)
 end
 

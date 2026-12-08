@@ -63,22 +63,22 @@ end
 Block.RegisterTest{
     id = "t.enemy", group = "Kind of creature", label = "The target is an enemy", order = 10,
     slots = { side = { kind = "choice", default = "enemy", options = { { id = "enemy", text = "an enemy" }, { id = "ally", text = "an ally" } } } },
-    make = function() return { k = "id", path = { "Enemy" } } end,
+    make = function() return { kind = "id", path = { "Enemy" } } end,
     read = function(node)
         local inner, negated = node, false
-        if node.k == "not" then
-            inner, negated = node.a, true
+        if node.kind == "not" then
+            inner, negated = node.operand, true
         end
-        if inner ~= nil and inner.k == "id" and #inner.path == 1 and Block.NormName(inner.path[1]) == "enemy" then
+        if inner ~= nil and inner.kind == "id" and #inner.path == 1 and Block.NormName(inner.path[1]) == "enemy" then
             return { side = negated and "ally" or "enemy" }
         end
         return nil
     end,
     words = function(values) return { "the target is", { slot = "side" } } end,
     write = function(values)
-        local node = { k = "id", path = { "Enemy" } }
+        local node = { kind = "id", path = { "Enemy" } }
         if values.side == "ally" then
-            return { k = "not", a = node }
+            return { kind = "not", operand = node }
         end
         return node
     end,
@@ -87,15 +87,15 @@ Block.RegisterTest{
 Block.RegisterTest{
     id = "t.condition", group = "Check a condition", label = "The target has a condition", order = 20,
     slots = { value = { kind = "text", default = "Prone" } },
-    make = function() return { k = "has", l = { k = "id", path = { "Conditions" } }, r = { k = "str", v = "Prone" } } end,
+    make = function() return { kind = "has", left = { kind = "id", path = { "Conditions" } }, right = { kind = "str", value = "Prone" } } end,
     read = function(node)
-        if node.k == "has" and node.l.k == "id" and Block.NormName(node.l.path[#node.l.path]) == "conditions" and node.r.k == "str" then
-            return { value = node.r.v }
+        if node.kind == "has" and node.left.kind == "id" and Block.NormName(node.left.path[#node.left.path]) == "conditions" and node.right.kind == "str" then
+            return { value = node.right.value }
         end
         return nil
     end,
     words = function(values) return { "the target has the", { slot = "value" }, "condition" } end,
-    write = function(values) return { k = "has", l = { k = "id", path = { "Conditions" } }, r = { k = "str", v = values.value } } end,
+    write = function(values) return { kind = "has", left = { kind = "id", path = { "Conditions" } }, right = { kind = "str", value = values.value } } end,
 }
 
 --- The pieces of a formula that must parse.
@@ -123,7 +123,7 @@ local ast
 ast, pieces = Pieces('Enemy and Conditions has "Grabbed"')
 Check(Texts(pieces) == "the target is/test an enemy/slot and/join the target has the/test Grabbed/slot condition/test",
     "\"and\" joins two tests: " .. Texts(pieces))
-Check(pieces[4].path[1] == "r" and pieces[1].path[1] == "l", "each part knows where it sits in the formula")
+Check(pieces[4].path[1] == "right" and pieces[1].path[1] == "left", "each part knows where it sits in the formula")
 
 --a value changed through its test rewrites only that part.
 local condition = pieces[5]
@@ -151,10 +151,10 @@ Check(#BESlots._testGroups("grab") == 0 and #BESlots._testGroups("condition") ==
 -- A scope: its own tests come first under its heading; a test for other scopes is not offered.
 Block.RegisterTest{
     id = "t.abilityonly", group = "Ability only", label = "Only in an ability", order = 5, scopes = { "default" },
-    make = function() return { k = "id", path = { "Only" } } end,
-    read = function(node) if node.k == "id" and node.path[1] == "Only" then return {} end return nil end,
+    make = function() return { kind = "id", path = { "Only" } } end,
+    read = function(node) if node.kind == "id" and node.path[1] == "Only" then return {} end return nil end,
     words = function() return { "only" } end,
-    write = function() return { k = "id", path = { "Only" } } end,
+    write = function() return { kind = "id", path = { "Only" } } end,
 }
 local scope = {
     id = "trigger",
@@ -162,8 +162,8 @@ local scope = {
     testsTitle = "About this event",
     tests = { {
         id = "t.event", label = "There is an attacker",
-        make = function() return { k = "id", path = { "HasAttacker" } } end,
-        read = function(node) if node.k == "id" and node.path[1] == "HasAttacker" then return {} end return nil end,
+        make = function() return { kind = "id", path = { "HasAttacker" } } end,
+        read = function(node) if node.kind == "id" and node.path[1] == "HasAttacker" then return {} end return nil end,
         words = function() return { "there is an attacker" } end,
     } },
 }

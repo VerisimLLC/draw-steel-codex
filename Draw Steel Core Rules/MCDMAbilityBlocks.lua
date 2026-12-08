@@ -29,10 +29,13 @@ Block.RegisterSource{
 }
 
 --The shared blocks and groups avoid Draw Steel terms; these put them back.
-local DS_WHO = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's."
+local DS_WHO = DSBlockWords.formulaWho
+--- How a requirement checked per target reads its names, shown beside its formula.
+local TARGET_TEST_WHO = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours."
 Block.RegisterGroup{ id = "potency", text = "Potency", color = "#2c7391", glyph = "magnifying-glass-bold", order = 150, desc = "Potency checks." }
 Block.Reword("group", "rolls", { desc = "Power roll, edges and banes, change the roll." })
 Block.Reword("group", "help", { desc = "Heal, end effects, temporary Stamina." })
+Block.Reword("group", "resources", { desc = "Resources, gains, kits, reminders." })
 Block.Reword("block", "ability.heal", {
     desc = "The target regains Stamina.",
     search = "stamina regain recover restore healing",
@@ -40,6 +43,7 @@ Block.Reword("block", "ability.heal", {
 })
 Block.Reword("block", "ability.resource", {
     desc = "Gain or spend Heroic Resource, Malice, surges, Recoveries...",
+    search = "cost pay lose refund victories",
     slots = { quantity = { who = DS_WHO } },
 })
 Block.Reword("block", "ability.invokenamed", { desc = "Use an existing ability as part of this one, such as a free strike." })
@@ -57,7 +61,7 @@ local function ResourceOptions(keep, none)
             result[#result + 1] = { id = id, text = tostring(resource.name) }
         end
     end
-    table.sort(result, function(a, b) return a.text < b.text end)
+    table.sort(result, function(first, second) return first.text < second.text end)
     table.insert(result, 1, none)
     return result
 end
@@ -233,7 +237,7 @@ local SLOTS = {
             for keyword, _ in pairs(GameSystem.abilityKeywords or {}) do
                 result[#result + 1] = { id = keyword, text = keyword }
             end
-            table.sort(result, function(a, b) return a.text < b.text end)
+            table.sort(result, function(first, second) return first.text < second.text end)
             return result
         end,
     },
@@ -276,7 +280,7 @@ local SLOTS = {
             { id = "5", text = "five times" },
         },
     },
-    filter = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ requirement" },
+    filter = { kind = "testFormula", style = "formula", who = TARGET_TEST_WHO, default = "", empty = "+ requirement" },
 }
 
 --- The record's own fields, by the header slot that shows them.
@@ -636,18 +640,12 @@ end
 --- @param blockId string
 --- @return BlockInstance|nil
 local function FindBlock(list, blockId)
-    for _, instance in ipairs(list or {}) do
+    return Block.EachInstance(list, function(instance)
         if instance.block == blockId then
             return instance
         end
-        for _, body in pairs(instance.bodies or {}) do
-            local found = FindBlock(body, blockId)
-            if found ~= nil then
-                return found
-            end
-        end
-    end
-    return nil
+        return nil
+    end)
 end
 
 --- How many placed blocks of a kind a list holds, inside other blocks too.
@@ -656,14 +654,12 @@ end
 --- @return integer
 local function CountBlocks(list, blockId)
     local count = 0
-    for _, instance in ipairs(list or {}) do
+    Block.EachInstance(list, function(instance)
         if instance.block == blockId then
             count = count + 1
         end
-        for _, body in pairs(instance.bodies or {}) do
-            count = count + CountBlocks(body, blockId)
-        end
-    end
+        return nil
+    end)
     return count
 end
 
@@ -671,17 +667,13 @@ end
 --- @param instance BlockInstance
 --- @return boolean
 local function HoldsNote(instance)
-    if instance.block == "tier.note" then
-        return true
-    end
-    for _, body in pairs(instance.bodies or {}) do
-        for _, inner in ipairs(body) do
-            if HoldsNote(inner) then
-                return true
-            end
+    local found = Block.EachInstance({ instance }, function(inner)
+        if inner.block == "tier.note" then
+            return true
         end
-    end
-    return false
+        return nil
+    end)
+    return found == true
 end
 
 --- Whether a block's body holds tier blocks (a power roll's results, a potency check's inside).
@@ -725,7 +717,7 @@ end
 
 --- A tier's text as card parts, with a lone characteristic letter as a chip.
 --- @param text string
---- @return (string|{chip: string})[]
+--- @return (string|{chip?: string, box?: string})[]
 local function TierParts(text)
     local parts = {}
     local position = 1
@@ -764,8 +756,7 @@ end
 local function EffectParagraphs(text)
     local result = {}
     for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-        line = string.gsub(line, "^%s+", "")
-        line = string.gsub(line, "%s+$", "")
+        line = trim(line)
         if line ~= "" then
             local label, rest = string.match(line, "^%*%*([^*]-:)%*%*%s*(.*)$")
             if label == nil then
@@ -788,7 +779,7 @@ end
 
 ----------------------------------------------------------------------------
 -- Wrappers: fields every behaviour has that limit when it runs, shown as a
--- block holding the steps they limit (BlockWrapper in DMHub Utils/Block.lua).
+-- block holding the steps they limit.
 -- Outer first: a mode, then Strained, then a tier, then an "Only if" test.
 ----------------------------------------------------------------------------
 
@@ -881,8 +872,8 @@ Block.RegisterWrapper{
     order = 10,
     block = "ability.mode",
     key = function(behavior, ctx)
-        --the game only reads a step's modes on an ability that has modes
-        --(ActivatedAbilityBehavior:SkippedInMode), so elsewhere they are left as saved.
+        --the game only reads a step's modes on an ability that has modes,
+        --so elsewhere they are left as saved.
         local record = ctx ~= nil and ctx.record or nil
         if record == nil or not Block.FieldValue(record, "multipleModes") then
             return nil
@@ -1196,7 +1187,7 @@ Block.RegisterBlock{
                 end
                 modeList[index] = entry
             end
-            --the game swaps in a variation under either kind (SwitchModes), so a saved
+            --the game swaps in a variation under either kind, so a saved
             --kind is kept; it only becomes "variations" when an option newly gets one.
             local savedKind = Block.FieldValue(ctx.record, "multipleModes")
             if not savedKind then
@@ -1385,26 +1376,43 @@ Block.RegisterBlock{
     label = "Only if",
     desc = "Blocks inside only happen to targets that pass a requirement, such as \"only if the target is prone\". In a tier, use it for results like \"if already slowed, restrained instead\".",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ":" },
-    slots = { test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "Target.Winded", empty = "+ requirement" } },
+    slots = { test = { kind = "testFormula", style = "formula", who = TARGET_TEST_WHO, default = "Target.Winded", empty = "+ requirement" } },
     bodies = { { id = "steps", fits = "step" } },
     fits = { "step" },
     order = 76,
 }
 
---How each Only if test was spelled, by its plain form: steps whose tests mean
---the same share one block, which shows (and writes) the author's spelling.
-local g_testSpelling = {}
+--How each Only if test was spelled, by its plain form, for one list being opened
+--or saved (its context): steps whose tests mean the same share one block, which
+--shows (and writes) the author's spelling. Kept per list so one ability's
+--spelling never shows in, or is written into, another's.
+--- @type table<BlockContext, table<string, string>>
+local g_testSpellingByContext = setmetatable({}, { __mode = "k" })
 
---- The plain form of a test, remembering how it was spelled.
+--- The spellings remembered for one list's context.
+--- @param ctx BlockContext
+--- @return table<string, string>
+local function TestSpelling(ctx)
+    local spelling = g_testSpellingByContext[ctx]
+    if spelling == nil then
+        spelling = {}
+        g_testSpellingByContext[ctx] = spelling
+    end
+    return spelling
+end
+
+--- The plain form of a test, remembering how it was first spelled in this list.
 --- @param test any
+--- @param ctx BlockContext
 --- @return string|nil
-local function TestKey(test)
+local function TestKey(test, ctx)
     if type(test) ~= "string" or string.find(test, "%S") == nil then
         return nil
     end
     local key = Block.FormulaCanonical(test) or test
-    if g_testSpelling[key] == nil then
-        g_testSpelling[key] = test
+    local spelling = TestSpelling(ctx)
+    if spelling[key] == nil then
+        spelling[key] = test
     end
     return key
 end
@@ -1413,22 +1421,22 @@ Block.RegisterWrapper{
     id = "ability.onlyif",
     order = 40,
     block = "ability.onlyif",
-    key = function(behavior)
-        return TestKey(rawget(behavior, "filterTarget"))
+    key = function(behavior, ctx)
+        return TestKey(rawget(behavior, "filterTarget"), ctx)
     end,
-    values = function(key)
-        return { test = g_testSpelling[key] or key }
+    values = function(key, ctx)
+        return { test = TestSpelling(ctx)[key] or key }
     end,
-    keyOf = function(values)
-        local key = TestKey(values.test)
+    keyOf = function(values, ctx)
+        local key = TestKey(values.test, ctx)
         if key ~= nil then
             --the block's text is how a step moved into it is written.
-            g_testSpelling[key] = values.test
+            TestSpelling(ctx)[key] = values.test
         end
         return key
     end,
-    apply = function(behavior, key)
-        behavior.filterTarget = key ~= nil and (g_testSpelling[key] or key) or nil
+    apply = function(behavior, key, ctx)
+        behavior.filterTarget = key ~= nil and (TestSpelling(ctx)[key] or key) or nil
     end,
 }
 
@@ -1443,7 +1451,7 @@ Block.RegisterBlock{
     desc = "The ability can only be used on a target that passes this requirement; otherwise the player is told why.",
     sentence = { { text = "Only if", bold = true }, " ", { slot = "test" }, ", otherwise the player is told: ", { slot = "reason" } },
     slots = {
-        test = { kind = "testFormula", style = "formula", who = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours.", default = "", empty = "+ requirement" },
+        test = { kind = "testFormula", style = "formula", who = TARGET_TEST_WHO, default = "", empty = "+ requirement" },
         reason = { kind = "text", default = "", empty = "+ reason" },
     },
     fits = { "requirement" },
@@ -1578,9 +1586,9 @@ end
 --- @return BlockFormulaNode
 local function SubjectNode(values, field)
     if values.prefix == nil then
-        return { k = "id", path = { field } }
+        return { kind = "id", path = { field } }
     end
-    return { k = "id", path = { values.prefix, field } }
+    return { kind = "id", path = { values.prefix, field } }
 end
 
 --- A new name node about a role ("Subject.Winded", or bare "Winded").
@@ -1589,9 +1597,9 @@ end
 --- @return BlockFormulaNode
 local function RoleNode(role, field)
     if role.write == "" then
-        return { k = "id", path = { field } }
+        return { kind = "id", path = { field } }
     end
-    return { k = "id", path = { role.write, field } }
+    return { kind = "id", path = { role.write, field } }
 end
 
 --- How a role reads in a test: its name, possessive and verbs.
@@ -1607,8 +1615,8 @@ end
 --- @param node BlockFormulaNode
 --- @return BlockFormulaNode, boolean
 local function UnwrapNot(node)
-    if node.k == "not" and node.a ~= nil then
-        return node.a, true
+    if node.kind == "not" and node.operand ~= nil then
+        return node.operand, true
     end
     return node, false
 end
@@ -1619,19 +1627,27 @@ end
 --- @return BlockFormulaNode
 local function MaybeNot(node, negate)
     if negate then
-        return { k = "not", a = node }
+        return { kind = "not", operand = node }
     end
     return node
+end
+
+--- A test's yes/no choice, saved as "yes" or "no" and shown in its own words.
+--- @param yes string the words for yes ("is")
+--- @param no string the words for no ("is not")
+--- @return BlockSlot
+local function YesNoSlot(yes, no)
+    return { kind = "choice", default = "yes", options = { { id = "yes", text = yes }, { id = "no", text = no } } }
 end
 
 --- The yes/no slot of a fact ("is" / "is not"), worded for who it is about.
 --- @param verb string "is" or "has"
 --- @return BlockSlot, BlockSlot for the target, for you
 local function YesNoSlots(verb)
-    local target = verb == "is" and { "is", "is not" } or { "has", "does not have" }
-    local you = verb == "is" and { "are", "are not" } or { "have", "do not have" }
-    return { kind = "choice", default = "yes", options = { { id = "yes", text = target[1] }, { id = "no", text = target[2] } } },
-        { kind = "choice", default = "yes", options = { { id = "yes", text = you[1] }, { id = "no", text = you[2] } } }
+    if verb == "is" then
+        return YesNoSlot("is", "is not"), YesNoSlot("are", "are not")
+    end
+    return YesNoSlot("has", "does not have"), YesNoSlot("have", "do not have")
 end
 
 --- The condition names from the game's table, as a choice's options.
@@ -1644,7 +1660,7 @@ local function ConditionOptions()
             result[#result + 1] = { id = name, text = string.lower(name) }
         end
     end
-    table.sort(result, function(a, b) return a.text < b.text end)
+    table.sort(result, function(first, second) return first.text < second.text end)
     return result
 end
 
@@ -1656,6 +1672,21 @@ local COMPARE_OPS = {
     { id = "=", text = "is" },
     { id = "~=", text = "is not" },
 }
+
+--- A comparison test written back from its op and right slots. The right side
+--- keeps its saved form while its words are unchanged, and the op keeps how it
+--- was spelled ("!=") while it is the same op, so an unchanged test saves as read.
+--- @param values table the test's values: op, right, and rightNode when read
+--- @param node BlockFormulaNode|nil the test as saved, if any
+--- @param left BlockFormulaNode what is compared
+--- @return BlockFormulaNode
+local function WriteCompare(values, node, left)
+    local right = values.rightNode
+    if right == nil or Block.PrintFormula(right) ~= tostring(values.right) then
+        right = Block.ParseFormula(tostring(values.right)) or { kind = "num", value = tostring(values.right) }
+    end
+    return { kind = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, left = left, right = right }
+end
 
 --the numbers the "Compare a number" test offers (another, as written, shows as written).
 local COMPARE_FIELDS = {}
@@ -1688,7 +1719,7 @@ local function FactTest(spec)
         end,
         read = function(node, scope)
             local inner, negated = UnwrapNot(node)
-            if inner.k ~= "id" then
+            if inner.kind ~= "id" then
                 return nil
             end
             local who, prefix, field = Subject(inner.path, scope)
@@ -1726,20 +1757,20 @@ local function HasTest(spec)
         order = spec.order,
         slots = { value = spec.value, hasTarget = hasTarget, hasYou = hasYou },
         make = function(scope)
-            return { k = "has", l = RoleNode(Role(nil, scope), spec.list), r = { k = "str", v = spec.default } }
+            return { kind = "has", left = RoleNode(Role(nil, scope), spec.list), right = { kind = "str", value = spec.default } }
         end,
         read = function(node, scope)
             local inner, negated = UnwrapNot(node)
-            if inner.k ~= "has" or inner.l == nil or inner.l.k ~= "id" or inner.r == nil or inner.r.k ~= "str" then
+            if inner.kind ~= "has" or inner.left == nil or inner.left.kind ~= "id" or inner.right == nil or inner.right.kind ~= "str" then
                 return nil
             end
-            local who, prefix, field = Subject(inner.l.path, scope)
+            local who, prefix, field = Subject(inner.left.path, scope)
             if who == nil or NormName(field) ~= NormName(spec.list) then
                 return nil
             end
             local answer = (negated ~= (inner.neg == true)) and "no" or "yes"
             --"not (X has Y)" keeps its brackets inside the "not".
-            return { who = who, prefix = prefix, field = field, value = inner.r.v, hasTarget = answer, hasYou = answer, notForm = negated, innerParens = negated and inner.parens or nil, kwText = inner.kwText, notKw = negated and node.kwText or nil }
+            return { who = who, prefix = prefix, field = field, value = inner.right.value, hasTarget = answer, hasYou = answer, notForm = negated, innerParens = negated and inner.parens or nil, kwText = inner.kwText, notKw = negated and node.kwText or nil }
         end,
         words = function(values, scope)
             local words = WhoWords(values.who, scope)
@@ -1747,10 +1778,10 @@ local function HasTest(spec)
         end,
         write = function(values, node, scope)
             local answer = WhoWords(values.who, scope).plural and values.hasYou or values.hasTarget
-            local has = { k = "has", l = SubjectNode(values, values.field or spec.list), r = { k = "str", v = tostring(values.value or "") }, kwText = values.kwText, parens = values.innerParens }
+            local has = { kind = "has", left = SubjectNode(values, values.field or spec.list), right = { kind = "str", value = tostring(values.value or "") }, kwText = values.kwText, parens = values.innerParens }
             --"not X has" stays that way; otherwise "has not".
             if answer == "no" and values.notForm then
-                return { k = "not", a = has, kwText = values.notKw }
+                return { kind = "not", operand = has, kwText = values.notKw }
             end
             has.neg = answer == "no" or nil
             return has
@@ -1769,21 +1800,21 @@ Block.RegisterTest{
     order = 10,
     slots = { side = { kind = "choice", default = "enemy", options = { { id = "enemy", text = "an enemy" }, { id = "ally", text = "an ally" } } } },
     make = function()
-        return { k = "id", path = { "Enemy" } }
+        return { kind = "id", path = { "Enemy" } }
     end,
     read = function(node)
         local inner, negated = UnwrapNot(node)
-        if inner.k == "id" and #(inner.path or {}) == 1 and NormName(inner.path[1]) == "enemy" then
+        if inner.kind == "id" and #(inner.path or {}) == 1 and NormName(inner.path[1]) == "enemy" then
             return { side = negated and "ally" or "enemy", form = "enemy", written = inner.path[1] }
         end
         --"Target is Enemy" says the same, kept in its own form.
-        if inner.k == "is" and inner.l ~= nil and inner.l.k == "id" and #(inner.l.path or {}) == 1 and NormName(inner.l.path[1]) == "target"
-            and inner.r ~= nil and inner.r.k == "id" and #(inner.r.path or {}) == 1 and NormName(inner.r.path[1]) == "enemy" then
+        if inner.kind == "is" and inner.left ~= nil and inner.left.kind == "id" and #(inner.left.path or {}) == 1 and NormName(inner.left.path[1]) == "target"
+            and inner.right ~= nil and inner.right.kind == "id" and #(inner.right.path or {}) == 1 and NormName(inner.right.path[1]) == "enemy" then
             local enemy = (inner.neg == true) == negated
             return { side = enemy and "enemy" or "ally", form = "is", isNode = DeepCopy(inner), notForm = negated }
         end
         --Friends(Caster, Target) in either order: allies; "not" makes it enemies.
-        if inner.k == "call" and #(inner.path or {}) == 1 and NormName(inner.path[1]) == "friends" and #(inner.args or {}) == 2 then
+        if inner.kind == "call" and #(inner.path or {}) == 1 and NormName(inner.path[1]) == "friends" and #(inner.args or {}) == 2 then
             return { side = negated and "enemy" or "ally", form = "friends", call = DeepCopy(inner) }
         end
         return nil
@@ -1805,7 +1836,7 @@ Block.RegisterTest{
             end
             return MaybeNot(isNode, values.side == "ally")
         end
-        return MaybeNot({ k = "id", path = { values.written or "Enemy" } }, values.side == "ally")
+        return MaybeNot({ kind = "id", path = { values.written or "Enemy" } }, values.side == "ally")
     end,
 }
 
@@ -1833,28 +1864,24 @@ Block.RegisterTest{
         right = { kind = "formula", style = "formula", default = "1", options = {} },
     },
     make = function(scope)
-        return { k = "cmp", op = ">=", l = RoleNode(Role(nil, scope), "Level"), r = { k = "num", v = "1" } }
+        return { kind = "cmp", op = ">=", left = RoleNode(Role(nil, scope), "Level"), right = { kind = "num", value = "1" } }
     end,
     read = function(node, scope)
-        if node.k ~= "cmp" or node.l == nil or node.l.k ~= "id" or node.r == nil then
+        if node.kind ~= "cmp" or node.left == nil or node.left.kind ~= "id" or node.right == nil then
             return nil
         end
-        local who, prefix, field = Subject(node.l.path, scope)
+        local who, prefix, field = Subject(node.left.path, scope)
         if who == nil then
             return nil
         end
-        return { who = who, prefix = prefix, field = field, op = node.op, right = Block.PrintFormula(node.r), rightNode = DeepCopy(node.r) }
+        return { who = who, prefix = prefix, field = field, op = node.op, right = Block.PrintFormula(node.right), rightNode = DeepCopy(node.right) }
     end,
     words = function(values, scope)
         local words = WhoWords(values.who, scope)
         return { words.whose, { slot = "field" }, { slot = "op" }, { slot = "right" } }
     end,
     write = function(values, node)
-        local right = values.rightNode
-        if right == nil or Block.PrintFormula(right) ~= tostring(values.right) then
-            right = Block.ParseFormula(tostring(values.right)) or { k = "num", v = tostring(values.right) }
-        end
-        return { k = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, l = SubjectNode(values, values.field), r = right }
+        return WriteCompare(values, node, SubjectNode(values, values.field))
     end,
 }
 HasTest{
@@ -1877,45 +1904,45 @@ Block.RegisterTest{
         char = { kind = "choice", default = "M", options = {
             { id = "M", text = "Might" }, { id = "A", text = "Agility" }, { id = "R", text = "Reason" },
             { id = "I", text = "Intuition" }, { id = "P", text = "Presence" } } },
-        n = { kind = "formula", style = "formula", default = "2", options = {} },
+        potency = { kind = "formula", style = "formula", default = "2", options = {} },
     },
     make = function()
-        return { k = "not", a = { k = "call", path = { "Cast", "PassesPotency" }, args = { { k = "id", path = { "Target" } }, { k = "str", v = "M" } } } }
+        return { kind = "not", operand = { kind = "call", path = { "Cast", "PassesPotency" }, args = { { kind = "id", path = { "Target" } }, { kind = "str", value = "M" } } } }
     end,
     read = function(node)
         local inner, negated = UnwrapNot(node)
         local path = inner.path or {}
-        if inner.k ~= "call" or #path ~= 2 or NormName(path[1]) ~= "cast" or NormName(path[2]) ~= "passespotency" then
+        if inner.kind ~= "call" or #path ~= 2 or NormName(path[1]) ~= "cast" or NormName(path[2]) ~= "passespotency" then
             return nil
         end
         local args = inner.args or {}
-        if args[2] == nil or args[2].k ~= "str" then
+        if args[2] == nil or args[2].kind ~= "str" then
             return nil
         end
         --a potency can be a number or a word ("Average"): a word shows and saves as a word.
-        local n, nIsWord = nil, false
+        local potency, potencyIsWord = nil, false
         if args[3] ~= nil then
-            nIsWord = args[3].k == "str"
-            n = nIsWord and args[3].v or Block.PrintFormula(args[3])
+            potencyIsWord = args[3].kind == "str"
+            potency = potencyIsWord and args[3].value or Block.PrintFormula(args[3])
         end
-        return { pass = negated and "fails" or "passes", char = args[2].v, n = n, nIsWord = nIsWord, call = DeepCopy(inner) }
+        return { pass = negated and "fails" or "passes", char = args[2].value, potency = potency, potencyIsWord = potencyIsWord, call = DeepCopy(inner) }
     end,
     words = function(values)
         local words = { "the target", { slot = "pass" }, "a", { slot = "char" }, "potency check" }
-        if values.n ~= nil then
+        if values.potency ~= nil then
             words[#words + 1] = "of"
-            words[#words + 1] = { slot = "n" }
+            words[#words + 1] = { slot = "potency" }
         end
         return words
     end,
     write = function(values, node)
         local call = DeepCopy(values.call)
         call.args = call.args or {}
-        call.args[2] = { k = "str", v = values.char }
-        if values.n ~= nil and values.nIsWord then
-            call.args[3] = { k = "str", v = tostring(values.n) }
-        elseif values.n ~= nil then
-            call.args[3] = Block.ParseFormula(tostring(values.n)) or { k = "num", v = tostring(values.n) }
+        call.args[2] = { kind = "str", value = values.char }
+        if values.potency ~= nil and values.potencyIsWord then
+            call.args[3] = { kind = "str", value = tostring(values.potency) }
+        elseif values.potency ~= nil then
+            call.args[3] = Block.ParseFormula(tostring(values.potency)) or { kind = "num", value = tostring(values.potency) }
         end
         return MaybeNot(call, values.pass == "fails")
     end,
@@ -1949,24 +1976,23 @@ Block.RegisterTest{
         right = { kind = "formula", style = "formula", default = "1", options = {} },
     },
     make = function()
-        return { k = "cmp", op = "<=", l = { k = "call", path = { "Caster", "Distance" }, args = { { k = "id", path = { "Target" } } } }, r = { k = "num", v = "1" } }
+        return { kind = "cmp", op = "<=", left = { kind = "call", path = { "Caster", "Distance" }, args = { { kind = "id", path = { "Target" } } } }, right = { kind = "num", value = "1" } }
     end,
     read = function(node)
-        if node.k ~= "cmp" or node.l == nil or node.l.k ~= "call" or node.r == nil then
+        if node.kind ~= "cmp" or node.left == nil or node.left.kind ~= "call" or node.right == nil then
             return nil
         end
-        local path = node.l.path or {}
+        local path = node.left.path or {}
         if NormName(path[#path]) ~= "distance" then
             return nil
         end
-        return { op = node.op, right = Block.PrintFormula(node.r), call = DeepCopy(node.l) }
+        return { op = node.op, right = Block.PrintFormula(node.right), call = DeepCopy(node.left) }
     end,
     words = function(values)
         return { "the target's distance from you", { slot = "op" }, { slot = "right" } }
     end,
     write = function(values, node)
-        local right = Block.ParseFormula(tostring(values.right)) or { k = "num", v = tostring(values.right) }
-        return { k = "cmp", op = values.op, l = DeepCopy(values.call), r = right }
+        return WriteCompare(values, node, DeepCopy(values.call))
     end,
 }
 FactTest{
@@ -2022,25 +2048,22 @@ end
 --- @type table<table, {tableid: string, key: string, path: any[]}>
 local g_sources = setmetatable({}, { __mode = "k" })
 
---- Every top-level ability in the game's tables, then every monster's, with
---- where it was found and its group (the table, or "monsters") for the round
---- trip's report. An ability inside another (a follow-up) is checked as part
---- of its parent; Hidden ones are the engine's own helpers.
---- @return {record: table, where: string, group: string}[]
-local function TableAbilities()
-    local result = {}
-    local seen = {}
-    local function Walk(obj, where, depth, source, path)
-        if (type(obj) ~= "table" and type(obj) ~= "userdata") or depth > 16 or seen[obj] then
+--- Visits every table inside root, depth first, each once, with the keys that
+--- lead to it from root. When visit returns true the walk does not look inside
+--- that table (it is what the caller was looking for). A table the engine will
+--- not let Lua list is skipped.
+--- @param root any
+--- @param maxDepth integer how many levels down to look
+--- @param visit fun(obj: table, path: any[]): boolean
+--- @param seen? table<any, boolean> tables already visited; pass one to share it between walks
+local function WalkRecord(root, maxDepth, visit, seen)
+    seen = seen or {}
+    local function Walk(obj, depth, path)
+        if (type(obj) ~= "table" and type(obj) ~= "userdata") or depth > maxDepth or seen[obj] then
             return
         end
         seen[obj] = true
-        local typeName = TypeNameOf(obj)
-        if typeName == "ActivatedAbility" then
-            if rawget(obj, "categorization") ~= "Hidden" then
-                result[#result + 1] = { record = obj, where = where, group = source.tableid }
-                g_sources[obj] = { tableid = source.tableid, key = source.key, path = path }
-            end
+        if visit(obj, path) then
             return
         end
         pcall(function()
@@ -2048,40 +2071,93 @@ local function TableAbilities()
                 if type(value) == "table" then
                     local inner = { table.unpack(path) }
                     inner[#inner + 1] = key
-                    Walk(value, where, depth + 1, source, inner)
+                    Walk(value, depth + 1, inner)
                 end
             end
         end)
     end
+    Walk(root, 0, {})
+end
+
+--- Walks every row of the tables that hold abilities (WalkRecord on each row),
+--- telling visit which row it is in: its table, key, and "table/row name".
+--- @param maxDepth integer how many levels down to look in a row
+--- @param visit fun(obj: table, path: any[], source: {tableid: string, key: any, where: string}): boolean
+--- @param seen? table<any, boolean> tables already visited; pass one to share it with other walks
+local function WalkTables(maxDepth, visit, seen)
+    seen = seen or {}
     for _, tableName in ipairs(AbilityTables()) do
         for key, row in unhidden_pairs(dmhub.GetTable(tableName) or {}) do
             local name = nil
             pcall(function() name = row.name end)
-            Walk(row, string.format("%s/%s", tableName, tostring(name)), 0, { tableid = tableName, key = key }, {})
+            local source = { tableid = tableName, key = key, where = string.format("%s/%s", tableName, tostring(name)) }
+            WalkRecord(row, maxDepth, function(obj, path) return visit(obj, path, source) end, seen)
         end
     end
-    --monsters are assets, not table rows: they are checked, but the window
-    --cannot save them yet (no row is found, so the change stays waiting).
+end
+
+--- Calls visit with each monster's properties and name, until visit returns
+--- true. A monster whose properties cannot be read is skipped.
+--- @param visit fun(properties: table, name: string|nil): boolean|nil
+local function EachMonster(visit)
     for _, monster in pairs(assets.monsters or {}) do
-        local name, list = nil, nil
+        local name, properties = nil, nil
         pcall(function()
             name = monster.name
-            list = monster.info.properties.innateActivatedAbilities
+            properties = monster.info.properties
         end)
-        for _, ability in ipairs(type(list) == "table" and list or {}) do
+        if properties ~= nil and visit(properties, name) then
+            return
+        end
+    end
+end
+
+--- A monster's own list of abilities, or an empty list when it has none.
+--- @param properties table
+--- @return table[]
+local function MonsterAbilities(properties)
+    local list = nil
+    pcall(function() list = properties.innateActivatedAbilities end)
+    return type(list) == "table" and list or {}
+end
+
+--- Every top-level ability in the game's tables, then every monster's, with
+--- where it was found and its group (the table, or "monsters") for the round
+--- trip's report. An ability inside another (a follow-up) is checked as part
+--- of its parent; Hidden ones are the engine's own helpers.
+--- @return {record: table, where: string, group: string}[]
+local function TableAbilities()
+    local result = {}
+    WalkTables(16, function(obj, path, source)
+        if TypeNameOf(obj) ~= "ActivatedAbility" then
+            return false
+        end
+        if rawget(obj, "categorization") ~= "Hidden" then
+            result[#result + 1] = { record = obj, where = source.where, group = source.tableid }
+            g_sources[obj] = { tableid = source.tableid, key = source.key, path = path }
+        end
+        --an ability inside this one is checked as part of it.
+        return true
+    end)
+    --monsters are assets, not table rows: they are checked, but the window
+    --cannot save them yet (no row is found, so the change stays waiting).
+    EachMonster(function(properties, name)
+        for _, ability in ipairs(MonsterAbilities(properties)) do
             if TypeNameOf(ability) == "ActivatedAbility" and rawget(ability, "categorization") ~= "Hidden" then
                 result[#result + 1] = { record = ability, where = "monsters/" .. tostring(name), group = "monsters" }
             end
         end
-    end
+        return false
+    end)
     return result
 end
 
 --- Where an ability is stored: the row it was listed from, or (opened some
 --- other way) the first row holding its guid, as the Advanced editor finds it.
---- @param ability table
+--- @param ability ActivatedAbility|CharacterModifier
 --- @return {tableid: string, key: string, path: any[]}|nil
 local function SourceOf(ability)
+    --- @type {tableid: string, key: string, path: any[]}|nil
     local source = g_sources[ability]
     if source ~= nil then
         return source
@@ -2115,9 +2191,9 @@ end
 
 --- Uploads the compendium entry (class, subclass, ...) that holds an ability
 --- the editor has just written into. Abilities are stored inside their owner,
---- so the whole owner is uploaded, as the Advanced editor does
---- (ActivatedAbility:ShowEditCompendiumSourceDialog).
---- @param ability table
+--- so the whole owner is uploaded, as the Advanced editor does. The trigger
+--- editor uploads its trigger modifiers the same way.
+--- @param ability ActivatedAbility|CharacterModifier
 --- @return boolean
 local function UploadOwner(ability)
     if rawget(ability, "guid") == nil then
@@ -2160,8 +2236,8 @@ end
 
 --- The ability as its class or subclass holds it now. A change synced from
 --- another client replaces the class row, so the object the editor opened
---- may no longer be the one in the table.
---- @param ability table
+--- may no longer be the one in the table. Trigger modifiers are found the same way.
+--- @param ability ActivatedAbility|CharacterModifier
 --- @return table|nil
 local function Locate(ability)
     local guid = rawget(ability, "guid")
@@ -2604,8 +2680,7 @@ local AUTOMATION_NOTES_ROW = {
 }
 
 --- @type BlockHost
-local ABILITY_HOST
-ABILITY_HOST = {
+local ABILITY_HOST = {
     id = "ability",
     upload = UploadOwner,
     locate = Locate,
@@ -2697,12 +2772,27 @@ ABILITY_HOST = {
         "ability.relocate",
     },
     --The flavor and effect text are typed over on the tooltip itself, where they
-    --are drawn (MCDMActivatedAbility.lua's Render: "<i>flavor</i>", "<b>Effect: </b>...").
+    --are drawn as the game draws them ("<i>flavor</i>", "<b>Effect: </b>...").
     cardLines = function(saved)
         return CardLines(saved)
     end,
     --"Quick start" above What it is, while the ability has no steps.
-    templates = { label = "Quick start", items = ABILITY_STARTERS, paste = PasteAbility },
+    templates = {
+        label = "Quick start",
+        items = ABILITY_STARTERS,
+        paste = PasteAbility,
+        --the paste box's words: what PasteAbility reads, and an ability as the book prints it.
+        pasteHelp = "Copy an ability from a book, PDF or statblock. Its name, cost, keywords, distance, target and power roll become blocks; its effect text goes on the card.",
+        pastePlaceholder = "Raise Hell 5 Insight\nYou rush through your enemies, leaving a blazing trail behind.\nMagic, Melee, Weapon Main action\nSelf Self\nEffect: ...",
+    },
+    --Draw Steel examples in the Block Editor's amount and test pickers (the trigger host uses them too).
+    pickerWords = {
+        testValue = "2 when Target.Winded else 1",
+        testExample = "2 if the target is winded, otherwise 1",
+        levelSearch = "echelon",
+        amountSearch = "What should it be based on? e.g. level, might",
+        testSearch = "Search requirements (prone, enemy, level...)",
+    },
     --how much the app runs it, beside the card that shows it.
     cardRows = {
         { id = "automation", sentence = { "This ability is ", { slot = "automation" } }, slots = SLOTS, hint = "The level of automation is noted to players." },
@@ -2736,8 +2826,11 @@ ABILITY_HOST = {
         local card = {
             title = title,
             flavor = values.flavor,
+            --the book's tier marks: these characters in the Draw Steel glyph font.
+            tierMarks = { "!", "@", "#" },
+            tierMarkFont = "DrawSteelGlyphs",
             rows = {
-                { left = Text(model, "keywords"), right = string.upper(string.sub(action, 1, 1)) .. string.sub(action, 2), bold = true },
+                { left = Text(model, "keywords"), right = string.upper_first(action), bold = true },
                 {
                     left = CardDistance(model, record),
                     leftIcon = "triangle",
@@ -2864,31 +2957,40 @@ AbilityBlocks = {
     AutomationNotesRow = AUTOMATION_NOTES_ROW,
     --- @type fun(): string[]
     Tables = AbilityTables,
-    --- @type fun(record: table): boolean
+    --- @type fun(record: ActivatedAbility|CharacterModifier): boolean
     UploadOwner = UploadOwner,
-    --- @type fun(record: table): table|nil
+    --- @type fun(record: ActivatedAbility|CharacterModifier): table|nil
     Locate = Locate,
     --- @type fun(step: table): string
     StepName = StepName,
     --where a record is stored: the row it was listed from, or the one holding its guid and name.
-    --- @type fun(record: table): {tableid: string, key: string, path: any[]}|nil
+    --- @type fun(record: ActivatedAbility|CharacterModifier): {tableid: string, key: string, path: any[]}|nil
     SourceOf = SourceOf,
     --the ability host as registered, for its shelf and add-row words.
     Host = ABILITY_HOST,
-    --how a test reads names by a scope's roles (the trigger file's tests use them too).
-    --- @type fun(path: string[]|nil, scope: BlockTestScope|nil): string|nil, string|nil, string|nil
-    Subject = Subject,
+    --finding records: walking the tables' rows, and each monster's abilities.
+    --- @type fun(root: any, maxDepth: integer, visit: (fun(obj: table, path: any[]): boolean), seen?: table<any, boolean>)
+    WalkRecord = WalkRecord,
+    --- @type fun(maxDepth: integer, visit: (fun(obj: table, path: any[], source: {tableid: string, key: any, where: string}): boolean), seen?: table<any, boolean>)
+    WalkTables = WalkTables,
+    --- @type fun(visit: fun(properties: table, name: string|nil): boolean|nil)
+    EachMonster = EachMonster,
+    --- @type fun(properties: table): table[]
+    MonsterAbilities = MonsterAbilities,
+    --a role of a test's scope by id, else its first (the trigger file's tests have their own roles).
     --- @type fun(id: string|nil, scope: BlockTestScope|nil): BlockTestRole
     Role = Role,
-    --a test wrapped in "not": taking it off, putting it on, and its yes/no slots.
+    --a test wrapped in "not": taking it off, putting it on, and its yes/no slot.
     --- @type fun(node: BlockFormulaNode): BlockFormulaNode, boolean
     UnwrapNot = UnwrapNot,
     --- @type fun(node: BlockFormulaNode, negate: boolean): BlockFormulaNode
     MaybeNot = MaybeNot,
-    --- @type fun(verb: string): BlockSlot, BlockSlot
-    YesNoSlots = YesNoSlots,
-    --the comparisons a number test offers, as slot options.
+    --- @type fun(yes: string, no: string): BlockSlot
+    YesNoSlot = YesNoSlot,
+    --the comparisons a number test offers, as slot options, and how one is written back.
     COMPARE_OPS = COMPARE_OPS,
+    --- @type fun(values: table, node: BlockFormulaNode|nil, left: BlockFormulaNode): BlockFormulaNode
+    WriteCompare = WriteCompare,
 }
 
 --- Remembers where a listed record is stored, so saving goes back to that row

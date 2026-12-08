@@ -1480,8 +1480,15 @@ Block.RegisterBehaviorBlock{
     order = 40,
     claims = { "ActivatedAbilityRelocateCreatureBehavior" },
     accept = function(behavior)
-        local known = { teleport = true, move = true, shift = true, jump = true, relocate = true }
-        return known[Block.FieldValue(behavior, "movementType") or "teleport"] == true
+        --the kinds the "how" slot offers; a kind added to the type's list is read here too.
+        local movementType = Block.FieldValue(behavior, "movementType") or "teleport"
+        local known = false
+        for _, option in ipairs(ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions) do
+            if option.id == movementType then
+                known = true
+            end
+        end
+        return known
             and not (Block.FieldValue(behavior, "targetMoveVicinity") and Block.FieldValue(behavior, "targetPassedSquares"))
     end,
     fields = {

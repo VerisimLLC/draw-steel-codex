@@ -6,6 +6,10 @@ local mod = dmhub.GetModLoading()
 
 local T = UIText.T
 
+--a block's tag ("Text", "Advanced") is a fixed-width pill up to TAG.FREE_CHARS letters;
+--each letter past that widens it by TAG.CHAR_WIDTH, which the sentence gives up.
+local TAG = { FREE_CHARS = 4, CHAR_WIDTH = 10 }
+
 --- @class BEBlockPanel
 BEBlockPanel = {}
 
@@ -16,12 +20,12 @@ BEBlockPanel = {}
 --- @param fn fun(instance: BlockInstance, model: BERecordModel)
 function BEBlockPanel.ChangeBlock(element, uid, description, fn)
     --a block that is gone (an undo took it) gets no change, so no empty undo step.
-    local current = BlockEditor._getState(element)
+    local current = BlockEditor.GetState(element)
     local shown = current ~= nil and current:Model() or nil
     if shown == nil or BEState.FindInstance(shown, uid) == nil then
         return
     end
-    BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
+    BlockEditor.FireControllerEvent(element, "editorChange", description, function(state)
         --- @cast state BEState
         local model = state:Model()
         if model == nil then
@@ -40,19 +44,13 @@ end
 --- @return BlockInstance
 local function FreshCopy(instance)
     local copy = DeepCopy(instance)
-    local function Clear(item)
+    Block.EachInstance({ copy }, function(item)
         item.uid = nil
         item.src = nil
         item.srcList = nil
         item.openSignature = nil
         item.openContext = nil
-        for _, list in pairs(item.bodies or {}) do
-            for _, inner in ipairs(list) do
-                Clear(inner)
-            end
-        end
-    end
-    Clear(copy)
+    end)
     return copy
 end
 
@@ -62,25 +60,32 @@ end
 --- @param model BERecordModel
 --- @param hostDecl BlockHost|nil
 --- @param uid string the block being moved
---- @param fits string[] the kinds of list it goes in
+--- @param fits string[] the kinds of list it goes in (none: any)
 --- @param current BlockInstance[] the list it is in now
 --- @return {label: string, ref: BEListRef}[]
 local function MoveTargets(model, hostDecl, uid, fits, current)
     local function Fits(kind)
-        return table.contains(fits, kind)
+        return Block.FitsList(fits, kind)
     end
     local result = {}
     for _, section in ipairs(hostDecl ~= nil and hostDecl.sections or {}) do
         local shown = true
         if section.when ~= nil then
             local ok, value = pcall(section.when, model.values or {})
+            if not ok then
+                dmhub.Error(string.format("BlockEditor: section '%s' failed to say when it shows: %s", tostring(section.id), tostring(value)))
+            end
             shown = ok and value == true
         end
-        if shown and section.stack ~= nil and Fits(section.fits or "step") and model[section.stack] ~= current then
+        if shown and section.stack ~= nil and Fits(section.fits or BEState.DEFAULT_KIND) and model[section.stack] ~= current then
             result[#result + 1] = { label = section.title, ref = { field = section.stack } }
         end
     end
-    local function Walk(items)
+    --Hand-written rather than Block.EachInstance: it must skip the moved block's
+    --whole inside, and EachInstance has no way to skip a block's bodies.
+    --- @param items BlockInstance[]|nil
+    --- @param field string the model field of the top list, for the refs it makes
+    local function Walk(items, field)
         for _, other in ipairs(items or {}) do
             --the block's own inside is not a place it can go.
             if other.uid ~= uid then
@@ -92,16 +97,16 @@ local function MoveTargets(model, hostDecl, uid, fits, current)
                         local label = body.label ~= nil
                             and T("blockeditor.menu.move_part", { block = otherDecl.label, part = body.label })
                             or T("blockeditor.menu.move_inside", { block = otherDecl.label })
-                        result[#result + 1] = { label = label, ref = { owner = other.uid, body = body.id } }
+                        result[#result + 1] = { label = label, ref = { field = field, owner = other.uid, body = body.id } }
                     end
-                    Walk(list)
+                    Walk(list, field)
                 end
             end
         end
     end
-    Walk(model.blocks)
+    Walk(model.blocks, "blocks")
     for _, field in ipairs(model.lists or {}) do
-        Walk(model[field])
+        Walk(model[field], field)
     end
     return result
 end
@@ -115,42 +120,39 @@ end
 local function ListLimits(model, hostDecl, list)
     for _, section in ipairs(hostDecl ~= nil and hostDecl.sections or {}) do
         if section.stack ~= nil and model[section.stack] == list then
-            return section.fits or "step", nil
+            return section.fits or BEState.DEFAULT_KIND, nil
         end
     end
-    local function Walk(items)
-        for _, other in ipairs(items or {}) do
-            local otherDecl = Block.GetBlock(other.block)
-            for _, body in ipairs(otherDecl ~= nil and otherDecl.bodies or {}) do
-                local inner = (other.bodies or {})[body.id]
-                if inner == list then
-                    return body.fits, body.max
-                end
-                local kind, max = Walk(inner)
-                if kind ~= nil then
-                    return kind, max
-                end
+    --the body that is this list, as one table (EachInstance stops at the first non-nil).
+    local function Holder(other)
+        local otherDecl = Block.GetBlock(other.block)
+        for _, body in ipairs(otherDecl ~= nil and otherDecl.bodies or {}) do
+            if (other.bodies or {})[body.id] == list then
+                return body
             end
         end
-        return nil, nil
+        return nil
     end
-    local kind, max = Walk(model.blocks)
+    local found = Block.EachInstance(model.blocks, Holder)
     for _, field in ipairs(model.lists or {}) do
-        if kind ~= nil then
+        if found ~= nil then
             break
         end
-        kind, max = Walk(model[field])
+        found = Block.EachInstance(model[field], Holder)
     end
-    return kind, max
+    if found == nil then
+        return nil, nil
+    end
+    return found.fits, found.max
 end
 
---- Whether a block may go in a list of a kind. A block that names no kinds goes anywhere.
+--- Whether a block may go in a list of a kind, by its own fits (a block being
+--- moved stays itself, so its variants do not count).
 --- @param decl BlockDecl|nil
 --- @param kind string|nil nil (the list's kind is not known) allows it
 --- @return boolean
 local function GoesIn(decl, kind)
-    local fits = decl ~= nil and decl.fits or {}
-    return kind == nil or #fits == 0 or table.contains(fits, kind)
+    return kind == nil or Block.FitsList(decl ~= nil and decl.fits or {}, kind)
 end
 
 --- The "..." menu: move up and down (greyed at the ends), duplicate, wrap in
@@ -161,7 +163,7 @@ end
 local function OpenBlockMenu(element, uid, label)
     local function Run(description, fn)
         element.popup = nil
-        BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
+        BlockEditor.FireControllerEvent(element, "editorChange", description, function(state)
             --- @cast state BEState
             local model = state:Model()
             if model ~= nil then
@@ -173,7 +175,7 @@ local function OpenBlockMenu(element, uid, label)
     end
 
     --where the block is now, to grey out moves that would do nothing.
-    local controller = BlockEditor._getController(element)
+    local controller = BlockEditor.GetController(element)
     local state = controller ~= nil and controller.data.state or nil
     local model = state ~= nil and state:Model() or nil
     local instance, list, index = nil, nil, nil
@@ -184,7 +186,7 @@ local function OpenBlockMenu(element, uid, label)
         return
     end
     local decl = Block.GetBlock(instance.block)
-    local host = BlockEditor._getHost(element)
+    local host = BlockEditor.GetHost(element)
     local advancedBlock = host ~= nil and host.decl ~= nil and host.decl.advancedBlock or nil
     --what the block's own list takes, so the menu offers nothing the list cannot hold.
     local listKind, listMax = nil, nil
@@ -372,8 +374,9 @@ end
 
 --- Builds a placed block.
 --- @param instance BlockInstance
+--- @param options {field: string, addTexts?: table<string, string>} the model field of the top list it is in (its inner lists' refs name it), and the host's add row words (BlockHost.addTexts)
 --- @return Panel|nil nil when its block is not registered
-function BEBlockPanel.Create(instance)
+function BEBlockPanel.Create(instance, options)
     local decl = Block.GetBlock(instance.block)
     if decl == nil then
         return nil
@@ -381,7 +384,7 @@ function BEBlockPanel.Create(instance)
     local uid = instance.uid or ""
     local SIZES = BEStyles.SIZES
     --a tag's width grows with its text ("Text", "Advanced").
-    local inset = SIZES.SENTENCE_INSET + (decl.tag ~= nil and (SIZES.TAG_INSET + 10 * math.max(0, #decl.tag - 4)) or 0)
+    local inset = SIZES.SENTENCE_INSET + (decl.tag ~= nil and (SIZES.TAG_INSET + TAG.CHAR_WIDTH * math.max(0, #decl.tag - TAG.FREE_CHARS)) or 0)
     local sentenceWidth = "100%-" .. inset
 
     local headChildren = {
@@ -417,13 +420,13 @@ function BEBlockPanel.Create(instance)
             classes = {"beAdvancedButton", "collapsed"},
             text = T("blockeditor.advanced_button"),
             [BlockEditor.REFRESH_EVENT] = function(element)
-                local controller = BlockEditor._getController(element)
+                local controller = BlockEditor.GetController(element)
                 local host = controller ~= nil and controller.data.host or nil
                 local advanced = host ~= nil and host.decl ~= nil and host.decl.advancedBlock == blockId
                 element:SetClass("collapsed", not advanced or controller == nil or controller.data.showAdvanced == nil)
             end,
             press = function(element)
-                local controller = BlockEditor._getController(element)
+                local controller = BlockEditor.GetController(element)
                 local showAdvanced = controller ~= nil and controller.data.showAdvanced or nil
                 if showAdvanced ~= nil then
                     showAdvanced()
@@ -451,12 +454,12 @@ function BEBlockPanel.Create(instance)
             if data == nil or data.ref == nil then
                 return
             end
-            local controller = BlockEditor._getController(element)
+            local controller = BlockEditor.GetController(element)
             local cursor = controller ~= nil and controller.data.cursor or nil
             if cursor ~= nil and cursor.afterUid == uid then
-                BlockEditor._fireControllerEvent(element, "editorCursor", nil)
+                BlockEditor.FireControllerEvent(element, "editorCursor", nil)
             else
-                BlockEditor._fireControllerEvent(element, "editorCursor", { ref = data.ref, kind = data.kind, afterUid = uid, label = decl.label })
+                BlockEditor.FireControllerEvent(element, "editorCursor", { ref = data.ref, kind = data.kind, afterUid = uid, label = decl.label })
             end
         end,
     }
@@ -465,7 +468,7 @@ function BEBlockPanel.Create(instance)
     local bodyStacks = {}
     local children = { head }
     for _, body in ipairs(decl.bodies or {}) do
-        local ref = { field = "blocks", owner = uid, body = body.id }
+        local ref = { field = options.field, owner = uid, body = body.id }
         if body.label ~= nil then
             --a tier with steps adds from a small "+ add result" under its label, so no
             --add row sits inside the tier; an empty tier keeps its add row.
@@ -473,7 +476,7 @@ function BEBlockPanel.Create(instance)
             local addLink
             addLink = gui.Label{
                 classes = {"beTierAdd", "collapsed"},
-                text = "+ " .. BEStack.AddText(body.fits),
+                text = "+ " .. BEStack.AddText(body.fits, options.addTexts),
                 press = function(element)
                     BEStack.AddPressed(element, ref, body.fits)
                 end,
@@ -484,6 +487,7 @@ function BEBlockPanel.Create(instance)
                 max = body.max,
                 classes = {"beInner", "beTierInner"},
                 addRow = "empty",
+                addTexts = options.addTexts,
                 onRefresh = function(list)
                     local full = body.max ~= nil and #list >= body.max
                     addLink:SetClass("collapsed", #list == 0 or full)
@@ -496,12 +500,12 @@ function BEBlockPanel.Create(instance)
                     classes = {"beTierLabel"},
                     --a click on a tier's label makes its list the insertion cursor (adds go at its end).
                     press = function(element)
-                        local controller = BlockEditor._getController(element)
+                        local controller = BlockEditor.GetController(element)
                         local cursor = controller ~= nil and controller.data.cursor or nil
                         if cursor ~= nil and cursor.afterUid == nil and BEStack.SameRef(cursor.ref, ref) then
-                            BlockEditor._fireControllerEvent(element, "editorCursor", nil)
+                            BlockEditor.FireControllerEvent(element, "editorCursor", nil)
                         else
-                            BlockEditor._fireControllerEvent(element, "editorCursor", { ref = ref, kind = body.fits, label = body.label })
+                            BlockEditor.FireControllerEvent(element, "editorCursor", { ref = ref, kind = body.fits, label = body.label })
                         end
                     end,
                     gui.Label{ classes = {"beTierName"}, text = body.label, interactable = false },
@@ -511,7 +515,7 @@ function BEBlockPanel.Create(instance)
                 stack,
             }
         else
-            local stack = BEStack.Create{ ref = ref, fits = body.fits, max = body.max, classes = {"beInner", "beInset"}, addRow = true }
+            local stack = BEStack.Create{ ref = ref, fits = body.fits, max = body.max, classes = {"beInner", "beInset"}, addRow = true, addTexts = options.addTexts }
             bodyStacks[body.id] = stack
             children[#children + 1] = stack
         end

@@ -41,11 +41,19 @@ if abilityEditor ~= nil and abilityEditor.RegisterView ~= nil then
         create = function(record, options)
             return BlockEditor.CreatePanel(record, { embedded = true, changed = options.changed, showAdvanced = options.showAdvanced, owner = options.owner, kindChanged = options.kindChanged })
         end,
+        --the shelf and side columns as drawn, with room for the page between them;
+        --nil while the editor is off, so the dialog keeps its usual size.
+        minWidth = function()
+            if mod.unloaded or not BlockEditor.SimpleEnabled() then
+                return nil
+            end
+            return BEStyles.ColumnWidth("EDITOR_SHELF_WIDTH") + BEStyles.ColumnWidth("EDITOR_SIDE_WIDTH") + BEStyles.SIZES.EDITOR_PAGE_MIN_WIDTH
+        end,
     }
 end
 
-local _fireControllerEvent = BlockEditor._fireControllerEvent
-local _getState = BlockEditor._getState
+local FireControllerEvent = BlockEditor.FireControllerEvent
+local GetState = BlockEditor.GetState
 
 --The event the controller fires for cheap updates (button states) that must
 --not redraw blocks: after an upload, for one.
@@ -83,9 +91,28 @@ WriteInto = function(live, saved)
     end
 end
 
+--- How an editor is opened (BlockEditor.CreatePanel). Every field is optional.
+--- @class BlockEditorOpenOptions
+--- @field embedded? boolean a panel inside another editor, which uploads the record itself
+--- @field changed? fun(record: table) called after each write into the record
+--- @field showAdvanced? fun() switches the editor around this one to its Advanced tab
+--- @field owner? table the container the record sits in (an ability's modifier), for the kind switch
+--- @field kindChanged? fun(container: table) called after a Save that changed the record's kind, with the live container
+--- @field switch? BlockEditorSwitched set by the kind switch itself, never by an opener
+
+--- What the kind switch hands the editor it opens on the converted copy.
+--- @class BlockEditorSwitched
+--- @field live table the live container the copy saves into
+--- @field base table the container as last converted or saved
+--- @field kind string the kind the copy is now
+--- @field startKind string the kind the live container was saved as
+--- @field stash table what each kind dropped, for switching back
+--- @field start table the live container as it was when the switching began
+--- @field unsaved boolean whether changes made before the switch are still unsaved
+
 --- The host an editor saves through. Its records are tracked by model id.
 --- @param decl BlockHost
---- @param options {embedded?: boolean, changed?: fun(record: table), switch?: table, kindChanged?: fun(container: table)}
+--- @param options BlockEditorOpenOptions
 --- @return BlockEditorHost
 local function RecordHost(decl, options)
     --- @type table<string, table> the live record of each model, by model id
@@ -96,6 +123,8 @@ local function RecordHost(decl, options)
     return {
         id = decl.id,
         decl = decl,
+        --the opener (the ability dialog, the command) already decided the author
+        --may edit this record, so the editor itself never refuses.
         canWrite = function()
             return true
         end,
@@ -158,7 +187,7 @@ local function RecordHost(decl, options)
                 end
             end
             if not options.embedded and decl.upload == nil then
-                error("records of this kind cannot be saved from the Block Editor yet", 0)
+                error(T("blockeditor.save.not_supported"), 0)
             end
             local saved, failure = BERecordCache.Save(model, source, decl)
             if failure ~= nil then
@@ -325,7 +354,7 @@ local g_windowPlacement = {
 
 --- Remembers where the window was moved to (not while it is minimized).
 --- @param window Panel
-function BlockEditor._saveWindowPlacement(window)
+local function SaveWindowPlacement(window)
     local width, height = gui.WindowSize(window)
     if height < WINDOW.MIN_HEIGHT then
         return
@@ -357,6 +386,50 @@ local function WindowRect()
     return { x = math.floor((areaWidth - width) / 2), y = math.floor((areaHeight - height) / 2), width = width, height = height }
 end
 
+--- What the Undo or Redo button needs.
+--- @class BEHistoryButtonArgs
+--- @field text string the button's words
+--- @field tooltip fun(change: string): string its tooltip, wording the step it would take
+--- @field nothing string its tooltip when there is no step to take
+--- @field event string the controller event it fires ("editorUndo")
+--- @field rmargin number the space after it
+--- @field fire fun(element: Panel, eventName: string) sends an event to the editor
+--- @field getState fun(element: Panel): BEState|nil the editor's state
+--- @field describe fun(state: BEState): string|nil the step it would take, or nil
+--- @field can fun(state: BEState): boolean whether there is a step to take
+
+--- The Undo or Redo button: greyed out when there is no step to take, and its
+--- tooltip names the step it would take.
+--- @param args BEHistoryButtonArgs
+--- @return Panel
+local function HistoryButton(args)
+    return gui.Button{
+        classes = {"sizeS"},
+        width = "auto",
+        hpad = 12,
+        borderBox = true,
+        valign = "center",
+        rmargin = args.rmargin,
+        text = args.text,
+        click = function(element)
+            args.fire(element, args.event)
+        end,
+        linger = function(element)
+            local state = args.getState(element)
+            local change = state ~= nil and args.describe(state) or nil
+            if change ~= nil then
+                BlockEditor.Tooltip(args.tooltip(change))(element)
+            else
+                BlockEditor.Tooltip(args.nothing)(element)
+            end
+        end,
+        [STATUS_EVENT] = function(element, state)
+            --- @cast state BEState
+            element:SetClass("disabled", not args.can(state))
+        end,
+    }
+end
+
 --- Undo, Redo, the save mark and Save: in the editor's own bar, or in the title bar
 --- of the window around it (the ability dialog), where they cannot find the editor
 --- by its panels, so they are given it.
@@ -365,55 +438,27 @@ end
 --- @return Panel[]
 local function EditTools(fire, getState)
     local tools = {}
-    tools[#tools + 1] = gui.Button{
-        classes = {"sizeS"},
-        width = "auto",
-        hpad = 12,
-        borderBox = true,
-        valign = "center",
-        rmargin = 4,
+    tools[#tools + 1] = HistoryButton{
         text = T("blockeditor.undo"),
-        click = function(element)
-            fire(element, "editorUndo")
-        end,
-        linger = function(element)
-            local state = getState(element)
-            local change = state ~= nil and state:UndoDescription() or nil
-            if change ~= nil then
-                BlockEditor.Tooltip(T("blockeditor.undo_tooltip", { change = change }))(element)
-            else
-                BlockEditor.Tooltip(T("blockeditor.undo_nothing"))(element)
-            end
-        end,
-        [STATUS_EVENT] = function(element, state)
-            --- @cast state BEState
-            element:SetClass("disabled", not state:CanUndo())
-        end,
+        tooltip = function(change) return T("blockeditor.undo_tooltip", { change = change }) end,
+        nothing = T("blockeditor.undo_nothing"),
+        event = "editorUndo",
+        rmargin = 4,
+        fire = fire,
+        getState = getState,
+        describe = function(state) return state:UndoDescription() end,
+        can = function(state) return state:CanUndo() end,
     }
-    tools[#tools + 1] = gui.Button{
-        classes = {"sizeS"},
-        width = "auto",
-        hpad = 12,
-        borderBox = true,
-        valign = "center",
-        rmargin = 12,
+    tools[#tools + 1] = HistoryButton{
         text = T("blockeditor.redo"),
-        click = function(element)
-            fire(element, "editorRedo")
-        end,
-        linger = function(element)
-            local state = getState(element)
-            local change = state ~= nil and state:RedoDescription() or nil
-            if change ~= nil then
-                BlockEditor.Tooltip(T("blockeditor.redo_tooltip", { change = change }))(element)
-            else
-                BlockEditor.Tooltip(T("blockeditor.redo_nothing"))(element)
-            end
-        end,
-        [STATUS_EVENT] = function(element, state)
-            --- @cast state BEState
-            element:SetClass("disabled", not state:CanRedo())
-        end,
+        tooltip = function(change) return T("blockeditor.redo_tooltip", { change = change }) end,
+        nothing = T("blockeditor.redo_nothing"),
+        event = "editorRedo",
+        rmargin = 12,
+        fire = fire,
+        getState = getState,
+        describe = function(state) return state:RedoDescription() end,
+        can = function(state) return state:CanRedo() end,
     }
     --Save and its mark: "Unsaved changes" while anything is unsaved; "Saved" after a save.
     tools[#tools + 1] = gui.Label{
@@ -457,6 +502,13 @@ local function EditTools(fire, getState)
     return tools
 end
 
+--- The window's title: the host's own, else a plain one (never "Edit " with no name).
+--- @param decl BlockHost
+--- @return string
+local function WindowTitle(decl)
+    return decl.title or T("blockeditor.title_default")
+end
+
 --- The title bar: the title, the Simple / Advanced editor tabs, then on the
 --- right the host's dropdown, Undo, Redo, Save and Close.
 --- @param decl BlockHost
@@ -482,7 +534,7 @@ local function TitleBar(decl, embedded)
                 local value = element.idChosen
                 for _, option in ipairs(toolbar.options) do
                     if option.id == value then
-                        _fireControllerEvent(element, "editorChange", T("blockeditor.change.set", { what = option.text }), function(state)
+                        FireControllerEvent(element, "editorChange", T("blockeditor.change.set", { what = option.text }), function(state)
                             --- @cast state BEState
                             local model = state:Model()
                             if model ~= nil then
@@ -503,14 +555,14 @@ local function TitleBar(decl, embedded)
             end,
         }
     end
-    for _, tool in ipairs(EditTools(_fireControllerEvent, _getState)) do
+    for _, tool in ipairs(EditTools(FireControllerEvent, GetState)) do
         tools[#tools + 1] = tool
     end
     if not embedded then
         tools[#tools + 1] = gui.Panel{
             classes = {"beMinimize"},
             press = function(element)
-                _fireControllerEvent(element, "editorMinimize")
+                FireControllerEvent(element, "editorMinimize")
             end,
             linger = function(element)
                 local tip = T("blockeditor.minimize")
@@ -524,7 +576,7 @@ local function TitleBar(decl, embedded)
             classes = {"closeButton", "sizeS"},
             valign = "center",
             click = function(element)
-                _fireControllerEvent(element, "editorClose")
+                FireControllerEvent(element, "editorClose")
             end,
         }
     end
@@ -552,7 +604,7 @@ local function TitleBar(decl, embedded)
         dragMove = false,
         gui.Label{
             classes = {"beEditorTitle"},
-            text = decl.title or T("blockeditor.title", { name = "" }),
+            text = WindowTitle(decl),
             interactable = false,
         },
         gui.Panel{
@@ -574,7 +626,7 @@ local function TitleBar(decl, embedded)
             children = tools,
         },
     }
-    for name, handler in pairs(gui.WindowMoveEvents(function() return bar ~= nil and bar.parent or nil end, { onMoved = BlockEditor._saveWindowPlacement })) do
+    for name, handler in pairs(gui.WindowMoveEvents(function() return bar ~= nil and bar.parent or nil end, { onMoved = SaveWindowPlacement })) do
         barArgs[name] = handler
     end
     bar = gui.Panel(barArgs)
@@ -603,7 +655,7 @@ local function NoticeBar()
             borderBox = true,
             text = T("blockeditor.notice.reload_theirs"),
             click = function(element)
-                _fireControllerEvent(element, "editorReloadTheirs", bar.data.recordId)
+                FireControllerEvent(element, "editorReloadTheirs", bar.data.recordId)
             end,
         },
         gui.Button{
@@ -613,7 +665,7 @@ local function NoticeBar()
             borderBox = true,
             text = T("blockeditor.notice.keep_mine"),
             click = function(element)
-                _fireControllerEvent(element, "editorKeepMine", bar.data.recordId)
+                FireControllerEvent(element, "editorKeepMine", bar.data.recordId)
             end,
         },
         --after "Deleted X.": puts it back (the same as the Undo button).
@@ -624,7 +676,7 @@ local function NoticeBar()
             borderBox = true,
             text = T("blockeditor.notice.undo"),
             click = function(element)
-                _fireControllerEvent(element, "editorUndo")
+                FireControllerEvent(element, "editorUndo")
                 bar:FireEvent("editorNotice", nil)
             end,
         },
@@ -634,7 +686,7 @@ local function NoticeBar()
         --- @param name string|nil the record's name (the step's, for "deleted"; the reason, for "saveFailed")
         editorNotice = function(element, kind, recordId, name)
             local choosing = kind == "conflict" or kind == "closing"
-            local state = _getState(element)
+            local state = GetState(element)
             --A short note never replaces the "theirs or mine" choice: with the choice
             --hidden, Save would write nothing and the author could not tell why.
             if not choosing and state ~= nil and state:AnyHeld() then
@@ -801,7 +853,7 @@ local function AskToSave(controller, proceed)
 end
 
 --- Whether the Block Editor can open this record as blocks: a registered
---- host reads it, and the Simple editor setting (or the developer one) is on.
+--- host reads it, and the Block Editor developer setting is on.
 --- @param record table|nil
 --- @return boolean
 function BlockEditor.CanOpen(record)
@@ -816,7 +868,7 @@ end
 --- Builds the editor for a record: its root panel is the controller.
 --- The record is read from a copy; every save writes into the record itself.
 --- @param record? table the record to edit (class, feature, ability, ...)
---- @param options? {embedded?: boolean, changed?: fun(record: table), showAdvanced?: fun(), owner?: table, kindChanged?: fun(container: table), switch?: table} embedded: a panel inside another editor, which uploads the record itself; changed: called after each write into the record; showAdvanced: switches that editor to its Advanced tab; owner: the container the record sits in (an ability's modifier), for the kind switch; kindChanged: called after a Save that changed the record's kind, with the live container; switch: set by the kind switch itself (the converted copy and the live container it saves into)
+--- @param options? BlockEditorOpenOptions
 --- @return Panel|nil controller the editor's root panel
 function BlockEditor.CreatePanel(record, options)
     options = options or {}
@@ -844,7 +896,7 @@ function BlockEditor.CreatePanel(record, options)
         end
     end
     if decl == nil or model == nil then
-        dmhub.Log("The Block Editor has no host for this record yet.")
+        dmhub.Log(T("blockeditor.no_host"))
         return nil
     end
     --- @cast model BERecordModel
@@ -890,7 +942,7 @@ function BlockEditor.CreatePanel(record, options)
                 options = kindOptions,
                 current = kind,
                 onPick = function(element, id)
-                    _fireControllerEvent(element, "editorSwitchKind", id)
+                    FireControllerEvent(element, "editorSwitchKind", id)
                 end,
             }
         elseif kindSwitch.disabledReason ~= nil then
@@ -935,7 +987,7 @@ function BlockEditor.CreatePanel(record, options)
                 if on and name ~= "" and state:HasUnsaved() then
                     name = T("blockeditor.title_unsaved", { name = name })
                 end
-                titleLabel.text = (on and name ~= "") and name or (decl.title or T("blockeditor.title", { name = "" }))
+                titleLabel.text = (on and name ~= "") and name or WindowTitle(decl)
                 if not on then
                     for _, panel in ipairs(hiddenByMinimize) do
                         if panel.valid then
@@ -986,9 +1038,6 @@ function BlockEditor.CreatePanel(record, options)
         data = {
             state = state,
             host = host,
-            --For the ability dialog's title bar (AbilityEditor.lua's header): Undo, Redo
-            --and Save, told this editor directly; its own bar then goes. They follow the
-            --editor's state by checking it a few times a second.
             --the name as typed so far, for a window around this editor to show before a Save.
             headerName = function()
                 local model = state:Model()
@@ -997,6 +1046,9 @@ function BlockEditor.CreatePanel(record, options)
                 end
                 return (model.values or {}).name or model.name
             end,
+            --For the ability dialog's title bar (AbilityEditor.lua's header): Undo, Redo
+            --and Save, told this editor directly; its own bar then goes. They follow the
+            --editor's state by checking it a few times a second.
             headerTools = embedded and function()
                 titleBar:SetClass("collapsed", true)
                 local tools = EditTools(function(element, eventName)
@@ -1078,12 +1130,6 @@ function BlockEditor.CreatePanel(record, options)
         --- @param fn fun(state: BEState) changes the models
         --- @param recordIds? string[] the records it touches; the one shown when absent
         editorChange = function(element, description, fn, recordIds)
-            if not host.canWrite() then
-                --nothing changed: redraw anyway, so a box a word was typed in gives way
-                --to the words again (it expects the redraw a change brings).
-                element:FireEvent("editorRefresh")
-                return
-            end
             local changed = state:Change(description, fn, recordIds)
             if changed ~= nil then
                 element:FireEvent("editorRefresh", changed)
@@ -1408,7 +1454,7 @@ end
 
 --- Opens the editor on a record, as a window floating over the game.
 --- @param record? table the record to edit (class, feature, ability, ...)
---- @param options? {changed?: fun(record: table)} changed: called after each write into the record
+--- @param options? BlockEditorOpenOptions
 --- @return Panel|nil controller the editor's root panel
 function BlockEditor.Open(record, options)
     local controller = BlockEditor.CreatePanel(record, options)
@@ -1423,18 +1469,18 @@ Commands.RegisterMacro{
     summary = "open an ability in the Block Editor (developers)",
     doc = "Usage: /blockeditor [ability name]\nWith a name, opens that class or subclass ability as blocks; blocks the Simple editor cannot read yet open as Advanced blocks. Nothing is written until you press Save. Developer mode only.",
     command = function(str)
-        if not BlockEditor._isDeveloper() then
-            dmhub.Log("The Block Editor is in development: turn on developer mode and the Block Editor setting (developer settings) to open it.")
+        if not BlockEditor.SimpleEnabled() then
+            dmhub.Log(T("blockeditor.command.disabled"))
             return
         end
         local name = trim(str or "")
         if name == "" then
-            dmhub.Log("Usage: /blockeditor [ability name]")
+            dmhub.Log(T("blockeditor.command.usage"))
             return
         end
         local record = BERoundTrip.Find(name)
         if record == nil then
-            dmhub.Log(string.format("Nothing the Block Editor opens is called '%s'.", name))
+            dmhub.Log(T("blockeditor.command.not_found", { name = name }))
             return
         end
         BlockEditor.Open(record)

@@ -74,6 +74,8 @@ Install(_G, "CharacterModifier", {
         triggerdisplay = { init = function(modifier) modifier.ability = { name = "", type = "trigger", trigger = "", effect = "" } end },
     },
 })
+--the feature editor's hook the trigger file registers with (no feature editor in this test).
+Install(_G, "CharacterFeature", { OnEditModifier = function() end })
 Install(_G, "CharacterResource", { triggerResourceId = "res-trigger", freeTriggeredActionResourceId = "res-free" })
 --the engine adds string.starts_with; plain Lua does not have it.
 Install(string, "starts_with", function(text, prefix) return string.sub(text, 1, #prefix) == prefix end)
@@ -176,15 +178,37 @@ local KEYWORDS = {
 Install(_G, "AbilityBlocks", {
     Set = Set,
     UnwrapNot = function(node)
-        if node.k == "not" and node.a ~= nil then
-            return node.a, true
+        if node.kind == "not" and node.operand ~= nil then
+            return node.operand, true
         end
         return node, false
+    end,
+    MaybeNot = function(node, negate)
+        if negate then
+            return { kind = "not", operand = node }
+        end
+        return node
+    end,
+    YesNoSlot = function(yes, no)
+        return { kind = "choice", default = "yes", options = { { id = "yes", text = yes }, { id = "no", text = no } } }
     end,
     COMPARE_OPS = {
         { id = "<", text = "is less than" }, { id = "<=", text = "is at most" }, { id = ">", text = "is more than" },
         { id = ">=", text = "is at least" }, { id = "=", text = "is" }, { id = "~=", text = "is not" },
     },
+    --as MCDMAbilityBlocks.lua writes a comparison: saved right side and op spelling kept while unchanged.
+    WriteCompare = function(values, node, left)
+        local right = values.rightNode
+        if right == nil or Block.PrintFormula(right) ~= tostring(values.right) then
+            right = Block.ParseFormula(tostring(values.right)) or { kind = "num", value = tostring(values.right) }
+        end
+        return { kind = "cmp", op = values.op, opText = node ~= nil and node.op == values.op and node.opText or nil, left = left, right = right }
+    end,
+    --no tables or monsters to list in this test.
+    WalkTables = function() end,
+    WalkRecord = function() end,
+    EachMonster = function() end,
+    MonsterAbilities = function() return {} end,
     PlainField = PlainField,
     Fields = {
         cost = PlainField("resourceNumber", 0), resource = PlainField("resourceCost", "none"), automation = PlainField("implementation", 1),

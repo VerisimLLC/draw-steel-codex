@@ -33,6 +33,26 @@ CharacterFeature.modifiers = {}
 --it. Writers always assign a fresh table (or nil to clear) on the instance.
 CharacterFeature.tags = {}
 
+--- Callbacks run just before a feature's modifier editor opens, in the order they
+--- were first registered. A game system uses this to learn which list a modifier is in.
+--- @type {id: string, callback: fun(modifier: CharacterModifier, list: CharacterModifier[])}[]
+local g_modifierEditorHooks = {}
+
+--- Registers a callback to run, with the modifier and the list holding it, just
+--- before the feature editor builds that modifier's editor. Registering the same
+--- id again (as a Lua reload does) replaces the old callback instead of adding one.
+--- @param id string
+--- @param callback fun(modifier: CharacterModifier, list: CharacterModifier[])
+function CharacterFeature.OnEditModifier(id, callback)
+	for _, hook in ipairs(g_modifierEditorHooks) do
+		if hook.id == id then
+			hook.callback = callback
+			return
+		end
+	end
+	g_modifierEditorHooks[#g_modifierEditorHooks + 1] = { id = id, callback = callback }
+end
+
 --- Creates a new CharacterFeature with default fields and optional overrides.
 --- @param options nil|table Field overrides to apply after defaults.
 --- @return CharacterFeature
@@ -591,11 +611,9 @@ function CharacterFeature:EditorPanel(editorPanelOptions)
 							local typeInfo = CharacterModifier.TypeInfo[mod.behavior] or {}
 							local createEditor = typeInfo.createEditor
 							if createEditor ~= nil then
-								--Tells the trigger editor which list this modifier is in, so it edits the
-								--trigger's tooltip card in the same feature rather than a stored copy.
-								local triggerBlocks = rawget(_G, "TriggerBlocks")
-								if triggerBlocks ~= nil then
-									triggerBlocks.RememberList(mod, self.modifiers)
+								--lets a game system know which list this modifier is in before its editor opens.
+								for _, hook in ipairs(g_modifierEditorHooks) do
+									hook.callback(mod, self.modifiers)
 								end
 								createEditor(mod, element)
 							end

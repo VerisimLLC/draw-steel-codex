@@ -32,6 +32,7 @@ BEStyles.SIZES = {
     EDITOR_HEIGHT = 900,
     EDITOR_SHELF_WIDTH = 330,  -- wide enough for long block names
     EDITOR_SIDE_WIDTH = 420,   -- room for the Codex ability tooltip (crowds below about 350) on its plate
+    EDITOR_PAGE_MIN_WIDTH = 300, -- the page column between them is never squeezed below this
     WORD_FONT = 16,          -- a block's sentence
     WORD_GAP = 4,            -- the space between two words
     GRIP = 16,
@@ -83,8 +84,6 @@ BEStyles.FIXED = {
     CARD_HOVER = "#8c6a2426",
     -- Words of a card line the author typed over that differ from the generated wording.
     CARD_CHANGED = "#e4b45a52",
-    SLIVER_HINT_FILL = "#ffffff12",
-    SLIVER_OPEN_FILL = "#ffffff26",
 }
 
 --How much brighter a block is under the pointer (0-1, towards white).
@@ -96,14 +95,17 @@ local HOVER_LIGHTEN = 0.08
 --- @param name string "EDITOR_SHELF_WIDTH" or "EDITOR_SIDE_WIDTH"
 --- @return number
 function BEStyles.ColumnWidth(name)
-    local width = BEStyles.SIZES[name] or 0
-    local scale = 1
+    local width = tonumber(BEStyles.SIZES[name]) or 0
+    local iconRail = false
     pcall(function()
-        if dmhub.GetSettingValue("iconrail") ~= true then
-            scale = math.max(1, (tonumber(dmhub.GetSettingValue("fontsize")) or 100) * 0.01)
-        end
+        iconRail = dmhub.GetSettingValue("iconrail") == true
     end)
-    return math.floor(width * scale)
+    if iconRail then
+        return width
+    end
+    --never narrower than written: a Font Size under 100% keeps the columns as they are.
+    local scale = tonumber(ThemeEngine.GetAccessibility().scale) or 1
+    return math.floor(width * math.max(1, scale))
 end
 
 --- A hex colour moved towards white, for a block's hover state. An inline
@@ -111,7 +113,7 @@ end
 --- @param hex string "#rrggbb"
 --- @param amount number 0 (unchanged) to 1 (white)
 --- @return string "#rrggbb"
-function BEStyles._lighten(hex, amount)
+function BEStyles.Lighten(hex, amount)
     local red, green, blue = string.match(hex, "^#(%x%x)(%x%x)(%x%x)")
     if red == nil then
         return hex
@@ -144,7 +146,7 @@ function BEStyles.BlockColors()
         --- @cast group BlockGroup
         result[group.id] = {
             color = group.color,
-            hover = BEStyles._lighten(group.color, HOVER_LIGHTEN),
+            hover = BEStyles.Lighten(group.color, HOVER_LIGHTEN),
             glyph = group.glyph,
         }
     end
@@ -154,10 +156,7 @@ end
 --- The chrome: everything that follows the colour scheme.
 --- @return table[]
 local function ChromeStyles()
-    local SIZES = BEStyles.SIZES
     return {
-
-
         -- A list that takes drops. The engine adds drag-target classes to it
         -- (DefaultStyles paints those accent at priority 5); these keep its
         -- own look and only edge it while the dragged block is over it.
@@ -708,7 +707,7 @@ local function EditorChromeStyles()
             selectors = {"beSliver", "beSliverHint"},
             height = SIZES.SLIVER_HINT,
             vmargin = 4,
-            bgcolor = FIXED.SLIVER_HINT_FILL,
+            bgcolor = "@bgAlt",
             border = 1,
             borderStyle = "dashed",
             borderColor = "@accent",
@@ -716,7 +715,7 @@ local function EditorChromeStyles()
         {
             selectors = {"beSliver", "beSliverOpen"},
             height = SIZES.SLIVER_OPEN,
-            bgcolor = FIXED.SLIVER_OPEN_FILL,
+            bgcolor = "@bgRaised",
             border = 2,
             borderStyle = "solid",
             borderColor = "@accentHover",
@@ -1050,6 +1049,7 @@ local function EditorChromeStyles()
             color = "@fg",
             hpad = 8,
             vpad = 2,
+            borderBox = true,
             rmargin = 6,
             bgimage = true,
             bgcolor = "clear",
@@ -1061,13 +1061,14 @@ local function EditorChromeStyles()
             selectors = {"label", "beAdvancedButton", "hover"},
             borderColor = "@fg",
         },
-        -- An outlined phrase on the card (a potency), in the card's ink.
+        -- An outlined phrase on the card, in the card's ink.
         {
             selectors = {"beCardBox"},
             width = "auto",
             height = "auto",
             valign = "center",
             hpad = 3,
+            borderBox = true,
             bgimage = true,
             bgcolor = "clear",
             border = 1,
@@ -1439,7 +1440,7 @@ local function EditorChromeStyles()
             width = "100%",
             height = "auto",
             minHeight = 48,
-            fontFace = "Courier",
+            fontFace = "@mono",
             fontSize = 14,
         },
         {
@@ -1558,6 +1559,7 @@ local function EditorBlockStyles()
             color = FIXED.BLOCK_TEXT,
             hpad = 5,
             vpad = 2,
+            borderBox = true,
             bgimage = true,
             bgcolor = "clear",
             border = 1,
@@ -1704,12 +1706,10 @@ local function EditorBlockStyles()
         },
         {
             selectors = {"input", "beWordInputFormula"},
-            fontFace = "Courier",
+            fontFace = "@mono",
             fontSize = 16,
             priority = 13,
         },
-
-        -- Keyword chips, with an X that shows under the pointer.
 
         -- A block's bodies: tier rows (a label beside an inner list) or an
         -- inset list on the window's own colour.
@@ -1936,6 +1936,7 @@ local function EditorBlockStyles()
             valign = "center",
             hpad = 4,
             vpad = 1,
+            borderBox = true,
             bgimage = true,
             bgcolor = FIXED.INK,
             cornerRadius = 2,

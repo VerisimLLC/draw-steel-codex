@@ -6,11 +6,11 @@ local mod = dmhub.GetModLoading()
     checks (the host's checks(model): a coloured dot and a sentence each),
     both redrawn after every change.
 
-    The book-style card (the host's card(model)) is the fallback for a record
-    the tooltip cannot draw, such as the demo with nothing to save into. It keeps the printed book's layout on fixed paper and ink, as the
-    block colours are fixed: the ruled header with diamond marks, keywords and
-    action on one line, distance and target with icons, the tier marks
-    (DrawSteelGlyphs "!", "@", "#") and the characteristic as a dark chip.
+    A host can also give a printed-style card (BlockCard); it is drawn when the
+    game's tooltip cannot draw the record. It keeps a printed layout on fixed
+    paper and ink, as the block colours are fixed: a ruled header with diamond
+    marks, two-column rows with icons, and a mark beside each tier (the host's
+    tierMarks in its tierMarkFont, else the tier's number).
 ]]
 
 local T = UIText.T
@@ -28,12 +28,14 @@ end
 
 local CARD = {
     FONT = "Book",
-    GLYPH_FONT = "DrawSteelGlyphs",
-    TIER_GLYPHS = { "!", "@", "#" },
     TEXT_SIZE = 14,
+    --the text inside a chip or a box, smaller so the outline fits the line.
+    SMALL_TEXT_SIZE = 11,
     TITLE_SIZE = 19,
     MARK = 10,
     TIER_MARK_WIDTH = 46,
+    --a host's tier marks are glyphs (BlockCard.tierMarkFont), drawn large like the book's.
+    TIER_GLYPH_SIZE = 26,
 }
 
 --- One line of card text in the book font.
@@ -100,14 +102,14 @@ local function RowCell(text, icon, bold, right)
     }
 end
 
---- A tier's text: words and characteristic chips in a wrapping row.
+--- A tier's text: words, chips and boxes (BlockCard.tiers) in a wrapping row.
 --- @param parts (string|{chip?: string, box?: string})[]
 --- @return Panel
 local function TierText(parts)
     local children = {}
     for _, part in ipairs(parts) do
         if type(part) == "table" and part.box ~= nil then
-            --an outlined phrase, as the book boxes a potency.
+            --an outlined phrase (the host decides which, e.g. a potency).
             children[#children + 1] = gui.Panel{
                 classes = {"beCardBox"},
                 halign = "left",
@@ -115,7 +117,7 @@ local function TierText(parts)
                 gui.Label{
                     classes = {"beCardText"},
                     fontFace = CARD.FONT,
-                    fontSize = 11,
+                    fontSize = CARD.SMALL_TEXT_SIZE,
                     bold = true,
                     width = "auto",
                     text = part.box,
@@ -130,7 +132,7 @@ local function TierText(parts)
                 gui.Label{
                     classes = {"beCardText"},
                     fontFace = CARD.FONT,
-                    fontSize = 11,
+                    fontSize = CARD.SMALL_TEXT_SIZE,
                     bold = true,
                     color = BEStyles.FIXED.PAPER,
                     width = "auto",
@@ -229,16 +231,24 @@ function BESidePanel.Card(card)
     }
     if card.roll ~= nil then
         children[#children + 1] = Line({ CardText{ bold = true, text = card.roll } }, { bmargin = 3 })
+        --the host's marks in its glyph font; without them, the tier's number in the card font.
+        local markFont = card.tierMarkFont or CARD.FONT
+        local markSize = card.tierMarkFont ~= nil and CARD.TIER_GLYPH_SIZE or CARD.TITLE_SIZE
         for i, tier in ipairs(card.tiers or {}) do
+            local mark = tostring(i)
+            if card.tierMarks ~= nil then
+                mark = card.tierMarks[i] or ""
+            end
             children[#children + 1] = Line({
                 gui.Label{
                     classes = {"beCardText"},
-                    fontFace = CARD.GLYPH_FONT,
-                    fontSize = 26,
+                    fontFace = markFont,
+                    fontSize = markSize,
+                    bold = card.tierMarkFont == nil,
                     width = CARD.TIER_MARK_WIDTH,
                     height = "auto",
                     valign = "center",
-                    text = CARD.TIER_GLYPHS[i] or "",
+                    text = mark,
                     interactable = false,
                 },
                 TierText(tier.parts or {}),
@@ -306,7 +316,7 @@ end
 --- Types over one line of the card where it sits: the line hides and a text
 --- box takes its place. A change saves as one undo step; Escape cancels.
 --- @param line Panel the card's label (or the "+ add" link)
---- @param entry {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, multiline?: boolean}
+--- @param entry {slot?: string, apply?: fun(model: BERecordModel, text: string), value: string, what: string, multiline?: boolean}
 local function EditCardLine(line, entry)
     local parent = line.parent
     if parent == nil then
@@ -335,7 +345,7 @@ local function EditCardLine(line, entry)
             return
         end
         --the side panel redraws after the change, which removes the box.
-        BlockEditor._fireControllerEvent(input, "editorChange", T("blockeditor.change.set", { what = entry.what }), function(state)
+        BlockEditor.FireControllerEvent(input, "editorChange", T("blockeditor.change.set", { what = entry.what }), function(state)
             --- @cast state BEState
             local model = state:Model()
             if model ~= nil then
@@ -465,14 +475,14 @@ function BESidePanel.MarkChangedWords(text, generated, fill)
     end
     --one mark per run of changed words, the spaces between them included.
     local parts = {}
-    for k = 1, #words do
-        local piece = spaced[k]
-        if changed[k] then
+    for wordIndex = 1, #words do
+        local piece = spaced[wordIndex]
+        if changed[wordIndex] then
             local space, word = string.match(piece, "^(%s*)(.*)$")
-            if not changed[k - 1] then
+            if not changed[wordIndex - 1] then
                 piece = space .. string.format("<mark=%s>", fill) .. word
             end
-            if not changed[k + 1] then
+            if not changed[wordIndex + 1] then
                 piece = piece .. "</mark>"
             end
         end
@@ -488,7 +498,7 @@ end
 --- "empty" words that the card does not show gets a "+ add" link under it. An
 --- entry with "generated" words is an override: what differs from them is highlighted.
 --- @param card Panel the drawn card
---- @param entries {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, generated?: string}[]
+--- @param entries {slot?: string, apply?: fun(model: BERecordModel, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, generated?: string}[]
 --- @return Panel[] links to add under the card
 local function EditableCard(card, entries)
     local found = {}
@@ -632,8 +642,13 @@ function BESidePanel.Create(host)
             end
             if host.checks ~= nil then
                 local ok, checks = pcall(host.checks, model, record)
-                checks = ok and checks or {}
-                local unsaveable = BERecordCache.CountUnsaveable(model.blocks)
+                if not ok then
+                    dmhub.Error("BlockEditor: the host's checks failed: " .. tostring(checks))
+                    checks = {}
+                elseif type(checks) ~= "table" then
+                    checks = {}
+                end
+                local unsaveable = BERecordCache.CountUnsaveableInModel(model, host)
                 if unsaveable > 0 then
                     table.insert(checks, 1, { severity = "danger", text = UIText.Plural("blockeditor.check.unsaveable", unsaveable) })
                 end

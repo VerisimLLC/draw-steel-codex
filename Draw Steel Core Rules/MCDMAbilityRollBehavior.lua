@@ -4688,10 +4688,10 @@ local function RollStat(roll)
         if node == nil or node.parens then
             return false
         end
-        if node.k == "or" then
-            return Walk(node.l) and Walk(node.r)
+        if node.kind == "or" then
+            return Walk(node.left) and Walk(node.right)
         end
-        if node.k ~= "id" or node.path == nil or #node.path ~= 1 then
+        if node.kind ~= "id" or node.path == nil or #node.path ~= 1 then
             return false
         end
         local id = StatId(node.path[1])
@@ -4703,7 +4703,7 @@ local function RollStat(roll)
         return true
     end
     local ast = Block.ParseFormula(added)
-    if ast == nil or ast.k ~= "or" or not Walk(ast) then
+    if ast == nil or ast.kind ~= "or" or not Walk(ast) then
         return added
     end
     return table.concat(ids, LIST_SEPARATOR)
@@ -4851,14 +4851,10 @@ local function DamageFrom(values)
     return { amount = Block.TierDamageAmount(values), damageType = values.damageType or "untyped" }
 end
 
---- The damage types, as slot options; untyped reads as nothing.
+--- The damage types, as slot options; a tier stores no type as "untyped".
 --- @return {id: string, text: string}[]
 local function DamageTypeOptions()
-    local result = { { id = "untyped", text = "" } }
-    for _, damageType in ipairs(Block.DamageTypes()) do
-        result[#result + 1] = { id = damageType, text = damageType }
-    end
-    return result
+    return Block.DamageTypeOptions("untyped")
 end
 
 local DAMAGE_KINDS = { "damage", "formulaDamage", "kitDamage" }
@@ -4880,7 +4876,7 @@ Block.RegisterBlock{
     desc = "Deal damage to each target, or to you.",
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage" },
     slots = {
-        amount = { kind = "formula", style = "formula", default = "2 + M", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Damage", help = "How much damage this result deals.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        amount = { kind = "formula", style = "formula", default = "2 + M", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Damage", help = "How much damage this result deals.", who = DSBlockWords.formulaWho },
         damageType = { kind = "choice", default = "untyped", options = DamageTypeOptions, empty = "+ type" },
     },
     fits = { "tier" },
@@ -4901,7 +4897,7 @@ Block.RegisterBlock{
     desc = "Damage added to the ability's damage on this tier.",
     sentence = { { slot = "amount" }, " ", { slot = "damageType" }, " damage (added)" },
     slots = {
-        amount = { kind = "formula", style = "formula", default = "2", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Extra damage", help = "How much damage this result adds.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's." },
+        amount = { kind = "formula", style = "formula", default = "2", kinds = DAMAGE_KINDS_OF_AMOUNT, title = "Extra damage", help = "How much damage this result adds.", who = DSBlockWords.formulaWho },
         damageType = { kind = "choice", default = "untyped", options = DamageTypeOptions, empty = "+ type" },
     },
     fits = { "tier" },
@@ -4941,7 +4937,7 @@ Block.RegisterBlock{
                 { id = "vertical push straight up", text = "vertical push straight up" },
             },
         },
-        distance = { kind = "formula", style = "formula", default = "1", kinds = FORCED_KINDS_OF_DISTANCE, title = "Distance", help = "How many squares the target is moved.", who = "Worked out for you, the creature using the ability: Might is yours, Target.Stability is the target's." },
+        distance = { kind = "formula", style = "formula", default = "1", kinds = FORCED_KINDS_OF_DISTANCE, title = "Distance", help = "How many squares the target is moved.", who = DSBlockWords.forcedDistanceWho },
     },
     fits = { "tier" },
     order = 120,
@@ -4973,7 +4969,7 @@ local function LookupOptions(lookup, none)
                 result[#result + 1] = { id = row.id, text = string.lower(text) }
             end
         end
-        table.sort(result, function(a, b) return a.text < b.text end)
+        table.sort(result, function(first, second) return first.text < second.text end)
         if none ~= nil then
             table.insert(result, 1, none)
         end

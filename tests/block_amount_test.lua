@@ -87,7 +87,7 @@ end
 local ast, pieces = BESlots._formulaPieces("Might * 2")
 assert(ast ~= nil and pieces ~= nil)
 Check(Texts(pieces) == "Might:stat *:sign 2:number", "Might * 2 is a stat, a sign and a number: " .. Texts(pieces))
-Check(Block.PrintFormula(BESlots._replaced(ast, pieces[1].path, { k = "id", path = { "Agility" } })) == "Agility * 2", "the stat changes on the block")
+Check(Block.PrintFormula(BESlots._replaced(ast, pieces[1].path, { kind = "id", path = { "Agility" } })) == "Agility * 2", "the stat changes on the block")
 local sign = Copy(ast)
 sign.op = "+"
 Check(Block.PrintFormula(BESlots._replaced(ast, pieces[2].path, sign)) == "Might + 2", "the sign changes on the block")

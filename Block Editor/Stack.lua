@@ -45,14 +45,6 @@ local function Rect(panel)
     return pos.x - halfW, pos.x + halfW, pos.y - halfH, pos.y + halfH
 end
 
---- Whether a block may go in a list of a kind.
---- @param fits string[]
---- @param kind string
---- @return boolean
-local function FitsKind(fits, kind)
-    return #fits == 0 or table.contains(fits, kind)
-end
-
 --- Whether a drag that just ended should swallow the click that follows it.
 --- @return boolean
 function BEStack.JustDragged()
@@ -71,13 +63,13 @@ local function Sliver(ref, index, kind, full)
         interactable = false,
         data = { ref = ref, index = index, kind = kind, full = full },
         dragHint = function(element, fits)
-            element:SetClass("beSliverHint", fits ~= nil and not element.data.full and FitsKind(fits, element.data.kind))
+            element:SetClass("beSliverHint", fits ~= nil and not element.data.full and Block.FitsList(fits, element.data.kind))
             if fits == nil then
                 element:SetClass("beSliverOpen", false)
             end
         end,
         collectSlivers = function(element, list, fits)
-            if not element.data.full and FitsKind(fits, element.data.kind) then
+            if not element.data.full and Block.FitsList(fits, element.data.kind) then
                 list[#list + 1] = element
             end
         end,
@@ -96,7 +88,9 @@ local function FittingBlocks(kind)
     local result = {}
     for _, decl in ipairs(Block.All("block")) do
         --- @cast decl BlockDecl
-        if decl.shelf ~= false and not decl.stub and FitsKind(decl.fits or {}, kind) and #(decl.fits or {}) > 0 then
+        --only blocks that name this kind: a block that fits any list would crowd every menu.
+        local fits = decl.fits or {}
+        if decl.shelf ~= false and not decl.stub and #fits > 0 and Block.FitsList(fits, kind) then
             result[#result + 1] = decl
         end
     end
@@ -132,7 +126,7 @@ end
 --- @return string|nil placedUid nil when nothing was placed
 local function Place(element, description, place)
     local placedUid = nil
-    BlockEditor._fireControllerEvent(element, "editorChange", description, function(state)
+    BlockEditor.FireControllerEvent(element, "editorChange", description, function(state)
         --- @cast state BEState
         local model = state:Model()
         if model ~= nil then
@@ -141,7 +135,7 @@ local function Place(element, description, place)
     end)
     if placedUid ~= nil then
         --the controller passes it down the tree to the block's panel.
-        BlockEditor._fireControllerEvent(element, "flashRequest", placedUid)
+        BlockEditor.FireControllerEvent(element, "flashRequest", placedUid)
     end
     return placedUid
 end
@@ -177,7 +171,7 @@ function BEStack.AppendAtCursor(element, blockId, cursor)
     if placedUid == nil then
         return false
     end
-    BlockEditor._fireControllerEvent(element, "editorCursor", { ref = cursor.ref, kind = cursor.kind, afterUid = placedUid, label = decl.label })
+    BlockEditor.FireControllerEvent(element, "editorCursor", { ref = cursor.ref, kind = cursor.kind, afterUid = placedUid, label = decl.label })
     return true
 end
 
@@ -241,25 +235,21 @@ local function AddRow(ref, kind)
     return row, label
 end
 
---- The add row words of the host seen most recently. A list inside a brand
---- new block is built before the block joins the editor and cannot ask the
---- host itself, so it uses these until its next refresh.
---- @type table<string, string>|nil
-local g_addTexts = nil
-
 --- The add row's words for a kind of list: the host's (BlockHost.addTexts), or "add".
 --- @param kind string
+--- @param addTexts table<string, string>|nil the host's addTexts
 --- @return string
-local function AddText(kind)
-    local texts = g_addTexts
-    return texts ~= nil and texts[kind] or T("blockeditor.add_here")
+local function AddText(kind, addTexts)
+    return addTexts ~= nil and addTexts[kind] or T("blockeditor.add_here")
 end
 BEStack.AddText = AddText
 
 --- Builds a stack. The caller sends it "refreshStack" with its list.
 --- args.addRow: true ends the list with "+ add ...", "empty" only while the list is empty.
 --- args.onRefresh is told the list each time the stack is redrawn.
---- @param args {ref: BEListRef, fits: string, max?: integer, classes?: string[], width?: string|number, addRow?: boolean|"empty", onRefresh?: fun(list: BlockInstance[])}
+--- args.addTexts: the host's add row words, for a stack built before it joins the
+--- editor (a list inside a brand new block); once inside, the host's own are used.
+--- @param args {ref: BEListRef, fits: string, max?: integer, classes?: string[], width?: string|number, addRow?: boolean|"empty", addTexts?: table<string, string>, onRefresh?: fun(list: BlockInstance[])}
 --- @return Panel
 function BEStack.Create(args)
     local ref = args.ref
@@ -296,9 +286,10 @@ function BEStack.Create(args)
             --the add row stays the last child; it is kept, not rebuilt.
             local addRow = element.data.addRow
             local addLabel = element.data.addLabel
-            local host = BlockEditor._getHost(element)
+            local host = BlockEditor.GetHost(element)
+            local addTexts = args.addTexts
             if host ~= nil and host.decl ~= nil then
-                g_addTexts = host.decl.addTexts
+                addTexts = host.decl.addTexts
             end
             local full = max ~= nil and #(list or {}) >= max
             local children = { Sliver(ref, 1, kind, full) }
@@ -310,7 +301,7 @@ function BEStack.Create(args)
                     --- @type Panel|nil
                     local panel = panels[uid]
                     if panel == nil or not panel.valid then
-                        panel = BEBlockPanel.Create(instance)
+                        panel = BEBlockPanel.Create(instance, { field = ref.field, addTexts = addTexts })
                         panels[uid] = panel
                     else
                         panel:FireEvent("refreshBlock", instance)
@@ -335,7 +326,7 @@ function BEStack.Create(args)
                 end
                 addRow:SetClass("collapsed", full or (args.addRow == "empty" and #(list or {}) > 0))
                 --the host is only reachable once the list is inside the editor.
-                addLabel.text = AddText(kind)
+                addLabel.text = AddText(kind, addTexts)
                 children[#children + 1] = addRow
             end
             element.children = children
@@ -580,7 +571,7 @@ end
 --- @param row Panel the panel the drag began on
 --- @param source {blockId: string, moveUid?: string}
 function BEStack.BeginDrag(row, source)
-    local controller = BlockEditor._getController(row)
+    local controller = BlockEditor.GetController(row)
     local decl = Block.GetBlock(source.blockId)
     if controller == nil or decl == nil then
         return
@@ -634,29 +625,27 @@ function BEStack.BeginDrag(row, source)
     }
 
     --a new block also drops where one of its variants fits (it becomes that one);
-    --a block being moved stays itself.
-    local fits = source.moveUid == nil and Block.AllFits(decl) or (decl.fits or {})
+    --a block being moved stays itself. A block that names no fits goes in any list:
+    --an empty list says so (Block.FitsList), which its variants' fits must not narrow.
+    local fits = decl.fits or {}
+    if source.moveUid == nil and #fits > 0 then
+        fits = Block.AllFits(decl)
+    end
     local slivers = {}
     controller:FireEventTree("collectSlivers", slivers, fits)
     --a block never drops into a list inside itself, however deep: the list
     --would be taken out along with the block.
     if source.moveUid ~= nil then
         local inside = { [source.moveUid] = true }
-        local function Collect(instance)
-            for _, body in pairs(instance.bodies or {}) do
-                for _, placed in ipairs(body) do
-                    if placed.uid ~= nil then
-                        inside[placed.uid] = true
-                    end
-                    Collect(placed)
-                end
-            end
-        end
-        local state = BlockEditor._getState(controller)
+        local state = BlockEditor.GetState(controller)
         local model = state ~= nil and state:Model() or nil
         local moved = model ~= nil and BEState.FindInstance(model, source.moveUid) or nil
         if moved ~= nil then
-            Collect(moved)
+            Block.EachInstance({ moved }, function(placed)
+                if placed.uid ~= nil then
+                    inside[placed.uid] = true
+                end
+            end)
         end
         local allowed = {}
         for _, sliver in ipairs(slivers) do
@@ -710,11 +699,10 @@ function BEStack.Append(element, blockId)
     if decl == nil then
         return
     end
-    local fits = Block.AllFits(decl)
     --the insertion cursor wins when the block fits there.
-    local controller = BlockEditor._getController(element)
+    local controller = BlockEditor.GetController(element)
     local cursor = controller ~= nil and controller.data.cursor or nil
-    if cursor ~= nil and FitsKind(fits, cursor.kind) and BEStack.AppendAtCursor(element, blockId, cursor) then
+    if cursor ~= nil and Block.Fits(decl, cursor.kind) and BEStack.AppendAtCursor(element, blockId, cursor) then
         return
     end
     Place(element, T("blockeditor.change.add", { block = decl.label }), function(model)
@@ -723,11 +711,12 @@ function BEStack.Append(element, blockId)
             return Block.Instantiate(Block.ForKind(blockId, kind))
         end
         --a block for one of the page's own lists: the first section it fits.
-        local host = BlockEditor._getHost(element)
+        local host = BlockEditor.GetHost(element)
         local sections = host ~= nil and host.decl ~= nil and host.decl.sections or {}
         for _, section in ipairs(sections) do
-            if section.stack ~= nil and FitsKind(fits, section.fits or "") then
-                local instance = Make(section.fits)
+            local sectionKind = section.fits or BEState.DEFAULT_KIND
+            if section.stack ~= nil and Block.Fits(decl, sectionKind) then
+                local instance = Make(sectionKind)
                 if instance == nil then
                     return nil
                 end
@@ -736,12 +725,14 @@ function BEStack.Append(element, blockId)
             end
         end
         --a block for an inner list: the first body of that kind with room, in order.
+        --- @param list BlockInstance[]
+        --- @param field string the model field of the section the list is in
         --- @return string|nil uid the placed block's uid
         local function Search(list, field)
-            for _, placed in ipairs(list) do
+            return Block.EachInstance(list, function(placed)
                 local placedDecl = Block.GetBlock(placed.block)
                 for _, body in ipairs(placedDecl ~= nil and placedDecl.bodies or {}) do
-                    if FitsKind(fits, body.fits) then
+                    if Block.Fits(decl, body.fits) then
                         local ref = { field = field, owner = placed.uid, body = body.id }
                         local target = BEState.GetList(model, ref) or {}
                         local instance = (body.max == nil or #target < body.max) and Make(body.fits) or nil
@@ -750,14 +741,8 @@ function BEStack.Append(element, blockId)
                         end
                     end
                 end
-                for _, inner in pairs(placed.bodies or {}) do
-                    local placedUid = Search(inner, field)
-                    if placedUid ~= nil then
-                        return placedUid
-                    end
-                end
-            end
-            return nil
+                return nil
+            end)
         end
         for _, section in ipairs(sections) do
             if section.stack ~= nil then

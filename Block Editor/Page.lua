@@ -12,13 +12,30 @@ BEPage = {}
 --- The id the detail column is found by (a drag scrolls it near its edges).
 BEPage.DETAIL_ID = "beDetailScroll"
 
+--- Whether a header row shows for these values: its when test, protected like
+--- the host's other callbacks, so a failing test hides the row and is reported.
+--- @param row BlockHeaderRow
+--- @param values table
+--- @return boolean
+local function RowShown(row, values)
+    if row.when == nil then
+        return true
+    end
+    local ok, shown = pcall(row.when, values)
+    if not ok then
+        dmhub.Error("BlockEditor: a header row failed to say when it shows: " .. tostring(shown))
+        return false
+    end
+    return shown == true
+end
+
 --- Changes one of the record's own fields, as one undo step.
 --- @param source Panel a panel inside the editor
 --- @param field string
 --- @param value any
 --- @param description string
 local function SetField(source, field, value, description)
-    BlockEditor._fireControllerEvent(source, "editorChange", description, function(state)
+    BlockEditor.FireControllerEvent(source, "editorChange", description, function(state)
         --- @cast state BEState
         local model = state:Model()
         if model ~= nil then
@@ -26,7 +43,7 @@ local function SetField(source, field, value, description)
             local previous = model.values[field]
             model.values[field] = value
             --a slot whose meaning depends on another adjusts it in the same undo step.
-            local host = BlockEditor._getHost(source)
+            local host = BlockEditor.GetHost(source)
             local codec = host ~= nil and host.decl ~= nil and (host.decl.fields or {})[field] or nil
             if codec ~= nil and codec.changed ~= nil then
                 codec.changed(model.values, previous)
@@ -89,7 +106,7 @@ local function InputRow(row, rule)
     --- @cast spec -nil
     --- Sets the field from the box, unless the box still holds what the field does.
     local function Commit(element)
-        local state = BlockEditor._getState(element)
+        local state = BlockEditor.GetState(element)
         local model = state ~= nil and state:Model() or nil
         if model ~= nil and tostring((model.values or {})[spec.field] or "") ~= element.text then
             SetField(element, spec.field, element.text, T("blockeditor.change.edit", { what = spec.what or spec.field }))
@@ -126,7 +143,7 @@ local function InputRow(row, rule)
                 return
             end
             local values = model.values or {}
-            local shown = row.when == nil or row.when(values) == true
+            local shown = RowShown(row, values)
             element:SetClass("collapsed", not shown)
             if rule ~= nil then
                 rule:SetClass("collapsed", not shown)
@@ -162,7 +179,7 @@ local function HeaderGroup(rows)
                     if model == nil then
                         return
                     end
-                    local shown = row.when == nil or row.when(model.values or {}) == true
+                    local shown = RowShown(row, model.values or {})
                     element:SetClass("collapsed", not shown)
                     if rule ~= nil then
                         rule:SetClass("collapsed", not shown)
@@ -245,7 +262,7 @@ local function Section(section, lead)
     end
     if section.stack ~= nil then
         local field = section.stack --[[@as string]]
-        local stack = BEStack.Create{ ref = { field = field }, fits = section.fits or "step" }
+        local stack = BEStack.Create{ ref = { field = field }, fits = section.fits or BEState.DEFAULT_KIND }
         body[#body + 1] = gui.Panel{
             width = "100%",
             height = "auto",
@@ -259,7 +276,7 @@ local function Section(section, lead)
             stack,
         }
         if section.stackAddText ~= nil then
-            body[#body + 1] = AddStepRow(section.stackAddText, field, section.fits or "step", section.optional)
+            body[#body + 1] = AddStepRow(section.stackAddText, field, section.fits or BEState.DEFAULT_KIND, section.optional)
         end
     end
 
@@ -314,15 +331,16 @@ local function Section(section, lead)
     }
 end
 
---- The box "Paste ability text..." opens: the text goes to the host's reader,
---- which fills the record (one undo step); its report shows under the box.
+--- The box "Paste text..." opens: the text goes to the host's reader, which
+--- fills the record (one undo step); its report shows under the box.
 --- @param pill Panel the pill clicked (the box opens from it)
---- @param paste fun(model: table, text: string): string
-local function OpenPasteBox(pill, paste)
+--- @param paste fun(model: BERecordModel, text: string): string
+--- @param templates BlockTemplates the host's own help and placeholder words, when it has them
+local function OpenPasteBox(pill, paste, templates)
     local input = gui.Input{
         classes = {"bePasteInput"},
         lineType = "MultiLineNewLine",
-        placeholderText = T("blockeditor.paste.placeholder"),
+        placeholderText = templates.pastePlaceholder or T("blockeditor.paste.placeholder"),
         text = "",
     }
     local status = gui.Label{ classes = {"bePasteHelp"}, text = "", interactable = false }
@@ -331,7 +349,7 @@ local function OpenPasteBox(pill, paste)
         interactable = true,
         swallowPress = true,
         gui.Label{ classes = {"beAmountTitle"}, text = T("blockeditor.paste.title"), interactable = false },
-        gui.Label{ classes = {"bePasteHelp"}, text = T("blockeditor.paste.help"), interactable = false },
+        gui.Label{ classes = {"bePasteHelp"}, text = templates.pasteHelp or T("blockeditor.paste.help"), interactable = false },
         input,
         status,
         gui.Panel{
@@ -346,7 +364,7 @@ local function OpenPasteBox(pill, paste)
                 click = function(element)
                     local text = input.text or ""
                     local report = nil
-                    BlockEditor._fireControllerEvent(pill, "editorChange", T("blockeditor.change.paste"), function(state)
+                    BlockEditor.FireControllerEvent(pill, "editorChange", T("blockeditor.change.paste"), function(state)
                         --- @cast state BEState
                         local model = state:Model()
                         if model ~= nil then
@@ -406,17 +424,17 @@ local function Templates(templates)
         }
     end
     if templates.paste ~= nil then
-        local paste = templates.paste --[[@as fun(model: table, text: string): string]]
+        local paste = templates.paste --[[@as fun(model: BERecordModel, text: string): string]]
         Button(T("blockeditor.paste.pill"), function(element)
-            OpenPasteBox(element, paste)
-        end, T("blockeditor.paste.help"))
+            OpenPasteBox(element, paste, templates)
+        end, templates.pasteHelp or T("blockeditor.paste.help"))
     end
     --- @type {button: Panel, when: fun(values: table): boolean}[] starters shown only for some records
     local limited = {}
     for _, item in ipairs(templates.items) do
         local apply = item.apply
         Button(item.text, function(element)
-            BlockEditor._fireControllerEvent(element, "editorChange", T("blockeditor.change.start", { name = item.text }), function(state)
+            BlockEditor.FireControllerEvent(element, "editorChange", T("blockeditor.change.start", { name = item.text }), function(state)
                 --- @cast state BEState
                 local model = state:Model()
                 if model ~= nil and apply ~= nil then

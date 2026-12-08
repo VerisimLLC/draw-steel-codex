@@ -8,7 +8,7 @@
 
  One controller panel (MainPanel.lua) holds the editing state (State.lua) and
  a host. Panels below it never change data themselves: they fire an event on
- the controller with _fireControllerEvent, the controller changes the state,
+ the controller with FireControllerEvent, the controller changes the state,
  and one refresh event (BlockEditor.REFRESH_EVENT) goes back down the tree.
  On a refresh, redraw only the block that changed, never a whole stack.
 
@@ -55,6 +55,25 @@ local mod = dmhub.GetModLoading()
 --- @field changedInPlace? fun(id: string): table|nil the live record when another editor changed it in place since this one last saw or wrote it (checked on Save)
 --- @field adopt? fun(id: string, current: table) takes a newer version as the record this editor saves into
 
+--- A game system's own examples for the amount and test pickers, given on its
+--- host (pickerWords), so these generic pickers never name its rules. Each one
+--- left out falls back to generic words that use only stats and Level.
+--- @class BlockPickerWords
+--- @field testValue? string the formula "Depends on a requirement" puts in ("2 when Level >= 3 else 1")
+--- @field testExample? string how that formula reads, under the row ("2 from 3rd level, otherwise 1")
+--- @field levelSearch? string more words that find "More as you level" in the amount search
+--- @field amountSearch? string the amount picker's search box placeholder
+--- @field testSearch? string the test picker's search box placeholder
+
+--Host fields that only the Block Editor reads, added to the declarations in DMHub Utils/Block.lua.
+
+--- @class BlockHost
+--- @field pickerWords? BlockPickerWords the game system's examples in the amount and test pickers
+
+--- @class BlockTemplates
+--- @field pasteHelp? string the paste box's help line, naming what the game system reads from pasted text
+--- @field pastePlaceholder? string the faint example text in the empty paste box
+
 --- Where a shelf click adds: after a block (afterUid), or at the end of a list.
 --- @class BECursor
 --- @field ref BEListRef the list
@@ -82,7 +101,7 @@ function BlockEditor.Tooltip(text)
     return handler --[[@as function]]
 end
 
---The class on the controller panel; _getController looks for it.
+--The class on the controller panel; GetController looks for it.
 BlockEditor.CONTROLLER_CLASS = "beController"
 
 --The event the controller fires down its tree after any change.
@@ -131,7 +150,7 @@ end
 --- The controller panel above a panel, or the panel itself if it is one.
 --- @param element Panel
 --- @return Panel|nil
-function BlockEditor._getController(element)
+function BlockEditor.GetController(element)
     if element == nil or not element.valid then
         return nil
     end
@@ -145,8 +164,8 @@ end
 --- @param element Panel
 --- @param eventName string
 --- @param ... any
-function BlockEditor._fireControllerEvent(element, eventName, ...)
-    local controller = BlockEditor._getController(element)
+function BlockEditor.FireControllerEvent(element, eventName, ...)
+    local controller = BlockEditor.GetController(element)
     if controller ~= nil then
         controller:FireEvent(eventName, ...)
     end
@@ -155,8 +174,8 @@ end
 --- The editing state of the controller above a panel.
 --- @param element Panel
 --- @return BEState|nil
-function BlockEditor._getState(element)
-    local controller = BlockEditor._getController(element)
+function BlockEditor.GetState(element)
+    local controller = BlockEditor.GetController(element)
     if controller == nil then
         return nil
     end
@@ -166,22 +185,17 @@ end
 --- The host of the controller above a panel.
 --- @param element Panel
 --- @return BlockEditorHost|nil
-function BlockEditor._getHost(element)
-    local controller = BlockEditor._getController(element)
+function BlockEditor.GetHost(element)
+    local controller = BlockEditor.GetController(element)
     if controller == nil then
         return nil
     end
     return controller.data.host
 end
 
---- Whether the editor's setting is on, in developer mode.
---- @return boolean
-function BlockEditor._isDeveloper()
-    return devmode() == true and dmhub.GetSettingValue(BlockEditor.SETTING_ID) == true
-end
-
---- Whether the Simple editor is on: only for developers while it is a preview.
+--- Whether the Simple editor is on: only in developer mode, with the Block
+--- Editor's developer setting, while it is a preview.
 --- @return boolean
 function BlockEditor.SimpleEnabled()
-    return BlockEditor._isDeveloper()
+    return devmode() == true and dmhub.GetSettingValue(BlockEditor.SETTING_ID) == true
 end

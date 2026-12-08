@@ -59,6 +59,10 @@ local mod = dmhub.GetModLoading()
 BEState = {}
 BEState.__index = BEState
 
+--- The kind of list a section's stack is when the host names none
+--- (BlockHostSection.fits), and the kind the shelf assumes with no insertion cursor.
+BEState.DEFAULT_KIND = "step"
+
 --- A new, empty state for one editor.
 --- @param host BlockEditorHost
 --- @return BEState
@@ -151,7 +155,7 @@ end
 --- Copies the models of some records, for an undo entry.
 --- @param recordIds string[]
 --- @return table<string, BERecordModel|false>
-function BEState:_snapshot(recordIds)
+function BEState:TakeSnapshot(recordIds)
     local result = {}
     for _, id in ipairs(recordIds) do
         local model = self.models[id]
@@ -164,7 +168,7 @@ end
 --- state Discard goes back to. Call it just before the record is marked dirty.
 --- @param id string
 --- @param model BERecordModel|false|nil the model before the change; false or nil when it did not exist
-function BEState:_keepClean(id, model)
+function BEState:KeepClean(id, model)
     if self.dirty[id] == nil then
         self.clean[id] = model ~= nil and model ~= false and DeepCopy(model) or false
     end
@@ -172,12 +176,12 @@ end
 
 --- Puts a snapshot back, and marks its records dirty.
 --- @param snapshot table<string, BERecordModel|false>
-function BEState:_restore(snapshot)
+function BEState:RestoreSnapshot(snapshot)
     local now = dmhub.Time()
     --an undo or redo after Discard is a new edit: it counts as unsaved again.
     self.discarded = nil
     for id, model in pairs(snapshot) do
-        self:_keepClean(id, self.models[id])
+        self:KeepClean(id, self.models[id])
         if model == false then
             --the step created this record: undoing it is a soft delete, so the
             --same upload path removes it and redo can bring it back.
@@ -220,7 +224,7 @@ function BEState:Change(description, fn, recordIds)
         recordIds = { self.current }
     end
 
-    local before = self:_snapshot(recordIds)
+    local before = self:TakeSnapshot(recordIds)
     local ok, err = pcall(fn, self)
     if not ok then
         dmhub.Error(string.format("BlockEditor: '%s' failed and was undone: %s", description, tostring(err)))
@@ -241,7 +245,7 @@ function BEState:Change(description, fn, recordIds)
 
     local now = dmhub.Time()
     for _, id in ipairs(recordIds) do
-        self:_keepClean(id, before[id])
+        self:KeepClean(id, before[id])
         self.dirty[id] = now
     end
     return recordIds
@@ -252,15 +256,15 @@ end
 --- @param to BEUndoEntry[]
 --- @return string[]|nil changedIds
 --- @return string|nil description
-function BEState:_step(from, to)
+function BEState:StepHistory(from, to)
     local entry = table.remove(from)
     if entry == nil then
         return nil, nil
     end
     local ids = SnapshotIds(entry.before)
     --what the models are now is what the opposite step puts back.
-    to[#to + 1] = { description = entry.description, before = self:_snapshot(ids) }
-    self:_restore(entry.before)
+    to[#to + 1] = { description = entry.description, before = self:TakeSnapshot(ids) }
+    self:RestoreSnapshot(entry.before)
     return ids, entry.description
 end
 
@@ -269,14 +273,14 @@ end
 --- @return string[]|nil changedIds nil when there was nothing to undo
 --- @return string|nil description
 function BEState:Undo()
-    return self:_step(self.undoStack, self.redoStack)
+    return self:StepHistory(self.undoStack, self.redoStack)
 end
 
 --- Redoes the last undone step.
 --- @return string[]|nil changedIds nil when there was nothing to redo
 --- @return string|nil description
 function BEState:Redo()
-    return self:_step(self.redoStack, self.undoStack)
+    return self:StepHistory(self.redoStack, self.undoStack)
 end
 
 --- @return boolean
@@ -427,19 +431,14 @@ end
 --- Gives a uid to every placed block that has none, down through bodies.
 --- @param model BERecordModel
 function BEState.AssignUids(model)
-    local function Walk(list)
-        for _, instance in ipairs(list or {}) do
-            if instance.uid == nil then
-                instance.uid = BEState.NewUid(model)
-            end
-            for _, body in pairs(instance.bodies or {}) do
-                Walk(body)
-            end
+    local function Assign(instance)
+        if instance.uid == nil then
+            instance.uid = BEState.NewUid(model)
         end
     end
-    Walk(model.blocks)
+    Block.EachInstance(model.blocks, Assign)
     for _, field in ipairs(model.lists or {}) do
-        Walk(model[field])
+        Block.EachInstance(model[field], Assign)
     end
 end
 
@@ -448,28 +447,24 @@ end
 --- @param uid string
 --- @return BlockInstance|nil, BlockInstance[]|nil, integer|nil
 function BEState.FindInstance(model, uid)
-    local function Search(list)
-        for index, instance in ipairs(list or {}) do
-            if instance.uid == uid then
-                return instance, list, index
-            end
-            for _, body in pairs(instance.bodies or {}) do
-                local found, foundList, foundIndex = Search(body)
-                if found ~= nil then
-                    return found, foundList, foundIndex
-                end
-            end
+    --EachInstance stops at the first non-nil return, so the match comes back as one table.
+    local function Match(instance, list, index)
+        if instance.uid == uid then
+            return { instance = instance, list = list, index = index }
         end
-        return nil, nil, nil
+        return nil
     end
-    local found, foundList, foundIndex = Search(model.blocks)
+    local found = Block.EachInstance(model.blocks, Match)
     for _, field in ipairs(model.lists or {}) do
         if found ~= nil then
             break
         end
-        found, foundList, foundIndex = Search(model[field])
+        found = Block.EachInstance(model[field], Match)
     end
-    return found, foundList, foundIndex
+    if found == nil then
+        return nil, nil, nil
+    end
+    return found.instance, found.list, found.index
 end
 
 --- The list a ref names, created empty if the block has no such body yet.
@@ -505,7 +500,7 @@ function BEState.Insert(model, ref, index, instance)
     if list == nil then
         return false
     end
-    index = math.max(1, math.min(index, #list + 1))
+    index = math.clamp(index, 1, #list + 1)
     table.insert(list, index, instance)
     BEState.AssignUids(model)
     return true

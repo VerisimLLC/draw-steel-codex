@@ -13625,9 +13625,12 @@ end
 --and waits for it, so several tokens could not talk at once; this writes the
 --bubble directly, as the Character Speech behavior does. A creature that
 --speaks no language says "...". Lines and options.to / options.language work
---as for Speech (see "Speech audiences" above).
+--as for Speech (see "Speech audiences" above). options.dying also lets a
+--creature at 0 Stamina that is still on the map speak (its last words before
+--a To the Death! strike).
 function MonsterAI:SpeakNow(token, text, options)
-    if not MonsterAI.TokenIsLiveCombatant(token) then
+    local dyingSpeaker = options ~= nil and options.dying and MonsterAI.TokenIsDyingOnMap(token)
+    if not dyingSpeaker and not MonsterAI.TokenIsLiveCombatant(token) then
         return
     end
     local line, to = MonsterAI.PickSpeechLine(text, options)

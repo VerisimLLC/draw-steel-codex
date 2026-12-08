@@ -254,7 +254,9 @@ local function SpeakBeforeFreeStrike(ai, token)
     if dying then
         lines = dyingFreeStrikeSpeech
     end
-    ai:Speech(token, lines)
+    --No cast: this runs inside the cast that raised the prompt, and a Speech cast
+    --waits on triggers held back until that cast ends (SGR7XHNR).
+    ai:SpeakNow(token, lines, {dying = dying})
     MonsterAI.Sleep(0.5)
 end
 

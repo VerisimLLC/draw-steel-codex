@@ -99,6 +99,7 @@ local SECTIONS = {
 --- @field claim nil|integer its Grant Treasure picks still to claim (set by Add)
 --- @field growing nil|HeroFeatureGrowRow[] a growing resource table's rows (Growing Ferocity)
 --- @field titleChoose nil|string a held title whose benefit is still to choose: its id (the plate opens the Titles window there)
+--- @field performances nil|HeroFeatureAbility[] the Troubadour's performances, named on the Routines card
 
 --- @class HeroFeatureGrowRow
 --- @field resources number the resource it needs
@@ -459,6 +460,7 @@ local function AddReaderItems(ctx)
                     feature = listed.feature,
                     choice = cond(section.id ~= "title", PickOf(ctx, entry, listed.guid), nil),
                     grants = Grants(listed.feature),
+                    performances = listed.performances,
                 })
             end
         end
@@ -933,6 +935,10 @@ local function Read(token)
         complicationChoices = {},
         Add = function(sectionId, item)
             item.search = SearchText(item.name, item.sub, item.text)
+            --searching for a performance finds the card that names it.
+            for _, performance in ipairs(item.performances or {}) do
+                item.search = item.search .. " " .. string.lower(performance.name)
+            end
             item.claim = Unclaimed(item.grants)
             if ctx.byName[item.name] == nil then
                 ctx.byName[item.name] = item
@@ -991,6 +997,9 @@ local function Signature(token)
             for _, row in ipairs(item.growing) do
                 parts[#parts+1] = string.format("%s|%s|%s", tostring(row.resources), tostring(row.locked), row.text)
             end
+        end
+        for _, performance in ipairs(item.performances or {}) do
+            parts[#parts+1] = performance.name
         end
         local choice = item.choice
         parts[#parts+1] = string.format("%s|%s|%s|%s|%s|%d|%s|%s|%s", item.name, tostring(item.sub), table.concat(item.pillars, ","),
@@ -1609,6 +1618,65 @@ local function NewCard(expanded, from)
         flow = "vertical",
         tmargin = 8,
     }
+    --The Routines card's performances: a ruled-off line of their names. A
+    --name shows that performance's card on hover; a click pins it.
+    local performanceHolder = gui.Panel{
+        classes = {"collapsed"},
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+    }
+    --the names on show, so the links are made again only when they change.
+    local performancesShown = ""
+    --- @param item HeroFeatureItem
+    local function PaintPerformances(item)
+        local names = {}
+        for _, performance in ipairs(item.performances or {}) do
+            names[#names+1] = performance.name
+        end
+        performanceHolder:SetClass("collapsed", #names == 0)
+        local shown = table.concat(names, "\n")
+        if shown == performancesShown then
+            return
+        end
+        performancesShown = shown
+        if #names == 0 then
+            performanceHolder.children = {}
+            return
+        end
+        local nameLinks = {}
+        for i, name in ipairs(names) do
+            nameLinks[i] = gui.Label(HeroSheetTheme.HoverCard(LinkArgs(name, "heroSheetFeatLinkLight", {halign = "left"}), function(pinned, close)
+                --looked up when the hover card opens: the feature card is reused,
+                --so by then it may be showing another Hero.
+                local performance = card.item ~= nil and (card.item.performances or {})[i] or nil
+                if performance == nil then
+                    return nil
+                end
+                return HeroSheetTheme.CardFrame(HeroSheetLists.AbilityCard(performance), pinned, close)
+            end))
+        end
+        performanceHolder.children = {
+            gui.Panel{classes = {"heroSheetCardRule"}, bgimage = "panels/square.png", width = "100%", height = 1, tmargin = 10},
+            gui.Label{
+                classes = {"heroSheetCardSub"},
+                text = "Performances",
+                fontSize = 12,
+                width = "auto",
+                height = "auto",
+                halign = "left",
+                tmargin = 8,
+                interactable = false,
+            },
+            gui.Panel{
+                width = "100%",
+                height = "auto",
+                flow = "horizontal",
+                wrap = true,
+                children = nameLinks,
+            },
+        }
+    end
     --the card's "...": at its top right, shown while the card
     --is hovered and always in Edit mode, as an ability row's.
     local keb = gui.Panel{
@@ -1662,6 +1730,7 @@ local function NewCard(expanded, from)
         text,
         growHolder,
         links,
+        performanceHolder,
         choiceRow,
         grantHolder,
         keb,
@@ -1997,6 +2066,7 @@ local function NewCard(expanded, from)
         view:SetClass("collapsed", #item.abilities == 0)
         links:SetClass("collapsed", not long and #item.abilities == 0)
         PaintGrowing(item)
+        PaintPerformances(item)
         PaintChoice(item)
         PaintGrants(item)
     end

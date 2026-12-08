@@ -472,6 +472,8 @@ text("herosheet.features.chosen_for", [[Chosen for {choice}]])
 --The link under a long feature's text. Short: a link.
 text("herosheet.features.show_more", [[Show more]])
 text("herosheet.features.show_less", [[Show less]])
+--The small heading over the Routines card's list of performances.
+text("herosheet.features.performances", [[Performances]])
 
 ----------------------------------------------------------------------------
 -- HERO CARDS: the portrait cards in the town strip, the encounter roster

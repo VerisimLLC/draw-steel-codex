@@ -120,8 +120,10 @@ function CharacterLanguageChoice:GetLanguageFeatures()
 
     self._tmp_languageFeatures = {}
 
+    --Deleted languages are skipped: a Hero who picked one before it was deleted no longer
+    --knows it.
     local languagesTable = dmhub.GetTable(Language.tableName)
-    for k,lang in pairs(languagesTable) do
+    for k,lang in unhidden_pairs(languagesTable) do
         local feature = DeepCopy(MCDMImporter.GetStandardFeature("Language"))
         if feature ~= nil then
             feature.id = k

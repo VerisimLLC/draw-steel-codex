@@ -527,7 +527,9 @@ function Sections.words(d, tok, p)
     end
 
     d.languages = {}
-    local languagesTable = dmhub.GetTable("languages") or {}
+    --Leaves out languages deleted from the compendium since the Hero learned them, as the
+    --Character panel does.
+    local languagesTable = dmhub.GetTableVisible(Language.tableName) or {}
     for langid,_ in pairs(p:LanguagesKnown()) do
         local lang = languagesTable[langid]
         if lang ~= nil then

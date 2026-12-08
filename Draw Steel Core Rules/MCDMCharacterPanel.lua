@@ -8693,25 +8693,6 @@ function TacPanel.OtherResources()
     }
 end
 
---- Languages a creature knows, sorted by name.
---- @param creature any
---- @return table[] Language table entries
-local function KnownLanguages(creature)
-    --Visible-only: a language the creature knows can have been hidden
-    --(soft-deleted) in the compendium since, and a deleted language should not
-    --keep showing on the panel.
-    local languagesTable = dmhub.GetTableVisible(Language.tableName) or {}
-    local languages = {}
-    for langid, _ in pairs(creature:LanguagesKnown()) do
-        local language = languagesTable[langid]
-        if language then
-            languages[#languages + 1] = language
-        end
-    end
-    table.sort(languages, function(a, b) return a:DisplayName() < b:DisplayName() end)
-    return languages
-end
-
 --- Display the Skills & Languages panel.
 ---
 --- Monsters have no skills, so there is nothing here worth folding away: they
@@ -8758,7 +8739,7 @@ function TacPanel.SkillLanguages()
                 return
             end
 
-            local languages = KnownLanguages(token.properties)
+            local languages = token.properties:VisibleLanguagesKnown()
             if #languages == 0 then
                 element:SetClass("collapsed", true)
                 return
@@ -8812,7 +8793,7 @@ function TacPanel.SkillLanguages()
 
                 -- Languages
                 local names = {}
-                local knownLanguages = KnownLanguages(creature)
+                local knownLanguages = creature:VisibleLanguagesKnown()
                 for _, language in ipairs(knownLanguages) do
                     names[#names + 1] = language:DisplayName()
                 end

@@ -527,16 +527,11 @@ function Sections.words(d, tok, p)
     end
 
     d.languages = {}
-    local languagesTable = dmhub.GetTable("languages") or {}
-    for langid,_ in pairs(p:LanguagesKnown()) do
-        local lang = languagesTable[langid]
-        if lang ~= nil then
-            --must match the labels HeroSkillsLanguages.LanguageSources gives,
-            --which the hero sheet's Languages card is keyed by.
-            d.languages[#d.languages+1] = lang:DisplayName()
-        end
+    for _,lang in ipairs(p:VisibleLanguagesKnown()) do
+        --must match the labels HeroSkillsLanguages.LanguageSources gives,
+        --which the hero sheet's Languages card is keyed by.
+        d.languages[#d.languages+1] = lang:DisplayName()
     end
-    table.sort(d.languages)
 
     d.immunities = {}
     d.weaknesses = {}

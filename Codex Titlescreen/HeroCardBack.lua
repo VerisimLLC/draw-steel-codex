@@ -1571,15 +1571,10 @@ end
 local function LanguagesText(c)
     local names = {}
     pcall(function()
-        local languages = dmhub.GetTableVisible(Language.tableName)
-        for langid, _ in pairs(c:LanguagesKnown()) do
-            local lang = languages[langid]
-            if lang ~= nil then
-                names[#names+1] = lang:DisplayName()
-            end
+        for _, lang in ipairs(c:VisibleLanguagesKnown()) do
+            names[#names+1] = lang:DisplayName()
         end
     end)
-    table.sort(names)
     return table.concat(names, ", ")
 end
 

@@ -1723,6 +1723,23 @@ function creature:LanguagesKnown()
 	return result
 end
 
+--- The languages this creature knows that still exist in the compendium, sorted by name.
+--- Use this to show a creature's languages. LanguagesKnown() also returns the ids of
+--- languages deleted since the creature learned them, which should not be listed.
+--- @return Language[]
+function creature:VisibleLanguagesKnown()
+    local languagesTable = dmhub.GetTableVisible(Language.tableName) or {}
+    local languages = {}
+    for langid,_ in pairs(self:LanguagesKnown()) do
+        local language = languagesTable[langid]
+        if language ~= nil then
+            languages[#languages+1] = language
+        end
+    end
+    table.sort(languages, function(a, b) return a:DisplayName() < b:DisplayName() end)
+    return languages
+end
+
 --- Returns a map of equipment/category id to proficiency info for all proficiencies this creature has.
 --- @return table<string, {proficiency: string}>
 function creature:EquipmentProficienciesKnown()

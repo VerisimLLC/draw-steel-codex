@@ -7058,7 +7058,27 @@ end
 ]]
 function TriggeredAbility:GenerateEditor(options)
     options = options or {}
-    return generateSectionedEditor(self, options)
+    local ability = self
+    --With options.owner (the trigger modifier holding this ability) other views,
+    --such as the Simple tab, can offer to edit the whole trigger beside this editor.
+    local owner = options.owner
+    if type(owner) == "table" and AbilityEditor.WrapWithViews ~= nil then
+        local title = ability.name
+        if title == nil or title == "" then
+            title = "(unnamed trigger)"
+        end
+        return AbilityEditor.WrapWithViews(owner, {
+            title = title,
+            subtitle = "Triggered Ability Editor",
+            regenerate = function()
+                local panel = ability:GenerateEditor(options) --[[@as Panel]]
+                return panel
+            end,
+            buildAdvanced = function() return generateSectionedEditor(ability, options) end,
+            viewOptions = { owner = owner, kindChanged = options.kindChanged },
+        })
+    end
+    return generateSectionedEditor(ability, options)
 end
 
 --[[

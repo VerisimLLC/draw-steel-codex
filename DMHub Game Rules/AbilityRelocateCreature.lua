@@ -151,6 +151,15 @@ ActivatedAbilityRelocateCreatureBehavior.vicinity = 0
 ActivatedAbilityRelocateCreatureBehavior.vicinityFilter = ""
 ActivatedAbilityRelocateCreatureBehavior.targetPassedSquares = false
 ActivatedAbilityRelocateCreatureBehavior.movementType = "teleport"
+
+--The kinds of movement, shared by the Advanced editor's dropdown and the block's "how" slot.
+ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions = {
+	{id = "teleport", text = "Teleport"},
+	{id = "relocate", text = "Relocate"},
+	{id = "move", text = "Move"},
+	{id = "shift", text = "Shift"},
+	{id = "jump", text = "Jump"},
+}
 ActivatedAbilityRelocateCreatureBehavior.expendFullMovement = false
 
 --If set, a teleport made by this behavior is the creature's own movement (Cinder Step from
@@ -1286,13 +1295,7 @@ function ActivatedAbilityRelocateCreatureBehavior:EditorItems(parentPanel)
 
 		gui.Dropdown{
 			classes = "formDropdown",
-			options = {
-				{id = "teleport", text = "Teleport"},
-				{id = "relocate", text = "Relocate"},
-				{id = "move", text = "Move"},
-				{id = "shift", text = "Shift"},
-				{id = "jump", text = "Jump"},
-			},
+			options = ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions,
 			idChosen = self.movementType,
 			change = function(element)
 				---@cast element Dropdown
@@ -1438,3 +1441,88 @@ function ActivatedAbilityRelocateCreatureBehavior:EditorItems(parentPanel)
 
 	return result
 end
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua): the user of the ability
+--moves to the space it targets, and may then target the creatures it passed or
+--came near (how near, and which creatures, are kept as saved). The
+--movement-cost options are kept as saved too.
+Block.RegisterBehaviorBlock{
+    id = "ability.relocate",
+    family = "step",
+    group = "movement",
+    label = "Move a creature",
+    desc = "Shift, move, jump or teleport to the chosen space; can target the creatures it moves through.",
+    search = "relocate swap place fly",
+    sentence = { "You ", { slot = "how" }, " ", { slot = "where" }, " ", { slot = "then" } },
+    slots = {
+        how = {
+            kind = "choice",
+            default = "teleport",
+            --the type's own list, so a movement kind added there shows here too.
+            options = Block.WordedOptions(ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions, {
+                relocate = "are moved",
+            }),
+        },
+        where = {
+            kind = "choice",
+            default = "space",
+            options = {
+                { id = "space", text = "to the chosen space" },
+                { id = "swap", text = "to the chosen space, swapping places with a creature there" },
+            },
+        },
+        --what the later steps hit: the ability's own targets, or creatures on the way.
+        ["then"] = {
+            kind = "choice",
+            default = "none",
+            empty = "+ then target creatures on the way",
+            options = {
+                { id = "none", text = "" },
+                { id = "passed", text = "and target each creature you pass" },
+                { id = "vicinity", text = "and target creatures near your path" },
+            },
+        },
+    },
+    fits = { "step" },
+    order = 40,
+    claims = { "ActivatedAbilityRelocateCreatureBehavior" },
+    accept = function(behavior)
+        --the kinds the "how" slot offers; a kind added to the type's list is read here too.
+        local movementType = Block.FieldValue(behavior, "movementType") or "teleport"
+        local known = false
+        for _, option in ipairs(ActivatedAbilityRelocateCreatureBehavior.movementTypeOptions) do
+            if option.id == movementType then
+                known = true
+            end
+        end
+        return known
+            and not (Block.FieldValue(behavior, "targetMoveVicinity") and Block.FieldValue(behavior, "targetPassedSquares"))
+    end,
+    fields = {
+        how = { field = "movementType", default = "teleport" },
+        where = {
+            read = function(behavior)
+                return Block.FieldValue(behavior, "swapCreatures") and "swap" or "space"
+            end,
+            write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityRelocateCreatureBehavior
+                behavior.swapCreatures = value == "swap"
+            end,
+        },
+        ["then"] = {
+            read = function(behavior)
+                if Block.FieldValue(behavior, "targetPassedSquares") then
+                    return "passed"
+                elseif Block.FieldValue(behavior, "targetMoveVicinity") then
+                    return "vicinity"
+                end
+                return "none"
+            end,
+            write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityRelocateCreatureBehavior
+                behavior.targetPassedSquares = value == "passed"
+                behavior.targetMoveVicinity = value == "vicinity"
+            end,
+        },
+    },
+}

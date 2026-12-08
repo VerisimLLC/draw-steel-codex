@@ -265,3 +265,57 @@ function ActivatedAbilityCustomTriggerBehavior:EditorItems(parentPanel)
 
 	return result
 end
+--Block Editor block (DMHub Utils/BlockBehaviors.lua): fires a named custom
+--trigger on creatures, which their own triggered abilities listen for.
+Block.RegisterBehaviorBlock{
+    id = "ability.customtrigger",
+    family = "step",
+    group = "abilities",
+    label = "Fire a custom trigger",
+    desc = "Sends a named signal, with an optional number, to each target. Any triggered ability on that creature listening for the same name can respond.",
+    sentence = { "Fire the ", { slot = "name" }, " trigger on ", { slot = "who" }, " ", { slot = "value" }, " ", { slot = "wait" } },
+    slots = {
+        name = { kind = "text", default = "" },
+        who = Block.WhoSlot(),
+        value = { kind = "formula", style = "formula", default = "", empty = "+ value", options = {} },
+        wait = {
+            kind = "choice",
+            default = "no",
+            empty = "+ wait for it",
+            options = {
+                { id = "no", text = "" },
+                { id = "yes", text = "and wait until it is used or declined" },
+            },
+        },
+    },
+    fits = { "step" },
+    order = 80,
+    claims = { "ActivatedAbilityCustomTriggerBehavior" },
+    accept = function(behavior)
+        local value = Block.FieldValue(behavior, "value")
+        return value == nil or type(value) == "string" or type(value) == "number"
+    end,
+    fields = {
+        name = { field = "triggerName", default = "" },
+        who = Block.WhoField(),
+        value = {
+            read = function(behavior)
+                local value = Block.FieldValue(behavior, "value")
+                return value ~= nil and tostring(value) or ""
+            end,
+            write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityCustomTriggerBehavior
+                behavior.value = value
+            end,
+        },
+        wait = {
+            read = function(behavior)
+                return Block.FieldValue(behavior, "waitForResolution") and "yes" or "no"
+            end,
+            write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityCustomTriggerBehavior
+                behavior.waitForResolution = value == "yes"
+            end,
+        },
+    },
+}

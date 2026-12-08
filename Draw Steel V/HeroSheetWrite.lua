@@ -290,7 +290,7 @@ end
 --- @class HeroSheetBridgeArgs
 --- @field description string the undo step's text, e.g. "Edit ability"
 --- @field fields string[] the Hero's top-level fields the editor may change
---- @field open fun(props: creature, done: fun()) opens the classic sheet's editor on the Hero; it calls done() when the editor closes
+--- @field open fun(props: creature, done: fun(), commit: fun()) opens the classic sheet's editor on the Hero; it calls done() when the editor closes, and may call commit() to upload what it has saved so far while it stays open
 
 --- The editor bridge for the classic sheet's editors, which edit the Hero in
 --- place and rely on the harness to upload: the named fields are copied on
@@ -309,17 +309,22 @@ function HeroSheetWrite.Bridge(args)
         snapshot[field] = dmhub.DeepCopy(props:try_get(field))
     end
     local finished = false
-    args.open(props, function()
+    --- Puts the copies back and re-applies the edited values inside one Save.
+    --- @param final boolean the editor closed (done); else it saved and stays open (commit)
+    local function Write(final)
         if finished then
             return
         end
-        finished = true
+        finished = final
         local edited = {}
         for _, field in ipairs(args.fields) do
-            edited[field] = dmhub.DeepCopy(props:try_get(field))
+            --a commit keeps the edited tables themselves, so the open editor goes on
+            --editing what the Hero holds; the next write starts from a copy of them.
+            local value = props:try_get(field)
+            edited[field] = final and dmhub.DeepCopy(value) or value
             props[field] = snapshot[field]
         end
-        HeroSheetWrite.Save{
+        local saved = HeroSheetWrite.Save{
             description = args.description,
             charid = token.charid,
             execute = function(live)
@@ -328,7 +333,25 @@ function HeroSheetWrite.Bridge(args)
                 end
             end,
         }
-    end)
+        if not saved and not final then
+            --refused (view only, or the sheet moved to another Hero): the open editor
+            --keeps its edits in place rather than editing a detached copy.
+            for _, field in ipairs(args.fields) do
+                props[field] = edited[field]
+            end
+            return
+        end
+        if not final then
+            --set from the edited tables, not read back from the Hero: after an update
+            --from another player the Hero just written may be a different object from
+            --the one this editor holds, which would still have the old copies.
+            for _, field in ipairs(args.fields) do
+                props[field] = edited[field]
+                snapshot[field] = dmhub.DeepCopy(edited[field])
+            end
+        end
+    end
+    args.open(props, function() Write(true) end, function() Write(false) end)
     return true
 end
 

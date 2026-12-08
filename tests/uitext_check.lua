@@ -29,6 +29,8 @@ local DEFAULT_TEXT = {
     "Draw Steel Character Builder/HeroBuilderText.lua",
     --History, the main game's record of play that replaces the Action Log.
     "Draw Steel V/HistoryText.lua",
+    --the Block Editor (the "Simple" editors).
+    "Block Editor/BlockEditorText.lua",
 }
 
 local DEFAULT_CODE = {
@@ -80,6 +82,15 @@ local DEFAULT_CODE = {
     "Draw Steel V/HistoryCapture.lua",
     "Draw Steel V/HistoryCard.lua",
     "Draw Steel V/HistoryTray.lua",
+    --the Block Editor's window and its parts.
+    "Block Editor/MainPanel.lua",
+    "Block Editor/Slots.lua",
+    "Block Editor/BlockPanel.lua",
+    "Block Editor/Stack.lua",
+    "Block Editor/Shelf.lua",
+    "Block Editor/Page.lua",
+    "Block Editor/SidePanel.lua",
+    "Block Editor/RecordCache.lua",
 }
 
 local textFiles, codeFiles = {}, {}

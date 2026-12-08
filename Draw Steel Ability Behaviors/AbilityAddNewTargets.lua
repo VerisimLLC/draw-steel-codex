@@ -209,3 +209,95 @@ function ActivatedAbilityAddNewTargetsBehavior:EditorItems(parentPanel)
 
 	return result
 end
+
+--Block Editor block: picks more targets partway through the ability, measured from each of 'who'.
+--Its prompt text and duplicate setting are kept as saved.
+
+--The targeting shapes the block offers.
+local ADD_TARGET_SHAPE_OPTIONS = {
+    { id = "target", text = "creatures" },
+    { id = "all", text = "creatures in a burst" },
+    { id = "cube", text = "creatures in a cube" },
+    { id = "line", text = "creatures in a line" },
+    { id = "self", text = "the one choosing" },
+}
+--the same shapes as a set: a step whose targeting uses another shape opens as an Advanced block.
+local ADD_TARGET_SHAPES = {}
+for _, option in ipairs(ADD_TARGET_SHAPE_OPTIONS) do
+    ADD_TARGET_SHAPES[option.id] = true
+end
+
+--- The targeting ability inside, whose fields the block shows.
+--- @param behavior ActivatedAbilityBehavior
+--- @return ActivatedAbility|nil
+local function Targeting(behavior)
+    local targeting = Block.FieldValue(behavior, "targetingAbility")
+    return type(targeting) == "table" and targeting or nil
+end
+
+--- A codec for one field of the targeting ability inside.
+--- @param field string
+--- @param default string
+--- @return BlockFieldCodec
+local function TargetingField(field, default)
+    return {
+        read = function(behavior)
+            local value = Block.FieldValue(Targeting(behavior) or {}, field)
+            return value ~= nil and tostring(value) or default
+        end,
+        write = function(behavior, value)
+            local targeting = Targeting(behavior)
+            if targeting ~= nil then
+                targeting[field] = value
+            end
+        end,
+    }
+end
+
+Block.RegisterBehaviorBlock{
+    id = "ability.addtargets",
+    family = "step",
+    group = "logic",
+    label = "Choose more targets",
+    desc = "Asks the user to choose more targets, using this block's own targeting settings centred on each current target. The new targets are added to the list or replace it, and later blocks then affect them.",
+    sentence = { { slot = "mode" }, " ", { slot = "shape" }, " (up to ", { slot = "count" }, "), distance ", { slot = "range" }, ", from ", { slot = "who" } },
+    capitalize = true,
+    slots = {
+        mode = {
+            kind = "choice",
+            default = "add",
+            options = {
+                { id = "add", text = "also target" },
+                { id = "replace", text = "instead target" },
+            },
+        },
+        count = { kind = "formula", default = "1", options = {} },
+        shape = {
+            kind = "choice",
+            default = "target",
+            options = ADD_TARGET_SHAPE_OPTIONS,
+        },
+        range = { kind = "formula", default = "5", options = {} },
+        who = Block.WhoSlot(),
+    },
+    fits = { "step" },
+    order = 85,
+    claims = { "ActivatedAbilityAddNewTargetsBehavior" },
+    --the targeting inside must be a plain shape with no steps of its own.
+    accept = function(behavior)
+        local targeting = Targeting(behavior)
+        if targeting == nil then
+            return false
+        end
+        local steps = Block.FieldValue(targeting, "behaviors")
+        return ADD_TARGET_SHAPES[Block.FieldValue(targeting, "targetType") or "target"] == true
+            and (steps == nil or #steps == 0)
+    end,
+    fields = {
+        mode = { field = "targetMode", default = "add" },
+        count = TargetingField("numTargets", "1"),
+        shape = TargetingField("targetType", "target"),
+        range = TargetingField("range", "5"),
+        who = Block.WhoField(),
+    },
+}

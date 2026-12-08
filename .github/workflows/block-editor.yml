@@ -1,0 +1,41 @@
+name: Block Editor checks
+
+# The Block Editor's own rules: the UI in "Block Editor/" names no game type or block id, and the plain-Lua
+# tests of the registries, the editing state, the tier grammar, the formula
+# parser and the save rules pass.
+
+# Any Lua file can add a game type or a block id that the UI check reads, so every
+# Lua change reruns it.
+on:
+  push:
+    branches: [main]
+    paths: ['**.lua', 'tools/block_editor/**', '.github/workflows/block-editor.yml']
+  pull_request:
+    paths: ['**.lua', 'tools/block_editor/**', '.github/workflows/block-editor.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: block-editor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The UI names no game types or block ids
+        run: python3 tools/block_editor/check_ui.py
+
+      - name: Install Lua 5.4
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.4
+
+      - name: Plain-Lua tests
+        run: |
+          for test in tests/block_*_test.lua; do
+            lua5.4 "$test"
+          done

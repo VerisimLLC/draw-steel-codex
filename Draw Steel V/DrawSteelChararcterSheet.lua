@@ -577,6 +577,10 @@ local function CreateAbilityPanel()
                     local ability = CharacterSheet.instance.data.info.token.properties:IsActivatedAbilityInnate(m_ability)
                     if not ability then return end
                     CharacterSheet.instance:AddChild(ability:ShowEditActivatedAbilityDialog{
+                        --a Save in the editor shows on the sheet at once; the sheet uploads as it closes.
+                        saved = function(element)
+                            CharacterSheet.instance:FireEvent("refreshAll")
+                        end,
                         close = function(element)
                             CharacterSheet.instance:FireEvent("refreshAll")
                         end,
@@ -4249,6 +4253,10 @@ function ShowVillainActionPicker(token, slot)
                             CharacterSheet.instance.data.info.token.properties:AddInnateActivatedAbility(newAbility)
                             CharacterSheet.instance:FireEvent("refreshAll")
                         end,
+                        --a Save after the first (which adds it) shows on the sheet at once.
+                        saved = function(element)
+                            CharacterSheet.instance:FireEvent("refreshAll")
+                        end,
                         cancel = function(el)
                         end,
                     })
@@ -5324,6 +5332,10 @@ local function DSCharSheet()
                                         newAbility)
                                     CharacterSheet.instance:FireEvent("refreshAll")
                                     WarnIfCompanionAbility(CharacterSheet.instance.data.info.token.properties, newAbility)
+                                end,
+                                --a Save after the first (which adds it) shows on the sheet at once.
+                                saved = function(element)
+                                    CharacterSheet.instance:FireEvent("refreshAll")
                                 end,
                                 cancel = function(element)
                                 end,

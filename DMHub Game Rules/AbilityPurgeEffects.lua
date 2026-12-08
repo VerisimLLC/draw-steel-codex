@@ -2863,3 +2863,44 @@ function ActivatedAbilityPurgeEffectsBehavior:EditorItems(parentPanel)
 
 	return result
 end
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua); which effects, stacks and prompts are kept as saved.
+Block.RegisterBehaviorBlock{
+    id = "ability.endeffects",
+    family = "step",
+    group = "help",
+    label = "End conditions or effects",
+    desc = "Remove conditions, effects, or both. To end one named ongoing effect, use End one ongoing effect.",
+    search = "remove purge cleanse cure lose",
+    sentence = { "End ", { slot = "purgeType" }, " (", { slot = "mode" }, ") on ", { slot = "who" } },
+    slots = {
+        purgeType = {
+            kind = "choice",
+            default = "all",
+            options = Block.WordedOptions(ActivatedAbilityPurgeEffectsBehavior.purgeTypeOptions, {
+                all = "every effect",
+                chosen = "the chosen effects",
+                one = "one chosen effect",
+                replace = "and replace effects",
+            }),
+        },
+        mode = {
+            kind = "choice",
+            default = "conditions",
+            options = Block.WordedOptions(ActivatedAbilityPurgeEffectsBehavior.modeOptions, {
+                conditions = "conditions",
+                conditions_and_effects = "conditions and effects",
+                effect = "a specific effect",
+            }),
+        },
+        who = Block.WhoSlot(),
+    },
+    fits = { "step" },
+    order = 90,
+    claims = { "ActivatedAbilityPurgeEffectsBehavior" },
+    fields = {
+        purgeType = { field = "purgeType", default = "all" },
+        mode = { field = "mode", default = "conditions" },
+        who = Block.WhoField(),
+    },
+}

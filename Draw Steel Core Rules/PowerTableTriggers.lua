@@ -192,9 +192,109 @@ local function ComputeTriggerRange(modifier, creature)
     return range
 end
 
+--- What the Edit Ability dialog is given for a power roll trigger, in place of an ability:
+--- the two things the dialog asks of what it edits.
+--- @class PowerRollTriggerDialogItem
+--- @field name string the trigger's name, read live
+--- @field GenerateEditor fun(self: PowerRollTriggerDialogItem, options: table): Panel
+
+--- What the Edit Ability dialog shows for a power roll trigger: its name, and an editor
+--- with the Simple tab and this type's full form as the Advanced tab.
+--- @param modifier CharacterModifier
+--- @return PowerRollTriggerDialogItem
+local function PowerRollTriggerItem(modifier)
+    local abilityEditor = rawget(_G, "AbilityEditor")
+    --the name is read live, so the minimized bar shows a rename.
+    --- @type PowerRollTriggerDialogItem
+    local editItem = setmetatable({}, { __index = function(_, key)
+        if key == "name" then
+            return modifier.name
+        end
+        return nil
+    end })
+    function editItem:GenerateEditor(options)
+        return abilityEditor.WrapWithViews(modifier, {
+            title = modifier.name,
+            subtitle = "Triggered Ability Editor",
+            regenerate = function() return editItem:GenerateEditor(options) end,
+            buildAdvanced = function()
+                local form = gui.Panel{
+                    width = "100%",
+                    height = "100%",
+                    flow = "vertical",
+                    vscroll = true,
+                    borderBox = true,
+                    hpad = 16,
+                    vpad = 8,
+                }
+                CharacterModifier.TypeInfo.powertabletrigger.createEditor(modifier, form, { inDialog = true })
+                return form
+            end,
+            viewOptions = { owner = modifier, kindChanged = options.kindChanged },
+        })
+    end
+    return editItem
+end
+
+--- A power roll trigger's form in a feature, as a triggered ability's: its filter condition
+--- and an "Edit Ability" button, which opens the dialog with the Simple and Advanced tabs.
+--- @param modifier CharacterModifier
+--- @param element Panel
+local function PowerRollTriggerSummary(modifier, element)
+    local editItem = PowerRollTriggerItem(modifier)
+
+    element.children = {
+        modifier:FilterConditionEditor(),
+        gui.Button{
+            classes = {"sizeL"},
+            width = 200,
+            text = "Edit Ability",
+            click = function(button)
+                --as the triggered ability's button does: the compendium editor learns which
+                --feature is being edited, and passes savefn when it saves it on close.
+                local fn = function(from, _, savefn)
+                    --the popout's "Open Editor" calls mount again, maybe after this form has
+                    --closed, so the dialog then goes on the game hud instead.
+                    local mount
+                    mount = function()
+                        local root = (from ~= nil and from.valid and from.root) or gamehud.parentPanel
+                        root:AddChild(ActivatedAbility.ShowEditActivatedAbilityDialog(editItem, {
+                            --the dialog sits outside this form, so the feature editor hears of
+                            --its edits (and then saves the class) only through this.
+                            destroy = function(...)
+                                if element.valid then
+                                    element:FireEvent("refreshModifier")
+                                end
+                                if savefn ~= nil then
+                                    savefn(...)
+                                end
+                            end,
+                            reopen = mount,
+                            owner = modifier,
+                            --The Simple tab changed this modifier's type, so this form is out of date: rebuild it.
+                            onKindChanged = function()
+                                if element.valid then
+                                    element:FireEvent("create")
+                                    element:FireEvent("refreshModifier")
+                                end
+                            end,
+                        }))
+                    end
+                    mount()
+                end
+                button.root:FireEventTree("editCompendiumFeature", modifier, fn)
+                fn(button, modifier)
+            end,
+        },
+    }
+end
+
 CharacterModifier.RegisterType("powertabletrigger", "Power Roll Trigger")
 
 CharacterModifier.TypeInfo.powertabletrigger = {
+    --the Edit Ability dialog's item, for a dialog that switches to this type.
+    dialogItem = PowerRollTriggerItem,
+
     init = function(modifier)
         modifier.type = "trigger"
         modifier.targetType = "self"
@@ -480,7 +580,17 @@ CharacterModifier.TypeInfo.powertabletrigger = {
 
     --- @param modifier CharacterModifier
     --- @param element Panel
-	createEditor = function(modifier, element)
+    --- @param editorOptions? {inDialog: boolean} inDialog builds the full form (the dialog's Advanced tab)
+	createEditor = function(modifier, element, editorOptions)
+        --with the Simple editor on, a feature shows the short form and the full one moves into
+        --the dialog. With it off (or not loaded) the full form stays here, as it always was.
+        local abilityEditor = rawget(_G, "AbilityEditor")
+        local blockEditor = rawget(_G, "BlockEditor")
+        local simple = blockEditor ~= nil and blockEditor.SimpleEnabled ~= nil and blockEditor.SimpleEnabled() == true
+        if simple and (editorOptions == nil or not editorOptions.inDialog) and abilityEditor ~= nil and abilityEditor.WrapWithViews ~= nil then
+            PowerRollTriggerSummary(modifier, element)
+            return
+        end
 		local Refresh
 		local firstRefresh = true
 		Refresh = function()

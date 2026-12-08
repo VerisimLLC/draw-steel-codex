@@ -2497,6 +2497,20 @@ end
 --wording. Off by default so no existing ability changes behavior.
 ActivatedAbilityAuraBehavior.replacePrevious = false
 
+--How long a placed aura lasts (the behavior's duration field), shared by the
+--Advanced editor's dropdown and the Block Editor's "duration" slot.
+ActivatedAbilityAuraBehavior.durationOptions = {
+    { id = "none", text = "Indefinite" },
+    { id = "endcast", text = "Until Ability Ends" },
+    { id = "endturn", text = "Until End of Turn" },
+    { id = "nextturn", text = "Until Start of Next Turn" },
+    { id = "endnextturn", text = "Until End of Next Turn" },
+    { id = "endround", text = "Until End of Round" },
+    { id = "endnextround", text = "Until End of Next Round" },
+    { id = "eoe", text = "Until End of Encounter" },
+    { id = "persistence", text = "While Persisting" },
+}
+
 --- Removes auras this caster previously placed with this same ability.
 --- Matches on both the ability guid stamped at placement time and the caster id:
 --- the ability guid keeps one aura ability from purging a different one, and the
@@ -4034,4 +4048,78 @@ Aura.laneInternal = {
         state.insideTokens = state.insideTokens or {}
         return state
     end,
+}
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua): an aura placed on the
+--ability's area. Its name, who it affects and how long it lasts show on the
+--block; what it does inside (modifiers, triggers, terrain) is kept as saved and
+--edited in the Advanced editor.
+Block.RegisterBehaviorBlock{
+    id = "ability.aura",
+    family = "step",
+    group = "areas",
+    label = "Create aura",
+    desc = "Place an aura: on an area, around you, or on the squares a move passed through.",
+    sentence = { "Create the ", { slot = "name" }, " aura, affecting ", { slot = "applyto" }, ", ", { slot = "duration" } },
+    slots = {
+        name = { kind = "text", default = "Aura" },
+        applyto = {
+            kind = "choice",
+            default = "all",
+            options = Block.WordedOptions(Aura.ApplyOptions, {
+                all = "all creatures",
+                allother = "all other creatures",
+                selfandfriends = "you and your allies",
+                friends = "your allies",
+                enemies = "enemies",
+                sametype = "creatures of the same type",
+                othertype = "creatures of another type",
+            }),
+        },
+        duration = {
+            kind = "choice",
+            default = "none",
+            --the type's own list, reworded to read in the sentence.
+            options = Block.WordedOptions(ActivatedAbilityAuraBehavior.durationOptions, {
+                none = "with no end",
+                endcast = "until the ability ends",
+                endturn = "until the end of the turn",
+                nextturn = "until the start of your next turn",
+                endnextturn = "until the end of your next turn",
+                endround = "until the end of the round",
+                endnextround = "until the end of the next round",
+                eoe = "until the end of the encounter",
+                persistence = "while you persist it",
+            }),
+        },
+    },
+    fits = { "step" },
+    order = 60,
+    claims = { "ActivatedAbilityAuraBehavior" },
+    --only an aura that has its definition; a new step gets one.
+    accept = function(behavior)
+        return type(Block.FieldValue(behavior, "aura")) == "table"
+    end,
+    new = function()
+        return ActivatedAbilityAuraBehavior.new{ aura = Aura.Create{ name = "Aura" } }
+    end,
+    fields = {
+        name = {
+            read = function(behavior)
+                return Block.FieldValue(behavior.aura, "name")
+            end,
+            write = function(behavior, value)
+                behavior.aura.name = value
+            end,
+        },
+        applyto = {
+            read = function(behavior)
+                return Block.FieldValue(behavior.aura, "applyto")
+            end,
+            write = function(behavior, value)
+                behavior.aura.applyto = value
+            end,
+        },
+        duration = { field = "duration", default = "none" },
+    },
 }

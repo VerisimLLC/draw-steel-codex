@@ -514,3 +514,139 @@ function gui.DialogResizePanel(self, dialogWidth, dialogHeight)
     return parentPanel
 
 end
+
+
+--- A floating window's size: the one set on it, or as drawn (a size given
+--- through style = {...} does not read back from selfStyle).
+--- @param window Panel
+--- @return number width, number height
+function gui.WindowSize(window)
+    local width, height = window.selfStyle.width, window.selfStyle.height
+    if type(width) ~= "number" then
+        width = window.renderedWidth
+    end
+    if type(height) ~= "number" then
+        height = window.renderedHeight
+    end
+    return width, height
+end
+
+--- Where the pointer is over a panel, in its screen units (y runs up).
+--- @param element Panel
+--- @return number, number
+local function PointerAt(element)
+    local pos = element.positionInScreenSpace
+    local mouse = element.mousePoint
+    return pos.x - element.renderedWidth / 2 + mouse.x * element.renderedWidth,
+        pos.y - element.renderedHeight / 2 + mouse.y * element.renderedHeight
+end
+
+--Moving a floating window by dragging a bar inside it (its title bar). The
+--window anchors halign left / valign top with numeric x/y, as for
+--gui.WindowResizePanel. Spread the returned events into the bar's panel
+--args together with draggable = true and dragMove = false: the bar itself
+--stays put and the window follows the pointer (a bar the engine does not
+--move gets no drag distance, so the move is worked out from the pointer).
+--options:
+--  keep: how much of the window always stays inside its parent, so it can
+--      be grabbed back (default 120).
+--  barHeight: how far down the window may go before its bar leaves the
+--      parent (default 44).
+--  onMoved(window): called when a move is released, to remember the place.
+--- @param getWindow fun(): Panel|nil
+--- @param options? {keep?: number, barHeight?: number, onMoved?: fun(window: Panel)}
+--- @return table events beginDrag, dragging and drag
+function gui.WindowMoveEvents(getWindow, options)
+    options = options or {}
+    local keep = options.keep or 120
+    local barHeight = options.barHeight or 44
+    --- @type {x: number, y: number, pointerX: number, pointerY: number}|nil the window and pointer when the move began
+    local start = nil
+
+    local function Follow(element)
+        local window = getWindow()
+        if start == nil or window == nil or not window.valid then
+            return
+        end
+        local pointerX, pointerY = PointerAt(element)
+        local width = gui.WindowSize(window)
+        local parent = window.parent
+        local areaWidth = parent ~= nil and parent.renderedWidth or 1920
+        local areaHeight = parent ~= nil and parent.renderedHeight or 1080
+        window.x = math.floor(clamp(start.x + (pointerX - start.pointerX), keep - width, areaWidth - keep))
+        --screen y runs up, the window's y runs down.
+        window.y = math.floor(clamp(start.y - (pointerY - start.pointerY), 0, math.max(0, areaHeight - barHeight)))
+    end
+
+    return {
+        beginDrag = function(element)
+            local window = getWindow()
+            if window == nil or not window.valid then
+                return
+            end
+            local pointerX, pointerY = PointerAt(element)
+            start = { x = window.x, y = window.y, pointerX = pointerX, pointerY = pointerY }
+            window:SetAsLastSibling()
+        end,
+        dragging = function(element)
+            Follow(element)
+        end,
+        drag = function(element)
+            Follow(element)
+            start = nil
+            local window = getWindow()
+            if options.onMoved ~= nil and window ~= nil and window.valid then
+                options.onMoved(window)
+            end
+        end,
+    }
+end
+
+--Minimizing a floating window to a small bar parked at the bottom left of
+--its parent, and restoring it to the place and size it had. The window
+--anchors as for gui.WindowMoveEvents. onChange(minimized) is where the
+--window hides or shows everything but its bar (and its resize handles).
+--- @param getWindow fun(): Panel|nil
+--- @param options {width: number, height: number, margin?: number, onChange?: fun(minimized: boolean)}
+--- @return {Set: fun(on: boolean), Toggle: fun(), IsMinimized: fun(): boolean}
+function gui.WindowMinimizer(getWindow, options)
+    local margin = options.margin or 16
+    --- @type {x: number, y: number, width: number, height: number}|nil the place to restore to, while minimized
+    local restore = nil
+    local result
+    result = {
+        Set = function(on)
+            local window = getWindow()
+            if on == (restore ~= nil) or window == nil or not window.valid then
+                return
+            end
+            if on then
+                local width, height = gui.WindowSize(window)
+                restore = { x = window.x, y = window.y, width = width, height = height }
+                local parent = window.parent
+                local areaHeight = parent ~= nil and parent.renderedHeight or 1080
+                window.selfStyle.width = options.width
+                window.selfStyle.height = options.height
+                window.x = margin
+                window.y = math.max(0, areaHeight - options.height - margin)
+            else
+                local rect = restore --[[@as {x: number, y: number, width: number, height: number}]]
+                restore = nil
+                window.selfStyle.width = rect.width
+                window.selfStyle.height = rect.height
+                window.x = rect.x
+                window.y = rect.y
+            end
+            if options.onChange ~= nil then
+                options.onChange(on)
+            end
+        end,
+        Toggle = function()
+            result.Set(restore == nil)
+        end,
+        IsMinimized = function()
+            return restore ~= nil
+        end,
+    }
+    return result
+end

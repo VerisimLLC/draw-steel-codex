@@ -1116,6 +1116,22 @@ function ActivatedAbility:RenderVariesWithDifferentModes()
     return false
 end
 
+--- The author's own wording for one line of the ability card, typed over in the
+--- ability editor (keys: category, keywords, action, roll, tier1-3). It changes
+--- only the words: players see this text on the card in play, but rolls and
+--- effects still use the ability's real settings and tiers, so the two can
+--- disagree. nil when the line shows the generated words.
+--- @param key string
+--- @return string|nil
+function ActivatedAbility:CardTextOverride(key)
+    local overrides = self:try_get("cardText")
+    local text = type(overrides) == "table" and overrides[key] or nil
+    if type(text) == "string" and string.find(text, "%S") ~= nil then
+        return text
+    end
+    return nil
+end
+
 function ActivatedAbility:AbilityTypeDescription()
     if self.categorization == "Signature Ability" or self.categorization == "Heroic Ability" then
         return self.categorization
@@ -2072,10 +2088,12 @@ function ActivatedAbility:Render(options, params)
     -- inside modifyRollProperties can match plain numeric values. Characteristic
     -- and potency notes plus one note per applicable modifier are appended to the
     -- optional `notes` table. Resistance rolls and cases with no token are
-    -- returned unmodified.
+    -- returned unmodified. The second result marks, by tier number, each tier
+    -- whose text the creature's tier damage bonuses or a modifier changed.
+    --- @return string[] tiers, table<integer, boolean> changed
     local function applyModsToTiers(ptBehavior, notes)
         if creatureProperties == nil or ptBehavior:try_get("resistanceRoll", false) then
-            return ptBehavior.tiers
+            return ptBehavior.tiers, {}
         end
         -- Fully evaluate each tier (damage expressions, potency markers, GoblinScript)
         -- so that modifyRollProperties regexes can match plain numeric values.
@@ -2088,6 +2106,10 @@ function ActivatedAbility:Render(options, params)
         local rollProperties = RollPropertiesPowerTable.new{
             tiers = normalizedTiers,
         }
+        local tiersBeforeBonuses = {}
+        for i, tierText in ipairs(normalizedTiers) do
+            tiersBeforeBonuses[i] = tierText
+        end
         -- Bake in this creature's monster level-scaling tier-damage bonuses
         -- (rollProperties.tiers is the same table as normalizedTiers). Done
         -- BEFORE the snapshot so the scaled numbers are the baseline and only
@@ -2095,8 +2117,12 @@ function ActivatedAbility:Render(options, params)
         rollProperties:ApplyCreatureTierDamage(creatureProperties, self)
         -- Snapshot pre-modifier tier text for diff highlighting later.
         local originalTiers = {}
+        local changed = {}
         for i, t in ipairs(normalizedTiers) do
             originalTiers[i] = t
+            if t ~= tiersBeforeBonuses[i] then
+                changed[i] = true
+            end
         end
         -- Pre-compute what the ability's tiers contain so note parts can be
         -- filtered to only show information relevant to this ability.
@@ -2305,6 +2331,7 @@ function ActivatedAbility:Render(options, params)
             local orig = originalTiers[i]
             local modified = normalizedTiers[i]
             if orig ~= modified then
+                changed[i] = true
                 if accentHex == nil then
                     accentHex = ThemeEngine.ResolveTokens("@accent")
                 end
@@ -2344,14 +2371,27 @@ function ActivatedAbility:Render(options, params)
                     .. modified:sub(modEnd + 1)
             end
         end
-        return rollProperties.tiers
+        return rollProperties.tiers, changed
     end
 
     local powerRollLabel = nil
     local powerRollTable = nil
 
     local rulesNotes = {}
-    local displayTiers = powerTableBehavior ~= nil and applyModsToTiers(powerTableBehavior, rulesNotes) or nil
+    local displayTiers = nil
+    local tiersChanged = {}
+    if powerTableBehavior ~= nil then
+        displayTiers, tiersChanged = applyModsToTiers(powerTableBehavior, rulesNotes)
+    end
+    --tiers the author typed over on the card show their words (a copy: the roll keeps the real tiers),
+    --except a tier this creature's bonuses changed: the typed words would hide what the roll adds.
+    if displayTiers ~= nil and self:try_get("cardText") ~= nil then
+        local shown = {}
+        for i, tier in ipairs(displayTiers) do
+            shown[i] = (not tiersChanged[i] and self:CardTextOverride("tier" .. i)) or tier
+        end
+        displayTiers = shown
+    end
 
     if powerTableBehavior ~= nil then
         --built from powerTableBehavior just above.
@@ -2705,6 +2745,10 @@ function ActivatedAbility:Render(options, params)
     else
         actionText = resourceInfo.name
     end
+    local actionOverride = self:CardTextOverride("action")
+    if actionOverride ~= nil then
+        actionText = actionOverride
+    end
 
 
     local keywords = {}
@@ -2719,6 +2763,7 @@ function ActivatedAbility:Render(options, params)
     if #keywords > 0 then
         keywordText = table.concat(keywords, ", ")
     end
+    keywordText = self:CardTextOverride("keywords") or keywordText
 
 
     local descriptionLabel = nil
@@ -2784,6 +2829,7 @@ function ActivatedAbility:Render(options, params)
     if #keywords > 0 then
         keywordText = table.concat(keywords, ", ")
     end
+    keywordText = self:CardTextOverride("keywords") or keywordText
 
     --Action name calculation
 
@@ -2795,6 +2841,10 @@ function ActivatedAbility:Render(options, params)
         actionText = "Free"
     else
         actionText = resourceInfo.name
+    end
+    local actionOverride = self:CardTextOverride("action")
+    if actionOverride ~= nil then
+        actionText = actionOverride
     end
 
     --Malice abilities collapse the action label and the target/range section:
@@ -3313,7 +3363,7 @@ function ActivatedAbility:Render(options, params)
 
                             gui.Label {
 
-                                text = string.format("<b>%s</b>", self:AbilityTypeDescription()),
+                                text = string.format("<b>%s</b>", self:CardTextOverride("category") or self:AbilityTypeDescription()),
                                 classes = { "danger" },
                                 textAlignment = "left",
                                 width = "auto",
@@ -3883,7 +3933,7 @@ function ActivatedAbility:Render(options, params)
 
                 gui.Label {
 
-                    text = self:GetPowerRollDisplay(creatureProperties),
+                    text = self:CardTextOverride("roll") ~= nil and ("<b>Power Roll</b> " .. self:CardTextOverride("roll")) or self:GetPowerRollDisplay(creatureProperties),
                     fontSize = sc(18),
                     fontFace = "Newzald",
                     fontWeight = "Light",
@@ -4095,6 +4145,16 @@ function ActivatedAbility:DescribeRange(castingCreature, sys)
     end
 
     local result = MeasurementSystem.NativeToDisplayString(range, sys)
+
+    --With nobody casting it (compendium, editor) only a plain number (or "touch")
+    --has a value; anything else ("Reach + 1", "1 + Reach") shows as written, as the
+    --override text does, rather than a number guessed from it.
+    local formula = self.range
+    if castingCreature == nil and self:try_get("_tmp_boundCaster") == nil and type(formula) == "string"
+        and string.find(formula, "%S") ~= nil and tonumber(formula) == nil
+        and string.lower(formula) ~= "touch" then
+        result = formula
+    end
 
     if self:HasKeyword("Melee") and self:HasKeyword("Ranged") then
         local melee = self:try_get("meleeRange", 1)

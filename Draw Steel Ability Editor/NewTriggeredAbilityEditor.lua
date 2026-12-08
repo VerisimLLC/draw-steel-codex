@@ -331,6 +331,12 @@ local TRIGGER_METADATA = {
         tags = {"adjacent", "depart", "move", "away", "leave", "opportunity", "cunning"},
         group = "movement",
     },
+    enterwithinrange = {
+        label = "Creature Comes Within Range",
+        description = "Fires when a creature enters a square within Subject Range of this one (blank = adjacent), by any movement.",
+        tags = {"adjacent", "enter", "within", "range", "approach", "move", "mine"},
+        group = "movement",
+    },
     leaveadjacent = {
         label = "Adjacent Creature Moves Away",
         description = "Fires when a creature adjacent to this one moves away.",

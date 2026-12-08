@@ -446,6 +446,24 @@ function EncounterOfTheWeekGame.IsDeadly()
     return deadly
 end
 
+--Is this game the encounter's Casual Mode? It plays easier: one montage
+--threat fewer (EncounterMontage.Notches), 2 less Malice each round (the
+--Malice gain at the start of combat too), and monsters take no maneuvers
+--except Stand Up and Escape Grab (the ActivatedAbility:CanAfford wrapper
+--refuses the rest). Its win is a normal win:
+--the same Victory, completion and unlocks. Never with Challenge Mode.
+function EncounterOfTheWeekGame.IsCasual()
+    local casual = false
+    pcall(function()
+        local data = mod:GetDocumentSnapshot(STATE_DOC_ID).data
+        casual = data.casual == true and data.challenge ~= true
+    end)
+    return casual
+end
+
+--The Malice the monsters gain each round is this much smaller in Casual Mode.
+EncounterOfTheWeekGame.CASUAL_MALICE_REDUCTION = 2
+
 --Is this game only the script's fight? A project siege (the Great Forge's
 --demons) plays the encounter's combat with none of its story: no opening
 --narrative or montage, nothing after the fight, no Conclusion text.
@@ -3888,8 +3906,15 @@ local function UpdateEncounterConclusion()
 
         --after the victory screen's fade, the story screen; pressing on
         --from it is what takes the player home.
+        local storyRunId = Series.RunId()
         dmhub.Schedule(0.8, function()
             if mod.unloaded then
+                return
+            end
+            --the host took the party on to the next part meanwhile:
+            --Series.OnNewPart had no screen to close yet, so none may open.
+            if Series.RunId() ~= storyRunId then
+                printf("EotW: the party went on before the story screen opened; not showing it")
                 return
             end
             --"Encounter: Goblin Ambush" reads as "Goblin Ambush". The stamp
@@ -4724,9 +4749,12 @@ dmhub.Coroutine(function()
         Step("arrange panel", UpdateArrangePanel)
         Step("busy mirror", UpdateBusyMirror)
         Step("victory cancel", function() EncounterOfTheWeekGame.CancelCastsOnVictory() end)
-        Step("encounter conclusion", UpdateEncounterConclusion)
         --a won series part going straight on to the next one in this game.
+        --Before the conclusion: on the tick the host's new part arrives, the
+        --conclusion would read the new part with the old part's outcome and
+        --send this player home over it (XVBYZ89V).
         Step("next-part tick", function() Series.ContinueTick() end)
+        Step("encounter conclusion", UpdateEncounterConclusion)
         Step("play clock", UpdatePlayClock)
         Step("analytics run", EnsureAnalyticsRun)
         Step("analytics phase", MirrorAnalyticsPhase)
@@ -6129,6 +6157,22 @@ do
                 result = line.enabled
             end
         end
+        --Deadly Mode: every monster (any creature whose initiative entry is
+        --not the players') Bullies unless the script says otherwise.
+        if result == nil and behaviorId == "Bully" and EncounterOfTheWeekGame.IsDeadly() then
+            local monster = false
+            pcall(function()
+                local q = dmhub.initiativeQueue
+                if q ~= nil and not q.hidden then
+                    monster = q:IsEntryPlayer(InitiativeQueue.GetInitiativeId(token)) == false
+                else
+                    monster = not token.properties:IsHero()
+                end
+            end)
+            if monster then
+                result = true
+            end
+        end
         return result
     end
 
@@ -6168,6 +6212,67 @@ function creature:CanOpportunityAttack(observerToken, moverToken)
         return false
     end
     return true
+end
+
+--Casual Mode's rules for the monsters (IsCasual). In a do block: this file's
+--main chunk is at the 200-local limit.
+do
+    --Is Casual Mode in force here: an EotW game or authoring test playing it?
+    local function CasualInForce()
+        return (EncounterOfTheWeekGame.IsEotwGame() or EncounterOfTheWeekGame.IsTestRunning())
+            and EncounterOfTheWeekGame.IsCasual()
+    end
+    --The Monster AI asks this to spare heroes (MonsterAI.CasualInForce).
+    EncounterOfTheWeekGame.CasualInForce = CasualInForce
+    --...and this to go for the kill (MonsterAI.DeadlyInForce).
+    function EncounterOfTheWeekGame.DeadlyInForce()
+        return (EncounterOfTheWeekGame.IsEotwGame() or EncounterOfTheWeekGame.IsTestRunning())
+            and EncounterOfTheWeekGame.IsDeadly()
+    end
+
+    --Less Malice: the round's gain (and the start of combat's, which adds the
+    --same gain) is CASUAL_MALICE_REDUCTION smaller, never below nothing.
+    local baseMaliceGain = InitiativeQueue.CalculateMaliceGain
+    function InitiativeQueue:CalculateMaliceGain(notes)
+        local gain = baseMaliceGain(self, notes)
+        if CasualInForce() then
+            gain = math.max(0, gain - EncounterOfTheWeekGame.CASUAL_MALICE_REDUCTION)
+        end
+        return gain
+    end
+
+    --No maneuvers: a monster cannot afford an ability that costs a maneuver
+    --(or a free maneuver). The Monster AI checks CanAfford before it plans or
+    --casts anything, so this keeps every maneuver out of its turns. "Monster"
+    --is any creature whose initiative entry is not the players'. Standing up and
+    --escaping a grab stay allowed, so heroes cannot pin a monster for the whole
+    --fight (David, 2026-12-07).
+    local casualAllowedManeuvers = {["Stand Up"] = true, ["Escape Grab"] = true}
+    local baseCanAfford = ActivatedAbility.CanAfford
+    function ActivatedAbility:CanAfford(casterToken, options)
+        if not baseCanAfford(self, casterToken, options) then
+            return false
+        end
+        local resource = self:ActionResource()
+        if resource ~= CharacterResource.maneuverResourceId and resource ~= CharacterResource.freeManeuverResourceId then
+            return true
+        end
+        if casualAllowedManeuvers[self.name] then
+            return true
+        end
+        if not CasualInForce() then
+            return true
+        end
+        local q = dmhub.initiativeQueue
+        if q == nil or q.hidden then
+            return true
+        end
+        local monster = false
+        pcall(function()
+            monster = q:IsEntryPlayer(InitiativeQueue.GetInitiativeId(casterToken)) == false
+        end)
+        return not monster
+    end
 end
 
 --Everything on the map sorted into sides for the initiative roll: heroes
@@ -9048,6 +9153,7 @@ function EncounterOfTheWeekGame.SetupOnArrival(args)
             RecordPartyMode("practice", args.practice, "Encounter of the Week: Proving Pits practice")
             RecordPartyMode("challenge", args.challenge, "Encounter of the Week: Challenge Mode")
             RecordPartyMode("deadly", args.deadly, "Encounter of the Week: Deadly Mode")
+            RecordPartyMode("casual", args.casual == true and args.challenge ~= true, "Encounter of the Week: Casual Mode")
             RecordPartyMode("combatOnly", args.combatOnly, "Encounter of the Week: combat only")
             EncounterOfTheWeekGame.RecordPartyNotch(args.notch)
 
@@ -10088,6 +10194,7 @@ function EncounterOfTheWeekGame.StartTest(options)
         part = tonumber(options.part) or 1,
         heroes = options.heroes,
         challenge = options.challenge == true,
+        casual = options.casual == true and options.challenge ~= true,
         --a series part's Story so far (EncounterTest's editor), or nil.
         story = options.story,
         at = dmhub.Time(),
@@ -10321,6 +10428,7 @@ local function ClearTestArrival(data)
     data.abilityBusy = nil
     data.practice = nil
     data.challenge = nil
+    data.casual = nil
     data.notch = nil
 end
 
@@ -10385,6 +10493,8 @@ local function TestArrival(pending)
         --a test of the encounter's Challenge Mode plays it as a real one would.
         if pending.challenge == true then
             data.challenge = true
+        elseif pending.casual == true then
+            data.casual = true
         end
     end, "Encounter test: setting up")
     Series.testPart = nil

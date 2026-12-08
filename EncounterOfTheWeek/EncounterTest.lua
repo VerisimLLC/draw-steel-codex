@@ -180,6 +180,8 @@ function EncounterTest.ShowDialog(modeid)
     local chosenPart = testable[1]
     --test the encounter's Challenge Mode instead of its normal one.
     local chosenChallenge = false
+    --Casual Mode; ignored when Challenge Mode is ticked too.
+    local chosenCasual = false
     --the Start at choices for chosenPart; rebuilt when the part changes.
     local partModes = ModeOptionsForPart(chosenPart)
     local statusLabel
@@ -462,7 +464,7 @@ function EncounterTest.ShowDialog(modeid)
             local list = ChosenList()
             RememberHeroes(list)
             gamehud:CloseModal()
-            local started, why = EncounterOfTheWeekGame.StartTest{ mode = chosenMode, heroes = list, part = chosenPart, story = ChosenStory(), challenge = chosenChallenge }
+            local started, why = EncounterOfTheWeekGame.StartTest{ mode = chosenMode, heroes = list, part = chosenPart, story = ChosenStory(), challenge = chosenChallenge, casual = chosenCasual }
             if not started then
                 printf("EotW test: %s", tostring(why))
             end
@@ -570,6 +572,17 @@ function EncounterTest.ShowDialog(modeid)
                 linger = gui.Tooltip(T("author.test.picker.challenge_tooltip")),
                 change = function(element)
                     chosenChallenge = element.value == true
+                end,
+            },
+            gui.Check{
+                classes = { "sizeS" },
+                width = "100%",
+                height = 26,
+                text = T("author.test.picker.casual"),
+                value = false,
+                linger = gui.Tooltip(T("author.test.picker.casual_tooltip")),
+                change = function(element)
+                    chosenCasual = element.value == true
                 end,
             },
             gui.Label{

@@ -1038,6 +1038,10 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
                     end
                 end
 
+                if withobject then
+                    options.symbols.cast:RecordForcedMovementObjectCollision(casterToken)
+                end
+
                 --Expose what was actually hit. The mover sees everything it ran
                 --into; each thing it ran into sees the mover. A wall collision
                 --has an empty collideWith, so hastarget is false there and

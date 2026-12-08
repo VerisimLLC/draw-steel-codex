@@ -165,6 +165,16 @@ local m_carouseReady = nil
 --the respite id ExpectCarouse showed before the City confirmed it, or nil.
 ---@type string|nil
 local m_expectedCarouse = nil
+--The save profile (1..PROFILE_COUNT) the city says this account is playing,
+--and its last list-profiles answer. nil until the city has said.
+---@type number|nil
+local m_profile = nil
+---@type table|nil
+local m_profiles = nil
+--profile numbers we have asked the city to name (an unnamed company gets a
+--random name once), so a second list-profiles does not name it again.
+---@type table<number, boolean>
+local m_namingProfile = {}
 local m_refreshing = false
 local m_refreshAgain = false
 --heroids being imported right now, so a second refresh does not import twice.
@@ -758,10 +768,12 @@ local function LoadInnStates()
     if type(all) ~= "table" then
         all = {}
     end
-    local mine = all[dmhub.loginUserid]
+    --per save profile: a new profile finds the inn the way a new player does.
+    local key = EotwRoster.ProfileKey()
+    local mine = all[key]
     if type(mine) ~= "table" then
         mine = {}
-        all[dmhub.loginUserid] = mine
+        all[key] = mine
     end
     return all, mine
 end
@@ -1738,10 +1750,19 @@ local function ApplyCityReset()
     if (tonumber(seen[key]) or 0) >= resetAt then
         return
     end
+    --the reset forgot company names; let the next listing name them again.
+    m_namingProfile = {}
     for _, id in ipairs(RESET_ACCOUNT_SETTINGS) do
         local all = ReadJsonSetting(id)
-        if all[dmhub.loginUserid] ~= nil then
-            all[dmhub.loginUserid] = nil
+        local changed = false
+        for key in pairs(all) do
+            --the account's own key and its save profiles' ("<userid>~2" ...).
+            if key == dmhub.loginUserid or string.starts_with(key, dmhub.loginUserid .. "~") then
+                all[key] = nil
+                changed = true
+            end
+        end
+        if changed then
             dmhub.SetSettingValue(id, cond(next(all) == nil, "", dmhub.ToJson(all)))
         end
     end
@@ -1778,6 +1799,7 @@ function EotwRoster.Refresh()
                 m_joining[hero.heroid] = nil
             end
             m_heroes = heroes
+            m_profile = tonumber(result.profile) or 1
             m_unlocks = type(result.unlocks) == "table" and result.unlocks or {}
             m_slots = tonumber(result.slots) or EotwRoster.BASE_SLOTS
             m_returned = {}
@@ -1791,6 +1813,10 @@ function EotwRoster.Refresh()
             Bump()
             SyncWorkingCopies()
             FlushPendingHall()
+            --keep the Guild's profile buttons current once it has asked for them.
+            if m_profiles ~= nil then
+                EotwRoster.ListProfiles()
+            end
             if m_refreshAgain then
                 m_refreshAgain = false
                 EotwRoster.Refresh()
@@ -2524,6 +2550,271 @@ function EotwRoster.PastEncounters()
     return m_pastEncounters
 end
 
+--- save profiles (companies) ----------------------------------------------
+--Each account has up to PROFILE_COUNT save profiles, each with its own heroes
+--and progress; the city holds which one is being played (set-profile). Players
+--see a profile as a named "Company" of heroes. Names, chat, votes, Player
+--Tags and the Hall of Heroes belong to the account.
+
+EotwRoster.PROFILE_COUNT = 4
+
+--The profile being played: what list-heroes said, else our presence entry.
+function EotwRoster.Profile()
+    local profile = m_profile
+    if profile == nil and m_conn ~= nil then
+        profile = tonumber(m_conn:GetPath("/presence/" .. tostring(dmhub.loginUserid) .. "/profile"))
+    end
+    return profile or 1
+end
+
+--The key for machine-local state kept per profile (the inn's reveal, the
+--Forge's cached status): the userid for profile 1, "<userid>~N" otherwise,
+--as the city names its profiles.
+function EotwRoster.ProfileKey()
+    local profile = EotwRoster.Profile()
+    if profile <= 1 then
+        return dmhub.loginUserid
+    end
+    return string.format("%s~%d", tostring(dmhub.loginUserid), profile)
+end
+
+--The last list-profiles answer: { active, max, profiles = { {profile, name,
+--living, fallen, heroes = { {name, level, className, ...} } } } }, or nil.
+--Lists only the companies the account has (profile 1 always).
+function EotwRoster.Profiles()
+    return m_profiles
+end
+
+--The listed entry for company `profile`, or nil.
+---@param profile number
+---@return table|nil
+local function ProfileEntry(profile)
+    for _, p in ipairs((m_profiles or {}).profiles or {}) do
+        if tonumber(p.profile) == profile then
+            return p
+        end
+    end
+    return nil
+end
+
+--The name of company `profile` (default: the one being played), or nil
+--before the city has listed it or named it.
+---@param profile number|nil
+---@return string|nil
+function EotwRoster.CompanyName(profile)
+    local entry = ProfileEntry(profile or EotwRoster.Profile())
+    if entry ~= nil and type(entry.name) == "string" and entry.name ~= "" then
+        return entry.name
+    end
+    return nil
+end
+
+--Whether the account has room for another company.
+function EotwRoster.CanAddCompany()
+    if m_profiles == nil then
+        return false
+    end
+    local max = tonumber(m_profiles.max) or EotwRoster.PROFILE_COUNT
+    return #(m_profiles.profiles or {}) < max
+end
+
+--A random company name, unlike the account's other companies.
+---@return string
+function EotwRoster.RandomCompanyName()
+    local used = {}
+    for _, p in ipairs((m_profiles or {}).profiles or {}) do
+        if type(p.name) == "string" then
+            used[p.name] = true
+        end
+    end
+    return (EotwCompanyNames.Generate{ used = used })
+end
+
+--Rename company `profile`. onDone(ok, message) optional.
+---@param profile number
+---@param name string
+---@param onDone nil|fun(ok: boolean, message: string|nil)
+function EotwRoster.RenameCompany(profile, name, onDone)
+    if m_conn == nil or not m_conn.connected then
+        if onDone ~= nil then
+            onDone(false, T("roster.error.not_connected"))
+        end
+        return
+    end
+    m_conn:Request{
+        action = "rename-profile",
+        args = { profile = profile, name = name },
+        success = function(result)
+            if type(result) == "table" then
+                m_profiles = result
+            end
+            Bump()
+            if onDone ~= nil then
+                onDone(true)
+            end
+        end,
+        error = function(message)
+            if onDone ~= nil then
+                onDone(false, message)
+            end
+        end,
+    }
+end
+
+--Give every company the city lists without a name a random one (players
+--from before companies had names, or a profile that got heroes unnamed).
+local function NameUnnamedCompanies()
+    for _, p in ipairs((m_profiles or {}).profiles or {}) do
+        local n = tonumber(p.profile)
+        if n ~= nil and (type(p.name) ~= "string" or p.name == "") and not m_namingProfile[n] then
+            m_namingProfile[n] = true
+            EotwRoster.RenameCompany(n, EotwRoster.RandomCompanyName())
+        end
+    end
+end
+
+--Ask the city for this account's profiles. onDone(result or nil) optional;
+--nil when the city has none (an older server).
+---@param onDone nil|fun(result: table|nil)
+function EotwRoster.ListProfiles(onDone)
+    if m_conn == nil or not m_conn.connected then
+        if onDone ~= nil then
+            onDone(nil)
+        end
+        return
+    end
+    m_conn:Request{
+        action = "list-profiles",
+        args = {},
+        success = function(result)
+            if type(result) == "table" then
+                m_profiles = result
+                m_profile = tonumber(result.active) or m_profile
+                NameUnnamedCompanies()
+            end
+            Bump()
+            if onDone ~= nil then
+                onDone(m_profiles)
+            end
+        end,
+        error = function()
+            if onDone ~= nil then
+                onDone(nil)
+            end
+        end,
+    }
+end
+
+--Results this machine is still carrying for the current profile's heroes,
+--each { [userid] = ... }; switching away first would strand them.
+local PROFILE_PENDING_SETTINGS = {
+    "eotw:pendingOutcomes", "eotw:pendingRespite", "eotw:pendingProjectRoll",
+    "eotw:pendingCarouse", "eotw:pendingForgeTalk", "eotw:continueSeries",
+}
+
+--Why the player cannot change profile right now, or nil.
+function EotwRoster.ProfileSwitchBlocker()
+    if next(EotwRoster.AwayHeroes()) ~= nil then
+        return T("guild.company.blocked_party")
+    end
+    if EotwRoster.OutcomesInFlight() or next(m_pushing) ~= nil or next(m_pendingCreates) ~= nil or next(m_importing) ~= nil then
+        return T("guild.company.blocked_busy")
+    end
+    for _, id in ipairs(PROFILE_PENDING_SETTINGS) do
+        local mine = ReadJsonSetting(id)[dmhub.loginUserid]
+        if mine ~= nil and (type(mine) ~= "table" or next(mine) ~= nil) then
+            return T("guild.company.blocked_busy")
+        end
+    end
+    return nil
+end
+
+--After set-profile or add-profile: forget everything listed for the old
+--profile, then list the new one. result is the city's list-profiles answer.
+---@param result any
+---@param profile number|nil the profile asked for (when result has none)
+local function AdoptProfileSwitch(result, profile)
+    m_profiles = type(result) == "table" and result or nil
+    m_profile = m_profiles ~= nil and tonumber(m_profiles.active) or profile
+    m_heroes = nil
+    m_unlocks = nil
+    m_slots = nil
+    m_leads = nil
+    m_carouse = nil
+    m_carouseReady = nil
+    m_expectedCarouse = nil
+    m_joining = {}
+    m_dismissing = {}
+    m_returned = {}
+    m_pastEncounters = nil
+    m_homecomings = {}
+    EotwRoster.lastError = nil
+    EotwDowntime.ForgetProjects()
+    Bump()
+    EotwRoster.Refresh()
+    EotwDowntime.RefreshProjects()
+end
+
+--Send a profile-changing request (set-profile, add-profile) once nothing
+--blocks a switch. onDone(ok, message) optional.
+---@param action string
+---@param args table
+---@param profile number|nil
+---@param onDone nil|fun(ok: boolean, message: string|nil)
+local function RequestProfileSwitch(action, args, profile, onDone)
+    local function Done(ok, message)
+        if onDone ~= nil then
+            onDone(ok, message)
+        end
+    end
+    if m_conn == nil or not m_conn.connected then
+        Done(false, T("roster.error.not_connected"))
+        return
+    end
+    local blocker = EotwRoster.ProfileSwitchBlocker()
+    if blocker ~= nil then
+        Done(false, blocker)
+        return
+    end
+    m_conn:Request{
+        action = action,
+        args = args,
+        success = function(result)
+            if mod.unloaded then
+                return
+            end
+            AdoptProfileSwitch(result, profile)
+            Done(true)
+        end,
+        error = function(message)
+            Done(false, message)
+        end,
+    }
+end
+
+--Play another company. onDone(ok, message) optional. The roster re-lists
+--itself; the working copies of the old company's heroes leave the lobby
+--game (they are safe in the city) and the new company's arrive.
+---@param profile number
+---@param onDone nil|fun(ok: boolean, message: string|nil)
+function EotwRoster.SwitchProfile(profile, onDone)
+    if profile == EotwRoster.Profile() then
+        if onDone ~= nil then
+            onDone(true)
+        end
+        return
+    end
+    RequestProfileSwitch("set-profile", { profile = profile }, profile, onDone)
+end
+
+--Start a new company called `name` and play it (an empty roster).
+--onDone(ok, message) optional.
+---@param name string
+---@param onDone nil|fun(ok: boolean, message: string|nil)
+function EotwRoster.AddCompany(name, onDone)
+    RequestProfileSwitch("add-profile", { name = name }, nil, onDone)
+end
+
 --How long the game server keeps a match replay: the bucket's replays/ rule
 --(cloudflare-game-server/CLAUDE.md, "Replay storage").
 EotwRoster.REPLAY_KEEP_DAYS = 30
@@ -2736,11 +3027,15 @@ local function RecruitName(pregen)
     return name or pregen.name or ""
 end
 
---The name prompt for a recruit. recruit = {
+--The name prompt for a recruit (and, with the optional fields, any "name
+--this" dialog: the Guild's company names). recruit = {
 --  initialName = the prefilled name,
 --  rollName = function() -> a fresh name (the reroll button),
 --  prompt = the line under the title,
---  confirm = function(name, onDone) that does the recruiting }.
+--  confirm = function(name, onDone) that does the recruiting,
+--  title, placeholder, confirmLabel = text instead of the recruit's (optional),
+--  characterLimit = the longest name (optional, default 60),
+--  icon = an image shown in gold above the title (optional) }.
 local function ShowRecruitNamePrompt(host, recruit, onDone)
     local nameInput = nil
     local dlg
@@ -2754,17 +3049,27 @@ local function ShowRecruitNamePrompt(host, recruit, onDone)
     end
     dlg = ModalFrame{
         width = 560,
-        height = 300,
+        height = cond(recruit.icon ~= nil, 345, 300),
         children = {
+            --an emblem over the title, when the caller gives one.
+            gui.Panel{
+                classes = { cond(recruit.icon == nil, "collapsed", nil) },
+                width = 56,
+                height = 56,
+                halign = "center",
+                tmargin = 20,
+                bgimage = recruit.icon or "panels/square.png",
+                bgcolor = "#d9b56a",
+            },
             gui.Label{
-                text = T("guild.name_prompt.title"),
+                text = recruit.title or T("guild.name_prompt.title"),
                 fontSize = 30,
                 bold = true,
                 color = TEXT,
                 width = "auto",
                 height = "auto",
                 halign = "center",
-                tmargin = 18,
+                tmargin = cond(recruit.icon ~= nil, 6, 18),
             },
             gui.Label{
                 text = recruit.prompt,
@@ -2787,8 +3092,8 @@ local function ShowRecruitNamePrompt(host, recruit, onDone)
                     height = 40,
                     valign = "center",
                     fontSize = 22,
-                    characterLimit = 60,
-                    placeholderText = T("guild.name_prompt.placeholder"),
+                    characterLimit = recruit.characterLimit or 60,
+                    placeholderText = recruit.placeholder or T("guild.name_prompt.placeholder"),
                     create = function(element)
                         nameInput = element
                         element.text = recruit.initialName or ""
@@ -2831,7 +3136,7 @@ local function ShowRecruitNamePrompt(host, recruit, onDone)
                 valign = "bottom",
                 bmargin = 18,
                 flow = "horizontal",
-                Button(T("guild.name_prompt.recruit_button"), Confirm, 160),
+                Button(recruit.confirmLabel or T("guild.name_prompt.recruit_button"), Confirm, 160),
                 Button(T("guild.name_prompt.cancel_button"), function() dlg:DestroySelf() end, 160),
             },
         },
@@ -3507,14 +3812,333 @@ local function GuildRow(hero, away, host)
     }
 end
 
+--The Guild's company header: the name of the company being played, a
+--pencil to rename it, a dropdown (click the name) to switch to another of
+--the account's companies, and New Company. Until the city answers
+--list-profiles (an older city has none) it reads "Your Roster".
+local COMPANY_STYLES = {
+    {
+        selectors = { "eotwCompanyIcon" },
+        width = 24,
+        height = 24,
+        valign = "center",
+        lmargin = 10,
+        bgcolor = DIM,
+    },
+    {
+        selectors = { "eotwCompanyIcon", "hover" },
+        bgcolor = "#ffffff",
+        scale = 1.12,
+    },
+    {
+        selectors = { "eotwCompanyIcon", "parent:hover" },
+        bgcolor = "#ffffff",
+    },
+    {
+        selectors = { "eotwCompanyRow" },
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        hpad = 14,
+        vpad = 8,
+        borderBox = true,
+        bgimage = "panels/square.png",
+        bgcolor = "#00000000",
+        cornerRadius = 4,
+    },
+    {
+        selectors = { "eotwCompanyRow", "hover" },
+        bgcolor = "#ffffff14",
+    },
+    {
+        selectors = { "eotwCompanyRow", "selected" },
+        bgcolor = "#d9b56a22",
+    },
+}
+
+--The heroes line under a company in the dropdown: its living heroes' names.
+---@param entry table a list-profiles entry
+---@return string
+local function CompanyHeroesText(entry)
+    local names = {}
+    for _, hero in ipairs(entry.heroes or {}) do
+        if type(hero.name) == "string" and hero.name ~= "" then
+            names[#names+1] = hero.name
+        end
+    end
+    if #names == 0 then
+        return T("guild.company.no_heroes")
+    end
+    return table.concat(names, ", ")
+end
+
+--The rename dialog for company `profile`.
+---@param host Panel
+---@param profile number
+local function ShowRenameCompany(host, profile)
+    ShowRecruitNamePrompt(host, {
+        icon = "phosphor/flag-banner-fill.png",
+        title = T("guild.company.rename.title"),
+        prompt = T("guild.company.rename.prompt"),
+        placeholder = T("guild.company.name_placeholder"),
+        confirmLabel = T("guild.company.rename.confirm"),
+        characterLimit = 48,
+        initialName = EotwRoster.CompanyName(profile) or EotwRoster.RandomCompanyName(),
+        rollName = EotwRoster.RandomCompanyName,
+        confirm = function(name)
+            EotwRoster.RenameCompany(profile, name, function(ok, message)
+                if not ok then
+                    Fail(message)
+                end
+            end)
+        end,
+    })
+end
+
+--The New Company dialog: name it, then play it.
+---@param host Panel
+local function ShowNewCompany(host)
+    ShowRecruitNamePrompt(host, {
+        icon = "phosphor/flag-banner-fill.png",
+        title = T("guild.company.new.title"),
+        prompt = T("guild.company.new.prompt"),
+        placeholder = T("guild.company.name_placeholder"),
+        confirmLabel = T("guild.company.new.confirm"),
+        characterLimit = 48,
+        initialName = EotwRoster.RandomCompanyName(),
+        rollName = EotwRoster.RandomCompanyName,
+        confirm = function(name)
+            EotwRoster.AddCompany(name, function(ok, message)
+                if not ok then
+                    Fail(message)
+                end
+            end)
+        end,
+    })
+end
+
+--The header line's panel and its Update().
+---@param host Panel
+---@return Panel, fun()
+local function CompanyHeader(host)
+    local nameLabel = nil
+    local caret = nil
+    local pencil = nil
+    local switching = false
+
+    local function Update()
+        local listed = EotwRoster.Profiles()
+        local name = EotwRoster.CompanyName()
+        if nameLabel ~= nil and nameLabel.valid then
+            nameLabel.text = name or T("guild.roster_heading")
+        end
+        --the dropdown has something to offer: another company, or room for one.
+        local hasMenu = listed ~= nil and (#(listed.profiles or {}) > 1 or EotwRoster.CanAddCompany())
+        if caret ~= nil and caret.valid then
+            caret:SetClass("collapsed", not hasMenu)
+        end
+        if pencil ~= nil and pencil.valid then
+            pencil:SetClass("collapsed", name == nil)
+        end
+    end
+
+    --the dropdown under the name: every company, the one being played lit,
+    --then New Company while there is room for one.
+    local function CompanyMenu(owner)
+        local rows = {}
+        local active = EotwRoster.Profile()
+        for _, entry in ipairs((EotwRoster.Profiles() or {}).profiles or {}) do
+            local n = tonumber(entry.profile) or 1
+            rows[#rows+1] = gui.Panel{
+                classes = { "eotwCompanyRow", cond(n == active, "selected", nil) },
+                gui.Label{
+                    interactable = false,
+                    text = (type(entry.name) == "string" and entry.name ~= "") and entry.name or T("guild.roster_heading"),
+                    fontSize = 20,
+                    bold = true,
+                    color = cond(n == active, "#d9b56a", TEXT),
+                    width = "100%",
+                    height = "auto",
+                },
+                gui.Label{
+                    interactable = false,
+                    text = CompanyHeroesText(entry),
+                    fontSize = 14,
+                    italics = true,
+                    color = DIM,
+                    width = "100%",
+                    height = "auto",
+                },
+                --on click, not press: closing the menu on press would let the
+                --release land on the roster row underneath and open its sheet.
+                click = function()
+                    audio.FireSoundEvent("Mouse.Click")
+                    owner.popup = nil
+                    if switching or n == EotwRoster.Profile() then
+                        return
+                    end
+                    switching = true
+                    EotwRoster.SwitchProfile(n, function(ok, message)
+                        switching = false
+                        if not ok then
+                            Fail(message)
+                        end
+                        Update()
+                    end)
+                end,
+            }
+        end
+        if EotwRoster.CanAddCompany() then
+            rows[#rows+1] = gui.Panel{
+                width = "100%",
+                height = 1,
+                vmargin = 4,
+                bgimage = "panels/square.png",
+                bgcolor = "#5a4b33",
+            }
+            rows[#rows+1] = gui.Panel{
+                classes = { "eotwCompanyRow" },
+                flow = "horizontal",
+                gui.Panel{
+                    interactable = false,
+                    width = 16,
+                    height = 16,
+                    valign = "center",
+                    rmargin = 8,
+                    bgimage = "phosphor/plus-bold.png",
+                    bgcolor = "#d9b56a",
+                },
+                gui.Label{
+                    interactable = false,
+                    text = T("guild.company.new_entry"),
+                    fontSize = 18,
+                    bold = true,
+                    color = TEXT,
+                    width = "auto",
+                    height = "auto",
+                    valign = "center",
+                },
+                click = function()
+                    audio.FireSoundEvent("Mouse.Click")
+                    owner.popup = nil
+                    ShowNewCompany(host)
+                end,
+            }
+        end
+        --anchored like the title bar's menus: the popup's root hangs below the
+        --name's right end; the menu inside it shifts left to line up with the name
+        --(an x on the root itself is ignored).
+        return gui.Panel{
+            width = "auto",
+            height = "auto",
+            halign = "right",
+            valign = "bottom",
+            gui.Panel{
+                width = 380,
+                height = "auto",
+                x = -owner.renderedWidth,
+                flow = "vertical",
+                pad = 6,
+                borderBox = true,
+                bgimage = "panels/square.png",
+                bgcolor = "#14110dff",
+                borderWidth = 2,
+                borderColor = "#8c7a55",
+                cornerRadius = 8,
+                styles = COMPANY_STYLES,
+                children = rows,
+            },
+        }
+    end
+
+    local panel = gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "horizontal",
+        bmargin = 10,
+        styles = COMPANY_STYLES,
+
+        --the name; clicking it opens the dropdown (switch, or New Company).
+        gui.Panel{
+            width = "auto",
+            height = "auto",
+            flow = "horizontal",
+            valign = "center",
+            --a clear background so the name takes clicks.
+            bgimage = "panels/square.png",
+            bgcolor = "clear",
+            linger = function(element)
+                if caret ~= nil and caret.valid and not caret:HasClass("collapsed") then
+                    gui.Tooltip(T("guild.company.switch_tooltip"))(element)
+                end
+            end,
+            press = function(element)
+                if caret == nil or not caret.valid or caret:HasClass("collapsed") then
+                    return
+                end
+                audio.FireSoundEvent("Mouse.Click")
+                if element.popup ~= nil then
+                    element.popup = nil
+                    return
+                end
+                element.popupPositioning = "panel"
+                element.popup = CompanyMenu(element)
+            end,
+            gui.Label{
+                interactable = false,
+                text = T("guild.roster_heading"),
+                fontSize = 26,
+                bold = true,
+                color = TEXT,
+                width = "auto",
+                height = "auto",
+                maxWidth = 560,
+                textWrap = false,
+                textOverflow = "ellipsis",
+                valign = "center",
+                create = function(element)
+                    nameLabel = element
+                end,
+            },
+            gui.Panel{
+                classes = { "eotwCompanyIcon", "collapsed" },
+                interactable = false,
+                width = 18,
+                height = 18,
+                lmargin = 8,
+                bgimage = "phosphor/caret-down-fill.png",
+                create = function(element)
+                    caret = element
+                end,
+            },
+        },
+        gui.Panel{
+            classes = { "eotwCompanyIcon", "collapsed" },
+            bgimage = "phosphor/pencil-simple.png",
+            create = function(element)
+                pencil = element
+            end,
+            linger = function(element)
+                gui.Tooltip(T("guild.company.rename_tooltip"))(element)
+            end,
+            press = function()
+                audio.FireSoundEvent("Mouse.Click")
+                ShowRenameCompany(host, EotwRoster.Profile())
+            end,
+        },
+    }
+    EotwRoster.ListProfiles(function()
+        Update()
+    end)
+    return panel, Update
+end
+
 --The Hero's Guild: the player's whole roster, with Create and Recruit. This
 --is the body of the guild's full-screen location (the town screen draws the
 --art, the title and the way back around it), so it fills its parent. host is
 --the panel to mount the guild's own dialogs on (the town screen).
 function EotwRoster.GuildPanel(host)
     local listPanel = nil
-    local headerLabel = nil
-    local slotPips = nil
     local statusLabel = nil
     local createButton = nil
     local recruitButton = nil
@@ -3522,11 +4146,13 @@ function EotwRoster.GuildPanel(host)
     local discardButton = nil
     local confirmingDiscard = false
     local rowsById = {} --heroid -> that hero's GuildRow panel
+    local companyPanel, UpdateCompany = CompanyHeader(host)
 
     local Rebuild = function()
         if listPanel == nil or not listPanel.valid then
             return
         end
+        UpdateCompany()
         local heroes = EotwRoster.GetHeroes()
         local away = EotwRoster.AwayHeroes()
         --heroes on their way to the city follow the listed ones, so a new
@@ -3571,30 +4197,6 @@ function EotwRoster.GuildPanel(host)
         end
         listPanel.children = rows
 
-        local count = EotwRoster.LivingCount() + #joining
-        --one pip per slot the roster has: filled for a hero, hollow for a
-        --free slot. How many more the Guild could ever build is not shown
-        --(user direction): players just try to expand it.
-        if slotPips ~= nil and slotPips.valid then
-            local pips = {}
-            local slots = math.max(EotwRoster.Slots(), count)
-            for i = 1, slots do
-                local icon = cond(i <= count, "phosphor/circle-fill.png", "phosphor/circle.png")
-                local color = "#d9b56a"
-                pips[#pips+1] = gui.Panel{
-                    width = 14,
-                    height = 14,
-                    hmargin = 2,
-                    valign = "center",
-                    bgimage = icon,
-                    bgcolor = color,
-                }
-            end
-            slotPips.children = pips
-        end
-        if headerLabel ~= nil and headerLabel.valid then
-            headerLabel.text = T("guild.header.slots", { heroes = count, slots = EotwRoster.Slots(), active = "<color=#d9b56a>" .. T("guild.header.active", { active = #EotwRoster.ActiveHeroes(), max = EotwRoster.MAX_ACTIVE }) .. "</color>" })
-        end
         if statusLabel ~= nil and statusLabel.valid then
             statusLabel.text = EotwRoster.lastError or ""
         end
@@ -3624,66 +4226,18 @@ function EotwRoster.GuildPanel(host)
         end
     end
 
-    --the roster fills the body; the count line heads it, and the guild's
+    --the roster fills the body; the company line heads it, and the guild's
     --actions sit along the bottom. The way back to town is the location's.
     local body = gui.Panel{
         width = "100%",
         height = "100%",
         flow = "vertical",
 
+        --the whole first line is the company: its name and controls.
+        companyPanel,
         gui.Panel{
             width = "100%",
-            height = "auto",
-            flow = "horizontal",
-            bmargin = 10,
-            gui.Label{
-                text = T("guild.roster_heading"),
-                fontSize = 26,
-                bold = true,
-                color = TEXT,
-                width = "auto",
-                height = "auto",
-                valign = "center",
-            },
-            gui.Label{
-                text = "",
-                fontSize = 18,
-                color = DIM,
-                width = "auto",
-                height = "auto",
-                halign = "right",
-                valign = "center",
-                create = function(element)
-                    headerLabel = element
-                end,
-            },
-            gui.Panel{
-                width = "auto",
-                height = "auto",
-                flow = "horizontal",
-                halign = "right",
-                valign = "center",
-                lmargin = 10,
-                linger = function(element)
-                    gui.Tooltip(T("guild.slots_tooltip", { slots = EotwRoster.Slots() }))(element)
-                end,
-                create = function(element)
-                    slotPips = element
-                end,
-            },
-        },
-        gui.Label{
-            text = T("guild.intro", { max = EotwRoster.MAX_ACTIVE }),
-            fontSize = 16,
-            italics = true,
-            color = DIM,
-            width = "100%",
-            height = "auto",
-            bmargin = 12,
-        },
-        gui.Panel{
-            width = "100%",
-            height = "100%-246",
+            height = "100%-214",
             flow = "vertical",
             vscroll = true,
             rpad = 12,

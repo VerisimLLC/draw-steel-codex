@@ -1166,6 +1166,7 @@ GoblinScriptProse.eventProse = {
 
     -- Movement band
     departadjacent    = "when {subject} willingly move{s} away from an adjacent enemy",
+    enterwithinrange  = "when {subject} come{s} within range",
     leaveadjacent     = "when a creature adjacent to {subject} moves away",
     leaveadjacentorshift = "when a creature adjacent to {subject} moves or shifts away",
     move              = "when {subject} begin{s} moving",

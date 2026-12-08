@@ -24,6 +24,7 @@ local function RecoveryHeal(target)
     end
     return tonumber(amount) or 0
 end
+HeroAI.RecoveryHeal = RecoveryHeal
 
 --- Amount a heal formula restores: a Recovery's worth when it names one,
 --- otherwise the formula evaluated for the caster, or its first number. The
@@ -64,8 +65,6 @@ local function IsStandardHeal(ability)
     local first = type(modes) == "table" and modes[1] or nil
     return type(first) == "table" and string.find(string.lower(tostring(first.text or "")), "recovery") ~= nil
 end
-
-HeroAI.RecoveryHeal = RecoveryHeal
 
 --- Current and maximum Stamina.
 --- @param target CharacterToken
@@ -117,10 +116,10 @@ local function SupportAmounts(caster, ability, target)
             heal = heal + amount
             recovery = recovery or spends
         elseif behavior.typeName == "ActivatedAbilityGrantTemporaryStaminaBehavior" then
-            temp = math.max(temp, EstimateAmount(caster, target, behavior:try_get("stamina", 5)))
+            temp = math.max(temp, (EstimateAmount(caster, target, behavior:try_get("stamina", 5))))
         elseif behavior.typeName == "ActivatedAbilityApplyOngoingEffectBehavior"
             and behavior:try_get("hasTemporaryHitpoints", false) then
-            temp = math.max(temp, EstimateAmount(caster, target, behavior:try_get("temporaryHitpoints", "5")))
+            temp = math.max(temp, (EstimateAmount(caster, target, behavior:try_get("temporaryHitpoints", "5"))))
         elseif behavior.typeName == "ActivatedAbilityRecoverySelectionBehavior" then
             --Healing Grace: the target may spend a Recovery, if it has one left.
             heal = heal + RecoveryHeal(target)
@@ -2474,3 +2473,564 @@ function MonsterAI:KeepsPositionAfterActing(token)
     end
     return not MainActionLeft(token)
 end
+
+--Empowering the next strike ---------------------------------------------------------
+--Make Peace With Your God! (5 Ferocity: a surge, and the next ability roll this turn
+--is tier 3), Star Power (next power roll this turn at least tier 2, +2 speed) and
+--Coat the Blade (two surges). Each is worth what it adds to the best main action the
+--hero can still pay for after it (HeroAI.TurnValue with the boost). It scores as
+--that boosted main action would, so it goes ahead of the plain strike when it adds
+--at least empowerMinimumGain, and once a turn.
+
+HeroAI.empowerMinimumGain = 0.05
+
+--- @type {ability: string, surges: number|nil, speed: number|nil, odds: nil|fun(odds: number[]): number[]}[]
+local g_empowerBoosts = {
+    {ability = "Make Peace With Your God!", surges = 1, odds = function(odds) return {0, 0, 1} end},
+    {ability = "Star Power", speed = 2, odds = function(odds) return {0, odds[1] + odds[2], odds[3]} end},
+    {ability = "Coat the Blade", surges = 2},
+}
+
+local g_empoweredTurn = {}
+
+for _,boost in ipairs(g_empowerBoosts) do
+    MonsterAI:RegisterMove{
+        id = "Hero: " .. boost.ability,
+        heroes = true,
+        category = "Maneuvers",
+        abilities = {boost.ability},
+        description = "Boost the hero's main action first when it makes that action worth clearly more.",
+        score = function(self, ai, token, ability)
+            if not MainActionLeft(token) then
+                return nil, "main action already used"
+            end
+            local key = token.charid .. "|" .. boost.ability
+            if g_empoweredTurn[key] == TurnKey() then
+                return nil, "already used this turn"
+            end
+            local surgeDamage = HeroAI.SurgeDamage ~= nil and HeroAI.SurgeDamage(token.properties) or 2
+            local now = HeroAI.TurnValue(token)
+            local boosted = HeroAI.TurnValue(token, false, {
+                spend = HeroAI.HeroicCost(token, ability),
+                surgeDamage = (boost.surges or 0)*surgeDamage,
+                oddsTransform = boost.odds,
+                speed = boost.speed,
+            })
+            local gain = boosted - now
+            if gain < HeroAI.empowerMinimumGain then
+                return nil, string.format("adds too little to the main action (%.2f -> %.2f)", now, boosted)
+            end
+            return {
+                score = HeroAI.mainActionBase + HeroAI.valueWeight*boosted - HeroAI.ResourcePenalty(token, ability) + 0.01,
+                heroValue = gain,
+            }
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            g_empoweredTurn[token.charid .. "|" .. boost.ability] = TurnKey()
+            ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = 0.3})
+        end,
+    }
+end
+
+--Shadow: Shadowstrike ----------------------------------------------------------------
+--5 Insight: two signature strikes. Walk to the square where the hero's best
+--signature strike is worth most and use it there; each strike's ability and target
+--is picked when its prompt comes up (HeroPromptFallback's ability choice). Worth
+--about two strikes, a little less since the first may already kill.
+
+HeroAI.secondStrikeFactor = 0.8
+
+MonsterAI:RegisterMove{
+    id = "Hero: Shadowstrike",
+    heroes = true,
+    category = "Main Actions",
+    abilities = {"Shadowstrike"},
+    description = "Make two signature strikes from the square where they are worth most.",
+    score = function(self, ai, token, ability)
+        local strikes = {}
+        for _,other in ipairs(token.properties:GetActivatedAbilities() or {}) do
+            if other.categorization == "Signature Ability" and HeroAI.TierDamages(token.properties, other) ~= nil then
+                strikes[#strikes+1] = other
+            end
+        end
+        if #strikes == 0 then
+            return nil, "no signature strike"
+        end
+        local penalty = MonsterAI.OpportunityAttackPenaltyFor(token)
+        local best = nil
+        local function Consider(loc, cost, provokes)
+            local value = StrikeValueFrom(ai, token, strikes, loc)
+            if value <= 0 then
+                return
+            end
+            value = value*(1 + HeroAI.secondStrikeFactor)
+            local score = HeroAI.mainActionBase + HeroAI.valueWeight*value - HeroAI.ResourcePenalty(token, ability)
+                - (provokes or 0)*penalty - (cost or 0)*0.001
+            if best == nil or score > best.score then
+                best = {score = score, loc = loc, heroValue = value}
+            end
+        end
+        Consider(token.loc, 0, 0)
+        for _,info in pairs(ai.paths or {}) do
+            Consider(info.loc, info.cost, info.provokes)
+        end
+        if best == nil then
+            return nil, "no signature strike reaches a monster from a reachable square"
+        end
+        return best
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        if not ai:MovementTokenIsAtLoc(token, scoringInfo.loc) then
+            ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
+            ai.Sleep(0.4)
+        end
+        ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = 0.4})
+    end,
+}
+
+--Tactician: Battle Cry ---------------------------------------------------------------
+--Up to three allies gain 1, 2 or 3 surges (power roll). Surges last until spent, so
+--each ally's share is what the surges add to its best main action (HeroAI.TurnValue
+--with the extra damage), weighted by the chance of each tier. Cast on the allies it
+--helps most, when the total is worth the Focus.
+
+HeroAI.battleCryMinimumValue = 0.1
+
+--- The hero's power roll behavior on an ability (the first), or nil.
+--- @param ability ActivatedAbility
+--- @return table|nil
+local function FirstPowerRoll(ability)
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityPowerRollBehavior" then
+            return behavior
+        end
+    end
+    return nil
+end
+
+--- True when `other` is a creature the ability may target from where the hero stands.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param other CharacterToken
+--- @return boolean
+local function CanTargetFromHere(token, ability, other)
+    local ok, legal = pcall(function()
+        local range = tonumber(ability:GetRange(token.properties)) or 1
+        return MonsterAI.TargetDistance(token, other) <= range
+            and ability:TargetPassesFilter(token, other, {})
+            and token:GetLineOfSight(other, token.properties:GetPierceWalls()) > 0
+    end)
+    return ok and legal == true
+end
+
+MonsterAI:RegisterMove{
+    id = "Hero: Battle Cry",
+    heroes = true,
+    category = "Maneuvers",
+    abilities = {"Battle Cry"},
+    description = "Give surges to the allies whose next attacks they improve most.",
+    score = function(self, ai, token, ability)
+        local behavior = FirstPowerRoll(ability)
+        if behavior == nil then
+            return nil, "no power roll"
+        end
+        local odds = HeroAI.TierOdds(HeroAI.RollBonus(token.properties, behavior), 0)
+        local picks = {}
+        for _,ally in ipairs(dmhub.allTokens) do
+            if ally.charid ~= token.charid and ally.valid and ally.properties ~= nil and ally:IsFriend(token)
+                and HeroAI.IsHeroToken(ally) and not ally.properties:IsDead()
+                and CanTargetFromHere(token, ability, ally) then
+                local surgeDamage = HeroAI.SurgeDamage ~= nil and HeroAI.SurgeDamage(ally.properties) or 2
+                local base = HeroAI.TurnValue(ally)
+                local gain = 0
+                for tier=1,3 do
+                    if odds[tier] > 0 then
+                        gain = gain + odds[tier]*(HeroAI.TurnValue(ally, false, {surgeDamage = tier*surgeDamage}) - base)
+                    end
+                end
+                if gain > 0 then
+                    picks[#picks+1] = {token = ally, gain = gain}
+                end
+            end
+        end
+        table.sort(picks, function(a, b) return a.gain > b.gain end)
+        local count = math.max(1, tonumber(ability:GetNumTargets(token)) or 3)
+        local targets, value, names = {}, 0, {}
+        for i=1,math.min(count, #picks) do
+            targets[#targets+1] = {token = picks[i].token}
+            value = value + picks[i].gain
+            names[#names+1] = string.format("%s %.2f", tostring(picks[i].token.name), picks[i].gain)
+        end
+        if value < HeroAI.battleCryMinimumValue then
+            return nil, string.format("surges add too little (%.2f)", value)
+        end
+        return {
+            score = HeroAI.maneuverBase + HeroAI.valueWeight*value - HeroAI.ResourcePenalty(token, ability),
+            heroValue = value,
+            targets = targets,
+            plan = table.concat(names, ", "),
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        ai:LogDecision("HERO BATTLE CRY", {score = scoringInfo.heroValue, plan = scoringInfo.plan})
+        ai:ExecuteAbility(token, ability, scoringInfo.targets, {sleep = 0.3})
+    end,
+}
+
+--Forced movement with no damage: Kinetic Grip -------------------------------------------
+--Worth the damage the slide deals (into walls, other creatures, off ledges), taken
+--from MonsterAI.BestForcedMoveDamage for each tier's distance, plus a little for a
+--tier that knocks prone. Used from where the hero stands, only when a slide hurts.
+
+HeroAI.forcedMoveMinimumValue = 0.1
+--value of knocking a monster prone.
+HeroAI.proneValue = 0.03
+
+local g_characteristicLetters = {m = "mgt", a = "agl", r = "rea", i = "inu", p = "prs"}
+
+--- A tier's forced movement: kind ("push", "pull", "slide") and distance before the
+--- target's Stability ("Slide 2 + R" adds Reason), or nil.
+--- @param props creature
+--- @param text string
+--- @return string|nil, number
+local function TierForcedMove(props, text)
+    local lower = string.lower(text or "")
+    for _,kind in ipairs({"push", "pull", "slide"}) do
+        local n, rest = string.match(lower, "%f[%a]" .. kind .. "%s+(%d+)(.*)")
+        if n ~= nil then
+            local distance = tonumber(n) or 0
+            local letter = string.match(rest, "^%s*%+%s*(%a)%f[%A]")
+            local attrid = letter ~= nil and g_characteristicLetters[letter] or nil
+            if attrid ~= nil then
+                pcall(function() distance = distance + props:GetAttribute(attrid):Modifier() end)
+            end
+            return kind, distance
+        end
+    end
+    return nil, 0
+end
+
+local g_forcedMoveAbilities = {"Kinetic Grip"}
+
+for _,abilityName in ipairs(g_forcedMoveAbilities) do
+    MonsterAI:RegisterMove{
+        id = "Hero: " .. abilityName,
+        heroes = true,
+        category = "Main Actions",
+        abilities = {abilityName},
+        description = "Slide a monster into something that hurts it.",
+        score = function(self, ai, token, ability)
+            local behavior = FirstPowerRoll(ability)
+            if behavior == nil then
+                return nil, "no power roll"
+            end
+            local tiers = behavior:try_get("tiers") or {}
+            local best = nil
+            for _,entry in ipairs(HeroAI.Threats().list) do
+                local enemy = entry.token
+                if CanTargetFromHere(token, ability, enemy)
+                    and enemy.properties:CalculateNamedCustomAttribute("Cannot Be Force Moved") <= 0 then
+                    local odds = HeroAI.TierOdds(HeroAI.RollBonus(token.properties, behavior), HeroAI.RulesEdges(token, ability, enemy))
+                    local stability = 0
+                    pcall(function() stability = enemy.properties:Stability() end)
+                    local value = 0
+                    local byDistance = {}
+                    for tier=1,3 do
+                        local kind, distance = TierForcedMove(token.properties, tiers[tier])
+                        distance = distance - stability
+                        if kind ~= nil and distance > 0 and odds[tier] > 0 then
+                            local key = kind .. distance
+                            local damage = byDistance[key]
+                            if damage == nil then
+                                damage = MonsterAI.BestForcedMoveDamage(token, enemy, kind, distance, token.loc)
+                                byDistance[key] = damage
+                            end
+                            if damage > 0 then
+                                value = value + odds[tier]*HeroAI.DamageValue(enemy, {damage, damage, damage}, {0, 0, 1})
+                            end
+                        end
+                        if string.find(string.lower(tiers[tier] or ""), "prone", 1, true) ~= nil then
+                            value = value + odds[tier]*HeroAI.proneValue
+                        end
+                    end
+                    if best == nil or value > best.heroValue then
+                        best = {heroValue = value, targetid = enemy.charid, name = enemy.name}
+                    end
+                end
+            end
+            if best == nil then
+                return nil, "no monster in range"
+            end
+            if best.heroValue < HeroAI.forcedMoveMinimumValue then
+                return nil, string.format("no slide that hurts (best %.2f on %s)", best.heroValue, tostring(best.name))
+            end
+            best.score = HeroAI.mainActionBase + HeroAI.valueWeight*best.heroValue - HeroAI.ResourcePenalty(token, ability)
+            return best
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            local target = dmhub.GetTokenById(scoringInfo.targetid)
+            if target == nil or not target.valid then
+                return
+            end
+            ai:LogDecision("HERO FORCED MOVE", {ability = ability.name, targets = tostring(target.name), score = scoringInfo.heroValue})
+            ai:ExecuteAbility(token, ability, {{token = target}}, {sleep = 0.3})
+        end,
+    }
+end
+
+--Null: Null Field -----------------------------------------------------------------------
+--A maneuver that raises an aura lasting until the Null is dying or ends it, so it is
+--cast whenever it is not up and a monster is still standing. The value is a flat
+--estimate of the potency reduction over the rest of the fight: high enough to beat
+--any heal that is not urgent, since one maneuver buys it for the whole fight.
+
+--value of putting the Null Field up.
+HeroAI.nullFieldValue = 0.6
+local g_nullFieldEffectId = "ba09d04a-c454-46d6-9d85-f0c6503535c1"
+
+MonsterAI:RegisterMove{
+    id = "Hero: Null Field",
+    heroes = true,
+    category = "Maneuvers",
+    abilities = {"Null Field"},
+    description = "Raise the Null Field when it is not up.",
+    score = function(self, ai, token, ability)
+        for _,effect in ipairs(token.properties:ActiveOngoingEffects()) do
+            if effect:try_get("ongoingEffectid") == g_nullFieldEffectId then
+                return nil, "already up"
+            end
+        end
+        local enemies = 0
+        for _,other in ipairs(dmhub.allTokens) do
+            if other.valid and other.properties ~= nil and not other:IsFriend(token) and not other.properties:IsDead() then
+                enemies = enemies + 1
+            end
+        end
+        if enemies == 0 then
+            return nil, "no monster left"
+        end
+        return {
+            score = HeroAI.maneuverBase + HeroAI.valueWeight*HeroAI.nullFieldValue - HeroAI.ResourcePenalty(token, ability),
+            heroValue = HeroAI.nullFieldValue,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        ai:LogDecision("HERO NULL FIELD", {score = scoringInfo.heroValue})
+        ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = 0.3})
+    end,
+}
+
+--Ally buffs: Iron, Perfect Clarity, Precognition, Sermon of Grace ------------------------
+--Each is valued by what it adds to the ally it lands on: a boosted next attack
+--(HeroAI.TurnValue with the buff, less without it) for allies still to act this round,
+--Temporary Stamina or harm prevented (HeroAI.SupportValue) for allies in danger. A
+--Talent that would be strained by the Clarity also pays that ability's strain.
+
+HeroAI.buffMinimumValue = 0.1
+--cost of the Strained effect, per ability (Iron: no maneuvers; Perfect Clarity: 1d6 damage
+--and no triggered actions).
+HeroAI.strainPenalty = {["Iron"] = 0.1, ["Perfect Clarity"] = 0.08}
+--share of the damage aimed at a creature that a bane on those rolls stops.
+HeroAI.baneDamageShare = 0.2
+--share of a surge's value counted for an ally who already acted (surges keep).
+HeroAI.laterSurgeShare = 0.5
+
+--- Strain cost of casting this ability now: nothing unless it leaves the hero below 0.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @return number
+local function StrainPenalty(token, ability)
+    local cost = HeroAI.HeroicCost(token, ability)
+    if cost <= 0 or HeroAI.HeroicAvailable(token) - cost >= 0 then
+        return 0
+    end
+    return HeroAI.strainPenalty[ability.name] or 0
+end
+
+--- Living heroes on the caster's side (the caster too) the ability can target from here.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @return CharacterToken[]
+local function AlliesInReach(token, ability)
+    local result = {}
+    for _,ally in ipairs(dmhub.allTokens) do
+        if ally.valid and ally.properties ~= nil and (ally.charid == token.charid or ally:IsFriend(token))
+            and HeroAI.IsHeroToken(ally) and not ally.properties:IsDead()
+            and (ally.charid == token.charid or CanTargetFromHere(token, ability, ally)) then
+            result[#result+1] = ally
+        end
+    end
+    return result
+end
+
+--- Tier odds with a double edge: every result moves up a tier.
+--- @param odds number[]
+--- @return number[]
+local function DoubleEdgeOdds(odds)
+    return {0, odds[1], odds[2] + odds[3]}
+end
+
+--- Stamina and Temporary Stamina the creature has now.
+--- @param target CharacterToken
+--- @return number current, number temp
+local function StaminaNow(target)
+    ---@type any, any
+    local current, temp = 0, 0
+    pcall(function() current = target.properties:CurrentHitpoints() end)
+    pcall(function() temp = target.properties:TemporaryHitpoints() end)
+    return tonumber(current) or 0, tonumber(temp) or 0
+end
+
+--- What the buff is worth on one ally, and a short note for the log.
+--- @alias BuffValueFn fun(token: CharacterToken, ability: ActivatedAbility, ally: CharacterToken): number, string
+
+---@type table<string, BuffValueFn>
+local g_buffValue = {
+    ["Perfect Clarity"] = function(token, ability, ally)
+        if ally.charid ~= token.charid and HeroAI.HasActed(ally) then
+            return 0, "acted"
+        end
+        local spend = ally.charid == token.charid and HeroAI.HeroicCost(token, ability) or 0
+        local gain = HeroAI.TurnValue(ally, false, {oddsTransform = DoubleEdgeOdds, speed = 3, spend = spend}) - HeroAI.TurnValue(ally)
+        return math.max(0, gain), "double edge"
+    end,
+    ["Iron"] = function(token, ability, ally)
+        local _, temp = StaminaNow(ally)
+        local shield = HeroAI.SupportValue(ally, {heal = 0, temp = 10})
+        local surgeDamage = HeroAI.SurgeDamage ~= nil and HeroAI.SurgeDamage(ally.properties) or 2
+        local spend = ally.charid == token.charid and HeroAI.HeroicCost(token, ability) or 0
+        local surges = HeroAI.TurnValue(ally, false, {surgeDamage = 2*surgeDamage, spend = spend}) - HeroAI.TurnValue(ally)
+        if ally.charid ~= token.charid and HeroAI.HasActed(ally) then
+            surges = surges*HeroAI.laterSurgeShare
+        end
+        return shield + math.max(0, surges), string.format("temp %d->10", temp)
+    end,
+    ["Precognition"] = function(token, ability, ally)
+        local current, temp = StaminaNow(ally)
+        local incoming = HeroAI.Danger(ally)*math.max(1, current + temp)
+        local prevented = incoming*HeroAI.baneDamageShare
+        if prevented <= 0 then
+            return 0, "no danger"
+        end
+        --harm prevented counts like Temporary Stamina on top of what it has.
+        return HeroAI.SupportValue(ally, {heal = 0, temp = temp + prevented}), string.format("prevents %.1f", prevented)
+    end,
+}
+
+for abilityName,valueFn in pairs(g_buffValue) do
+    MonsterAI:RegisterMove{
+        id = "Hero: " .. abilityName,
+        heroes = true,
+        category = abilityName == "Precognition" and "Main Actions" or "Maneuvers",
+        abilities = {abilityName},
+        description = "Use it on the ally it helps most.",
+        score = function(self, ai, token, ability)
+            if not HeroAI.CanUse(token, ability) then
+                return nil, "can't use it now"
+            end
+            local best = nil
+            for _,ally in ipairs(AlliesInReach(token, ability)) do
+                local value, note = valueFn(token, ability, ally)
+                if best == nil or value > best.heroValue then
+                    best = {heroValue = value, targetid = ally.charid, plan = string.format("%s: %s", tostring(ally.name), note)}
+                end
+            end
+            if best == nil then
+                return nil, "no ally in range"
+            end
+            local strain = StrainPenalty(token, ability)
+            local net = best.heroValue - strain
+            if net < HeroAI.buffMinimumValue then
+                return nil, string.format("helps too little (%.2f, strain %.2f, %s)", best.heroValue, strain, best.plan)
+            end
+            local base = abilityName == "Precognition" and HeroAI.mainActionBase or HeroAI.maneuverBase
+            best.score = base + HeroAI.valueWeight*net - HeroAI.ResourcePenalty(token, ability)
+            return best
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            local target = dmhub.GetTokenById(scoringInfo.targetid)
+            if target == nil or not target.valid then
+                return
+            end
+            ai:LogDecision("HERO BUFF", {ability = ability.name, plan = scoringInfo.plan, score = scoringInfo.heroValue})
+            ai:ExecuteAbility(token, ability, {{token = target}}, {sleep = 0.3})
+        end,
+    }
+end
+
+--Sermon of Grace: every ally in the burst may spend a Recovery. Worth the heals that do
+--not waste a Recovery, summed (each target decides for itself when the prompt comes).
+MonsterAI:RegisterMove{
+    id = "Hero: Sermon of Grace",
+    heroes = true,
+    category = "Main Actions",
+    abilities = {"Sermon of Grace"},
+    description = "Let the allies around you spend Recoveries when enough of them need it.",
+    score = function(self, ai, token, ability)
+        if not HeroAI.CanUse(token, ability) then
+            return nil, "can't use it now"
+        end
+        local range = tonumber(ability:GetRange(token.properties)) or 4
+        local targets, value, names = {}, 0, {}
+        for _,ally in ipairs(dmhub.allTokens) do
+            if ally.valid and ally.properties ~= nil and (ally.charid == token.charid or ally:IsFriend(token))
+                and HeroAI.IsHeroToken(ally) and not ally.properties:IsDead()
+                and (ally.charid == token.charid or MonsterAI.TargetDistance(token, ally) <= range) then
+                targets[#targets+1] = {token = ally}
+                local heal = HeroAI.RecoveryHeal(ally)
+                local gain = heal > 0 and HeroAI.SupportValue(ally, {heal = heal, temp = 0, recovery = true}) or 0
+                if gain > 0 then
+                    value = value + gain
+                    names[#names+1] = string.format("%s %.2f", tostring(ally.name), gain)
+                end
+            end
+        end
+        if value < HeroAI.buffMinimumValue then
+            return nil, string.format("heals too little (%.2f)", value)
+        end
+        return {
+            score = HeroAI.mainActionBase + HeroAI.valueWeight*value - HeroAI.ResourcePenalty(token, ability),
+            heroValue = value,
+            targets = targets,
+            plan = table.concat(names, ", "),
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        ai:LogDecision("HERO BUFF", {ability = ability.name, plan = scoringInfo.plan, score = scoringInfo.heroValue})
+        ai:ExecuteAbility(token, ability, scoringInfo.targets, {sleep = 0.3})
+    end,
+}
+
+--Human: Determination ends frightened, slowed or weakened as a maneuver.
+local g_determinationConditions = {"Frightened", "Slowed", "Weakened"}
+
+MonsterAI:RegisterMove{
+    id = "Hero: Determination",
+    heroes = true,
+    category = "Maneuvers",
+    abilities = {"Determination"},
+    description = "End frightened, slowed or weakened.",
+    score = function(self, ai, token, ability)
+        local value, names = 0, {}
+        for _,name in ipairs(g_determinationConditions) do
+            local has = false
+            pcall(function() has = token.properties:HasNamedCondition(name) end)
+            if has then
+                value = value + (MonsterAI.conditionSeverity[string.lower(name)] or 2)*HeroAI.conditionValue
+                names[#names+1] = name
+            end
+        end
+        if value <= 0 then
+            return nil, "nothing to end"
+        end
+        return {
+            score = HeroAI.maneuverBase + HeroAI.valueWeight*value,
+            heroValue = value,
+            plan = table.concat(names, ", "),
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        ai:LogDecision("HERO BUFF", {ability = ability.name, plan = scoringInfo.plan, score = scoringInfo.heroValue})
+        ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = 0.3})
+    end,
+}

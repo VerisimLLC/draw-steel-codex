@@ -1421,15 +1421,8 @@ function EncounterGauntlet.HostTick(m, doc, beat, heroes)
     end
     local t = m.turn
 
-    --a claimed assist that is never rolled: the claim is handed back (the
-    --hero making the test can go on without it).
-    if t ~= nil and t.status == "assisting" and t.assist ~= nil then
-        if Now() - (tonumber(t.assist.startedAt) or Now()) >= ASSIST_ROLL_SECONDS then
-            printf("EotW gauntlet: %s never rolled their assist; the claim is handed back", tostring(t.assist.heroName))
-            t.assist = nil
-            t.status = "assist"
-        end
-    end
+    --a claimed assist that is never rolled: the claim is handed back.
+    EncounterGauntlet.ExpireAssist(t)
 
     --a test (or No Roll option) has resolved: once its result has been
     --read, on to the next section.
@@ -1711,58 +1704,8 @@ function EncounterGauntlet.HandleRequest(m, doc, userid, req, beat, heroes)
         t.status = "assist"
         t.rollSeq = nil
         return true, "roll cancelled"
-    elseif kind == "assist" then
-        if t.status ~= "assist" then
-            return true, "ignored assist: not the moment"
-        end
-        if t.assist ~= nil then
-            return true, "ignored assist: someone is already assisting"
-        end
-        local hero = I.HeroByCharid(heroes, req.heroid)
-        if hero == nil or not I.UserControlsHero(userid, hero) then
-            return true, "ignored assist: not your hero"
-        end
-        if hero.charid == t.heroid then
-            return true, "ignored assist: a hero cannot assist their own test"
-        end
-        m.seq = (m.seq or 0) + 1
-        t.assist = {
-            userid = userid,
-            heroid = hero.charid,
-            heroName = hero.name,
-            rollSeq = m.seq,
-            startedAt = Now(),
-        }
-        t.status = "assisting"
-        return true, string.format("%s steps in to assist %s", hero.name, tostring(t.heroName))
-    elseif kind == "assistRolled" or kind == "assistCancel" then
-        local a = t.assist
-        if a == nil or t.status ~= "assisting" or a.userid ~= userid or a.rollSeq ~= req.rollSeq then
-            return true, "ignored assist roll: stale"
-        end
-        if kind == "assistCancel" then
-            t.assist = nil
-            t.status = "assist"
-            return true, string.format("%s does not assist after all", tostring(a.heroName))
-        end
-        local tier = math.max(1, math.min(3, math.floor(tonumber(req.tier) or 1)))
-        ---@type string|nil
-        local outcome = ASSIST_OUTCOMES[tier]
-        if tier == 1 and EncounterMontage.HeroHasPerk(a.heroid, "Put Your Back Into It!") then
-            outcome = nil
-        end
-        a.tier = tier
-        a.total = req.total
-        a.outcome = outcome
-        CountRoll(m, a.heroid)
-        t.status = "assist"
-        return true, string.format("%s assists %s: tier %d (%s)", tostring(a.heroName), tostring(t.heroName), tier, tostring(outcome or "no effect"))
-    elseif kind == "proceedTest" then
-        if t.userid ~= userid or t.status ~= "assist" then
-            return true, "ignored proceed: not the moment"
-        end
-        I.StartRoll(m, t)
-        return true, string.format("%s makes the test", tostring(t.heroName))
+    elseif kind == "assist" or kind == "assistRolled" or kind == "assistCancel" or kind == "proceedTest" then
+        return true, EncounterGauntlet.HandleAssistRequest(m, userid, req, heroes)
     elseif kind == "bless" then
         --Ritualist: the hero taking the test blesses it before the roll,
         --once per Gauntlet (decision taken while building; easy to change).
@@ -1798,8 +1741,138 @@ function EncounterGauntlet.BeginAssist(m, t, beat)
     end
     t.status = "assist"
     --an interrupted test is a fake: nobody gets the chance to help.
-    if #EncounterMontage.Heroes() <= 1 or (option ~= nil and option.roll ~= nil and option.roll.interrupted) then
+    if (option ~= nil and option.roll ~= nil and option.roll.interrupted) or not EncounterGauntlet.CanAnyoneAssist(m, t) then
         M().StartRoll(m, t)
+    end
+end
+
+local function TeamworkKey(charid)
+    return "teamwork:" .. tostring(charid)
+end
+
+--Teamwork: has this hero still to use the assist the perk gives in this
+--beat? In a montage it is the one assist they may make (in any round; David
+--2026-12-06). In a narrative, where anyone may assist, it is their first
+--assist, which adds no Weary.
+function EncounterGauntlet.TeamworkReady(m, charid)
+    return m ~= nil and charid ~= nil and EncounterMontage.HeroHasPerk(charid, "Teamwork")
+        and not M().PerkUsed(m, TeamworkKey(charid))
+end
+
+--The heroes (EncounterMontage.Heroes records) who may assist the montage
+--test on turn `t` with Teamwork: every hero but the one making it whose
+--Teamwork is still to use. Never nil.
+function EncounterGauntlet.TeamworkHelpers(m, t)
+    local result = {}
+    if t == nil then
+        return result
+    end
+    for _, hero in ipairs(EncounterMontage.Heroes()) do
+        if hero.charid ~= t.heroid and EncounterGauntlet.TeamworkReady(m, hero.charid) then
+            result[#result + 1] = hero
+        end
+    end
+    return result
+end
+
+--Can anyone assist the test about to be rolled on turn `t`? In a narrative
+--any other hero can; in a montage only a hero with Teamwork still to use.
+function EncounterGauntlet.CanAnyoneAssist(m, t)
+    if t.gauntlet then
+        return #EncounterMontage.Heroes() > 1
+    end
+    return #EncounterGauntlet.TeamworkHelpers(m, t) > 0
+end
+
+--Host: the assist step's requests on the turn out (m.turn): a hero steps in
+--to assist ("assist"), their roll lands or is called off ("assistRolled" /
+--"assistCancel"), or the hero making the test goes on ("proceedTest"). A
+--narrative takes an assist from any other hero; a montage only from a hero
+--whose Teamwork is still to use. Returns what happened, for the log.
+function EncounterGauntlet.HandleAssistRequest(m, userid, req, heroes)
+    local I = M()
+    local kind = req.kind
+    local t = m.turn
+    if t == nil or t.arrival then
+        return string.format("ignored %s: no test is being taken", tostring(kind))
+    end
+    if kind == "assist" then
+        if t.status ~= "assist" then
+            return "ignored assist: not the moment"
+        end
+        if t.assist ~= nil then
+            return "ignored assist: someone is already assisting"
+        end
+        local hero = I.HeroByCharid(heroes, req.heroid)
+        if hero == nil or not I.UserControlsHero(userid, hero) then
+            return "ignored assist: not your hero"
+        end
+        if hero.charid == t.heroid then
+            return "ignored assist: a hero cannot assist their own test"
+        end
+        if not t.gauntlet and not EncounterGauntlet.TeamworkReady(m, hero.charid) then
+            return "ignored assist: in a montage only a hero with Teamwork still to use can assist"
+        end
+        m.seq = (m.seq or 0) + 1
+        t.assist = {
+            userid = userid,
+            heroid = hero.charid,
+            heroName = hero.name,
+            rollSeq = m.seq,
+            startedAt = Now(),
+        }
+        t.status = "assisting"
+        return string.format("%s steps in to assist %s", hero.name, tostring(t.heroName))
+    elseif kind == "assistRolled" or kind == "assistCancel" then
+        local a = t.assist
+        if a == nil or t.status ~= "assisting" or a.userid ~= userid or a.rollSeq ~= req.rollSeq then
+            return "ignored assist roll: stale"
+        end
+        if kind == "assistCancel" then
+            t.assist = nil
+            t.status = "assist"
+            return string.format("%s does not assist after all", tostring(a.heroName))
+        end
+        local tier = math.max(1, math.min(3, math.floor(tonumber(req.tier) or 1)))
+        ---@type string|nil
+        local outcome = ASSIST_OUTCOMES[tier]
+        if tier == 1 and EncounterMontage.HeroHasPerk(a.heroid, "Put Your Back Into It!") then
+            outcome = nil
+        end
+        a.tier = tier
+        a.total = req.total
+        a.outcome = outcome
+        --Teamwork spends itself on the assist it pays for. In a narrative
+        --that assist is no Weary; any other roll is. (A montage has no Weary.)
+        if EncounterGauntlet.TeamworkReady(m, a.heroid) then
+            I.MarkPerkUsed(m, TeamworkKey(a.heroid))
+            a.teamwork = true
+        else
+            CountRoll(m, a.heroid)
+        end
+        t.status = "assist"
+        return string.format("%s assists %s: tier %d (%s)%s", tostring(a.heroName), tostring(t.heroName), tier,
+            tostring(outcome or "no effect"), cond(a.teamwork == true, " with Teamwork", ""))
+    elseif kind == "proceedTest" then
+        if t.userid ~= userid or t.status ~= "assist" then
+            return "ignored proceed: not the moment"
+        end
+        I.StartRoll(m, t)
+        return string.format("%s makes the test", tostring(t.heroName))
+    end
+    return string.format("ignored %s: not an assist request", tostring(kind))
+end
+
+--Host: a claimed assist that is never rolled is handed back, so the hero
+--making the test can go on without it.
+function EncounterGauntlet.ExpireAssist(t)
+    if t == nil or t.status ~= "assisting" or t.assist == nil then
+        return
+    end
+    if Now() - (tonumber(t.assist.startedAt) or Now()) >= ASSIST_ROLL_SECONDS then
+        printf("EotW: %s never rolled their assist; the claim is handed back", tostring(t.assist.heroName))
+        t.assist = nil
+        t.status = "assist"
     end
 end
 

@@ -50,6 +50,14 @@ pregens through dev drivers), so the open risk is in the multi-client paths:
 a second player's turns, rolls and votes, late joiners, and the beat
 handovers on a non-host screen.
 
+**Save profiles = Companies (2026-12-06):** each account has up to four
+named Companies of heroes, each with its own heroes and progress, founded,
+renamed and switched in the Guild; name, chat, votes, Player Tags and the
+Hall of Heroes stay the player's. Server unit tests + staging
+smoke pass, server on STAGING only (release not deployed); client
+live-tested on the staging town (switch, recruit, switch back);
+UNCOMMITTED. See "Save profiles".
+
 **Joining a game under way (2026-11-06):** public parties stay listed after
 they set out; newcomers ask to join (before combat or in combat round 1) or
 watch, and the host accepts or declines in game. Montage recount + two
@@ -1305,7 +1313,15 @@ graveyard.
       hostile monster one Level higher (`DeadlyLevels()`, added in
       `LevelBoost` for the spawn, late joiners and reinforcements, and in
       `LevelSummon` for mid-fight summons; David 2026-12-02 -- it used to be
-      two notches). Victories (David 2026-12-02): Deadly is one more than
+      two notches). **Bully by default** (David 2026-12-07; NOT LIVE-TESTED):
+      in a Deadly game every monster (initiative entry not the players') has
+      the Monster AI's Bully behavior on unless a script "Monster AI:" line
+      turns it off for them (`ScriptAIBehaviorSetting`, the "eotw" behavior
+      source). The Forge's siege is Deadly, so it Bullies too. **Monsters go for the kill** (David 2026-12-07; unit-tested, NOT
+      LIVE-TESTED): a monster's strike targets, move scores and minion squad
+      choices get a bonus from the real chance (2d10 tier odds) to drop a hero
+      to dying (x1.5) or kill one (x4); `EncounterOfTheWeekGame.DeadlyInForce`,
+      Monster AI/CLAUDE.md "Deadly Mode: monsters go for the kill". Victories (David 2026-12-02): Deadly is one more than
       Challenge, and a win pays every mode up to it the hero has not won, so
       every path ends at 3 (with a 1-Victory encounter): Deadly first 3,
       Normal then Deadly 1 + 2, all three in order 1 + 1 + 1. The City marks
@@ -2059,6 +2075,148 @@ DMHub Core UI codemod after `GuiUtils`, Firebase confirmed):
 Verified after the final engine build: the town opened right at boot waits
 for the lobby game (no import errors), then the hero card appears. The Guild
 panel is opaque.
+
+## Save profiles: Companies (BUILT 2026-12-06; server on staging, client live-tested)
+
+**Design (David, 2026-12-06).** Every account has **four save profiles**,
+each with completely separate heroes and progression (roster, completions,
+unlocks, Downtime, projects, leads, Forge standing, graveyard "Your Fallen",
+the inn's reveal). The *person* stays the same in all four: their name in
+chat, presence, parties, Town Hall ballots and petitions, Proving Pits votes,
+nominations, surveys, bans and warnings, Player Tags (earned from what they
+did in any profile) and the Hall of Heroes. Community project leaderboards
+count a player once (their profiles' points add up). Profiles are switched
+in the **Hero's Guild**.
+
+**Companies (David, 2026-12-06).** Players never see the word "profile": a
+profile is a **Company** (of heroes) with a **name**. The Guild's first line
+is the company's name (it replaced "Your Roster"), with a pencil to rename
+it and a down arrow that opens a dropdown to switch companies, whose last
+entry is **New Company** (up to four; no separate button, David). An account starts with one company; existing players' first company
+is given a random name. Names come from David's generator,
+`Codex Titlescreen/EotwCompanyNames.lua` (`EotwCompanyNames.Generate`: nine
+weighted templates, four tones, alliteration nudge, repeated-root filter;
+longest of 2000 rolls was 41 characters). The rename and New Company dialogs
+take any name (1..48 characters) or roll a random one.
+
+**How it is built (server: `cloudflare-game-server/src/city-core.ts`
+"Save profiles", `city.ts` `handleExtraRequest`).**
+- A **profile id** keys every per-account table: profile 1 is the plain
+  userid (so all data from before profiles is profile 1, no migration);
+  profiles 2-4 are `<userid>~2` .. `~4`. `accountOf`, `profileUserid`,
+  `accountProfileIds`.
+- The city stores which profile each account is playing
+  (`city_profiles`, absent = 1; cleared by the playtest reset), so the
+  game-side connection uses the same profile as the town with no client
+  change. `activeProfileId(store, userid)`.
+- In `handleExtraRequest`, `userid` is the account and `pid` the active
+  profile id. Identity actions (chat, votes, petitions, Hall, surveys,
+  moderation, tags, bans, admin checks, the write bucket) use `userid`;
+  roster/progress actions use `pid`. A request naming one hero goes to the
+  profile that owns it (`heroProfileId`): put/delete-hero, record-outcome,
+  awaken/rite/rise, project-roll, get-hero and list-outcomes for anyone, and
+  offer-outcomes (by the first entry's hero). So a game's result or a late
+  sheet push always lands with its hero, whichever profile is active.
+- Parties still list players by account; `checkHeroClaim` takes the active
+  profile as `owner` for the hero lookups.
+- **Replies never carry profile ids:** `publicUserids` rewrites `userid`,
+  `owner`, `hostUserid`, `offeredBy`, `issuedBy`, `by` back to the account
+  on every ack (and in get-hero's own ack); `town-heroes` keys by account.
+- New actions: `list-profiles {}` -> `{active, max, profiles: [{profile,
+  name (null until named), living, fallen, heroes (up to 4, active
+  first)}]}`, listing only companies that exist (profile 1 always; 2..4
+  once named by add-profile or holding a hero); `set-profile {profile}`
+  (refused for a company that does not exist, and while any of the
+  account's heroes is in a party); `add-profile {name}` (the lowest free
+  number, named, and played at once; refused at four and in a party);
+  `rename-profile {profile, name}`. Names live in `city_profile_names`
+  (cleared by the playtest reset) and are cleaned by `cleanProfileName`
+  (whitespace collapsed, control characters dropped, 1..48). The client
+  makes names up; the server only stores them. All three writes share the
+  write bucket. Presence entries carry `profile`, so a switch re-lists the
+  roster on every machine of that account. The admin `dev-reset-account`
+  empties every company and forgets them all (back to one unnamed company 1).
+- Older clients: profile 1's id is the userid, so a client without the
+  company code reads and writes exactly the rows it always did and plays
+  company 1. The server can therefore ship to release before the client. The
+  one oddity: an account that switched company on a new client and then
+  opens an old one plays the company last chosen, with no switcher.
+- Tags: `playerTagFacts` and the tag stamp read all four profiles;
+  `projectTopBuilders` and `list-project-builders` group by account. The
+  Town Hall gate (`townHallRefusal`) passes if any profile has a hero and
+  knows the Town Hall lead. The admin hero search also matches
+  `<userid>~N`; the reset's Founding Hero list groups by account.
+
+**Client (`Codex Titlescreen/EotwRoster.lua` "save profiles").**
+- `EotwRoster.Profile()` (list-heroes' `profile`, else our presence entry),
+  `ProfileKey()` (`<userid>` or `<userid>~N`, for machine-local state kept
+  per profile: `eotw:innState`, the Forge's cached status in `EotwForge.lua`),
+  `ListProfiles`, `SwitchProfile`, `ProfileSwitchBlocker`, and for names
+  `CompanyName`, `CanAddCompany`, `RandomCompanyName` (unlike the account's
+  other companies), `RenameCompany`, `AddCompany`. `ListProfiles` names any
+  listed company that has no name (`NameUnnamedCompanies`, once per
+  session per company), which is how existing players get theirs: on their
+  first Guild visit.
+- A switch is refused on the client while heroes are away, a push / import /
+  outcome is in flight, or any of `eotw:pendingOutcomes`, `pendingRespite`,
+  `pendingProjectRoll`, `pendingCarouse`, `pendingForgeTalk`,
+  `continueSeries` holds something for the account (those queues are keyed
+  by account and would otherwise be stranded).
+- On success it forgets everything listed for the old profile and re-lists;
+  `SyncWorkingCopies` then drops the old profile's working copies from the
+  lobby game (they are safe in the city: revs known) and imports the new
+  ones. `eotw:heroRevs` stays keyed by account (heroids are unique).
+  `ApplyCityReset` clears every `<userid>` and `<userid>~N` key.
+- **Guild UI** (`CompanyHeader`, `COMPANY_STYLES`): the company name
+  (26 px, ellipsis past 560 px) and a caret; clicking the name opens a
+  dropdown (each company with its heroes' names, the one being played lit
+  gold, then a divider and **New Company** while there is room). The caret
+  hides only with one company and no room. A pencil opens the rename
+  dialog; New Company opens the found dialog, which plays the new company
+  on confirm. Both dialogs are `ShowRecruitNamePrompt` with its new
+  optional `title`, `placeholder`, `confirmLabel`, `characterLimit` and
+  `icon` (a gold banner) fields, so they match "Name your recruit". The
+  intro line ("Mark up to 4 heroes as active...") and the slot count and
+  pips are gone (David, 2026-12-06: keep it simple); the roster sits right
+  under the company line. Before the city answers
+  (or on an older city with no `list-profiles`) the line reads "Your
+  Roster" with no controls. Strings `guild.company.*` in
+  `EotwTextTown.lua` (drafts). Popup gotchas met here: a popup is placed
+  at the mouse unless the opener sets `popupPositioning = "panel"`; an `x`
+  on the popup's root is ignored (offset an inner panel); and menu rows
+  must act on `click`, not `press`, or the release lands on the roster
+  row underneath and opens its sheet.
+
+**Status.** Server: 615 unit tests pass (7 new in `test/city-core.test.ts`
+"save profiles"); `test/city-smoke.ts` and the new
+`test/city-profiles-smoke.ts` (roster isolation, presence, cross-profile
+get-hero / outcomes, parties, no leaked profile ids) pass against staging;
+DEPLOYED TO STAGING (`17c0666d`), NOT release. Client: luac + typing clean;
+live-tested 2026-12-06 on the staging town (numbered buttons first, then
+the Company header: auto-naming of two existing profiles, rename with a
+rolled name, founding a third company, switching both ways from the
+dropdown, no Lua errors; staging deploy `1e54acc5`, smoke test with
+add/rename passes): profile 2
+starts empty, a recruit (Arzak) lands in profile 2 only, switching back
+shows profile 1's four heroes and the lobby game's working copies swap to
+match, hover tooltips list each profile's heroes, no Lua errors. (A style
+error, `interactable` is not a style property, was fixed by setting it on
+the number label instead.)
+
+**To do / to test.**
+- Tested in the app: founding a fourth company removes New Company from
+  the dropdown. Not tested: the name label's ellipsis on a very long name.
+- Live, still untested: play an encounter on profile 2 and confirm
+  Victories/outcome land there, the inn reveal and Forge per profile, the
+  party block (switch refused while heroes are in a party), and that the
+  buttons hide on release.
+- Deploy the server to release BEFORE shipping a codex that relies on it
+  (the client hides the buttons on an older city, so shipping first is safe).
+- Not done: deleting a company; showing the company name to other players
+  (it is only seen in your own Guild); a company picker anywhere but the
+  Guild;
+  offered outcomes for a profile not being played only show after switching
+  back to it (by design, switching is blocked while a party holds heroes).
 
 ## The social rail: friends, public games and Town Chat everywhere in town (BUILT + engine built 2026-11-06; partly tested; deploys pending)
 
@@ -3876,6 +4034,106 @@ Mode -- no authoring. Decisions taken with the user:
 
 ---
 
+# Casual Mode (BUILT 2026-12-07; luac + LuaLS + server tests clean; Test Encounter + town slider verified live; game server on STAGING (not release); staging town party run verified 2026-12-07; UNCOMMITTED)
+
+User direction (David, 2026-12-07): an easier mode than Normal. **A Casual win
+is a Normal win**: same Victory, same completion key, and it unlocks
+Challenge Mode. Nothing in the City, the Victory award or the town's "won"
+checks changed.
+
+- **What changes** (and nothing else; combat balance is as authored):
+  - **One montage threat fewer** (one in the whole montage, not one per
+    round): `EncounterMontage.Notches()` is one lower in
+    Casual (the existing notch-down path, `EncounterScript.ChooseNotchThreats`:
+    never a Required/Locked threat or a round's last, and every round waits
+    for the draw). `EncounterOfTheWeekGame.Notches()` (combat) is unchanged.
+  - **2 less Malice each round**: EotW wraps
+    `InitiativeQueue:CalculateMaliceGain`, `max(0, gain - 2)`
+    (`CASUAL_MALICE_REDUCTION`). The start-of-combat Malice adds the same
+    gain, so it is 2 less too.
+  - **No monster maneuvers**: EotW wraps `ActivatedAbility:CanAfford` to
+    refuse an ability costing a maneuver or free maneuver for a creature
+    whose initiative entry is not the players'. The Monster AI checks
+    `CanAfford` before planning or casting, so registered moves, combos and
+    the generic AI all drop them. Not covered: a maneuver costed "none".
+    Stand Up and Escape Grab stay allowed (by ability name), so heroes
+    cannot keep a monster prone or grabbed all fight (David, 2026-12-07).
+  - **Monsters spare heroes** (added 2026-12-07, David's direction; UNIT
+    TESTED, NOT LIVE-TESTED): a monster strike that could kill a hero is worth
+    0.2 of its usual value, one likely to drop a hero to dying 0.6. Both stay
+    positive, so with no other reasonable move the monster still strikes.
+    "Could kill" = best tier damage + 2 reaches the hero's death threshold
+    (minus half max Stamina); "dying" = the average hit takes it to 0 or
+    below, and a hero already dying passes that check. Minion squads count
+    the whole volley and pile onto heroes who are not Winded (up to 3 per
+    hero) rather than hit a Winded one or drop one to dying. Strikes and minion squads only (not area attacks, Malice abilities, villain actions, triggers
+    or opportunity attacks). EotW exposes `EncounterOfTheWeekGame.CasualInForce`;
+    the work is in the Monster AI ("Casual Mode: monsters spare heroes" in
+    `Monster AI/CLAUDE.md`).
+- **Slider**: four stops, Casual -> Normal -> Challenging -> Deadly
+  (`DifficultySlider` in `ShowCreateDialog`), now always shown (unless a board
+  chose the difficulty, the Forge's siege). Casual and Normal are open;
+  Challenging is locked until the normal mode is won
+  (`eotw.create.challenge_locked`), Deadly as before. Casual green
+  (`EncounterOfTheWeek.CASUAL_COLOR` / `CASUAL_TEXT_COLOR`). Proving Pits get
+  it too (practice); the Forge's siege board does not.
+- **Plumbing**: `create-game {casual: true}` (lobby-core `casualOf`; never with
+  `challenge`; horn "(Casual Mode)"), the arrival's `casual`, the host stamps
+  `data.casual` (`RecordPartyMode`), `EncounterOfTheWeekGame.IsCasual()`.
+  Town: `WithModeSuffix` "(Casual Mode)", a party note
+  (`eotw.party.casual_note`). Replays carry `casual` (badge "Casual Mode").
+  Test Encounter has a "Casual Mode" box (`StartTest{casual}`).
+- **Rollout**: an old server drops the flag, so the party plays Normal.
+
+## Verified live (2026-12-07, Goblin Ambush, 5 heroes)
+
+- Test Encounter, montage: "difficulty -1 notch(es) -- dropped
+  [r1-threat-dangerous-beasts]"; round 1 showed two threats.
+- Test Encounter, combat: start Malice 4 (0 Victories + 5 heroes + round 1,
+  minus 2); round 2 gained 5 (5 + 2, minus 2). Every monster maneuver
+  (Grab, Knockback, Hide, the Underboss's registered Get Reckless!) reports
+  CanAfford false and the AI rejects it ("ability:CanAfford returned false");
+  monsters took main actions and Malice abilities only. Hero maneuvers stayed
+  affordable and the Hero AI used them. Every Monster AI "Maneuvers" move
+  names an ability, so none bypasses the cost check.
+- End Test clears the flag (IsCasual false afterwards).
+- Town create dialog (release town, not confirmed): four stops, knob and
+  label start on Normal, Challenging/Deadly locked ("Win on Normal to
+  unlock." tooltip), Casual turns the track green and shows its line, back to
+  Normal hides it. No errors.
+
+## Verified on the staging town (2026-12-07, Goblin Ambush, 4 heroes, solo party, Hero AI fights)
+
+- Casual party (game ConnectedIncorrectDuskHarrier): `IsCasual()` true, horn
+  tagged Casual. Montage had 3 threats in all (round 1: 2, round 2: 1);
+  combat start Malice 3 (no montage Malice + 5 - 2), round 2 +4. Victory in
+  round 2, no errors. The win fired the "Hero of Blackbottom" achievement,
+  Goblin Ambush showed DEFEATED and the slider's Challenging stop unlocked.
+  Replay https://game-server-staging.codexback.com/r/d65a52189b49 (data
+  `encounter.casual = true`, badge shown).
+- Normal party (game IdyllicObnoxiousOracularAdjudicator, same heroes after a
+  respite): `IsCasual()` false. Montage had 4 threats (round 1: 3, round 2:
+  1). Combat start Malice 7 (2 montage + 5), spent at once on Swamp Stink;
+  round 2 +6, round 3 +7. Monsters used maneuvers (Grab). Much closer fight
+  (Arrian fell to 4/30); Victory in round 3, no errors. Replay
+  https://game-server-staging.codexback.com/r/daa40e14240b (no `casual`).
+- Challenging party (game WrithingMassiveInkyCrucible, same heroes): 5
+  threats (3 + 2), combat start Malice 7, Victory in round 4, 1 Victory each
+  (Normal already won). Replay
+  https://game-server-staging.codexback.com/r/3a6748c0d168 (`challenge`).
+- Deadly party (game RebornGargantuanGoldenPouncer): 5 threats, combat start
+  Malice 7. Arrian fell to -14/30 (death is at -15) and lived; Victory in
+  round 4 with the Underboss still up (the victory condition does not need
+  every monster down). No hero died, no
+  Lua errors. Replay https://game-server-staging.codexback.com/r/20472344197c
+  (`deadly` + `challenge`).
+
+## Still to test
+
+- Release: deploy the game server to release, then one Casual party there.
+
+---
+
 # Level balancing (BUILT 2026-11-08; luac + parser + typing clean; verified live incl. Test Encounter; reinforcements untested; UNCOMMITTED)
 
 User direction (2026-11-08): encounters balance themselves for the heroes'
@@ -4503,7 +4761,8 @@ only the characteristic and +2 for a listed skill.
   centre; at any other time the X is the only way out (user direction
   2026-10-10).
 - **The slot cap is not shown** (user direction 2026-10-10): the Guild's
-  pips show only the slots the roster has (no padlocks), the project card
+  pips showed only the slots the roster has (no padlocks; since 2026-12-06
+  the Guild shows no slot count or pips at all), the project card
   has no "expansion N of M", and Project: Expand Guild is offered whenever
   the roster is full and no project is under way
   (`EotwDowntime.CanOffer`) -- even at the cap, when its dialog says the
@@ -8004,13 +8263,29 @@ reinforcements = { arrived = { ["<sectionId>-r<round>"] = {round, at, island, co
    party-owned), has not acted this round, the entry is available, and no
    turn is in flight.
 2. Scene intro (status `scene`). The hero goes alone: there are no
-   companions and no assists (removed 2026-10-18, user direction; the
-   gathering, `accompany` / `stayBehind` / `setOff`, `m.accompanied`, the
-   pre-roll `assist` / `assisting` statuses and Teamwork's go-along are
-   gone).
+   companions (removed 2026-10-18, user direction; the gathering,
+   `accompany` / `stayBehind` / `setOff`, `m.accompanied` and Teamwork's
+   go-along are gone). Assists were removed at the same time, and came back
+   2026-12-06 for Teamwork only (step 4a).
 3. `choosing`: `choose {optionIndex}` (gated by riders) or `pass` (Leave,
    which passes the turn; not offered inside a delve).
 4. The option's pre-roll scene.
+4a. **Teamwork assist** (2026-12-06, David): while another hero has the
+   Teamwork perk still unused in this montage, the test stops at the
+   narrative's assist step before the dice (status `assist`, then
+   `assisting` while the helper rolls). Each such hero's player gets an
+   "Assist as <hero>" button in the dialog box. The assist rolls on the
+   narrative's table (11 or less a bane, 12-16 an edge, 17+ a double edge;
+   Put Your Back Into It!: no bane), and the hero making the test presses
+   Make the test, with or without it. Once per montage per Teamwork hero,
+   in any round, delves included (`perkUsed["teamwork:<charid>"]`, set
+   when the assist roll lands). It does not spend the helper's own turn.
+   With no Teamwork left the dice come at once, as before. The requests
+   and the claim timeout are shared with the narrative
+   (`EncounterGauntlet.HandleAssistRequest`, `ExpireAssist`,
+   `CanAnyoneAssist`). Closing the roll dialog unthrown after an assist
+   has landed goes back to the assist step, not to choosing, so the help
+   is not lost.
 5. `rolling`: **the owning client rolls**, not the host. The test shows as
    a synthetic test ability in the timeline sidebar with the roll dialog
    embedded: 2d10 + the characteristic, Skilled +2 for the first listed

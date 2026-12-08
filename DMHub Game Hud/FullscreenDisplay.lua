@@ -577,6 +577,10 @@ DramaticBanner = RegisterGameType("DramaticBanner")
 
 DramaticBanner.docid = "dramatic_banner"
 
+-- Set by Show; defaults to 0 so TimeUntilDone works before any banner has
+-- shown (a game type errors on reading an unset field).
+DramaticBanner.displayUntil = 0
+
 -- Seconds the banner holds fully on screen between its entrance and exit.
 DramaticBanner.holdTime = 3.2
 

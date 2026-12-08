@@ -309,6 +309,32 @@ local function ResolveBlockedSoloTurn(queue, soloid, entriesUnmoved)
     end
 end
 
+--- The monster side is due to choose, but every monster group still waiting
+--- has nobody alive: a hero's out-of-turn ability (a companion's end-of-turn
+--- strike, a Mark benefit) killed the last of them after the turn had passed,
+--- and only a turn ending closes the round. Close it here; a Director would use
+--- Skip to Next Round (3Z2AF39M, 53DVPDBQ).
+--- @param queue InitiativeQueue
+--- @param logger MonsterAI
+--- @return boolean newRound true when the round was closed
+local function CloseRoundWithNoMonsterTurnLeft(queue, logger)
+    if not queue:ChoosingTurn() then
+        return false
+    end
+    local newRound = queue:AdvanceRoundIfComplete()
+    if not newRound then
+        return false
+    end
+    logger:SetLogContext(nil, {round = queue.round})
+    logger:LogDecision("ROUND COMPLETE", {
+        reason = "no monster group still to act has anyone alive",
+        result = "starting the next round",
+    })
+    dmhub:UploadInitiativeQueue()
+    GameHud.instance:NewRound()
+    return true
+end
+
 --Runs as a DockablePanel background process (see "Panel background
 --processes" in DockablePanel.lua): registered from the Start AI button,
 --it keeps taking monster turns even if the Monster AI panel is closed,
@@ -351,6 +377,9 @@ local function MonsterAIThread(process)
     local outcomeHoldLogged = false
     --the tip id the last "held for a tip" log line was for.
     local tipHoldLogged = nil
+    --the round the "no monster group can act" hold was last logged for.
+    ---@type number|nil
+    local noGroupHoldLogged = nil
     --The monster turn this process last began. The turn is not played until its
     --start-of-turn triggers have finished. nil for turns begun by anyone else.
     ---@type {initiativeid: string, activityId: string, pending: {count: integer}}|nil
@@ -772,6 +801,22 @@ local function MonsterAIThread(process)
                 if #groups == 0 and blockedSoloId ~= nil then
                     ResolveBlockedSoloTurn(queue, blockedSoloId, entriesUnmoved)
                     MonsterAI.ProfPhaseEnd(choicePhase, "solo can't go twice in a row")
+                    return
+                end
+
+                if #groups == 0 then
+                    local closed = CloseRoundWithNoMonsterTurnLeft(queue, lifecycleAI)
+                    if not closed and noGroupHoldLogged ~= queue.round then
+                        --Something still holds the round open (a creature that is
+                        --not dead but not a live combatant). Say so once.
+                        noGroupHoldLogged = queue.round
+                        lifecycleAI:SetLogContext(nil, {round = queue.round})
+                        lifecycleAI:LogDecision("TURNS HELD", {
+                            reason = "the monster side is to choose but no waiting group has a live member",
+                            result = "nothing to play; the round is not complete",
+                        })
+                    end
+                    MonsterAI.ProfPhaseEnd(choicePhase, "no monster group left to act")
                     return
                 end
 

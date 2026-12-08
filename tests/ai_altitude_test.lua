@@ -13,6 +13,9 @@ MonsterAI = {TokenIsLiveCombatant = function(t) return t and t.valid end,
     LogDecision = noop, AIMonsterTypes = function() return {} end}
 --Planning answers are not remembered between calls here.
 function MonsterAI:PlanningMemo() return {filters = {}, lineOfSight = {}, chargeProbes = {}, chargeRoutes = false} end
+--Casual Mode (tests/ai_casual_spare_test.lua) is off here.
+function MonsterAI:CasualTargetEdges() return 0, nil end
+function MonsterAI:DeadlyTargetEdges() return 0, nil end
 dmhub = {unitsPerSquare = 1}
 assert(load(section("function MonsterAI.TargetDistance", "function MonsterAI:MovementTokenIsAtLoc")))()
 assert(load(section("function MonsterAI.StrikeChargeRange", "function MonsterAI:FindSquadMemberStrikeOptions")))()

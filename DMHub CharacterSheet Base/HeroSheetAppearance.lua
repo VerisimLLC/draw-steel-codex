@@ -8837,6 +8837,23 @@ local function DiceWindow()
     if token == nil then
         return
     end
+
+    --- Sends one of the Dice window's analytics events (dice_window_*). The
+    --- funnel: open -> pick (an owned set) or store_look -> view_store, which
+    --- the store follows with shopViewItem source "heroSheetDice".
+    --- @param eventType string
+    --- @param fields table
+    local function Track(eventType, fields)
+        if dmhub.GetSettingValue("telemetry_enabled") == false then
+            return
+        end
+        fields.type = eventType
+        fields.userid = dmhub.userid
+        fields.gameid = dmhub.gameid
+        fields.version = dmhub.version
+        fields.lobby = dmhub.isLobbyGame == true
+        analytics.Event(fields)
+    end
     --- Dice sets in the store this account does not own yet, by name: each
     --- one's set id, its shop item and its price as the store shows it.
     --- @return {id: string, text: string, item: string, price: string}[]
@@ -9099,6 +9116,13 @@ local function DiceWindow()
                     local modelD6 = cond(key == "modelD6", id, current.modelD6)
                     diceSlots.Set(source.key, current.model, model2, modelD6)
                 end
+                --set "" = the slot's inherited dice (Use my dice / same as All dice).
+                Track("dice_window_pick", {
+                    slot = key,
+                    set = id,
+                    classLabel = source.label,
+                    dailyLimit = 30,
+                })
                 HeroSheetRefresh.Changed()
                 Paint()
             end,
@@ -9115,6 +9139,15 @@ local function DiceWindow()
             seq = "herosheetstore" .. i,
             face = true,
             pick = function()
+                --a click on the set already being looked at is not a new look.
+                if storePick ~= entry then
+                    Track("dice_window_store_look", {
+                        itemid = entry.item,
+                        set = entry.id,
+                        slot = slot.key,
+                        dailyLimit = 30,
+                    })
+                end
                 storePick = entry
                 Paint()
             end,
@@ -9215,10 +9248,22 @@ local function DiceWindow()
             local pick = storePick
             local codexShop = rawget(_G, "CodexShop")
             if pick ~= nil and codexShop ~= nil and codexShop.OpenItem ~= nil then
-                codexShop.OpenItem(pick.item)
+                Track("dice_window_view_store", {
+                    itemid = pick.item,
+                    set = pick.id,
+                    slot = slot.key,
+                })
+                codexShop.OpenItem(pick.item, "heroSheetDice")
             end
         end,
     }
+    Track("dice_window_open", {
+        classLabel = opened.label,
+        writable = opened.writable == true,
+        ownedSets = #sets,
+        storeSets = #storeSets,
+        dailyLimit = 20,
+    })
     Paint()
     --the dice are real 3D dice, made once the window is on screen; closing it
     --destroys their cages, which takes the dice away.

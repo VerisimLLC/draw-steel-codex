@@ -59,7 +59,7 @@ local function SetStatus(status)
         return
     end
     m_status = status
-    m_statusUser = dmhub.loginUserid
+    m_statusUser = EotwRoster.ProfileKey()
     m_fetchedAt = dmhub.Time()
     local remaining = (tonumber(status.remainingMs) or 0) / 1000
     m_lockEnds = cond(remaining > 0, dmhub.Time() + remaining, nil)
@@ -69,7 +69,7 @@ end
 --The account's Forge as last fetched (nil before the first answer):
 --{built, standing, access, bonus, bonusPoints, lastInterest, tries, remainingMs, crafts}.
 function EotwForge.Status()
-    if m_statusUser ~= dmhub.loginUserid then
+    if m_statusUser ~= EotwRoster.ProfileKey() then
         return nil
     end
     return m_status
@@ -113,11 +113,11 @@ function EotwForge.LockedUntil()
     if not EotwRoster.GreatForgeBuilt() then
         return nil
     end
-    local stale = m_statusUser ~= dmhub.loginUserid or dmhub.Time() - m_fetchedAt > STATUS_SECONDS
+    local stale = m_statusUser ~= EotwRoster.ProfileKey() or dmhub.Time() - m_fetchedAt > STATUS_SECONDS
     if stale and not m_fetching then
         EotwForge.Fetch(nil)
     end
-    if m_statusUser ~= dmhub.loginUserid or m_lockEnds == nil or m_lockEnds <= dmhub.Time() then
+    if m_statusUser ~= EotwRoster.ProfileKey() or m_lockEnds == nil or m_lockEnds <= dmhub.Time() then
         return nil
     end
     return m_lockEnds

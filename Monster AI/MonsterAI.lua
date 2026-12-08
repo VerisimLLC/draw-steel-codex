@@ -6947,6 +6947,10 @@ function MonsterAI:PlanningMemo()
             holdActive = {},
             --PathfindingArea's engine results, by creature, spot, allowance and flags.
             pathfindingAreas = {},
+            --Casual Mode target factors: ability -> "striker>target" -> {factor, reason}.
+            casualFactors = {},
+            --Deadly Mode target edges: ability -> "striker>target" -> {edges, reason}.
+            deadlyBonuses = {},
         }
     end
     return self._tmp_planningMemo
@@ -7306,6 +7310,20 @@ function MonsterAI:FindValidTargetsOfStrike(token, ability, loc, range)
                         end
                     end
 
+                    --Casual Mode: a hero this strike could kill or drop to dying
+                    --is worth a fraction of a target (last, as it scales the rest).
+                    local casualEdges, casualReason = self:CasualTargetEdges(token, enemy, ability, edges)
+                    if casualEdges ~= 0 then
+                        edges = edges + casualEdges
+                        edgeReasons[#edgeReasons+1] = string.format("casual: %s %+.2f", casualReason, casualEdges)
+                    end
+                    --Deadly Mode: a hero this strike may drop or kill is worth more.
+                    local deadlyEdges, deadlyReason = self:DeadlyTargetEdges(token, enemy, ability)
+                    if deadlyEdges ~= 0 then
+                        edges = edges + deadlyEdges
+                        edgeReasons[#edgeReasons+1] = string.format("deadly: %s %+.2f", deadlyReason, deadlyEdges)
+                    end
+
                     result[#result+1] = {
                         token = enemy,
                         loc = enemy.loc,
@@ -7506,6 +7524,10 @@ function MonsterAI:ExecuteSquadStrike(ability)
     local assignedTargets = {}
     local assignedTargetIds = {}
     local advanced = false
+    --Casual Mode: minions avoid the heroes their volley could kill or drop.
+    local casualSpares = self:CasualSparesHeroes(self.token)
+    --Deadly Mode: minions pile onto the heroes their volley can drop or kill.
+    local deadlySeeks = self:DeadlySeeksKills(self.token)
 
     local function AffordableMemberAbility(memberToken)
         if not self.TokenIsLiveCombatant(memberToken) then
@@ -7599,6 +7621,8 @@ function MonsterAI:ExecuteSquadStrike(ability)
         end
         local bestOption = nil
         local bestScore = nil
+        local bestCasualReason = nil
+        local bestDeadlyReason = nil
         local targetLimitReached = false
         for _,option in pairs(options) do
             local assignedCount = assignedTargets[option.token.charid] or 0
@@ -7609,9 +7633,27 @@ function MonsterAI:ExecuteSquadStrike(ability)
                 targetLimitReached = true
             else
                 local score = option.cost + 10000*assignedCount
+                --Casual Mode: the squad's hit on a hero who could die or drop
+                --to dying costs more (never forbidden: it may be the only one).
+                local casualReason = nil
+                if casualSpares then
+                    local penalty
+                    penalty, casualReason = MonsterAI.CasualSquadPenalty(memberToken, memberAbility, option.token, assignedCount)
+                    score = score + penalty
+                end
+                --Deadly Mode: a hit that makes the volley likelier to drop
+                --or kill the hero costs less.
+                local deadlyReason = nil
+                if deadlySeeks then
+                    local bonus
+                    bonus, deadlyReason = MonsterAI.DeadlySquadBonus(memberToken, memberAbility, option.token, assignedCount)
+                    score = score - bonus
+                end
                 if bestOption == nil or score < bestScore then
                     bestOption = option
                     bestScore = score
+                    bestCasualReason = casualReason
+                    bestDeadlyReason = deadlyReason
                 end
             end
         end
@@ -7642,6 +7684,10 @@ function MonsterAI:ExecuteSquadStrike(ability)
             plan = bestOption.charge ~= nil
                 and string.format("charge through %s", self.LocLogName(bestOption.charge))
                 or "strike from destination",
+            reason = (bestCasualReason ~= nil
+                and string.format("casual: volley %s; best option left", bestCasualReason))
+                or (bestDeadlyReason ~= nil and string.format("deadly: %s", bestDeadlyReason))
+                or nil,
         })
 
         --Hold the square and the target slot now, so members planned after
@@ -8268,7 +8314,10 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbac
             if behavior:try_get("promptWhenResolving", false) then
                 return false, "requires choosing invocation order"
             end
-            if behavior:try_get("runOnController", false) then
+            --An AI hero's fallback answers a delegated choice that comes back to
+            --this machine (an ally hero the AI plays); a choice another player or
+            --the Director makes runs as usual there.
+            if behavior:try_get("runOnController", false) and not fallbackAnswers then
                 return false, "delegates an invoked ability to another controller"
             end
 
@@ -8297,6 +8346,16 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbac
             if targeting == "prompt" or targeting == "prompt_inherit" then
                 local prompt = self.prompts[invokedAbility.name]
                 resolvedByPrompt = prompt ~= nil and prompt.resolvesInvokedAbility == true
+            end
+            --An ability chooser ("make a signature strike") asks which ability to
+            --use; an AI hero's fallback answers with the ability and its target,
+            --so the chooser's own prompt never comes up.
+            if not resolvedByPrompt and fallbackAnswers then
+                for _,invokedBehavior in ipairs(invokedAbility:try_get("behaviors", {})) do
+                    if invokedBehavior.typeName == "ActivatedAbilityAugmentedAbilityBehavior" then
+                        resolvedByPrompt = true
+                    end
+                end
             end
             if not resolvedByPrompt then
                 local handled, reason = self:SynthesizedAbilityPromptsAreHandled(invokedAbility, visited, fallbackAnswers)
@@ -8404,6 +8463,730 @@ function MonsterAI.TargetStaminaBias(target)
     local stamina = math.max(0, target.properties:CurrentHitpoints())
     return math.min(MonsterAI.targetStaminaBiasMax,
         stamina*MonsterAI.targetStaminaBiasPerPoint)
+end
+
+--Casual Mode: monsters spare heroes ------------------------------------------
+--In an Encounter of the Week game on Casual, a monster's strike that could kill
+--a hero is worth casualKillFactor of its usual value, and one likely to drop a
+--hero to 0 Stamina or below (dying) casualDyingFactor. Both stay positive: with
+--nothing better the monster still makes the strike. Three places use it:
+--  * each strike target's edges (FindValidTargetsOfStrike), so every planner
+--    and every band's target ranking prefers a safer hero;
+--  * a registered or synthesized move's score, when its plan still has to
+--    strike such a hero (CasualMoveScore), so another move can win;
+--  * a minion squad's target choice, counting the extra free strike damage of
+--    each squad-mate already on that hero (CasualSquadPenalty).
+--"Could kill": the best tier's damage plus casualKillMargin takes the hero to
+--its death threshold (KillThresholdStamina: minus half its max Stamina).
+--"Dying": the average hit takes it to 0 or below. A hero already dying is
+--never demoted for that, only for a hit that could kill it.
+MonsterAI.casualKillFactor = 0.2
+MonsterAI.casualDyingFactor = 0.6
+MonsterAI.casualKillMargin = 2
+--Squad assignment costs (lower is better; each squad-mate already on a target
+--adds 10000, at most 3 per target, 6 for two-strike minions). A Winded hero
+--(Stamina at or below half) costs more than any pile-up, so minions stack on
+--a hero who is not Winded rather than hit one who is. A hit that would drop a
+--hero to dying costs more than that, and one that could kill more still.
+--None forbids the hit when nothing else is left.
+MonsterAI.casualSquadWindedPenalty = 100000
+MonsterAI.casualSquadDyingPenalty = 1000000
+MonsterAI.casualSquadKillPenalty = 10000000
+
+--Tier weights for an average roll: tier 2 is the most common result.
+local g_casualTierWeights = {0.3, 0.45, 0.25}
+local g_casualCharacteristicLetters = {M = "mgt", A = "agl", R = "rea", I = "inu", P = "prs"}
+
+--- True when Casual Mode is in force (an EotW game or authoring test on
+--- Casual). EncounterOfTheWeek loads after this mod, so look it up when asked.
+--- @return boolean
+function MonsterAI.CasualInForce()
+    local eotw = rawget(_G, "EncounterOfTheWeekGame")
+    local result = false
+    if eotw ~= nil then
+        pcall(function()
+            result = eotw.CasualInForce ~= nil and eotw.CasualInForce() == true
+        end)
+    end
+    return result
+end
+
+--- True when this attacker spares heroes: Casual is in force and it is a
+--- monster (not a hero, nor a hero the Hero AI plays). Casual is read once
+--- per MonsterAI (one turn).
+--- @param token CharacterToken
+--- @return boolean
+function MonsterAI:CasualSparesHeroes(token)
+    local inForce = self:try_get("_tmp_casualInForce")
+    if inForce == nil then
+        inForce = MonsterAI.CasualInForce()
+        self._tmp_casualInForce = inForce
+    end
+    if not inForce or token == nil or token.properties == nil or MonsterAI.IsAIHero(token) then
+        return false
+    end
+    local isHero = false
+    pcall(function() isHero = token.properties:IsHero() end)
+    return not isHero
+end
+
+--Damage a tier text deals: "7 damage", "5 fire damage; M<1 bleeding",
+--"push 2; 4 damage", "2 + M damage" (the best characteristic named is added).
+--nil when the text deals no damage.
+local function CasualTierDamage(props, text)
+    if type(text) ~= "string" then
+        return nil
+    end
+    local damagePart = string.match(text, "^(.-)damage")
+    if damagePart == nil then
+        return nil
+    end
+    --only the clause that deals the damage ("push 2; 5 damage").
+    damagePart = string.match(damagePart, "([^;]*)$") or damagePart
+    local total = nil
+    for number in string.gmatch(damagePart, "%d+") do
+        total = (total or 0) + (tonumber(number) or 0)
+    end
+    local best = nil
+    for letter in string.gmatch(damagePart, "%f[%a](%u)%f[%A]") do
+        local attrid = g_casualCharacteristicLetters[letter]
+        if attrid ~= nil then
+            local value = nil
+            pcall(function() value = props:GetAttribute(attrid):Modifier() end)
+            if type(value) == "number" and (best == nil or value > best) then
+                best = value
+            end
+        end
+    end
+    if total == nil and best == nil then
+        return nil
+    end
+    return (total or 0) + (best or 0)
+end
+
+--- Damage of one hit of a strike for this caster: {best = tier 3, average =
+--- weighted toward tier 2}. A free strike is its flat free strike damage.
+--- nil when the damage is not known (no damage tiers).
+--- @param casterToken CharacterToken
+--- @param ability ActivatedAbility
+--- @return {best: number, average: number}|nil
+function MonsterAI.CasualStrikeDamage(casterToken, ability)
+    local strike = MonsterAI.StrikeTierDamages(casterToken, ability)
+    if strike == nil then
+        return nil
+    end
+    local best = 0
+    local average = 0
+    for i=1,3 do
+        best = math.max(best, strike.damages[i])
+        average = average + strike.damages[i]*g_casualTierWeights[i]
+    end
+    return {best = best, average = average}
+end
+
+local g_characteristicNames = {might = "mgt", agility = "agl", reason = "rea", intuition = "inu", presence = "prs"}
+
+--- The damage of each tier of a strike for this caster, {d1, d2, d3}, and the
+--- flat bonus its power roll adds to 2d10: the best characteristic its roll
+--- names ("2d10 + Might"), else a plain number ("2d10 + 2"). A free strike
+--- deals its flat free strike damage with no roll (`rolled` false). nil when
+--- the damage is not known (no damage tiers).
+--- @param casterToken CharacterToken
+--- @param ability ActivatedAbility
+--- @return {damages: number[], bonus: number, rolled: boolean}|nil
+function MonsterAI.StrikeTierDamages(casterToken, ability)
+    local props = casterToken.properties
+    if ability.name == "Melee Free Strike" or ability.name == "Ranged Free Strike" then
+        local flat = nil
+        pcall(function() flat = props:OpportunityAttack() end)
+        if type(flat) == "number" and flat > 0 then
+            return {damages = {flat, flat, flat}, bonus = 0, rolled = false}
+        end
+        return nil
+    end
+    local candidates = {ability}
+    local meleeVariation = ability:try_get("meleeVariation")
+    if meleeVariation ~= nil then
+        candidates[#candidates+1] = meleeVariation
+    end
+    for _,candidate in ipairs(candidates) do
+        for _,behavior in ipairs(candidate.behaviors or {}) do
+            if behavior.typeName == "ActivatedAbilityPowerRollBehavior" then
+                local tiers = behavior:try_get("tiers") or {}
+                local damages = {}
+                local any = false
+                for i=1,3 do
+                    damages[i] = CasualTierDamage(props, tiers[i])
+                    any = any or damages[i] ~= nil
+                end
+                if any then
+                    for i=1,3 do
+                        damages[i] = damages[i] or 0
+                    end
+                    local roll = string.lower(tostring(behavior:try_get("roll") or ""))
+                    local bonus = nil
+                    for word in string.gmatch(roll, "%a+") do
+                        local attrid = g_characteristicNames[word]
+                        if attrid ~= nil then
+                            local value = nil
+                            pcall(function() value = props:GetAttribute(attrid):Modifier() end)
+                            if type(value) == "number" and (bonus == nil or value > bonus) then
+                                bonus = value
+                            end
+                        end
+                    end
+                    bonus = bonus or tonumber(string.match(roll, "2d10%s*%+%s*(%d+)")) or 0
+                    return {damages = damages, bonus = bonus, rolled = true}
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--Probability of each tier for 2d10 + bonus with net edges (one edge +2, two
+--or more a tier up; banes likewise). A natural 19 or 20 is always tier 3.
+--The same rule as HeroAI.TierOdds (Hero AI loads after this mod). Memoized.
+local g_tierOdds = {}
+
+--- @param bonus number
+--- @param edges? number net edges (negative for banes)
+--- @return number[] {p1, p2, p3}
+function MonsterAI.PowerRollTierOdds(bonus, edges)
+    edges = math.max(-2, math.min(2, math.floor(edges or 0)))
+    bonus = math.floor(bonus or 0)
+    local key = bonus*10 + edges
+    local cached = g_tierOdds[key]
+    if cached ~= nil then
+        return cached
+    end
+    local counts = {0, 0, 0}
+    local flat = bonus + (edges == 1 and 2 or 0) + (edges == -1 and -2 or 0)
+    for a=1,10 do
+        for b=1,10 do
+            local total = a + b + flat
+            local tier = total <= 11 and 1 or (total <= 16 and 2 or 3)
+            if edges >= 2 then
+                tier = math.min(3, tier + 1)
+            elseif edges <= -2 then
+                tier = math.max(1, tier - 1)
+            end
+            if a + b >= 19 then
+                tier = 3
+            end
+            counts[tier] = counts[tier] + 1
+        end
+    end
+    local result = {counts[1]/100, counts[2]/100, counts[3]/100}
+    g_tierOdds[key] = result
+    return result
+end
+
+--- The chances one hit of a strike sends this hero to dying (from above 0 to
+--- 0 or below, but not dead) and kills it (to its death threshold,
+--- KillThresholdStamina: minus half its max Stamina). extraDamage is added to
+--- every tier (a minion squad's other attackers). 0, 0 for a target that is
+--- not a hero, an ability that is not a strike, or unknown damage. Net edges
+--- are taken as 0: the real ones are not known while planning.
+--- @param casterToken CharacterToken
+--- @param target CharacterToken
+--- @param ability ActivatedAbility
+--- @param extraDamage? number
+--- @return number dyingChance, number killChance
+function MonsterAI.HeroStrikeOdds(casterToken, target, ability, extraDamage)
+    if target == nil or target.isObject or target.properties == nil then
+        return 0, 0
+    end
+    local isHero = false
+    pcall(function() isHero = target.properties:IsHero() end)
+    if not isHero or not MonsterAI.CasualIsStrike(ability) then
+        return 0, 0
+    end
+    local strike = MonsterAI.StrikeTierDamages(casterToken, ability)
+    if strike == nil then
+        return 0, 0
+    end
+    local odds = strike.rolled and MonsterAI.PowerRollTierOdds(strike.bonus, 0) or {0, 0, 1}
+    local props = target.properties
+    local stamina = props:CurrentHitpoints()
+    local temporary = 0
+    pcall(function() temporary = props:TemporaryHitpoints() or 0 end)
+    local killAt = 0
+    pcall(function() killAt = props:KillThresholdStamina() end)
+    local dying, kill = 0, 0
+    for i=1,3 do
+        local after = stamina + temporary - (strike.damages[i] + (extraDamage or 0))
+        if after <= killAt then
+            kill = kill + odds[i]
+        elseif after <= 0 and stamina > 0 then
+            dying = dying + odds[i]
+        end
+    end
+    return dying, kill
+end
+
+--- A strike ability, as Casual Mode counts them: the Strike keyword or a
+--- free strike.
+--- @param ability ActivatedAbility
+--- @return boolean
+function MonsterAI.CasualIsStrike(ability)
+    return ability.name == "Melee Free Strike" or ability.name == "Ranged Free Strike"
+        or ability:HasKeyword("Strike")
+end
+
+--- How much Casual Mode lowers striking this target with this ability: 1 when
+--- safe, casualDyingFactor when the average hit likely drops a hero to dying,
+--- casualKillFactor when the best hit could kill one. extraDamage is added to
+--- the hit (a minion squad's other attackers). The second return names why.
+--- Does not check that Casual is in force: see CasualSparesHeroes.
+--- @param casterToken CharacterToken
+--- @param target CharacterToken
+--- @param ability ActivatedAbility
+--- @param extraDamage? number
+--- @return number factor, string|nil reason
+function MonsterAI.CasualTargetFactor(casterToken, target, ability, extraDamage)
+    if target == nil or target.isObject or target.properties == nil then
+        return 1, nil
+    end
+    local isHero = false
+    pcall(function() isHero = target.properties:IsHero() end)
+    if not isHero or not MonsterAI.CasualIsStrike(ability) then
+        return 1, nil
+    end
+    local damage = MonsterAI.CasualStrikeDamage(casterToken, ability)
+    if damage == nil then
+        return 1, nil
+    end
+    local extra = extraDamage or 0
+    local props = target.properties
+    local stamina = props:CurrentHitpoints()
+    --temporary Stamina is lost first, so it shields the hero.
+    local temporary = 0
+    pcall(function() temporary = props:TemporaryHitpoints() or 0 end)
+    local killAt = 0
+    pcall(function() killAt = props:KillThresholdStamina() end)
+    local best = damage.best + extra + MonsterAI.casualKillMargin
+    if stamina + temporary - best <= killAt then
+        return MonsterAI.casualKillFactor, "could kill"
+    end
+    --a hero already dying passes the dying check.
+    if stamina > 0 and stamina + temporary - (damage.average + extra) <= 0 then
+        return MonsterAI.casualDyingFactor, "would drop to dying"
+    end
+    return 1, nil
+end
+
+--- The edges to add to a strike target so its score (1 + 0.1 per edge) is
+--- multiplied by its Casual factor, and the reason; 0 when unchanged. Minions
+--- are left to the squad planner, which counts the whole squad's damage.
+--- @param token CharacterToken the striker
+--- @param enemy CharacterToken
+--- @param ability ActivatedAbility
+--- @param edges number the target's edges so far
+--- @return number, string|nil
+function MonsterAI:CasualTargetEdges(token, enemy, ability, edges)
+    --known to be off this turn (CasualSparesHeroes caches it): skip the memo.
+    if token.properties.minion or self:try_get("_tmp_casualInForce") == false then
+        return 0, nil
+    end
+    --asked per square and enemy; the answer holds until the AI acts.
+    local memo = self:PlanningMemo()
+    local cache = memo.casualFactors
+    if cache == nil then
+        cache = {}
+        memo.casualFactors = cache
+    end
+    local byAbility = cache[ability]
+    if byAbility == nil then
+        byAbility = {}
+        cache[ability] = byAbility
+    end
+    local key = token.charid .. ">" .. enemy.charid
+    local entry = byAbility[key]
+    if entry == nil then
+        entry = {factor = 1}
+        if self:CasualSparesHeroes(token) then
+            entry.factor, entry.reason = MonsterAI.CasualTargetFactor(token, enemy, ability)
+        end
+        byAbility[key] = entry
+    end
+    local factor, reason = entry.factor, entry.reason
+    local value = 1 + 0.1*edges
+    if factor >= 1 or value <= 0 then
+        return 0, nil
+    end
+    return 10*(factor*value - 1) - edges, reason
+end
+
+--- The heroes and other creatures a move's plan strikes, each with the ability
+--- that strikes it: the strike planner's choice from the move's square
+--- (strikePlans), and the scoring info's own targets/target (with its ability,
+--- or the move's first). A list of {ability, target}.
+--- @param abilities ActivatedAbility[] the move's abilities
+--- @param scoringInfo table
+--- @param strikePlans table|nil ability -> loc string -> target entries
+--- @return {ability: ActivatedAbility, target: CharacterToken}[]
+local function PlannedStrikeTargets(abilities, scoringInfo, strikePlans)
+    local result = {}
+    local function Add(ability, entry)
+        --an entry is a token or a {token = ...} target entry.
+        local target = entry
+        if type(entry) == "table" and entry.token ~= nil then
+            target = entry.token
+        end
+        if ability ~= nil and target ~= nil and target.properties ~= nil then
+            result[#result+1] = {ability = ability, target = target}
+        end
+    end
+    local function AddList(ability, list)
+        if type(list) == "table" and list.token == nil then
+            for _,entry in ipairs(list) do
+                Add(ability, entry)
+            end
+        elseif list ~= nil then
+            Add(ability, list)
+        end
+    end
+
+    local loc = scoringInfo.loc
+    for ability,byLoc in pairs(strikePlans or {}) do
+        if loc ~= nil then
+            AddList(ability, byLoc[loc.str])
+        else
+            --no square named: count it only when the planner found just one.
+            local only, count = nil, 0
+            for _,targets in pairs(byLoc) do
+                only, count = targets, count + 1
+            end
+            if count == 1 then
+                AddList(ability, only)
+            end
+        end
+    end
+    local ability = scoringInfo.ability
+    if type(ability) ~= "table" then
+        ability = abilities[1]
+    end
+    AddList(ability, scoringInfo.targets)
+    AddList(ability, scoringInfo.target)
+    return result
+end
+
+--A copy of a move's scoring info with a new score, since a score function
+--may hand back a table it keeps.
+local function RescoredInfo(scoringInfo, score)
+    local result = {}
+    for key,value in pairs(scoringInfo) do
+        result[key] = value
+    end
+    result.score = score
+    return result
+end
+
+--- A registered move's scoring info after Casual Mode: when its plan strikes a
+--- hero the strike could kill or drop to dying (PlannedStrikeTargets), the
+--- score is multiplied by the worst target's factor. Returns the info, or a
+--- changed copy.
+--- @param token CharacterToken
+--- @param abilities ActivatedAbility[] the move's abilities
+--- @param scoringInfo table
+--- @param strikePlans table|nil ability -> loc string -> target entries
+--- @return table
+function MonsterAI:CasualMoveScore(token, abilities, scoringInfo, strikePlans)
+    if not self:CasualSparesHeroes(token) then
+        return scoringInfo
+    end
+    local worst, worstReason, worstTarget = 1, nil, nil
+    for _,planned in ipairs(PlannedStrikeTargets(abilities, scoringInfo, strikePlans)) do
+        local factor, reason = MonsterAI.CasualTargetFactor(token, planned.target, planned.ability)
+        if factor < worst then
+            worst, worstReason, worstTarget = factor, reason, planned.target
+        end
+    end
+    if worst >= 1 then
+        return scoringInfo
+    end
+    local result = RescoredInfo(scoringInfo, scoringInfo.score*worst)
+    result.casualFactor = worst
+    self:LogDecision("CASUAL SPARE", {
+        ability = self.AbilitiesLogName(abilities),
+        targets = self.TargetsLogName({{token = worstTarget}}),
+        score = result.score,
+        reason = string.format("strike %s a hero: score x%.2f", worstReason, worst),
+    })
+    return result
+end
+
+--- A synthesized (generic AI) strike plan's score after Casual Mode, as
+--- CasualMoveScore does for registered moves.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param plan table its targets are {token=...} entries
+--- @return number
+function MonsterAI:CasualSynthesizedScore(token, ability, plan)
+    if type(plan.targets) ~= "table" or #plan.targets == 0 then
+        return plan.score
+    end
+    local info = self:CasualMoveScore(token, {ability},
+        {score = plan.score, ability = ability, targets = plan.targets}, nil)
+    return info.score
+end
+
+--- The extra assignment cost Casual Mode puts on a minion striking this hero
+--- as one of a squad, where `assigned` squad-mates already strike it (each
+--- adds its free strike damage to the hit): the volley could kill it, would
+--- drop it to dying, or it is Winded. 0 when none, and the reason.
+--- @param memberToken CharacterToken
+--- @param ability ActivatedAbility
+--- @param target CharacterToken
+--- @param assigned number
+--- @return number, string|nil
+function MonsterAI.CasualSquadPenalty(memberToken, ability, target, assigned)
+    local extra = 0
+    if assigned > 0 then
+        local freeStrike = 0
+        pcall(function() freeStrike = memberToken.properties:OpportunityAttack() or 0 end)
+        extra = freeStrike*assigned
+    end
+    local factor, reason = MonsterAI.CasualTargetFactor(memberToken, target, ability, extra)
+    if factor <= MonsterAI.casualKillFactor then
+        return MonsterAI.casualSquadKillPenalty, reason
+    elseif factor < 1 then
+        return MonsterAI.casualSquadDyingPenalty, reason
+    end
+    local windedHero = false
+    if target ~= nil and not target.isObject and target.properties ~= nil and MonsterAI.CasualIsStrike(ability) then
+        pcall(function() windedHero = target.properties:IsHero() and target.properties:IsWinded() end)
+    end
+    if windedHero then
+        return MonsterAI.casualSquadWindedPenalty, "hits a Winded hero"
+    end
+    return 0, nil
+end
+
+--Deadly Mode: monsters go for the kill ---------------------------------------
+--In an Encounter of the Week game on Deadly (where a fallen hero is buried), a
+--monster weighs each strike by its real chance to send a hero to dying or to
+--kill one (HeroStrikeOdds: 2d10 + the roll bonus, tier by tier). For each hero
+--struck it adds deadlyDyingBonus x the dying chance + deadlyKillBonus x the
+--kill chance:
+--  * to the target's value (FindValidTargetsOfStrike, as edges), so every
+--    planner and band ranking goes for the hero most likely to fall;
+--  * to a registered or synthesized move's score (DeadlyMoveScore). Moves
+--    score about 0.2 to 3, so a sure kill (+4) beats any move that kills no
+--    one, and a sure drop to dying (+1.5) beats most moves that drop no one;
+--  * to a minion squad's choice, as the chance this minion's share of the
+--    volley adds (DeadlySquadBonus), so a squad piles onto a hero it can drop.
+--Bully is on as well (the EotW behavior source), leaning toward hurt heroes.
+MonsterAI.deadlyDyingBonus = 1.5
+MonsterAI.deadlyKillBonus = 4
+--Squad assignment costs are lower-is-better and each squad-mate already on a
+--target adds 10000: a minion that takes the volley from no chance to a sure
+--drop (or kill) outweighs doubling up.
+MonsterAI.deadlySquadDyingBonus = 20000
+MonsterAI.deadlySquadKillBonus = 50000
+
+--- True when Deadly Mode is in force (an EotW game or authoring test on
+--- Deadly). EncounterOfTheWeek loads after this mod, so look it up when asked.
+--- @return boolean
+function MonsterAI.DeadlyInForce()
+    local eotw = rawget(_G, "EncounterOfTheWeekGame")
+    local result = false
+    if eotw ~= nil then
+        pcall(function()
+            result = eotw.DeadlyInForce ~= nil and eotw.DeadlyInForce() == true
+        end)
+    end
+    return result
+end
+
+--- True when this attacker goes for the kill: Deadly is in force and it is a
+--- monster (not a hero, nor a hero the Hero AI plays). Deadly is read once per
+--- MonsterAI (one turn).
+--- @param token CharacterToken
+--- @return boolean
+function MonsterAI:DeadlySeeksKills(token)
+    local inForce = self:try_get("_tmp_deadlyInForce")
+    if inForce == nil then
+        inForce = MonsterAI.DeadlyInForce()
+        self._tmp_deadlyInForce = inForce
+    end
+    if not inForce or token == nil or token.properties == nil or MonsterAI.IsAIHero(token) then
+        return false
+    end
+    local isHero = false
+    pcall(function() isHero = token.properties:IsHero() end)
+    return not isHero
+end
+
+--- What striking this hero is worth to Deadly Mode: deadlyDyingBonus x the
+--- dying chance + deadlyKillBonus x the kill chance (0 for anything else),
+--- then both chances.
+--- @param casterToken CharacterToken
+--- @param target CharacterToken
+--- @param ability ActivatedAbility
+--- @param extraDamage? number
+--- @return number bonus, number dyingChance, number killChance
+function MonsterAI.DeadlyStrikeBonus(casterToken, target, ability, extraDamage)
+    local dying, kill = MonsterAI.HeroStrikeOdds(casterToken, target, ability, extraDamage)
+    return MonsterAI.deadlyDyingBonus*dying + MonsterAI.deadlyKillBonus*kill, dying, kill
+end
+
+--"dying 45% kill 10%", for the logs.
+local function DeadlyChancesLogName(dying, kill)
+    return string.format("dying %d%% kill %d%%", math.floor(dying*100 + 0.5), math.floor(kill*100 + 0.5))
+end
+
+--- The edges to add to a strike target for Deadly Mode (10 per point of
+--- DeadlyStrikeBonus, as a target is worth 1 + 0.1 per edge), and the reason;
+--- 0 when the strike cannot drop or kill it. Minions are left to the squad
+--- planner, which counts the whole volley.
+--- @param token CharacterToken the striker
+--- @param enemy CharacterToken
+--- @param ability ActivatedAbility
+--- @return number, string|nil
+function MonsterAI:DeadlyTargetEdges(token, enemy, ability)
+    --known to be off this turn (DeadlySeeksKills caches it): skip the memo.
+    if token.properties.minion or self:try_get("_tmp_deadlyInForce") == false then
+        return 0, nil
+    end
+    --asked per square and enemy; the answer holds until the AI acts.
+    local memo = self:PlanningMemo()
+    local cache = memo.deadlyBonuses
+    if cache == nil then
+        cache = {}
+        memo.deadlyBonuses = cache
+    end
+    local byAbility = cache[ability]
+    if byAbility == nil then
+        byAbility = {}
+        cache[ability] = byAbility
+    end
+    local key = token.charid .. ">" .. enemy.charid
+    local entry = byAbility[key]
+    if entry == nil then
+        entry = {edges = 0}
+        if self:DeadlySeeksKills(token) then
+            local bonus, dying, kill = MonsterAI.DeadlyStrikeBonus(token, enemy, ability)
+            if bonus > 0 then
+                entry.edges = 10*bonus
+                entry.reason = DeadlyChancesLogName(dying, kill)
+            end
+        end
+        byAbility[key] = entry
+    end
+    return entry.edges, entry.reason
+end
+
+--- A registered move's scoring info after Deadly Mode: for each hero its plan
+--- strikes (PlannedStrikeTargets; a hero struck twice counts once, at its
+--- best), DeadlyStrikeBonus is added to the score. Only a move that already
+--- scores above 0. Returns the info, or a changed copy (deadlyBonus).
+--- @param token CharacterToken
+--- @param abilities ActivatedAbility[] the move's abilities
+--- @param scoringInfo table
+--- @param strikePlans table|nil ability -> loc string -> target entries
+--- @return table
+function MonsterAI:DeadlyMoveScore(token, abilities, scoringInfo, strikePlans)
+    if scoringInfo.score <= 0 or not self:DeadlySeeksKills(token) then
+        return scoringInfo
+    end
+    local byTarget = {}
+    local order = {}
+    for _,planned in ipairs(PlannedStrikeTargets(abilities, scoringInfo, strikePlans)) do
+        local bonus, dying, kill = MonsterAI.DeadlyStrikeBonus(token, planned.target, planned.ability)
+        if bonus > 0 then
+            local key = planned.target.charid
+            local best = byTarget[key]
+            if best == nil then
+                order[#order+1] = key
+            end
+            if best == nil or bonus > best.bonus then
+                byTarget[key] = {bonus = bonus, dying = dying, kill = kill, target = planned.target}
+            end
+        end
+    end
+    if #order == 0 then
+        return scoringInfo
+    end
+    local total = 0
+    local targets, chances = {}, {}
+    for _,key in ipairs(order) do
+        local best = byTarget[key]
+        total = total + best.bonus
+        targets[#targets+1] = {token = best.target}
+        chances[#chances+1] = DeadlyChancesLogName(best.dying, best.kill)
+    end
+    local result = RescoredInfo(scoringInfo, scoringInfo.score + total)
+    result.deadlyBonus = total
+    self:LogDecision("DEADLY KILL SEEK", {
+        ability = self.AbilitiesLogName(abilities),
+        targets = self.TargetsLogName(targets),
+        score = result.score,
+        reason = string.format("%s: score +%.2f", table.concat(chances, ", "), total),
+    })
+    return result
+end
+
+--- A synthesized (generic AI) strike plan's score after Deadly Mode, as
+--- DeadlyMoveScore does for registered moves.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param plan table its targets are {token=...} entries
+--- @return number
+function MonsterAI:DeadlySynthesizedScore(token, ability, plan)
+    if type(plan.targets) ~= "table" or #plan.targets == 0 then
+        return plan.score
+    end
+    local info = self:DeadlyMoveScore(token, {ability},
+        {score = plan.score, ability = ability, targets = plan.targets}, nil)
+    return info.score
+end
+
+--- True when Deadly Mode may lift this move's score above its maxScore (it
+--- uses a strike), so the "cannot beat the best" shortcut must not skip it.
+--- @param token CharacterToken
+--- @param abilities ActivatedAbility[]
+--- @return boolean
+function MonsterAI:DeadlyMayRaise(token, abilities)
+    if not self:DeadlySeeksKills(token) then
+        return false
+    end
+    for _,ability in ipairs(abilities) do
+        if MonsterAI.CasualIsStrike(ability) then
+            return true
+        end
+    end
+    return false
+end
+
+--- How much Deadly Mode lowers a minion's cost of striking this hero as one
+--- of a squad, where `assigned` squad-mates already strike it: the dying and
+--- kill chance this minion's free strike damage adds to the volley (the
+--- rules add one free strike per extra attacker to the one roll). 0 when it
+--- adds none, and the chances with it.
+--- @param memberToken CharacterToken
+--- @param ability ActivatedAbility
+--- @param target CharacterToken
+--- @param assigned number
+--- @return number, string|nil
+function MonsterAI.DeadlySquadBonus(memberToken, ability, target, assigned)
+    local freeStrike = 0
+    pcall(function() freeStrike = memberToken.properties:OpportunityAttack() or 0 end)
+    local function Odds(attackers)
+        if attackers <= 0 then
+            return 0, 0
+        end
+        return MonsterAI.HeroStrikeOdds(memberToken, target, ability, freeStrike*(attackers - 1))
+    end
+    local dyingBefore, killBefore = Odds(assigned)
+    local dying, kill = Odds(assigned + 1)
+    local bonus = MonsterAI.deadlySquadDyingBonus*(dying - dyingBefore)
+        + MonsterAI.deadlySquadKillBonus*(kill - killBefore)
+    if bonus <= 0 then
+        return 0, nil
+    end
+    return bonus, "volley " .. DeadlyChancesLogName(dying, kill)
 end
 
 --- Plan a strike that cares where it is made from (a pull wants the target
@@ -8897,6 +9680,10 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
                         and maliceCost > 0 and (plan.enemies or 0) < 2) then
                         plan.score = self:SynthesizedPlanScore(token, ability, profile, plan,
                             ScoreSynthesizedAbilityPlan(token, ability, profile, plan))*weight
+                        if profile.targetType == "target" then
+                            plan.score = self:CasualSynthesizedScore(token, ability, plan)
+                            plan.score = self:DeadlySynthesizedScore(token, ability, plan)
+                        end
                         plan.ability = ability
                         plan.profile = profile
                         self:LogMove(token.properties:try_get("monster_type", ""), moveid, string.format(
@@ -11660,7 +12447,9 @@ function MonsterAI:FindAndExecuteMove()
             end
 
             --A move only replaces the best when it scores strictly higher.
-            if matchesMonster and move.maxScore ~= nil and move.maxScore*weight <= bestScore.score then
+            --Deadly Mode can lift a strike above its maxScore, so it is scored.
+            if matchesMonster and move.maxScore ~= nil and move.maxScore*weight <= bestScore.score
+                and not self:DeadlyMayRaise(token, usingAbilities) then
                 ProfCount("moves skipped: cannot beat best")
                 self:SetMoveLogContext(token, move)
                 self:LogDecision("MOVE SKIPPED", {
@@ -11695,6 +12484,8 @@ function MonsterAI:FindAndExecuteMove()
                 end
                 if ok and type(score) == "table" and type(score.score) == "number" then
                     score = self:AdjustMoveScore(token, move, usingAbilities, score)
+                    score = self:CasualMoveScore(token, usingAbilities, score, strikePlans)
+                    score = self:DeadlyMoveScore(token, usingAbilities, score, strikePlans)
                 end
                 if not ok then
                     failedMoves[moveid] = true
@@ -12177,7 +12968,19 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
     self._tmp_planningMemo = nil
     if self:try_get("_tmp_moveFailure") ~= nil then return false end
 
-    if not ability:CanAfford(casterToken) then
+    --A planning view of one mode (HeroAI.ExpandModes) casts as its source
+    --ability in that mode.
+    local modeSource = ability:try_get("_tmp_aiModeSource")
+    if modeSource ~= nil then
+        local mode = ability._tmp_aiMode
+        options = options or {}
+        options.symbols = options.symbols or {}
+        options.symbols.mode = mode
+        ability = modeSource:SwitchModes(mode)
+    end
+    local castMode = options ~= nil and options.symbols ~= nil and tonumber(options.symbols.mode) or nil
+
+    if not ability:CanAfford(casterToken, {mode = castMode}) then
         self:LogDecision("ABILITY CAST REJECTED", {
             actor = self.TokenLogName(casterToken),
             actorId = casterToken ~= nil and casterToken.charid or nil,

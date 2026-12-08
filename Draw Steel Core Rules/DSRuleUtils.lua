@@ -14,6 +14,23 @@ local g_blockLoESymbol = string.lower((string.gsub(g_blockLoEAttribute, "%s+", "
 local g_blockLoEAuraAttribute = "Block Enemy Line of Effect Aura"
 local g_blockLoEAuraSymbol = string.lower((string.gsub(g_blockLoEAuraAttribute, "%s+", "")))
 
+--Outside-only blocks ("blocks line of effect for enemies outside of it"): Achur'Ghan's
+--Umbral Ink, Throan II's Shadow Dance. Enemies standing outside the area can't draw line
+--of effect into or through it; enemies already inside see out, and the owner is not exempt.
+--Two ways to make one:
+-- * a radius round a creature: the "Block Outside Enemy Line of Effect Aura" attribute = N
+--   (squares within N of the creature's footprint, following it as it moves);
+-- * a fixed area: an ability-made aura whose definition has blocksOutsideEnemyLineOfEffect =
+--   true; its own squares block, for enemies of the creature that cast it.
+local g_blockOutsideLoEAttribute = "Block Outside Enemy Line of Effect Aura"
+local g_blockOutsideLoESymbol = string.lower((string.gsub(g_blockOutsideLoEAttribute, "%s+", "")))
+
+--Hidden from some creatures only (RuleUtils.LimitedHiddenExcludes): the Hidden condition,
+--the hider's "Hidden From Some Creatures" effect and the observers' "Lost Sight" effect.
+local g_hiddenConditionId = "31daf7f6-f77c-4f73-8eab-43e2d0f123c0"
+local g_limitedHiddenEffectId = "179f96ab-59e2-4c37-b889-7067fc0a1073"
+local g_lostSightEffectId = "9115d188-9bfc-42ba-928e-1230745a7da0"
+
 --Rays are cast from points this far inside a square's corners rather than the corners
 --themselves, so a ray can never slip along the seam between two adjacent blockers.
 local g_sampleInset = 0.3
@@ -90,10 +107,37 @@ end
 local g_blockersFrame = nil
 local g_blockersByFloor = {}
 
+--- The squares of a creature's ability-made auras that block line of effect only from
+--- outside (blocksOutsideEnemyLineOfEffect), on one floor. Each entry is one aura: its
+--- squares as a "x,y" set and as a list.
+--- @param tok CharacterToken
+--- @param floorIndex number
+--- @return nil|{set: table<string, boolean>, locs: Loc[]}[]
+local function OutsideBlockingAuraAreas(tok, floorIndex)
+    local result = nil
+    for _,auraInstance in ipairs(tok.properties:try_get("auras", {})) do
+        local def = auraInstance:try_get("aura")
+        if def ~= nil and def:try_get("blocksOutsideEnemyLineOfEffect", false) == true then
+            local area = auraInstance:GetArea()
+            local locs = area ~= nil and area.locations or nil
+            if locs ~= nil and #locs > 0 and locs[1].floor == floorIndex then
+                local set = {}
+                for _,loc in ipairs(locs) do
+                    set[string.format("%d,%d", loc.x, loc.y)] = true
+                end
+                result = result or {}
+                result[#result+1] = {set = set, locs = locs}
+            end
+        end
+    end
+    return result
+end
+
 --- The creatures on a floor that block their enemies' line of effect, with their own body
---- ("Block Enemy Line of Effect") or an aura ("Block Enemy Line of Effect Aura").
+--- ("Block Enemy Line of Effect"), an aura ("Block Enemy Line of Effect Aura"), or an
+--- outside-only area (see g_blockOutsideLoEAttribute).
 --- @param floorIndex nil|number
---- @return {token: CharacterToken, blocksWithBody: boolean, auraRadius: number}[]
+--- @return {token: CharacterToken, blocksWithBody: boolean, auraRadius: number, outsideRadius: number, outsideAreas: nil|{set: table<string, boolean>, locs: Loc[]}[]}[]
 local function BlockersOnFloor(floorIndex)
     --no floor, nothing on it to block (and nil can't be a cache key).
     if floorIndex == nil then
@@ -114,22 +158,29 @@ local function BlockersOnFloor(floorIndex)
     blockers = {}
     g_blockersByFloor[floorIndex] = blockers
 
-    --inert in games whose data doesn't define either attribute at all.
+    --the attributes are skipped in games whose data doesn't define them. Outside-only aura
+    --areas need no attribute; they are found on the creatures' stored auras.
     local haveBlock = CustomAttribute.attributeInfoByLookupSymbol[g_blockLoESymbol] ~= nil
     local haveAura = CustomAttribute.attributeInfoByLookupSymbol[g_blockLoEAuraSymbol] ~= nil
-    if not haveBlock and not haveAura then
-        return blockers
-    end
+    local haveOutside = CustomAttribute.attributeInfoByLookupSymbol[g_blockOutsideLoESymbol] ~= nil
 
     for _,tok in ipairs(dmhub.allTokens) do
-        if tok.valid and tok.properties ~= nil and tok.floorIndex == floorIndex then
-            local body = haveBlock and tok.properties:CalculateNamedCustomAttribute(g_blockLoEAttribute) or 0
-            local radius = haveAura and tok.properties:CalculateNamedCustomAttribute(g_blockLoEAuraAttribute) or 0
+        if tok.valid and tok.properties ~= nil then
+            local body, radius, outsideRadius = 0, 0, 0
+            --a placed area stays where it was cast, even if its caster has left the floor.
+            if tok.floorIndex == floorIndex then
+                body = haveBlock and tok.properties:CalculateNamedCustomAttribute(g_blockLoEAttribute) or 0
+                radius = haveAura and tok.properties:CalculateNamedCustomAttribute(g_blockLoEAuraAttribute) or 0
+                outsideRadius = haveOutside and tok.properties:CalculateNamedCustomAttribute(g_blockOutsideLoEAttribute) or 0
+            end
             if type(body) ~= "number" then body = 0 end
             if type(radius) ~= "number" then radius = 0 end
+            if type(outsideRadius) ~= "number" then outsideRadius = 0 end
             radius = math.max(0, math.floor(radius))
-            if body > 0 or radius > 0 then
-                blockers[#blockers+1] = {token = tok, blocksWithBody = body > 0, auraRadius = radius}
+            outsideRadius = math.max(0, math.floor(outsideRadius))
+            local outsideAreas = OutsideBlockingAuraAreas(tok, floorIndex)
+            if body > 0 or radius > 0 or outsideRadius > 0 or outsideAreas ~= nil then
+                blockers[#blockers+1] = {token = tok, blocksWithBody = body > 0, auraRadius = radius, outsideRadius = outsideRadius, outsideAreas = outsideAreas}
             end
         end
     end
@@ -317,6 +368,62 @@ RuleUtils = {
             end
         end
 
+        --Outside-only blocks: a source standing inside the area is not blocked, and the
+        --owner gets no exemption (an enemy outside can't target it either). "Inside" is
+        --where the creature itself stands, not an area's origin: from outside it can't
+        --centre an area in there, from inside it can place one anywhere it could see.
+        local casterLocs = sourceToken.locsOccupying or {}
+        local function sourceInside(x0, y0, x1, y1)
+            for _,loc in ipairs(casterLocs) do
+                if loc.x >= x0 and loc.x + 1 <= x1 and loc.y >= y0 and loc.y + 1 <= y1 then
+                    return true
+                end
+            end
+            return false
+        end
+
+        for _,entry in ipairs(blockers) do
+            local tok = entry.token
+            if tok.valid and tok.charid ~= sourceToken.charid and (entry.outsideRadius > 0 or entry.outsideAreas ~= nil) and not tok:IsFriend(sourceToken) then
+                if entry.outsideRadius > 0 and tok.floorIndex == floorIndex then
+                    local x0, y0, x1, y1
+                    for _,loc in ipairs(tok.locsOccupying) do
+                        if x0 == nil or loc.x < x0 then x0 = loc.x end
+                        if y0 == nil or loc.y < y0 then y0 = loc.y end
+                        if x1 == nil or loc.x + 1 > x1 then x1 = loc.x + 1 end
+                        if y1 == nil or loc.y + 1 > y1 then y1 = loc.y + 1 end
+                    end
+                    if x0 ~= nil and y0 ~= nil and x1 ~= nil and y1 ~= nil then
+                        local r = entry.outsideRadius
+                        x0, y0, x1, y1 = x0 - r, y0 - r, x1 + r, y1 + r
+                        if (not sourceInside(x0, y0, x1, y1)) and x0 < maxx + 1 and x1 > minx and y0 < maxy + 1 and y1 > miny then
+                            rects = rects or {}
+                            rects[#rects+1] = {x0 = x0, y0 = y0, x1 = x1, y1 = y1, token = tok}
+                        end
+                    end
+                end
+
+                for _,area in ipairs(entry.outsideAreas or {}) do
+                    local inside = false
+                    for _,loc in ipairs(casterLocs) do
+                        if area.set[string.format("%d,%d", loc.x, loc.y)] then
+                            inside = true
+                            break
+                        end
+                    end
+                    if not inside then
+                        --one rectangle per square of the area, so any shape works.
+                        for _,loc in ipairs(area.locs) do
+                            if loc.x < maxx + 1 and loc.x + 1 > minx and loc.y < maxy + 1 and loc.y + 1 > miny then
+                                rects = rects or {}
+                                rects[#rects+1] = {x0 = loc.x, y0 = loc.y, x1 = loc.x + 1, y1 = loc.y + 1, token = tok}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
         if rects == nil then
             return nil
         end
@@ -498,6 +605,11 @@ RuleUtils = {
     SeesPastHidden = function(viewerToken, targetToken)
         if viewerToken == nil or targetToken == nil or viewerToken.properties == nil then return false end
 
+        --"Undetectable" (Shash'vorten's Stealthsuit) beats senses that find hidden creatures.
+        if targetToken.properties ~= nil and (targetToken.properties:CalculateNamedCustomAttribute("Undetectable") or 0) > 0 then
+            return false
+        end
+
         local ignoreRange = viewerToken.properties:CalculateNamedCustomAttribute("Ignore Hidden Within Range") or 0
         if ignoreRange > 0 then
             local heightGap = RuleUtils.VerticalGapInTiles(viewerToken, targetToken) * dmhub.unitsPerSquare
@@ -506,7 +618,73 @@ RuleUtils = {
             end
         end
 
+        if RuleUtils.LimitedHiddenExcludes(viewerToken, targetToken) then
+            return true
+        end
+
         return RuleUtils.WallMeldSeesTarget(viewerToken, targetToken)
+    end,
+
+    --- The hider's "Hidden From Some Creatures" effect instance when that is its only source
+    --- of Hidden, else nil. See LimitedHiddenExcludes.
+    --- @param targetToken CharacterToken
+    --- @return nil|CharacterOngoingEffectInstance
+    LimitedHiddenEffect = function(targetToken)
+        if targetToken == nil or targetToken.properties == nil then
+            return nil
+        end
+        local target = targetToken.properties
+        local inflicted = target:try_get("inflictedConditions")
+        if inflicted ~= nil and inflicted[g_hiddenConditionId] ~= nil then
+            return nil
+        end
+
+        local effectsTable = GetTableCached("characterOngoingEffects")
+        local limited = nil
+        for _, instance in ipairs(target:ActiveOngoingEffects()) do
+            if instance.ongoingEffectid == g_limitedHiddenEffectId then
+                limited = instance
+            else
+                local info = effectsTable[instance.ongoingEffectid]
+                if info ~= nil and info.condition == g_hiddenConditionId then
+                    return nil
+                end
+            end
+        end
+        return limited
+    end,
+
+    --- Hidden from some creatures only (Slarg Neckslicer's Bloody Vapors). The hider gets the
+    --- "Hidden From Some Creatures" effect, which carries the Hidden condition, and each creature
+    --- it hides from gets "Lost Sight" with the hider as caster, applied in the same cast.
+    --- True when targetToken's only Hidden is that limited kind and viewerToken has no Lost
+    --- Sight from it, so the viewer sees the target. Any other Hidden (a Hide, a direct
+    --- condition) hides from everyone as usual. GoblinScript: Limited Hidden Excludes(creature).
+    --- @param viewerToken CharacterToken
+    --- @param targetToken CharacterToken
+    --- @return boolean
+    LimitedHiddenExcludes = function(viewerToken, targetToken)
+        if viewerToken == nil or viewerToken.properties == nil then
+            return false
+        end
+        local limited = RuleUtils.LimitedHiddenEffect(targetToken)
+        if limited == nil then
+            return false
+        end
+
+        --A Lost Sight left over from an earlier cast must not count: it has to be no older
+        --than the hider's current effect (30 s slack covers the two writes landing apart).
+        local limitedAge = TimestampAgeInSeconds(limited:try_get("timestamp"))
+        for _, instance in ipairs(viewerToken.properties:ActiveOngoingEffects()) do
+            if instance.ongoingEffectid == g_lostSightEffectId then
+                local casterInfo = instance:try_get("casterInfo")
+                if casterInfo ~= nil and casterInfo.tokenid == targetToken.charid
+                    and TimestampAgeInSeconds(instance:try_get("timestamp")) <= limitedAge + 30 then
+                    return false
+                end
+            end
+        end
+        return true
     end,
 
     --Prompt shown when a retarget picker (Goaded, Meat Shield) is limited to the
@@ -781,5 +959,59 @@ GameSystem.RegisterGoblinScriptField{
         end
         --GetPierceWalls is a count; a bare 0 would read as true (pierce).
         return caster:GetLineOfSight(engineLoc, caster.properties:GetPierceWalls() > 0) > 0
+    end,
+}
+
+--Per-square answers for "Cover From Any Enemy" below. The move picker runs the
+--filter for every square in range on each refresh, and each answer raycasts
+--from every enemy, so answers are kept for half a second.
+local g_locCoverCache = {}
+local g_locCoverCacheTime = -1
+
+--"Move only to a square where you'd have cover" (At'ot's Sundown Shot): put
+--"target.Cover From Any Enemy" in a Move/Shift invoke's target filter. The
+--creature using the ability is placed on the square in theory and the creature
+--Cover From Any Enemy test is run there.
+GameSystem.RegisterGoblinScriptField{
+    target = Loc,
+    name = "Cover From Any Enemy",
+    type = "boolean",
+    desc = "True if the creature using the ability would have cover from at least one enemy while standing on this location (or has the Has Cover attribute). False when there is no such creature.",
+    seealso = {"LineOfEffect"},
+    examples = {"target.Cover From Any Enemy"},
+    calculate = function(c)
+        local engineLoc = rawget(c, "_tmp_loc")
+        local casterid = rawget(c, "_tmp_casterid")
+        if engineLoc == nil or casterid == nil then
+            return false
+        end
+        local caster = dmhub.GetTokenById(casterid)
+        if caster == nil or not caster.valid or caster.properties == nil then
+            return false
+        end
+
+        local now = dmhub.Time()
+        if now - g_locCoverCacheTime > 0.5 then
+            g_locCoverCache = {}
+            g_locCoverCacheTime = now
+        end
+        local key = string.format("%s:%d:%d:%s", casterid, engineLoc.x, engineLoc.y, tostring(engineLoc.floor))
+        local cached = g_locCoverCache[key]
+        if cached ~= nil then
+            return cached
+        end
+
+        --The cover result is cached on the creature; keep the real square's answer.
+        local props = caster.properties
+        local savedCache = props:try_get("_tmp_coverFromEnemies")
+        local result = false
+        caster:ExecuteWithTheoreticalLoc(engineLoc, function()
+            local ok, cover = pcall(function() return props:CalculateCoverFromEnemies(true) end)
+            result = ok and cover ~= nil and cover.any == true
+        end)
+        props._tmp_coverFromEnemies = savedCache
+
+        g_locCoverCache[key] = result
+        return result
     end,
 }

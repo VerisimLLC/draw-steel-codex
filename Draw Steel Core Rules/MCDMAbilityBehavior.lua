@@ -365,6 +365,13 @@ local function ExecuteDamage(behavior, ability, casterToken, targetToken, option
         halfCount = count
     end
 
+    --(double) comes from a power-roll modifier's "Double Damage" multiplier.
+    local doubleCount = 0
+    if match.mods then
+        local _, count = string.gsub(match.mods, "double", "")
+        doubleCount = count
+    end
+
     local noDamage = false
     if match.mods then
         local _, count = string.gsub(match.mods, "no damage", "")
@@ -457,6 +464,14 @@ local function ExecuteDamage(behavior, ability, casterToken, targetToken, option
         --prevented amount is measured against the full pre-half damage.
         local damageBeforeHalving = damage
 
+        --Doubled before halving, so double and half together give back the full damage.
+        if doubleCount > 0 then
+            for i = 1, doubleCount do
+                damage = damage * 2
+            end
+            damageBeforeHalving = damage
+        end
+
         if halfCount > 0 then
             for i = 1, halfCount do
                 damage = math.floor(damage/2)
@@ -481,6 +496,9 @@ local function ExecuteDamage(behavior, ability, casterToken, targetToken, option
         end
 
         local damageMessage = string.format("%d %s damage", damage, damageType)
+        if doubleCount > 0 then
+            damageMessage = damageMessage .. " " .. string.trim(string.rep("(double) ", doubleCount))
+        end
         if halfCount > 0 then
             local halfText = string.rep("(half) ", halfCount)
             damageMessage = damageMessage .. " " .. string.trim(halfText)
@@ -624,10 +642,10 @@ local g_rulePatterns = {
     },
     --]]
     {
-        pattern = {"^(?<damage>[0-9 d+-]+)\\s*(?<type>[a-z]+)?\\s?damage(?<mods>(\\s*\\((?:half|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
-            "^(?<damage>[0-9]+)\\s+(?<type>[a-z]+)\\s+damage(?<mods>(\\s*\\((?:half|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
-            "^(?<damage>[0-9]+)\\s*\\+\\s*(?<bonus>[MARIPmarip, ]+ or [MARIPmarip]+)(\\s+(?<type>[a-z]+))?\\s*damage(?<mods>(\\s*\\((?:half|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
-            "^(?<damage>[0-9]+)\\s*\\+\\s*(?<bonus>[MARIPmarip])(?![a-z])(\\s+(?<type>[a-z]+))?\\s*damage(?<mods>(\\s*\\((?:half|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
+        pattern = {"^(?<damage>[0-9 d+-]+)\\s*(?<type>[a-z]+)?\\s?damage(?<mods>(\\s*\\((?:half|double|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
+            "^(?<damage>[0-9]+)\\s+(?<type>[a-z]+)\\s+damage(?<mods>(\\s*\\((?:half|double|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
+            "^(?<damage>[0-9]+)\\s*\\+\\s*(?<bonus>[MARIPmarip, ]+ or [MARIPmarip]+)(\\s+(?<type>[a-z]+))?\\s*damage(?<mods>(\\s*\\((?:half|double|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
+            "^(?<damage>[0-9]+)\\s*\\+\\s*(?<bonus>[MARIPmarip])(?![a-z])(\\s+(?<type>[a-z]+))?\\s*damage(?<mods>(\\s*\\((?:half|double|no damage|added)\\))*)(?<ignoreimmunity>[,;]? ?(this damage )?(ignores?|ignoring) (the targets? )?(damage )?immunit(y|ies))?",
         },
         execute = ExecuteDamage,
         isdamage = true,

@@ -40,6 +40,8 @@ local mod = dmhub.GetModLoading()
 --- @field forcedMoveDamage? number Extra move damage when the creature is force moved in, added to the same damage instance (Archer's Stakes: 2, or 5 when shoved in). Read with try_get.
 --- @field frontEntryOnly? boolean The aura has a front, set by its object's rotation (0 = north): only a creature stepping in from the front side takes its move damage or fires its entry triggers, e.g. Archer's Stakes (AuraInstance:GetFrontEntryOnly; the engine does the check). Read with try_get.
 --- @field hideFromPlayers? boolean If true, only the Director sees this aura in aura-listing UI (chips, action bar). Distinct from AuraInstance.hiddenFromPlayers, which hides a Map Markup zone on the map. Set in data; read with try_get.
+--- @field releaseCondition? string A condition name (e.g. "Restrained") that makes this a one-shot aura: once an onenter trigger leaves the entering creature with that condition, the aura remembers it (AuraInstance.heldCharid) and disappears as soon as that creature no longer has it. Krenzek's Roots of Iron: "A square's chains disappear after a restrained enemy breaks free." Read with try_get.
+--- @field blocksOutsideEnemyLineOfEffect? boolean The caster's enemies standing outside the area have no line of effect into or through it; those inside are unaffected (Throan II's Shadow Dance). Lua only: RuleUtils.LineOfEffectBlocker in DSRuleUtils.lua. Read with try_get.
 Aura = RegisterGameType("Aura", "CharacterFeature")
 
 Aura.TriggerConditions = {
@@ -1366,6 +1368,19 @@ function Aura:GenerateEditor(options)
                 end,
             },
 
+            --Read by RuleUtils.LineOfEffectBlocker (DSRuleUtils.lua), not the engine.
+            gui.Check {
+                styles = ThemeEngine.GetStyles(),
+                halign = "left",
+                text = "Blocks Line of Effect From Outside",
+                tooltip = "Enemies of the caster outside the area have no line of effect into or through it.",
+                value = self:try_get("blocksOutsideEnemyLineOfEffect", false),
+                change = function(element)
+                    self.blocksOutsideEnemyLineOfEffect = element.value
+                    resultPanel:FireEventTree("refreshAura")
+                end,
+            },
+
             gui.Check {
                 styles = ThemeEngine.GetStyles(),
                 halign = "left",
@@ -1659,7 +1674,8 @@ end
 --- @param castingCreature creature The creature that owns the aura.
 --- @param targetToken table|nil Token that entered/exited and triggered the event.
 --- @param addedSymbols nil|table Extra GoblinScript symbols to inject.
-function AuraInstance:FireTriggeredAbility(ability, castingCreature, targetToken, addedSymbols)
+--- @param complete nil|fun() Called once the triggered ability has finished (or did not fire).
+function AuraInstance:FireTriggeredAbility(ability, castingCreature, targetToken, addedSymbols, complete)
     ability = self:PopulateTriggeredAbility(ability)
     local temporaryModifier = self:CreateTemporaryModifier(castingCreature)
     local symbols = self:GetSymbolsForTrigger(castingCreature)
@@ -1671,9 +1687,79 @@ function AuraInstance:FireTriggeredAbility(ability, castingCreature, targetToken
     end
 
     local options = {
-        debugLog = {}
+        debugLog = {},
+        complete = complete,
     }
     ability:Trigger(temporaryModifier, castingCreature, symbols, targetToken, nil, options)
+end
+
+--One-shot auras (releaseCondition, see the Aura fields): the aura holds the creature its
+--trigger left with the condition, and goes once that creature is free of it.
+
+--- The condition this aura holds creatures with, or nil when it is not a one-shot aura.
+--- @return nil|string
+function AuraInstance:ReleaseCondition()
+    local cond = self.aura:try_get("releaseCondition")
+    if cond == nil or cond == "" then
+        return nil
+    end
+    return cond
+end
+
+--- True when this aura held a creature that has since lost the condition (or is gone),
+--- so the aura should disappear.
+--- @return boolean
+function AuraInstance:HoldReleased()
+    local cond = self:ReleaseCondition()
+    local held = self:try_get("heldCharid")
+    if cond == nil or held == nil then
+        return false
+    end
+    local tok = dmhub.GetTokenById(held)
+    if tok == nil or not tok.valid or tok.properties == nil then
+        return true
+    end
+    return not tok.properties:HasNamedCondition(cond)
+end
+
+--- Removes this aura from the creature that cast it (and its map object).
+function AuraInstance:RemoveFromCaster()
+    local casterToken = dmhub.GetTokenById(self:try_get("casterid"))
+    if casterToken == nil or not casterToken.valid or casterToken.properties == nil then
+        return
+    end
+    local guid = self.guid
+    casterToken:ModifyProperties{
+        description = "Remove Aura",
+        execute = function()
+            casterToken.properties:RemoveAura(guid)
+        end,
+    }
+end
+
+--- Called when this aura's onenter trigger has resolved against `c`: if `c` now has the
+--- release condition, the aura holds it from now on. The first creature held wins.
+--- @param c creature
+function AuraInstance:RecordHold(c)
+    local cond = self:ReleaseCondition()
+    if cond == nil or self:try_get("heldCharid") ~= nil or not c:HasNamedCondition(cond) then
+        return
+    end
+    local heldToken = dmhub.LookupToken(c)
+    local casterToken = dmhub.GetTokenById(self:try_get("casterid"))
+    if heldToken == nil or casterToken == nil or not casterToken.valid or casterToken.properties == nil then
+        return
+    end
+    local guid = self.guid
+    casterToken:ModifyProperties{
+        description = "Aura Holds Creature",
+        execute = function()
+            local inst = casterToken.properties:GetAura(guid)
+            if inst ~= nil and inst:try_get("heldCharid") == nil then
+                inst.heldCharid = heldToken.charid
+            end
+        end,
+    }
 end
 
 --"Forced Movement Only" aura triggers are resolved from the engine's own move
@@ -2556,6 +2642,18 @@ ActivatedAbilityAuraBehavior.durationOptions = {
     { id = "persistence", text = "While Persisting" },
 }
 
+--When true, every targeted square (an emptyspace/anyspace ability's targets) gets an aura
+--of its own covering just that square, instead of one aura over the cast's area. Krenzek's
+--Roots of Iron: "Three unoccupied squares", each with chains that vanish separately.
+ActivatedAbilityAuraBehavior.perTargetSquare = false
+
+--Squares to grow the aura by around the targeted squares (an emptyspace/anyspace
+--ability's targets), as one aura over all of them. A creature standing next to a
+--wall is then inside it, so "starts their turn adjacent to the wall" fires as a
+--start-turn trigger (adjacent-only contact never fires those). Cryola X's Icicle
+--Palisade. 0 = off.
+ActivatedAbilityAuraBehavior.expandTargetSquares = 0
+
 --- Removes auras this caster previously placed with this same ability.
 --- Matches on both the ability guid stamped at placement time and the caster id:
 --- the ability guid keeps one aura ability from purging a different one, and the
@@ -2595,6 +2693,20 @@ function ActivatedAbilityAuraBehavior:RemovePreviousAuras(ability, casterToken)
     }
 end
 
+--- The squares an ability targeted (targets carrying a loc and no token), for perTargetSquare.
+--- @param targets table
+--- @return nil|Loc[] nil when no target is a bare square
+local function AuraBehaviorTargetSquares(targets)
+    local result = nil
+    for _, target in ipairs(targets or {}) do
+        if target.token == nil and target.loc ~= nil then
+            result = result or {}
+            result[#result + 1] = target.loc
+        end
+    end
+    return result
+end
+
 --- @param ability ActivatedAbility
 --- @param casterToken CharacterToken
 --- @param targets table
@@ -2618,7 +2730,49 @@ function ActivatedAbilityAuraBehavior:Cast(ability, casterToken, targets, option
         self:RemovePreviousAuras(ability, casterToken)
     end
 
-    if options.targetAreaList ~= nil then
+    local expand = tonumber(self:try_get("expandTargetSquares", 0)) or 0
+    if expand > 0 and AuraBehaviorTargetSquares(targets) ~= nil then
+        --one aura over the targeted squares and every square within `expand` of them.
+        local seen = {}
+        local locs = {}
+        for _, loc in ipairs(AuraBehaviorTargetSquares(targets) or {}) do
+            for dx = -expand, expand do
+                for dy = -expand, expand do
+                    local square = loc:dir(dx, dy)
+                    if not seen[square.str] then
+                        seen[square.str] = true
+                        locs[#locs + 1] = square
+                    end
+                end
+            end
+        end
+        local shape = dmhub.CalculateShape{
+            shape = "locations",
+            locations = locs,
+            locOverride = locs[1],
+            radius = 0,
+            range = 0,
+            checklos = false,
+        }
+        if shape ~= nil then
+            self:CastOnArea(ability, casterToken, targets, options, shape)
+        end
+    elseif self:try_get("perTargetSquare", false) and AuraBehaviorTargetSquares(targets) ~= nil then
+        for _, loc in ipairs(AuraBehaviorTargetSquares(targets) or {}) do
+            local shape = dmhub.CalculateShape{
+                shape = "locations",
+                locations = {loc},
+                locOverride = loc,
+                targetPoint = core.Vector3(loc.x + 0.5, loc.y + 0.5, 0),
+                radius = 0,
+                range = 0,
+                checklos = false,
+            }
+            if shape ~= nil then
+                self:CastOnArea(ability, casterToken, targets, options, shape)
+            end
+        end
+    elseif options.targetAreaList ~= nil then
         --More than one area was supplied (e.g. a movement trail that diagonal
         --steps split into separate pieces). Create one aura over each area.
         for _, area in ipairs(options.targetAreaList) do
@@ -3309,6 +3463,14 @@ function creature:CheckAuraExpiration(eventname)
         end
     end
 
+
+    --one-shot auras whose held creature has broken free.
+    for _, aura in ipairs(auras) do
+        if aura:HoldReleased() then
+            removes = removes or {}
+            removes[#removes + 1] = aura.guid
+        end
+    end
 
     for i = #auras, 1, -1 do
         --Persistence-linked auras are removed only when their persistence ends, never by

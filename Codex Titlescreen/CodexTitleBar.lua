@@ -2814,6 +2814,9 @@ function g_tileIndicator.ZoneRulesFromFlags(kw)
     return lines
 end
 
+--The power roll tiers' labels, in tier order (RulesTooltip, ZoneRulesBlock).
+local g_powerRollTierLabels = {"11 or lower", "12-16", "17+"}
+
 --Builds the overlay menu's hover card: a colored title, a rules text
 --block, and an optional power roll table (bonus + three tier texts).
 ---@param title string
@@ -2857,8 +2860,7 @@ function g_tileIndicator.RulesTooltip(title, color, rulesText, powerRoll)
             tmargin = 8,
             bmargin = 2,
         }
-        local tierLabels = {"11 or lower", "12-16", "17+"}
-        for i,tierLabel in ipairs(tierLabels) do
+        for i,tierLabel in ipairs(g_powerRollTierLabels) do
             local tierText = powerRoll.tiers[i]
             if type(tierText) == "string" and tierText ~= "" then
                 children[#children+1] = gui.Label{
@@ -2889,6 +2891,20 @@ end
 ---@param zoneType {keywordid: string, name: string, color: string|nil, angleRadians: number|nil}
 ---@return Panel|nil
 function g_tileIndicator.ZoneTooltip(zoneType)
+    local rules = g_tileIndicator.ZoneRules(zoneType)
+    if rules == nil then
+        return nil
+    end
+    return g_tileIndicator.RulesTooltip(rules.name, zoneType.color,
+        rules.text or "No special rules.", rules.powerRoll)
+end
+
+--What a zone type does, for the hover card and the inline rules under a row:
+--its name, its rules text (nil when it has none) and its power roll (nil when
+--it makes none). Returns nil when the keyword cannot be found.
+---@param zoneType {keywordid: string, name: string}
+---@return {name: string, text: string|nil, powerRoll: {bonus: number, tiers: string[]}|nil}|nil
+function g_tileIndicator.ZoneRules(zoneType)
     local keywordsTable = dmhub.GetTable("environmentalKeywords") or {}
     local kw = keywordsTable[zoneType.keywordid]
     if kw == nil then
@@ -2904,9 +2920,6 @@ function g_tileIndicator.ZoneTooltip(zoneType)
             paragraphs[#paragraphs+1] = line
         end
     end
-    if #paragraphs == 0 then
-        paragraphs[1] = "No special rules."
-    end
 
     --The power roll the zone makes against creatures entering it or
     --starting their turn there (Lava's Liquid Hot Magma etc.). The
@@ -2917,8 +2930,188 @@ function g_tileIndicator.ZoneTooltip(zoneType)
         powerRoll = { bonus = kw:try_get("powerRollBonus", 0) or 0, tiers = tiers }
     end
 
-    return g_tileIndicator.RulesTooltip(kw.name or zoneType.name, zoneType.color,
-        table.concat(paragraphs, "\n"), powerRoll)
+    return {
+        name = kw.name or zoneType.name,
+        text = cond(#paragraphs > 0, table.concat(paragraphs, "\n"), nil),
+        powerRoll = powerRoll,
+    }
+end
+
+--A zone's rules as small text, indented to sit under its row's name: the
+--rules text, then the power roll and its tiers. nil when the zone has
+--neither (no line saying so: the row alone is enough).
+---@param zoneType {keywordid: string, name: string}
+---@param textColor string|nil nil: the theme's muted text color
+---@return Panel|nil
+function g_tileIndicator.ZoneRulesBlock(zoneType, textColor)
+    local rules = g_tileIndicator.ZoneRules(zoneType)
+    if rules == nil or (rules.text == nil and rules.powerRoll == nil) then
+        return nil
+    end
+
+    local classes = cond(textColor == nil, {"sizeXs", "fgMuted"}, {"sizeXs"})
+    local lines = {}
+    if rules.text ~= nil then
+        lines[#lines+1] = rules.text
+    end
+    if rules.powerRoll ~= nil then
+        lines[#lines+1] = string.format("<b>Power Roll + %d</b>", rules.powerRoll.bonus)
+        for i,tierLabel in ipairs(g_powerRollTierLabels) do
+            local tierText = rules.powerRoll.tiers[i]
+            if type(tierText) == "string" and tierText ~= "" then
+                lines[#lines+1] = string.format("<b>%s:</b> %s", tierLabel, tierText)
+            end
+        end
+    end
+
+    return gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        --past the 14px swatch and the name's 6px margin.
+        lpad = 20,
+        borderBox = true,
+        bmargin = 4,
+        gui.Label{
+            classes = classes,
+            text = table.concat(lines, "\n"),
+            fontSize = 12,
+            color = textColor,
+            width = "100%",
+            height = "auto",
+            textWrap = true,
+        },
+    }
+end
+
+--One row per zone type: a stripe swatch in the type's map color and angle,
+--and a checkbox driving its entry in mapoverlay:shownzones (zone types
+--default hidden; checked = opted in). Used by the map overlay menu and the
+--encounter objective card (CodexTitleBar.CreateZoneRow).
+--options.checkStyle: style for the checkbox (default: the menu's 24px rows).
+--options.noCheck: a plain name label instead of the checkbox, for a tooltip.
+--options.textColor: the label's color when noCheck is set.
+--options.rulesColor: the rules' color (default: the theme's muted text).
+--options.showRules: the zone's rules in small text under the row
+--(ZoneRulesBlock) instead of on hover.
+---@param zoneType {keywordid: string, name: string, color: string|nil, angleRadians: number|nil}
+---@param options? {checkStyle: table|nil, noCheck: boolean|nil, textColor: string|nil, rulesColor: string|nil, showRules: boolean|nil}
+---@return Panel
+function g_tileIndicator.CreateZoneRow(zoneType, options)
+    options = options or {}
+    local checkStyle = options.checkStyle or {
+        width = "100%",
+        height = 24,
+        fontSize = 14,
+        hpad = 0,
+    }
+
+    local gradient = nil
+    local bg = zoneType.color or "#888888"
+    if type(zoneType.color) == "string" and string.len(zoneType.color) == 7 then
+        gradient = g_tileIndicator.StripeGradient(zoneType.color, zoneType.angleRadians)
+        bg = "white"
+    end
+
+    --hovering the swatch or the name shows what the zone does, unless the
+    --rules are already written under the row.
+    local function ShowZoneTip(element)
+        if options.showRules then
+            return
+        end
+        local tip = g_tileIndicator.ZoneTooltip(zoneType)
+        if tip ~= nil then
+            element.tooltip = tip
+        end
+    end
+
+    local nameControl
+    if options.noCheck then
+        nameControl = gui.Label{
+            text = zoneType.name,
+            fontSize = 14,
+            color = options.textColor,
+            width = "auto",
+            height = "auto",
+            valign = "center",
+            lmargin = 6,
+        }
+    else
+        nameControl = gui.Check{
+            value = g_tileIndicator.ShownZoneSet()[zoneType.keywordid] ~= nil,
+            text = zoneType.name,
+            halign = "left",
+            lmargin = 6,
+            style = checkStyle,
+            hover = ShowZoneTip,
+            monitor = "mapoverlay:shownzones",
+            events = {
+                monitor = function(element)
+                    element.value = g_tileIndicator.ShownZoneSet()[zoneType.keywordid] ~= nil
+                end,
+                change = function(element)
+                    local set = g_tileIndicator.ShownZoneSet()
+                    if element.value then
+                        set[zoneType.keywordid] = true
+                    else
+                        set[zoneType.keywordid] = nil
+                    end
+                    g_tileIndicator.WriteShownZoneSet(set)
+                end,
+            },
+        }
+    end
+
+    local row = gui.Panel{
+        width = "100%",
+        height = cond(options.noCheck, 20, 24),
+        flow = "horizontal",
+
+        gui.Panel{
+            width = 14,
+            height = 14,
+            valign = "center",
+            bgimage = true,
+            bgcolor = bg,
+            gradient = gradient,
+            borderWidth = 1,
+            borderColor = "@border",
+            hover = cond(options.noCheck, nil, ShowZoneTip),
+        },
+
+        nameControl,
+    }
+
+    local rulesBlock = nil
+    if options.showRules then
+        rulesBlock = g_tileIndicator.ZoneRulesBlock(zoneType, options.rulesColor)
+    end
+    if rulesBlock == nil then
+        return row
+    end
+    return gui.Panel{
+        width = "100%",
+        height = "auto",
+        flow = "vertical",
+        row,
+        rulesBlock,
+    }
+end
+
+CodexTitleBar.CreateZoneRow = g_tileIndicator.CreateZoneRow
+
+--The zone types on the current map that players can see (the ones a player's
+--map overlay menu lists), whoever is asking. Hidden zones (an EotW trap zone
+--not yet revealed) are left out even for a Director.
+---@return {keywordid: string, name: string, color: string|nil, angleRadians: number|nil}[]
+function CodexTitleBar.PlayerZoneTypesOnMap()
+    local result = {}
+    for _,zoneType in ipairs(g_tileIndicator.ZoneTypesOnMap()) do
+        if zoneType.playerVisible then
+            result[#result+1] = zoneType
+        end
+    end
+    return result
 end
 
 --The Map object on the floor we are on. A layer's map may live on the
@@ -3126,66 +3319,8 @@ function g_tileIndicator.CreateOverlayMenu()
         }
     end
 
-    --one row per zone type: a stripe swatch in the type's map color and
-    --angle, and a checkbox driving its entry in mapoverlay:shownzones
-    --(zone types default hidden; checked = opted in).
     local function ZoneRow(zoneType)
-        local gradient = nil
-        local bg = zoneType.color or "#888888"
-        if type(zoneType.color) == "string" and string.len(zoneType.color) == 7 then
-            gradient = g_tileIndicator.StripeGradient(zoneType.color, zoneType.angleRadians)
-            bg = "white"
-        end
-
-        --hovering the swatch or the name shows what the zone does.
-        local function ShowZoneTip(element)
-            local tip = g_tileIndicator.ZoneTooltip(zoneType)
-            if tip ~= nil then
-                element.tooltip = tip
-            end
-        end
-
-        return gui.Panel{
-            width = "100%",
-            height = 24,
-            flow = "horizontal",
-
-            gui.Panel{
-                width = 14,
-                height = 14,
-                valign = "center",
-                bgimage = true,
-                bgcolor = bg,
-                gradient = gradient,
-                borderWidth = 1,
-                borderColor = "@border",
-                hover = ShowZoneTip,
-            },
-
-            gui.Check{
-                value = g_tileIndicator.ShownZoneSet()[zoneType.keywordid] ~= nil,
-                text = zoneType.name,
-                halign = "left",
-                lmargin = 6,
-                style = checkStyle,
-                hover = ShowZoneTip,
-                monitor = "mapoverlay:shownzones",
-                events = {
-                    monitor = function(element)
-                        element.value = g_tileIndicator.ShownZoneSet()[zoneType.keywordid] ~= nil
-                    end,
-                    change = function(element)
-                        local set = g_tileIndicator.ShownZoneSet()
-                        if element.value then
-                            set[zoneType.keywordid] = true
-                        else
-                            set[zoneType.keywordid] = nil
-                        end
-                        g_tileIndicator.WriteShownZoneSet(set)
-                    end,
-                },
-            },
-        }
+        return g_tileIndicator.CreateZoneRow(zoneType, { checkStyle = checkStyle })
     end
 
     --one row per built-in terrain rule type present on the map's terrain
@@ -7162,6 +7297,47 @@ local function CreateTopBar()
             return true
         end
 
+        --A question with showIf = {question = <id>, equals = <option id>} is
+        --only asked when that earlier select question has that answer.
+        local function IsQuestionVisible(q)
+            local cond = q.showIf
+            if type(cond) ~= "table" or cond.question == nil then
+                return true
+            end
+            return m_answers[cond.question] == cond.equals
+        end
+
+        --the next (step 1) or previous (step -1) question index the user should
+        --see from index, skipping hidden ones; nil when there is none.
+        local function FindVisibleQuestion(index, step)
+            ---@cast m_survey -nil
+            local questions = m_survey.questions
+            local i = index + step
+            while i >= 1 and i <= #questions do
+                if IsQuestionVisible(questions[i]) then
+                    return i
+                end
+                i = i + step
+            end
+            return nil
+        end
+
+        --position of index among the visible questions, and how many are visible.
+        local function VisibleQuestionPosition(index)
+            ---@cast m_survey -nil
+            local position = 0
+            local total = 0
+            for i,q in ipairs(m_survey.questions) do
+                if IsQuestionVisible(q) then
+                    total = total + 1
+                    if i <= index then
+                        position = total
+                    end
+                end
+            end
+            return position, total
+        end
+
         --page builders.
         local function BuildMessagePage(text)
             return gui.Panel{
@@ -7199,10 +7375,7 @@ local function CreateTopBar()
                 startText = "Change My Answers"
             end
 
-            local nquestions = 0
-            if type(m_survey.questions) == "table" then
-                nquestions = #m_survey.questions
-            end
+            local _, nquestions = VisibleQuestionPosition(0)
 
             local children = {
                 gui.Label{
@@ -7241,7 +7414,7 @@ local function CreateTopBar()
                     halign = "center",
                     tmargin = 32,
                     click = function(element)
-                        m_page = 1
+                        m_page = FindVisibleQuestion(0, 1) or 1
                         RefreshPage()
                     end,
                 },
@@ -7725,8 +7898,8 @@ local function CreateTopBar()
             ---@cast m_survey -nil
             local questions = m_survey.questions
             local q = questions[index]
-            local nquestions = #questions
-            local isLast = (index >= nquestions)
+            local position, nquestions = VisibleQuestionPosition(index)
+            local isLast = (FindVisibleQuestion(index, 1) == nil)
 
             local statusLabel = gui.Label{
                 fontSize = 15,
@@ -7739,17 +7912,14 @@ local function CreateTopBar()
                 text = "",
             }
 
-            local function TryLeavePage(destination)
+            --step is 1 (Next) or -1 (Back); hidden questions are skipped.
+            local function TryLeavePage(step)
                 CommitPageInput()
-                if destination > index and q.required and not HasAnswer(q) then
+                if step > 0 and q.required and not HasAnswer(q) then
                     statusLabel.text = "Please answer this question before continuing."
                     return
                 end
-                if destination < 1 then
-                    m_page = "intro"
-                else
-                    m_page = destination
-                end
+                m_page = FindVisibleQuestion(index, step) or "intro"
                 RefreshPage()
             end
 
@@ -7762,11 +7932,26 @@ local function CreateTopBar()
                 if m_submitting then
                     return
                 end
+
+                --leave out answers to questions the user ended up not being
+                --asked (e.g. they changed the answer that unlocked them).
+                local answers = {}
+                for k,v in pairs(m_answers) do
+                    answers[k] = v
+                end
+                for _,question in ipairs(questions) do
+                    if not IsQuestionVisible(question) then
+                        answers[question.id] = nil
+                        answers[question.id .. "_comments"] = nil
+                        answers[question.id .. "_other"] = nil
+                    end
+                end
+
                 m_submitting = true
                 statusLabel.text = "Submitting..."
                 dmhub.SubmitSurveyResponse{
                     surveyId = m_survey.id,
-                    answers = m_answers,
+                    answers = answers,
                     complete = function()
                         m_submitting = false
                         if contentPanel ~= nil and contentPanel.valid then
@@ -7842,7 +8027,7 @@ local function CreateTopBar()
                         width = "auto",
                         height = "auto",
                         halign = "center",
-                        text = string.upper(string.format("Question %d of %d", index, nquestions)),
+                        text = string.upper(string.format("Question %d of %d", position, nquestions)),
                     },
 
                     gui.Panel{
@@ -7855,7 +8040,7 @@ local function CreateTopBar()
                         cornerRadius = 3,
 
                         gui.Panel{
-                            width = string.format("%d%%", math.floor(100 * index / nquestions)),
+                            width = string.format("%d%%", math.floor(100 * position / math.max(1, nquestions))),
                             height = "100%",
                             halign = "left",
                             bgimage = true,
@@ -7897,7 +8082,7 @@ local function CreateTopBar()
                             text = "Back",
                             halign = "left",
                             click = function(element)
-                                TryLeavePage(index - 1)
+                                TryLeavePage(-1)
                             end,
                         },
 
@@ -7906,10 +8091,13 @@ local function CreateTopBar()
                             text = nextText,
                             halign = "right",
                             click = function(element)
-                                if isLast then
+                                --re-checked on click: this page's answer may
+                                --have just shown or hidden the questions after it.
+                                CommitPageInput()
+                                if FindVisibleQuestion(index, 1) == nil then
                                     Submit()
                                 else
-                                    TryLeavePage(index + 1)
+                                    TryLeavePage(1)
                                 end
                             end,
                         },
@@ -7958,6 +8146,11 @@ local function CreateTopBar()
                     m_errorMessage = "No survey is available right now. Please check back later."
                 end
             else
+                --each user has one response record, so it may belong to an
+                --earlier survey; only a response to this survey counts.
+                if m_response ~= nil and m_response.surveyId ~= m_survey.id then
+                    m_response = nil
+                end
                 --prefill from the previous answers so the user can revise them.
                 if m_response ~= nil and type(m_response.answers) == "table" then
                     for k,v in pairs(m_response.answers) do
@@ -8585,14 +8778,14 @@ local function CreateTopBar()
                     }
                 end
 
-                --Survey is disabled for now. CreateSurveyDialog is kept for
-                --a future survey; re-add this item to bring it back:
-                --  items[#items+1] = {
-                --      text = "Survey",
-                --      click = function()
-                --          CreateSurveyDialog()
-                --      end,
-                --  }
+                --the survey shown is whatever is published at /survey
+                --(dmhub-admin/populate-survey.py).
+                items[#items+1] = {
+                    text = "Survey",
+                    click = function()
+                        CreateSurveyDialog()
+                    end,
+                }
 
                 return items
             end,

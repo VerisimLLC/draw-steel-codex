@@ -5,6 +5,10 @@
 dmhub = {GetModLoading = function() return {} end, unitsPerSquare = 1}
 CreatureFilter = {Register = function() end}
 GameSystem = {RegisterGoblinScriptField = function() end}
+--a helper, so LuaLS does not retype the real global from this test.
+local function stub(name, value) rawset(_G, name, value) end
+--RuleUtils.LimitedHiddenEffect reads the ongoing effects table.
+stub("GetTableCached", function() return {} end)
 dofile("Draw Steel Core Rules/DSRuleUtils.lua")
 
 --The Hidden part of the real targeting rule, using the real helper. A local first, so its
@@ -25,6 +29,9 @@ local function extract(startText)
     return source:sub(first, last + 4)
 end
 MonsterAI = {}
+--Casual Mode (tests/ai_casual_spare_test.lua) is off here.
+function MonsterAI:CasualTargetEdges() return 0, nil end
+function MonsterAI:DeadlyTargetEdges() return 0, nil end
 function ProfBegin() end
 function ProfEnd() end
 function ProfCount() end
@@ -40,6 +47,8 @@ local function makeToken(charid, x, props)
     local token = {charid = charid, valid = true, loc = at(x), altitude = 0, tileSize = 1, properties = props}
     function props:CalculateNamedCustomAttribute(name) return (self.attrs or {})[name] or 0 end
     function props:HasNamedCondition(name) return name == "Hidden" and self.hidden == true end
+    function props:try_get(_, default) return default end
+    function props:ActiveOngoingEffects() return {} end
     function props:GetPierceWalls() return 0 end
     function props:CurrentMovementSpeed() return 5 end
     function token:Distance(other) return math.abs(self.loc.x - other.loc.x) end

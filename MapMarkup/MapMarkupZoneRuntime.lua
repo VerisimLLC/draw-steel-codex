@@ -1732,6 +1732,10 @@ local g_filterStr = nil
 local g_filterRevision = nil
 ---@type table
 local g_filterResult = {}
+--';'-joined keyword ids shown in addition to mapoverlay:shownzones while a
+--preview is up, or nil. See MapMarkup.SetZoneOverlayPreview.
+---@type string|nil
+local g_zonePreviewStr = nil
 
 pcall(function()
     dmhub.GetMarkupZones = function()
@@ -1811,6 +1815,12 @@ pcall(function()
         local shownStr = "*"
         if not (panelOpen and (mode == "zones" or mode == "surfaces")) then
             shownStr = tostring(dmhub.GetSettingValue("mapoverlay:shownzones") or "")
+            --a temporary preview (MapMarkup.SetZoneOverlayPreview: hovering
+            --the encounter objective) shows more types on top of the
+            --preference without writing it.
+            if g_zonePreviewStr ~= nil then
+                shownStr = shownStr .. ";" .. g_zonePreviewStr
+            end
         end
         if shownStr ~= m.dispelState.feedZoneFilter then
             m.dispelState.feedZoneFilter = shownStr
@@ -1993,6 +2003,18 @@ end)
 --module may be absent (lobby game) or not yet loaded.
 if rawget(_G, "MapMarkup") == nil then
     MapMarkup = {}
+end
+
+--Show these zone types on the map for now, on top of the user's
+--mapoverlay:shownzones choices, without changing them. Pass nil (or {}) to
+--end the preview. Used while the encounter objective is hovered.
+---@param keywordids string[]|nil
+function MapMarkup.SetZoneOverlayPreview(keywordids)
+    local str = nil
+    if type(keywordids) == "table" and #keywordids > 0 then
+        str = table.concat(keywordids, ";")
+    end
+    g_zonePreviewStr = str
 end
 
 --The current map's tiles as inclusive {x0, y0, x1, y1}, or nil. An encounter

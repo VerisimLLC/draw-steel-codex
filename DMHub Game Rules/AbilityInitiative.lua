@@ -113,7 +113,9 @@ function ActivatedAbilityInitiativeBehavior:Cast(ability, casterToken, targets, 
 
                 -- Only auto-advance when this creature is the sole entry in initiative.
                 -- If others share the entry, they still need to act.
-                if #allTokens <= 1 then
+                -- holdAdvance leaves the advance to a later "End Skipped Turn"
+                -- behavior, so the caster can act first (Convenient Distraction).
+                if #allTokens <= 1 and not self:try_get("holdAdvance", false) then
                     dmhub.Schedule(0.1, function()
                         if mod.unloaded then return end
                         GameHud.instance:NextInitiative(function()
@@ -123,6 +125,31 @@ function ActivatedAbilityInitiativeBehavior:Cast(ability, casterToken, targets, 
                 end
 
                 ability:CommitToPaying(casterToken, options)
+            end
+        end
+
+    elseif mode == "end_skipped_turn" then
+        -- Put this after the behaviors that act during a held skip: it ends the
+        -- target's turn if it is still the current turn and was skipped.
+        if #targets > 0 then
+            local token = targets[1].token
+            local q = dmhub.initiativeQueue
+            if token == nil or (not token.valid) or token.properties == nil or q == nil or q.hidden then
+                return
+            end
+            local initiativeid = InitiativeQueue.GetInitiativeId(token)
+            local allTokens = InitiativeQueue.GetTokensForInitiativeId(initiativeid)
+            if q.currentTurn == initiativeid and #allTokens <= 1 and token.properties:IsTurnSkipped(token) then
+                dmhub.Schedule(0.1, function()
+                    if mod.unloaded then return end
+                    local liveQueue = dmhub.initiativeQueue
+                    if liveQueue == nil or liveQueue.hidden or liveQueue.currentTurn ~= initiativeid then
+                        return
+                    end
+                    GameHud.instance:NextInitiative(function()
+                        dmhub:UploadInitiativeQueue()
+                    end)
+                end)
             end
         end
     end
@@ -158,6 +185,10 @@ function ActivatedAbilityInitiativeBehavior:EditorItems(parentPanel)
                     id = "skip_turn",
                     text = "Skip Turn",
                 },
+                {
+                    id = "end_skipped_turn",
+                    text = "End Skipped Turn",
+                },
             },
             idChosen = self:try_get("mode", "begin_turn"),
             change = function(element)
@@ -165,6 +196,14 @@ function ActivatedAbilityInitiativeBehavior:EditorItems(parentPanel)
                 self.mode = element.idChosen
             end,
         },
+    }
+
+    result[#result+1] = gui.Check{
+        text = "Skip Turn: Wait for End Skipped Turn",
+        value = self:try_get("holdAdvance", false),
+        change = function(element)
+            self.holdAdvance = element.value
+        end,
     }
 
 	return result

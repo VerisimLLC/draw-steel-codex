@@ -2279,6 +2279,12 @@ function dmhub.DiscordLeaveVoice() end
 --- @param kind 'lobby'|'call'|nil
 function dmhub.DiscordSimulateVoiceFailure(kind) end
 
+--- Testing aid: plays a 16-bit PCM WAV file into this client's Discord voice in place of the microphone, once (or over and over with loop), so a call can be tested with nobody talking. The other people in the call hear it and see this client speaking. nil stops it. Returns nil on success, or why it could not.
+--- @param path string|nil
+--- @param loop boolean|nil
+--- @return string|nil
+function dmhub.DiscordSimulateVoiceInput(path, loop) end
+
 --- (PROTOTYPE) Mutes or unmutes the user's microphone in Discord voice. Saved for next time. While the Push to Talk key is held the mic is open anyway.
 --- @param muted? boolean
 function dmhub.DiscordSetVoiceMuted(muted) end

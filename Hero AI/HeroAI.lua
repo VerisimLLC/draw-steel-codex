@@ -572,6 +572,59 @@ function HeroAI.DamageValue(target, damages, odds)
     return threat.urgency*(killChance + (1 - killChance)*partial*HeroAI.partialDamageWeight), killChance
 end
 
+local g_damageTypeWords = {acid = true, cold = true, corruption = true, fire = true, holy = true,
+    lightning = true, poison = true, psychic = true, sonic = true}
+
+--- The damage type a tier text deals ("3 + M fire damage" -> "fire"), or
+--- "untyped".
+--- @param text any
+--- @return string
+function HeroAI.TierDamageType(text)
+    if type(text) ~= "string" then
+        return "untyped"
+    end
+    local damagePart = string.match(string.lower(text), "^(.-)damage")
+    if damagePart == nil then
+        return "untyped"
+    end
+    damagePart = string.match(damagePart, "([^;]*)$") or damagePart
+    local found = "untyped"
+    for word in string.gmatch(damagePart, "%a+") do
+        if g_damageTypeWords[word] then
+            found = word
+        end
+    end
+    return found
+end
+
+--- damages ({d1, d2, d3}) after the target's damage immunity or weakness to
+--- each tier's damage type.
+--- @param target CharacterToken
+--- @param tiers string[] the power roll's tier texts
+--- @param damages number[]
+--- @return number[]
+function HeroAI.ResistedDamages(target, tiers, damages)
+    local props = target.properties
+    if props == nil or props.DamageResistanceEntry == nil then
+        return damages
+    end
+    tiers = tiers or {}
+    local result = {damages[1], damages[2], damages[3]}
+    for i=1,3 do
+        if result[i] > 0 then
+            local damageType = HeroAI.TierDamageType(tiers[i])
+            pcall(function()
+                local immunity = props:DamageResistanceEntry(damageType, true)
+                local weakness = props:DamageResistanceEntry(damageType, false)
+                local dr = (immunity ~= nil and immunity:try_get("dr", 0) or 0)
+                    + (weakness ~= nil and weakness:try_get("dr", 0) or 0)
+                result[i] = math.max(0, result[i] - dr)
+            end)
+        end
+    end
+    return result
+end
+
 --- How much of the monsters' firepower this attack neutralizes (see
 --- DamageValue), from its power roll's tier damage and the odds edges give.
 --- @param caster CharacterToken
@@ -579,8 +632,9 @@ end
 --- @param target CharacterToken
 --- @param edges number|nil net edges against this target
 --- @param bonusDamage number|nil damage added to every tier (Devastating Rush's run-up)
+--- @param oddsTransform nil|fun(odds: number[]): number[] changes the tier odds (a forced tier 3)
 --- @return number value, number killChance
-function HeroAI.AttackValue(caster, ability, target, edges, bonusDamage)
+function HeroAI.AttackValue(caster, ability, target, edges, bonusDamage, oddsTransform)
     if target == nil or not target.valid or target.properties == nil then
         return 0, 0
     end
@@ -596,10 +650,14 @@ function HeroAI.AttackValue(caster, ability, target, edges, bonusDamage)
         --no damage roll (a condition or forced movement): worth a little.
         return threat.urgency*0.15, 0
     end
+    damages = HeroAI.ResistedDamages(target, behavior:try_get("tiers", {}), damages)
     if (bonusDamage or 0) > 0 then
         damages = {damages[1] + bonusDamage, damages[2] + bonusDamage, damages[3] + bonusDamage}
     end
     local odds = HeroAI.TierOdds(HeroAI.RollBonus(caster.properties, behavior), edges or 0)
+    if oddsTransform ~= nil then
+        odds = oddsTransform(odds)
+    end
     local value, killChance = HeroAI.DamageValue(target, damages, odds)
     --Killing the marked monster lets the Tactician move the mark for free, so the
     --next target gets the edge too (Mark's own edge is already in edges).
@@ -660,7 +718,7 @@ end
 --- @return number
 function HeroAI.HeroicSurplus(token)
     local dearest = 0
-    for _,ability in ipairs(token.properties:GetActivatedAbilities() or {}) do
+    for _,ability in ipairs(HeroAI.ExpandModes(token, token.properties:GetActivatedAbilities() or {})) do
         dearest = math.max(dearest, HeroAI.HeroicCost(token, ability))
     end
     return HeroAI.HeroicAvailable(token) - dearest
@@ -783,6 +841,110 @@ function MonsterAI:GetSynthesizedAbilityProfile(token, ability, options)
         return g_baseSynthesizedProfile(self, token, ability, {ignoreImplementation = true})
     end
     return g_baseSynthesizedProfile(self, token, ability, options)
+end
+
+--Modes -----------------------------------------------------------------------------
+--An ability with modes (Hurl Element's seven damage types, Ray of Wrath's holy
+--option, Minor Telekinesis's vertical slide) asks the caster for a mode when cast,
+--so the synthesized planner refuses it. For an AI hero each available mode becomes
+--its own planning view: a copy with only that mode's behaviors (or the mode's own
+--variation ability), its cost worked out for that mode, and no mode prompt. The
+--planner scores the views like any other ability, and MonsterAI:ExecuteAbility
+--casts a view as its source ability in that mode (symbols.mode).
+
+--- Planning views of an ability's modes, cached per source ability. Rebuilt when
+--- the source changes (a new GetActivatedAbilities list).
+local g_modeViews = setmetatable({}, {__mode = "k"})
+
+--- The planning view of one mode of a multi-mode ability.
+--- @param token CharacterToken
+--- @param source ActivatedAbility
+--- @param mode integer
+--- @return ActivatedAbility
+local function BuildModeView(token, source, mode)
+    local entry = source.modeList[mode]
+    local view
+    if entry.hasAbility and entry.variation ~= nil then
+        view = DeepCopy(source:SwitchModes(mode))
+    else
+        view = DeepCopy(source)
+    end
+    view._tmp_temporaryClone = true
+    view.multipleModes = false
+    view.modeList = nil
+    --only the behaviors the cast runs in this mode (ActivatedAbilityBehavior:SkippedInMode).
+    local behaviors = {}
+    for _,behavior in ipairs(view:try_get("behaviors", {})) do
+        local selected = behavior:try_get("modesSelected")
+        if selected == nil or #selected == 0 or table.contains(selected, mode) then
+            behaviors[#behaviors+1] = behavior
+        end
+    end
+    view.behaviors = behaviors
+    --a cost written per mode ("3 when Mode = 2 else 0") is fixed to this mode's.
+    if type(source:try_get("resourceNumber")) == "string" then
+        local ok, n = pcall(function()
+            return ExecuteGoblinScript(source.resourceNumber, token.properties:LookupSymbol{mode = mode}, 0,
+                "Hero AI mode cost for " .. source.name)
+        end)
+        if ok and tonumber(n) ~= nil then
+            view.resourceNumber = tostring(n)
+        end
+    end
+    view._tmp_aiMode = mode
+    view._tmp_aiModeSource = source
+    view._tmp_aiModeName = entry.text
+    return view
+end
+
+--- abilities with every multi-mode ability replaced by a planning view per mode
+--- the hero can use now (the mode's caster condition passes and it can pay for
+--- it). Others pass through unchanged.
+--- @param token CharacterToken
+--- @param abilities ActivatedAbility[]
+--- @return ActivatedAbility[]
+function HeroAI.ExpandModes(token, abilities)
+    local result = {}
+    for _,ability in ipairs(abilities) do
+        local modeList = ability.multipleModes == true and ability:try_get("modeList") or nil
+        if modeList == nil or #modeList < 2 or ability:try_get("_tmp_aiModeSource") ~= nil then
+            result[#result+1] = ability
+        else
+            local views = g_modeViews[ability]
+            if views == nil then
+                views = {}
+                for mode=1,#modeList do
+                    local ok, view = pcall(BuildModeView, token, ability, mode)
+                    if ok then
+                        views[mode] = view
+                    end
+                end
+                g_modeViews[ability] = views
+            end
+            for mode=1,#modeList do
+                local view = views[mode]
+                if view ~= nil then
+                    local available = false
+                    pcall(function()
+                        available = ability:ModeAvailableForTarget(token, nil, mode)
+                            and ability:CanAfford(token, {mode = mode})
+                    end)
+                    if available then
+                        result[#result+1] = view
+                    end
+                end
+            end
+        end
+    end
+    return result
+end
+
+local g_baseFindBestSynthesized = MonsterAI.FindBestSynthesizedAbilityMove
+function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbilities)
+    if MonsterAI.IsAIHero(token) then
+        abilities = HeroAI.ExpandModes(token, abilities)
+    end
+    return g_baseFindBestSynthesized(self, token, abilities, claimedAbilities)
 end
 
 --Free strikes ------------------------------------------------------------------
@@ -1282,7 +1444,36 @@ function MonsterAI:SynthesizedPlanScore(token, ability, profile, plan, defaultSc
     end
     --a heroic area on too few enemies earns only part of the spend bonus too.
     local spend = HeroAI.ResourcePenalty(token, ability)*(tonumber(plan.heroAreaFactor) or 1)
-    return math.max(0.05, base + HeroAI.valueWeight*(value + locValue - bleed) - spend)
+    --To the Death!: each target may make a free strike against the hero.
+    local freeStrikes = 0
+    if HeroAI.GrantsTargetsFreeStrike(ability) then
+        for _,targetInfo in ipairs(plan.targets or {}) do
+            if targetInfo.token ~= nil and not targetInfo.token:IsFriend(token) then
+                freeStrikes = freeStrikes + MonsterAI.OpportunityAttackPenaltyFor(token)
+            end
+        end
+    end
+    return math.max(0.05, base + HeroAI.valueWeight*(value + locValue - bleed) - spend - freeStrikes)
+end
+
+--- True when the ability lets its targets make a free strike against the caster
+--- (To the Death!): an invoked free strike their own controller makes.
+--- @param ability ActivatedAbility
+--- @return boolean
+function HeroAI.GrantsTargetsFreeStrike(ability)
+    local standard = dmhub.GetTable("standardAbilities") or {}
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityInvokeAbilityBehavior"
+            and behavior:try_get("runOnController", false)
+            and behavior:try_get("abilityType") == "standard"
+            and behavior:try_get("targeting", "prompt") ~= "self" then
+            local invoked = standard[behavior:try_get("standardAbility", "")]
+            if invoked ~= nil and string.find(string.lower(invoked.name), "free strike", 1, true) ~= nil then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 --A bleeding hero pays for a registered move that uses its main action (or
@@ -1559,29 +1750,47 @@ end
 --- affordable damaging main action against the enemies it can reach, with
 --- the most valuable targets the ability can take. onlyUnacted counts only
 --- monsters still to act this round (Hesitation Is Weakness).
+--- boost, when given, is a buff cast first: {spend = Heroic Resource it costs,
+--- bonusDamage = damage added to every tier on every target, surgeDamage = damage
+--- from surges (added to the one target where it is worth most, as surges are
+--- spent per target), oddsTransform = changed tier odds, speed = extra squares of
+--- movement}.
 --- @param token CharacterToken
 --- @param onlyUnacted boolean|nil
+--- @param boost nil|{spend: number|nil, bonusDamage: number|nil, surgeDamage: number|nil, oddsTransform: nil|(fun(odds: number[]): number[]), speed: number|nil}
 --- @return number value, string|nil abilityName
-function HeroAI.TurnValue(token, onlyUnacted)
+function HeroAI.TurnValue(token, onlyUnacted, boost)
     local threats = HeroAI.Threats()
-    local reach = MoveReach(token)
+    local reach = MoveReach(token) + (boost ~= nil and boost.speed or 0)
     local best, bestName = 0, nil
-    for _,ability in ipairs(token.properties:GetActivatedAbilities() or {}) do
+    local available = boost ~= nil and HeroAI.HeroicAvailable(token) - (boost.spend or 0) or nil
+    for _,ability in ipairs(HeroAI.ExpandModes(token, token.properties:GetActivatedAbilities() or {})) do
         if ability:ActionResource() == CharacterResource.actionResourceId
             and HeroAI.TierDamages(token.properties, ability) ~= nil
             and HeroAI.CanUse(token, ability)
+            and (available == nil or HeroAI.HeroicCost(token, ability) <= available)
             and HeroAI.PlannerPlays(token, ability) then
             local range = tonumber(ability:GetRange(token.properties)) or 1
             local values = {}
+            --extra value surges add on each target, by its place in values.
+            local surgeGains = {}
             local markHeal = 0
+            local surgeDamage = boost ~= nil and boost.surgeDamage or nil
             for _,entry in ipairs(threats.list) do
                 if (not onlyUnacted or not entry.acted)
                     and MonsterAI.TargetDistance(token, entry.token) <= reach + range then
-                    values[#values+1] = HeroAI.AttackValue(token, ability, entry.token, 0)
+                    local bonus = boost ~= nil and boost.bonusDamage or nil
+                    local odds = boost ~= nil and boost.oddsTransform or nil
+                    local value = HeroAI.AttackValue(token, ability, entry.token, 0, bonus, odds)
+                    local gain = 0
+                    if surgeDamage ~= nil and surgeDamage > 0 then
+                        gain = HeroAI.AttackValue(token, ability, entry.token, 0, (bonus or 0) + surgeDamage, odds) - value
+                    end
+                    values[#values+1] = {value = value, gain = gain}
                     markHeal = math.max(markHeal, MarkHealOnTargets(token, {entry.token}))
                 end
             end
-            table.sort(values, function(a, b) return a > b end)
+            table.sort(values, function(a, b) return a.value > b.value end)
             local count = 1
             if ability.targetType == "target" then
                 count = math.max(1, tonumber(ability:GetNumTargets(token)) or 1)
@@ -1589,10 +1798,12 @@ function HeroAI.TurnValue(token, onlyUnacted)
                 --an area: assume it catches two of the best when it can.
                 count = 2
             end
-            local hitValue = 0
+            local hitValue, bestGain = 0, 0
             for i=1,math.min(count, #values) do
-                hitValue = hitValue + values[i]
+                hitValue = hitValue + values[i].value
+                bestGain = math.max(bestGain, values[i].gain)
             end
+            hitValue = hitValue + bestGain
             local areaFactor = HeroAI.AreaTargetFactor(token, ability, math.min(count, #values))
             local value = markHeal + hitValue*areaFactor
             value = value - HeroAI.ResourcePenalty(token, ability)*areaFactor - HeroAI.BleedPenalty(token, ability)
@@ -2039,9 +2250,10 @@ end
 --Triggers ---------------------------------------------------------------------
 
 --- The default decision on an AI hero's trigger card no handler covers.
---- Power-roll triggers: against an enemy's roll, accept a free one, or a paid
+--- Power-roll triggers are valued by HeroAI.PowerRollReaction; when it cannot
+--- judge one: against an enemy's roll, accept a free one, or a paid
 --- one when the hero (or the ally hit) is in danger; on an ally's roll, accept
---- when it costs at most 1. Other cards: accept when affordable and cheap.
+--- when it costs at most 1. Other cards are valued by HeroAI.CardReaction.
 local g_fallbackTriggerHandler = {
     id = "Hero AI Default",
     handler = function(ai, token, triggerInfo)
@@ -2050,6 +2262,16 @@ local g_fallbackTriggerHandler = {
             return {dismiss = true}
         end
         if triggerInfo.powerRollModifier then
+            --valued from the card's effect on the live roll (HeroAIReactions.lua);
+            --nil while it waits for the dice, or for an effect it does not model.
+            if HeroAI.PowerRollReaction ~= nil then
+                local decision, waiting = HeroAI.PowerRollReaction(token, triggerInfo)
+                if decision ~= nil then
+                    return decision
+                elseif waiting then
+                    return nil
+                end
+            end
             local caster = triggerInfo.casterid and dmhub.GetCharacterById(triggerInfo.casterid) or nil
             local enemyRoll = caster ~= nil and caster.valid and not caster:IsFriend(token)
             if enemyRoll then
@@ -2071,6 +2293,10 @@ local g_fallbackTriggerHandler = {
                 return {activate = true}
             end
             return {dismiss = true}
+        end
+        --other cards: valued from the card's triggered ability (HeroAIReactions.lua).
+        if HeroAI.CardReaction ~= nil then
+            return HeroAI.CardReaction(token, triggerInfo)
         end
         if cost <= 1 or HeroAI.HeroicSurplus(token) >= cost then
             return {activate = true}

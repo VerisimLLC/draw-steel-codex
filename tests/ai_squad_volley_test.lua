@@ -41,6 +41,9 @@ function FindAbilityByName(abilities, name)
 end
 MonsterAI = {
     try_get = try_get,
+    --Casual Mode (tests/ai_casual_spare_test.lua) is off here.
+    CasualSparesHeroes = function() return false end,
+    DeadlySeeksKills = function() return false end,
     squadMoveStagger = 0.2,
     squadOpportunityAttackPenalty = 100,
     TokenIsLiveCombatant = function(t) return t ~= nil and t.valid end,
@@ -163,6 +166,9 @@ end
 --charge begins (to kill a squad-mate, or to fail the way a real error would).
 --hooks.dazed is a set of member charids that are Dazed. hooks.threat is what
 --OpportunityAttackThreat answers (nil: no hero could make an opportunity attack).
+--hooks.weakLoc adds a second hero, "weak", there; with hooks.casual on, Casual
+--Mode treats a hit on it as one that would drop it to dying.
+--hooks.stackLimit caps how many members may strike one target (nil: no cap).
 --pathsOwner: each movement area the fixture handed out -> the member it is for.
 local pathsOwner = setmetatable({}, {__mode = "k"})
 local function fixture(starts, enemyLoc, charges, hooks)
@@ -174,6 +180,11 @@ local function fixture(starts, enemyLoc, charges, hooks)
     end
     local enemy = {charid = "enemy", name = "enemy", valid = true, altitude = 0, tileSize = 1, loc = enemyLoc}
     tokens.enemy = enemy
+    local targets = {enemy}
+    if hooks.weakLoc ~= nil then
+        tokens.weak = {charid = "weak", name = "weak", valid = true, altitude = 0, tileSize = 1, loc = hooks.weakLoc}
+        targets[#targets+1] = tokens.weak
+    end
     dmhub.GetTokenById = function(id) return tokens[id] end
     dmhub.Schedule = function(_, fn) fn() end
     dmhub.MarkLineOfSight = function() return {DestroyLineOfSight = noop} end
@@ -183,7 +194,14 @@ local function fixture(starts, enemyLoc, charges, hooks)
     function ability:GetNumTargets() return 1 end
     function ability:CanAfford(t) return t.actions > 0 end
     function ability:HasKeyword(keyword) return keyword == "Melee" end
-    function ability:CanTargetAdditionalTimes() return true end
+    function ability:CanTargetAdditionalTimes(_, _, assignedIds, target)
+        if hooks.stackLimit == nil then return true end
+        local times = 0
+        for _,id in ipairs(assignedIds) do
+            if id == target.charid then times = times + 1 end
+        end
+        return times < hooks.stackLimit
+    end
     local function Chebyshev(a, b) return math.max(math.abs(a.x - b.x), math.abs(a.y - b.y)) end
     for i,start in ipairs(starts) do
         local t = {charid = tostring(i), name = "Minion " .. i, valid = true, altitude = 0, tileSize = 1,
@@ -204,17 +222,21 @@ local function fixture(starts, enemyLoc, charges, hooks)
     function ai:ExecuteAdvanceFallback() return false end
     function ai:MovementTokenIsAtLoc(t, loc) return t.loc.str == loc.str end
     function ai:OpportunityAttackThreat() return hooks.threat end
+    function ai:CasualSparesHeroes() return hooks.casual == true end
+    function ai:DeadlySeeksKills() return hooks.deadly == true end
     function ai:TargetDistanceFromLoc(_, target, loc) return Chebyshev(loc, target.loc) end
     function ai:CalculateRemainingMovementPaths(t)
         --the real path search keeps an acting-in-place member where it stands.
         if charges or self:try_get("_tmp_inPlaceOnly") == t.charid then return {{loc = t.loc, cost = 0}} end
-        --every square next to the enemy, priced by distance from the minion.
+        --every square next to a target, priced by distance from the minion.
         local paths = {}
-        for dx=-1,1 do
-            for dy=-1,1 do
-                if dx ~= 0 or dy ~= 0 then
-                    local loc = L(enemyLoc.x + dx, enemyLoc.y + dy)
-                    paths[#paths+1] = {loc = loc, cost = Chebyshev(t.loc, loc)}
+        for _,target in ipairs(targets) do
+            for dx=-1,1 do
+                for dy=-1,1 do
+                    if dx ~= 0 or dy ~= 0 then
+                        local loc = L(target.loc.x + dx, target.loc.y + dy)
+                        paths[#paths+1] = {loc = loc, cost = Chebyshev(t.loc, loc)}
+                    end
                 end
             end
         end
@@ -234,7 +256,11 @@ local function fixture(starts, enemyLoc, charges, hooks)
             end
             return {{token = enemy, edges = 0, charge = landing}}
         end
-        return Chebyshev(loc, enemyLoc) <= 1 and {{token = enemy, edges = 0}} or {}
+        local inReach = {}
+        for _,target in ipairs(targets) do
+            if Chebyshev(loc, target.loc) <= 1 then inReach[#inReach+1] = {token = target, edges = 0} end
+        end
+        return inReach
     end
     function ai:SpeakNow(t, text)
         if type(text) == "table" then text = text[1] end
@@ -422,6 +448,53 @@ do
         "a Dazed member strikes only from where it stands")
     check(tokens["3"].loc.str == "4,6", "a Dazed member in reach does not move before striking")
     check(tokens["2"].loc.str == "0,5", "a Dazed member out of reach is not walked in to strike")
+end
+
+--Casual Mode: minions pile onto a healthy hero rather than hit a weak one
+--(Winded, or one the volley would drop to dying), and strike the weak one
+--only when the healthy one is full. The penalties are the real constants.
+for _,weakness in ipairs({"Winded", "Dying"}) do
+    local penalty = tonumber(source:match("MonsterAI%.casualSquad" .. weakness .. "Penalty = (%d+)"))
+    MonsterAI.CasualSquadPenalty = function(_, _, target)
+        if target.charid == "weak" then return penalty, weakness end
+        return 0, nil
+    end
+    local function targetsOf(events)
+        local counts = {}
+        for _,pair in ipairs(all(events, "cast")[1].extra) do counts[pair.b] = (counts[pair.b] or 0) + 1 end
+        return counts
+    end
+    local starts = {L(0, 4), L(0, 5), L(0, 6)}
+    --the weak hero is nearer, so without Casual the squad spreads onto it.
+    local normal = targetsOf((fixture(starts, L(6, 5), nil, {weakLoc = L(2, 5)})))
+    check((normal.weak or 0) >= 1 and (normal.enemy or 0) >= 1, "without Casual the squad spreads onto the nearer weak hero")
+    local casual = targetsOf((fixture(starts, L(6, 5), nil, {weakLoc = L(2, 5), casual = true})))
+    check(casual.enemy == 3 and casual.weak == nil, weakness .. ": on Casual every minion piles onto the healthy hero")
+    local capped = targetsOf((fixture(starts, L(6, 5), nil, {weakLoc = L(2, 5), casual = true, stackLimit = 2})))
+    check(capped.enemy == 2 and capped.weak == 1, weakness .. ": with the healthy hero full, the last minion still strikes the weak one")
+    MonsterAI.CasualSquadPenalty = nil
+end
+
+--Deadly Mode: minions pile onto a hero the volley can drop, even a farther
+--one. Here two hits drop the "weak" hero, so only the first two hits on it
+--add a chance; the bonus is the real constant.
+do
+    local bonus = tonumber(source:match("MonsterAI%.deadlySquadDyingBonus = (%d+)"))
+    MonsterAI.DeadlySquadBonus = function(_, _, target, assigned)
+        if target.charid == "weak" and assigned < 2 then return bonus*0.5, "dying 50%" end
+        return 0, nil
+    end
+    local function targetsOf(events)
+        local counts = {}
+        for _,pair in ipairs(all(events, "cast")[1].extra) do counts[pair.b] = (counts[pair.b] or 0) + 1 end
+        return counts
+    end
+    local starts = {L(0, 4), L(0, 5), L(0, 6)}
+    local normal = targetsOf((fixture(starts, L(2, 5), nil, {weakLoc = L(6, 5)})))
+    check(normal.enemy == 2 and normal.weak == 1, "without Deadly the squad spreads, favoring the nearer hero")
+    local deadly = targetsOf((fixture(starts, L(2, 5), nil, {weakLoc = L(6, 5), deadly = true})))
+    check(deadly.weak == 2 and deadly.enemy == 1, "on Deadly two minions go for the hero they can drop")
+    MonsterAI.DeadlySquadBonus = nil
 end
 
 print(string.format("PASS: %d squad volley checks", checks))

@@ -435,6 +435,9 @@ text("eotw.party.deadly_suffix", [[{encounter} (Deadly Mode)]])
 text("eotw.party.deadly_note", [[Deadly Mode: Challenge Mode with every monster a Level higher. A hero's first win in Deadly Mode is worth an extra Victory, and it also pays any Normal or Challenge Mode Victory not yet earned. A hero who falls dies.]])
 --The same note in the Proving Pits, where no one dies.
 text("eotw.party.deadly_note_practice", [[Deadly Mode: Challenge Mode with every monster a Level higher.]])
+--The same for a Casual Mode party.
+text("eotw.party.casual_suffix", [[{encounter} (Casual Mode)]])
+text("eotw.party.casual_note", [[Casual Mode: an easier version of this encounter. A win counts the same as Normal.]])
 --Tooltips on the card's hover buttons.
 text("eotw.party.card_remove_tooltip", [[Remove from the lineup]])
 text("eotw.party.card_kick_tooltip", [[Kick {player} from the game (removes all their heroes)]])
@@ -534,15 +537,17 @@ text("eotw.create.communication_text", [[Text Only]])
 text("eotw.create.communication_voice", [[Voice]])
 --Lets other players watch the game.
 text("eotw.create.observers_check", [[Allow Observers]])
---The difficulty slider, offered once the player has won the encounter:
---its label, its three levels (the chosen one is named under it), and the
---line shown under the name while Deadly is chosen.
+--The difficulty slider: its label, its four levels (the chosen one is named
+--under it), and the line shown under the name while Casual or Deadly is chosen.
 text("eotw.create.difficulty_label", [[Difficulty]])
+text("eotw.create.difficulty_casual", [[Casual]])
+text("eotw.create.casual_description", [[An easier version of this encounter. A win counts the same as Normal.]])
 text("eotw.create.difficulty_normal", [[Normal]])
 text("eotw.create.difficulty_challenging", [[Challenging]])
 text("eotw.create.difficulty_deadly", [[Deadly]])
 text("eotw.create.deadly_description", [[An especially difficult version of this encounter. Heroes who fall will die.]])
---The Deadly stop's tooltip while it is locked.
+--The Challenging and Deadly stops' tooltips while they are locked.
+text("eotw.create.challenge_locked", [[Win on Normal to unlock.]])
 text("eotw.create.deadly_locked", [[Win in Challenge Mode to unlock.]])
 --A warning, when the player already has a game.
 text("eotw.create.replace_warning", [[Creating a new game will permanently delete your current Encounter of the Week game.]])
@@ -880,15 +885,29 @@ text("roster.error.not_loaded", [[that hero has not loaded yet]])
 
 --The heading over the roster.
 text("guild.roster_heading", [[Your Roster]])
---Beside the heading. {heroes} is how many heroes, {slots} how many slots,
---{active} is the line below (shown in gold).
-text("guild.header.slots", [[{heroes} / {slots} slots   {active}]])
---{active} is how many heroes are active, {max} how many may be.
-text("guild.header.active", [[{active} / {max} active]])
---Tooltip on the row of slot pips. {slots} is a number.
-text("guild.slots_tooltip", [[Your roster has {slots} hero slots.]])
---The line under the heading. {max} is how many heroes may be active.
-text("guild.intro", [[Mark up to {max} heroes as active to adventure in town. Any of them can set out from the Town Gate.]])
+--Companies: each account has up to four companies of heroes, each with
+--its own heroes and progress. The heading line is the company's name.
+--Tooltip on the pencil beside the name.
+text("guild.company.rename_tooltip", [[Rename your company]])
+--Tooltip on the company name, which opens the company dropdown.
+text("guild.company.switch_tooltip", [[Switch company]])
+--The last entry in the company dropdown: starts another company.
+text("guild.company.new_entry", [[New Company]])
+--In the switch dropdown, under a company with no heroes.
+text("guild.company.no_heroes", [[No heroes yet]])
+--The name input in the rename and New Company dialogs.
+text("guild.company.name_placeholder", [[Company name...]])
+--The rename dialog.
+text("guild.company.rename.title", [[Name your company]])
+text("guild.company.rename.prompt", [[Your heroes adventure under this name.]])
+text("guild.company.rename.confirm", [[Save]])
+--The New Company dialog.
+text("guild.company.new.title", [[Found a new company]])
+text("guild.company.new.prompt", [[A new company starts with an empty roster. Your other companies keep their heroes.]])
+text("guild.company.new.confirm", [[Found]])
+--Why the company cannot change right now.
+text("guild.company.blocked_party", [[Your heroes are in a party.]])
+text("guild.company.blocked_busy", [[Your heroes' last results are still saving.]])
 --Shown in place of the roster while it loads.
 text("guild.loading", [[Consulting the guild's ledgers...]])
 --Shown when the player has no heroes.

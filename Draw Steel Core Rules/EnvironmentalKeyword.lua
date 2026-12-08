@@ -4098,6 +4098,35 @@ GameSystem.RegisterGoblinScriptField{
 	end,
 }
 
+--Cordewln's Shadow Stalk ("a space in the shadow of a creature or object"):
+--read as a square adjacent to a creature or object token other than the
+--caster. Map objects that are not tokens and walls do not count.
+GameSystem.RegisterGoblinScriptField{
+	target = Loc,
+	name = "AdjacentToCreatureOrObject",
+	type = "boolean",
+	desc = "True if a creature or object token other than the caster occupies a square adjacent to this location.",
+	seealso = {"Environment", "Concealment"},
+	examples = {"target.AdjacentToCreatureOrObject"},
+	calculate = function(c)
+		local engineLoc = rawget(c, "_tmp_loc")
+		if engineLoc == nil then
+			return false
+		end
+		local casterid = rawget(c, "_tmp_casterid")
+		for _,loc in ipairs(engineLoc:LocsInRadius(1) or {}) do
+			if not (loc.x == engineLoc.x and loc.y == engineLoc.y) then
+				for _,tok in ipairs(dmhub.GetTokensAtLoc(loc) or {}) do
+					if tok.valid and tok.charid ~= casterid then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end,
+}
+
 --Creature-side twin used for the caster gate ("the wolf can enter an ADJACENT
 --body of water"): true when the creature's own square touches water by the
 --same rule, never counting the creature's own token as the water elemental.

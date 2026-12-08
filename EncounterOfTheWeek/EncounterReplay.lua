@@ -1516,6 +1516,7 @@ local function Bundle()
             practice = Try(function() return eotw.IsPracticeGame() end) == true or nil,
             challenge = Try(function() return eotw.IsChallenge() end) == true or nil,
             deadly = Try(function() return eotw.IsDeadly() end) == true or nil,
+            casual = Try(function() return eotw.IsCasual() end) == true or nil,
             --difficulty notches over the encounter as written (Challenge Mode's included)
             notches = Try(function() return eotw.Notches() end),
         },

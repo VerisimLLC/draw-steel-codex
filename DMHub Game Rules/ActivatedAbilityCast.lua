@@ -28,6 +28,9 @@ local mod = dmhub.GetModLoading()
 --- @field forcedMovementPaths table
 --- @field forcedMovementCreatureIds table
 --- @field forcedMovementCreatureCollisionIds table
+--- @field forcedMovementCollisionPartners? table<string, table<string, boolean>> charid -> set of charids it collided with (either side) during this cast's forced movement.
+--- @field forcedMovementCollisionOrder? table<string, string[]> charid -> the charids it collided with, in the order the collisions happened.
+--- @field forcedMovementObjectCollisionIds? table<string, boolean> charids of creatures force moved into an object or wall during this cast.
 --- @field ability ActivatedAbility
 --- @field auraObject false|table
 --- @field guid? string Unique id of this cast; unset until EnsureGuid is called.
@@ -304,6 +307,34 @@ ActivatedAbilityCast.helpSymbols = {
         type = "function",
         desc = "Returns true if the given creature was moved or struck in a forced movement creature collision caused by this ability.",
         examples = {"Was In Forced Movement Creature Collision(Target)"},
+    },
+
+    collidedwithtarget = {
+        name = "Collided With Target",
+        type = "function",
+        desc = "Returns true if the given creature collided with another target of this ability during this ability's forced movement, whichever of the two was moved.",
+        examples = {"Collided With Target(Target)"},
+    },
+
+    collisionpartner = {
+        name = "Collision Partner",
+        type = "function",
+        desc = "Returns the creature the given creature first collided with during this ability's forced movement, whichever of the two was moved. Use Collision Partner Count to check one exists.",
+        examples = {"Collision Partner(Target).Size"},
+    },
+
+    collisionpartnercount = {
+        name = "Collision Partner Count",
+        type = "function",
+        desc = "Returns how many different creatures the given creature collided with during this ability's forced movement.",
+        examples = {"Collision Partner Count(Target) > 0"},
+    },
+
+    collidedwithobject = {
+        name = "Collided With Object",
+        type = "function",
+        desc = "Returns true if the given creature was force moved into an object or a wall by this ability.",
+        examples = {"Collided With Object(Target)"},
     },
 
     forcedmovementcreaturecount = {
@@ -813,6 +844,74 @@ ActivatedAbilityCast.lookupSymbols = {
         end
     end,
 
+    collidedwithtarget = function(c)
+        return function(target)
+            if type(target) == "function" then
+                target = target("self")
+            end
+            local tok = type(target) == "table" and dmhub.LookupToken(target) or nil
+            if tok == nil then
+                return false
+            end
+            local partners = c:try_get("forcedMovementCollisionPartners", {})[tok.charid]
+            if partners == nil then
+                return false
+            end
+            for _,t in ipairs(c:try_get("targets", {})) do
+                if t.token ~= nil and t.token.charid ~= tok.charid and partners[t.token.charid] then
+                    return true
+                end
+            end
+            return false
+        end
+    end,
+
+    collisionpartner = function(c)
+        return function(target)
+            if type(target) == "function" then
+                target = target("self")
+            end
+            local tok = type(target) == "table" and dmhub.LookupToken(target) or nil
+            if tok == nil then
+                return nil
+            end
+            local order = c:try_get("forcedMovementCollisionOrder", {})[tok.charid]
+            local first = order ~= nil and order[1] or nil
+            local partnerTok = first ~= nil and dmhub.GetCharacterById(first) or nil
+            if partnerTok == nil then
+                return nil
+            end
+            return GenerateSymbols(partnerTok.properties)
+        end
+    end,
+
+    collisionpartnercount = function(c)
+        return function(target)
+            if type(target) == "function" then
+                target = target("self")
+            end
+            local tok = type(target) == "table" and dmhub.LookupToken(target) or nil
+            if tok == nil then
+                return 0
+            end
+            local order = c:try_get("forcedMovementCollisionOrder", {})[tok.charid]
+            return order ~= nil and #order or 0
+        end
+    end,
+
+    collidedwithobject = function(c)
+        return function(target)
+            if type(target) == "function" then
+                target = target("self")
+            end
+            local tok = type(target) == "table" and dmhub.LookupToken(target) or nil
+            if tok == nil then
+                return false
+            end
+            return c:try_get("forcedMovementObjectCollisionIds", {})[tok.charid] == true
+        end
+    end,
+
     -- Per-creature form of Forced Movement Creature Count: reads the ids that
     -- RecordForcedMovementCreature stores as each forced move resolves.
     wasforcemoved = function(c)
@@ -876,6 +975,41 @@ function ActivatedAbilityCast:RecordForcedMovementCreatureCollision(movedToken, 
     for _, charid in ipairs(collidedCreatureIds) do
         ids[charid] = true
     end
+
+    -- Who hit whom, kept both ways, so Collision Partner can answer for
+    -- either the moved creature or the one it was moved into.
+    local partners = self:get_or_add("forcedMovementCollisionPartners", {})
+    local order = self:get_or_add("forcedMovementCollisionOrder", {})
+    local function link(a, b)
+        local set = partners[a]
+        if set == nil then
+            set = {}
+            partners[a] = set
+        end
+        if not set[b] then
+            set[b] = true
+            local list = order[a]
+            if list == nil then
+                list = {}
+                order[a] = list
+            end
+            list[#list+1] = b
+        end
+    end
+    for _, charid in ipairs(collidedCreatureIds) do
+        link(movedToken.charid, charid)
+        link(charid, movedToken.charid)
+    end
+end
+
+--- Records that a creature was force moved into an object or a wall.
+--- @param movedToken CharacterToken
+function ActivatedAbilityCast:RecordForcedMovementObjectCollision(movedToken)
+    if movedToken == nil or movedToken.isObject or movedToken.charid == nil then
+        return
+    end
+    local ids = self:get_or_add("forcedMovementObjectCollisionIds", {})
+    ids[movedToken.charid] = true
 end
 
 --- This cast's unique id, created the first time it is asked for. Use it to tell

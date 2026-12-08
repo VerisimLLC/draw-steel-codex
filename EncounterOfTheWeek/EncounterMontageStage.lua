@@ -2902,6 +2902,11 @@ local function LocalControls(charid)
     return mine == true
 end
 
+--`tooltip`: a string, or a function returning one, read each time it shows.
+---@param label string
+---@param tooltip string|(fun(): string)|nil
+---@param onPress fun(element: Panel)
+---@return Panel
 local function PerkButton(label, tooltip, onPress)
     return gui.Panel{
         classes = {"eotwSceneOption", "actionable", "unlocked"},
@@ -2915,8 +2920,12 @@ local function PerkButton(label, tooltip, onPress)
         bgimage = "panels/square.png",
         gui.Label{ classes = {"eotwSceneOptionName"}, text = label, interactable = false },
         linger = function(element)
-            if tooltip ~= nil then
-                gui.Tooltip(tooltip)(element)
+            local text = tooltip
+            if type(text) == "function" then
+                text = text()
+            end
+            if text ~= nil then
+                gui.Tooltip(text)(element)
             end
         end,
         press = function(element)
@@ -2995,23 +3004,59 @@ PerkOfferChildren = function(m, t)
 end
 
 --Pardon My Friend: another hero is making the failed test in the hero's place.
---A Gauntlet test before the dice: who is assisting (or may), what is on
---the roll (the assist, the roller's Weary banes), and for the hero's own
---player Make the test, Step back and a Ritualist's blessing. The Assist
---buttons themselves are on the other heroes' cards.
+--A test before the dice: who is assisting (or may), what is on the roll
+--(the assist, the roller's Weary banes), and for the hero's own player Make
+--the test, plus in a Gauntlet Step back and a Ritualist's blessing. A
+--Gauntlet's Assist buttons are on the other heroes' cards; a montage's
+--(Teamwork only) are here, one per hero this player may assist with.
 local function GauntletAssistChildren(m, t)
     local children = {}
     local heroName = t.heroName or T("stage.fallback.the_hero")
     local a = t.assist
+    --a montage: the heroes whose Teamwork is still to use.
+    local helpers = {}
+    if not t.gauntlet then
+        helpers = EncounterGauntlet.TeamworkHelpers(m, t)
+    end
     local hint
     if a ~= nil and a.tier == nil then
         hint = T("stage.gauntlet.assist_rolling", { helper = a.heroName or T("stage.fallback.a_hero"), hero = heroName })
     elseif a ~= nil then
         hint = T("stage.gauntlet.assist_done", { helper = a.heroName or T("stage.fallback.a_hero"), tier = a.tier or 1 })
+    elseif not t.gauntlet then
+        local names = {}
+        for _, hero in ipairs(helpers) do
+            names[#names + 1] = hero.name or T("stage.fallback.a_hero")
+        end
+        hint = T("stage.montage.teamwork_assist_open", { helpers = table.concat(names, ", "), hero = heroName })
     else
         hint = T("stage.gauntlet.assist_open", { hero = heroName })
     end
     children[#children + 1] = gui.Label{ classes = {"eotwSceneHint"}, text = hint }
+
+    --a montage's Assist buttons, for this player's Teamwork heroes.
+    if not t.gauntlet and t.status == "assist" and a == nil then
+        local row = {}
+        for _, hero in ipairs(helpers) do
+            if LocalControls(hero.charid) then
+                local charid = hero.charid
+                row[#row + 1] = PerkButton(T("stage.montage.teamwork_assist_button", { hero = hero.name or T("stage.fallback.a_hero") }),
+                    T("stage.montage.teamwork_assist_tooltip"), function(element)
+                        EncounterMontage.SendRequest("assist", { heroid = charid })
+                    end)
+            end
+        end
+        if #row > 0 then
+            children[#children + 1] = gui.Panel{
+                width = "auto",
+                height = "auto",
+                halign = "left",
+                flow = "horizontal",
+                tmargin = 6,
+                children = row,
+            }
+        end
+    end
 
     --what the roll will carry, in words (the dialog shows the chips).
     local onRoll = {}
@@ -3041,14 +3086,15 @@ local function GauntletAssistChildren(m, t)
             EncounterMontage.SendRequest("proceedTest", {})
         end)
         --the hero in the spotlight was given this test and cannot step back
-        --(the host refuses it), so the button is not offered.
-        if not t.forced then
+        --(the host refuses it), so the button is not offered. A montage has
+        --no stepping back here, and its Ritualist blesses while choosing.
+        if t.gauntlet and not t.forced then
             row[#row + 1] = PerkButton(T("stage.gauntlet.step_back_button"), nil, function(element)
                 EncounterMontage.SendRequest("unclaim", {})
             end)
         end
         local g = m.gauntlet or {}
-        if t.blessing == nil and EncounterMontage.HeroHasPerk(t.heroid, "Ritualist") and not (g.ritualUsed or {})[t.heroid] then
+        if t.gauntlet and t.blessing == nil and EncounterMontage.HeroHasPerk(t.heroid, "Ritualist") and not (g.ritualUsed or {})[t.heroid] then
             row[#row + 1] = PerkButton(T("stage.perk.bless_button"), T("stage.perk.bless_tooltip"), function(element)
                 EncounterMontage.SendRequest("bless", { heroid = t.heroid })
                 element:SetClass("hidden", true)
@@ -7932,7 +7978,14 @@ end
 --Assist button above it. (Weary is a chip on the card: WearyChips.)
 local function CreateGauntletHeroColumn(hero)
     local charid = hero.charid
-    local assistButton = PerkButton(T("stage.gauntlet.assist_button"), T("stage.gauntlet.assist_tooltip"), function(element)
+    --a hero whose Teamwork is still to use is told this assist adds no Weary.
+    local function AssistTooltip()
+        if EncounterGauntlet.TeamworkReady(EncounterMontage.GetState(), charid) then
+            return T("stage.gauntlet.assist_tooltip_teamwork")
+        end
+        return T("stage.gauntlet.assist_tooltip")
+    end
+    local assistButton = PerkButton(T("stage.gauntlet.assist_button"), AssistTooltip, function(element)
         EncounterMontage.SendRequest("assist", { heroid = charid })
     end)
     assistButton:SetClass("collapsed", true)

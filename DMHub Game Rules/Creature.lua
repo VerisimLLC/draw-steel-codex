@@ -7918,6 +7918,10 @@ function creature:OnTeleport(path)
     end
 
 	self:DispatchEvent("teleport", eventArgs)
+
+    if path ~= nil and path.origin ~= nil and path.destination ~= nil then
+        self:DispatchEnterWithinRange({ path.origin, path.destination }, { teleport = true })
+    end
 end
 
 --Where each creature's latest teleport started, keyed by charid: {x, y, floor, size, turnId,
@@ -8146,6 +8150,107 @@ function creature:DispatchTeleportOpportunityAttacks(observers)
            and tok.properties:CanMakeOpportunityAttacks()
            and tok.properties:CanOpportunityAttack(tok, ourToken) then
             tok.properties:DispatchEvent("leaveadjacent", { movingcreature = self })
+        end
+    end
+end
+
+--Squares of height between two bodies: 0 when their heights overlap.
+local function EnterRangeVerticalGap(aAltitude, aHeight, bAltitude, bHeight)
+    return math.max(0, bAltitude - (aAltitude + aHeight - 1), aAltitude - (bAltitude + bHeight - 1))
+end
+
+--The "enterwithinrange" trigger: fires on a creature when another creature
+--enters a square within N squares of it, where N is the trigger's subjectRange
+--(blank = 1, i.e. "enters an adjacent square"). Called by OnMove for every
+--path (willing, shifted, forced) and after every teleport with the squares the
+--mover passed through, origin first. A creature that starts within N does not
+--count; one that passes through and moves on does. The event goes straight to
+--each observer with the mover as its subject and the N it was checked against,
+--so the trigger gate (TriggeredAbility:Trigger) needs no distance of its own.
+--Symbols: Left Entry Square (the mover ended somewhere other than the first
+--square it entered within range), Forced, Teleport.
+--- @param stepLocs Loc[]
+--- @param options nil|{forced: nil|boolean, teleport: nil|boolean}
+function creature:DispatchEnterWithinRange(stepLocs, options)
+    if stepLocs == nil or #stepLocs < 2 then
+        return
+    end
+    local ourToken = dmhub.LookupToken(self)
+    if ourToken == nil then
+        return
+    end
+    local ourCharid = ourToken.charid
+    local ourHeight = math.max(1, ourToken.tileSize or 1)
+
+    local locsAt = {}
+    local function LocsAt(i)
+        local result = locsAt[i]
+        if result == nil then
+            local ok, locs = pcall(function() return ourToken:LocsOccupyingWhenAt(stepLocs[i]) end)
+            result = (ok and locs ~= nil and #locs > 0) and locs or { stepLocs[i] }
+            locsAt[i] = result
+        end
+        return result
+    end
+
+    for _,tok in ipairs(dmhub.allTokens) do
+        if tok.valid and tok.charid ~= ourCharid and tok.loc ~= nil then
+            local observer = tok.properties
+            local ranges = nil
+            for _,entry in ipairs(observer:GetActiveModifiers()) do
+                if entry.mod:HasTriggeredEvent(observer, "enterwithinrange", true) then
+                    local formula = entry.mod.triggeredAbility:try_get("subjectRange", "")
+                    local range = 1
+                    if formula ~= nil and trim(tostring(formula)) ~= "" then
+                        range = tonumber(ExecuteGoblinScript(formula, observer:LookupSymbol{}, 1, "Enter within range")) or 1
+                    end
+                    ranges = ranges or {}
+                    ranges[range] = true
+                end
+            end
+
+            if ranges ~= nil then
+                local tokHeight = math.max(1, tok.tileSize or 1)
+                local tokAltitude = tok.floorAltitude
+                local distances = {}
+                local function DistanceAt(i)
+                    local d = distances[i]
+                    if d == nil then
+                        d = math.huge
+                        local step = stepLocs[i]
+                        for _,loc in ipairs(LocsAt(i)) do
+                            if loc.floor == tok.loc.floor then
+                                local ok, flat = pcall(function() return tok:Distance(loc) end)
+                                if ok and flat ~= nil then
+                                    local gap = EnterRangeVerticalGap(step.altitude or 0, ourHeight, tokAltitude, tokHeight)
+                                    d = math.min(d, math.max(flat, gap * dmhub.unitsPerSquare) / dmhub.unitsPerSquare)
+                                end
+                            end
+                        end
+                        distances[i] = d
+                    end
+                    return d
+                end
+
+                for range,_ in pairs(ranges) do
+                    if DistanceAt(1) > range then
+                        for i = 2, #stepLocs do
+                            if DistanceAt(i) <= range then
+                                local entryLoc = stepLocs[i]
+                                local finalLoc = stepLocs[#stepLocs]
+                                observer:DispatchEvent("enterwithinrange", {
+                                    subject = self,
+                                    enterrange = range,
+                                    leftentrysquare = not (entryLoc.x == finalLoc.x and entryLoc.y == finalLoc.y and entryLoc.floor == finalLoc.floor),
+                                    forced = (options and options.forced) and true or false,
+                                    teleport = (options and options.teleport) and true or false,
+                                })
+                                break
+                            end
+                        end
+                    end
+                end
+            end
         end
     end
 end
@@ -8543,7 +8648,10 @@ function creature:OnMove(path)
         previousAdjacent = adjacentTokens
         previousStepAltitude = step.altitude
     end
-    
+
+    --"Comes within N squares" triggers, for willing, shifted and forced paths alike.
+    self:DispatchEnterWithinRange(steps, { forced = path.forced })
+
     -- Check what tokens we're overlapping at our final position
     local finalOverlapping = {}
     if #steps > 0 then
@@ -8608,7 +8716,13 @@ PathMoved.helpSymbols = {
         name = "Distance to Creature",
         type = "function",
         desc = "A function which given a creature, returns the distance in tiles the closest point on the path came to that creature.",
-    }
+    },
+    startdistancetocreature = {
+        name = "Start Distance to Creature",
+        type = "function",
+        desc = "A function which given a creature, returns the distance in tiles from the space the mover started this path in to that creature.",
+        examples = {"Path.Forced and Path.Start Distance to Creature(Self) <= 1"},
+    },
 }
 
 PathMoved.lookupSymbols = {
@@ -8680,6 +8794,36 @@ PathMoved.lookupSymbols = {
                 end
             end
 
+            return minDistance
+        end
+    end,
+
+    startdistancetocreature = function(c)
+        return function(creature)
+            if c.path == nil or c.path.origin == nil then
+                return 0
+            end
+
+            local other = dmhub.LookupToken(creature)
+            if other == nil then
+                return 0
+            end
+
+            local origin = c.path.origin
+            local size = c.size
+            if size == 1 then
+                return other:Distance(origin)
+            end
+
+            local minDistance = math.huge
+            for i=1,size do
+                for j=1,size do
+                    local distance = other:Distance(origin:dir(i-1, j-1))
+                    if distance < minDistance then
+                        minDistance = distance
+                    end
+                end
+            end
             return minDistance
         end
     end,
@@ -14417,6 +14561,10 @@ local function AuraHasIndependentTriggers(aura)
 end
 
 function creature:EnterAuraHaltsMovement(info, level)
+    --a one-shot aura whose held creature broke free is gone (see AuraInstance:HoldReleased).
+    if info.auraInstance:HoldReleased() then
+        return false
+    end
     local independent, legacy = AuraHasIndependentTriggers(info.auraInstance.aura)
     if independent and (level or 2) >= 2 then
         for _, trigger in ipairs(info.auraInstance.aura.triggers) do
@@ -14441,6 +14589,12 @@ function creature:EnterAura(info, adjacentOnly, fromBeginTurn, enteredViaShift)
 
     if info.auraInstance.aura:CreaturePassesFilter(self, info.auraInstance) == false then
         return
+    end
+
+    --a one-shot aura whose held creature broke free disappears instead of triggering.
+    if info.auraInstance:HoldReleased() then
+        info.auraInstance:RemoveFromCaster()
+        return false
     end
 
 	local level = 2
@@ -14516,7 +14670,15 @@ function creature:EnterAura(info, adjacentOnly, fromBeginTurn, enteredViaShift)
 				end
 				result = true
 				print("AURA:: FIRE")
-				info.auraInstance:FireTriggeredAbility(triggerInfo.ability, self, auraCasterToken)
+				--one-shot auras remember the creature this trigger left with their condition.
+				local onComplete = nil
+				if info.auraInstance:ReleaseCondition() ~= nil then
+					local auraInstance = info.auraInstance
+					onComplete = function()
+						auraInstance:RecordHold(self)
+					end
+				end
+				info.auraInstance:FireTriggeredAbility(triggerInfo.ability, self, auraCasterToken, nil, onComplete)
 				if triggerInfo.destroyaura then
 					print("AURA:: DESTROY", info)
 					info:Destroy()

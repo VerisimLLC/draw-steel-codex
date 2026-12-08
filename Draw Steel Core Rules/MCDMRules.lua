@@ -1468,6 +1468,33 @@ TriggeredAbility.RegisterTrigger{
     },
 }
 
+--Fires when another creature enters a square within the trigger's Subject Range
+--of this creature (blank = 1: "enters an adjacent square"). Counts every kind of
+--movement: willing, shifted, forced and teleport, and a path that passes through
+--the range and leaves it again. A creature that starts within range does not
+--trigger it. Dispatched by creature:DispatchEnterWithinRange (Creature.lua).
+TriggeredAbility.RegisterTrigger{
+    id = "enterwithinrange",
+    text = "Creature Comes Within Range",
+    symbols = {
+        leftentrysquare = {
+            name = "Left Entry Square",
+            type = "boolean",
+            desc = "True if the creature moved on past the first square it entered within range.",
+        },
+        forced = {
+            name = "Forced",
+            type = "boolean",
+            desc = "True if the creature was force moved.",
+        },
+        teleport = {
+            name = "Teleport",
+            type = "boolean",
+            desc = "True if the creature teleported.",
+        },
+    },
+}
+
 --The mirror of leaveadjacent: fires on the creature DOING the moving, once per
 --adjacent enemy it willingly leaves. Use this for traits worded "when you
 --willingly move away from an adjacent enemy..." (goblin Cunning). Shifting and

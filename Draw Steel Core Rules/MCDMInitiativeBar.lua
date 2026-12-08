@@ -4544,11 +4544,14 @@ local OBJECTIVE_DOC_MAX_HEIGHT = 560
 --monsters to track, the "Destroy the Thing!" objective (which tracks objects,
 --not monsters, so it can have no onset monsters at all), or an encounter
 --script's victory/defeat condition or status (which need not involve monsters).
+--Every EotW encounter has one: its card lists the map's zones even when there
+--is nothing else to say.
 --- @param liveEncounter LiveEncounter
 --- @param status table the script status entries (LiveEncounter:GetScriptStatus)
 --- @return boolean
 local function EncounterHasObjective(liveEncounter, status)
-    return liveEncounter:try_get("onsetMonsterCount", 0) > 0 or
+    return IsEotwGame() or
+        liveEncounter:try_get("onsetMonsterCount", 0) > 0 or
         (liveEncounter:try_get("victoryCondition") == "destroy_thing" and
          liveEncounter:try_get("onsetDestroyObjectCount", 0) > 0) or
         liveEncounter:ScriptVictoryText() ~= nil or
@@ -4556,8 +4559,7 @@ local function EncounterHasObjective(liveEncounter, status)
         #status > 0
 end
 
---The objective rules tip: in an EotW combat whose encounter links a custom
---objective document, the tip banner asks the player to hover the objective and
+--The objective rules tip: in an EotW combat with an objective, the tip banner asks the player to hover the objective and
 --a frame blinks around it until they do; there is no Dismiss. Hovering ends it
 --for this app session; after three sessions it is learned for good (the Tip
 --registry's sessions field). holdsMonsterAI: the Monster AI plays no monster
@@ -4583,8 +4585,10 @@ Tip.registry[OBJECTIVE_TIP_ID] = {
         if q == nil or q.hidden then
             return false
         end
+        --every EotW encounter has an objective card (ObjectiveUsesCard), with
+        --or without a custom document.
         local liveEncounter = q:try_get("liveEncounter")
-        if type(liveEncounter) ~= "table" or liveEncounter:ObjectiveDocument() == nil then
+        if type(liveEncounter) ~= "table" then
             return false
         end
         return EncounterHasObjective(liveEncounter, liveEncounter:GetScriptStatus())
@@ -4616,46 +4620,96 @@ local function CompleteObjectiveTip()
     end
 end
 
---Show an encounter's custom objective document as element's tooltip, followed
---by any live lines its scripts' objective functions supplied.
-local function ShowObjectiveDocTooltip(element, liveEncounter, doc)
+--True when the objective shows the full card (ObjectiveCardChildren) on
+--hover and can be clicked to pin it: in every EotW encounter, and wherever
+--the encounter links a custom objective document.
+--- @param liveEncounter LiveEncounter
+--- @return boolean
+local function ObjectiveUsesCard(liveEncounter)
+    return IsEotwGame() or liveEncounter:ObjectiveDocument() ~= nil
+end
+
+--The zone types players can see on the current map, or {} when the title bar
+--(which owns the zone list) is not loaded.
+--- @return {keywordid: string, name: string, color: string|nil, angleRadians: number|nil}[]
+local function PlayerZoneTypes()
+    local titleBar = rawget(_G, "CodexTitleBar")
+    if titleBar == nil or titleBar.PlayerZoneTypesOnMap == nil then
+        return {}
+    end
+    local result = {}
+    pcall(function() result = titleBar.PlayerZoneTypesOnMap() end)
+    return result
+end
+
+--The objective card's contents: the encounter's custom objective document
+--(else the generated explanation of the victory condition), any live lines
+--its scripts' objective functions supplied, and the zones players can see on
+--the map. pinned: the clicked-open card, where each zone has a checkbox that
+--keeps it shown on the map; otherwise a hover tooltip on a dark frame.
+--- @param liveEncounter LiveEncounter
+--- @param pinned boolean
+--- @return Panel[]
+local function ObjectiveCardChildren(liveEncounter, pinned)
     --- @type Panel[]
     local children = {}
+    --tooltips sit on a fixed dark frame; the pinned card follows the theme.
+    local textColor = cond(pinned, nil, "#f2ede1")
+    local textClasses = cond(pinned, {"sizeS", "fgStrong"}, {"sizeS"})
 
-    --the document as it reads. pcall: a document type's read panel is its own
-    --code, and a tooltip that fails should fall back to the lines alone.
-    local readPanel = nil
-    pcall(function()
-        readPanel = doc:DisplayPanel{
+    local doc = liveEncounter:ObjectiveDocument()
+    if doc ~= nil then
+        --the document as it reads. pcall: a document type's read panel is its
+        --own code, and a card that fails should fall back to the lines alone.
+        local readPanel = nil
+        --typed loosely: the base CustomDocument:DisplayPanel takes no options,
+        --but the document types an objective links (MarkdownDocument) do.
+        local displayDoc = doc --[[@as any]]
+        pcall(function()
+            readPanel = displayDoc:DisplayPanel{
+                width = "100%",
+                height = "auto",
+                vscroll = false,
+                noninteractive = not pinned,
+            }
+        end)
+        if readPanel ~= nil then
+            local page = readPanel --[[@as Panel]]
+            --sized to the document from its first layout, capped and clipped
+            --for a long one. The engine places a tooltip once, at the size it
+            --has then, so a box that resized afterwards would jump and leave a
+            --gap. The pinned card scrolls a long document instead.
+            children[#children + 1] = gui.Panel{
+                width = "100%",
+                height = "auto",
+                maxHeight = OBJECTIVE_DOC_MAX_HEIGHT,
+                valign = "top",
+                bgimage = "panels/square.png",
+                clip = true,
+                clipHidden = true,
+                vscroll = pinned,
+                flow = "vertical",
+                page,
+            }
+        end
+    else
+        children[#children + 1] = gui.Label{
+            classes = textClasses,
+            text = liveEncounter:GetObjectiveTooltip(),
+            fontSize = 14,
+            color = textColor,
             width = "100%",
             height = "auto",
-            vscroll = false,
-            noninteractive = true,
-        }
-    end)
-    if readPanel ~= nil then
-        local page = readPanel --[[@as Panel]]
-        --sized to the document from its first layout, capped and clipped for a
-        --long one. The engine places a tooltip once, at the size it has then,
-        --so a box that resized afterwards would jump and leave a gap.
-        children[#children + 1] = gui.Panel{
-            width = "100%",
-            height = "auto",
-            maxHeight = OBJECTIVE_DOC_MAX_HEIGHT,
-            valign = "top",
-            bgimage = "panels/square.png",
-            clip = true,
-            clipHidden = true,
-            flow = "vertical",
-            page,
+            textWrap = true,
         }
     end
 
     for i, line in ipairs(liveEncounter:GetScriptObjectiveLines()) do
         children[#children + 1] = gui.Label{
+            classes = textClasses,
             text = line,
             fontSize = 14,
-            color = "#f2ede1",
+            color = textColor,
             width = "100%",
             height = "auto",
             textWrap = true,
@@ -4664,9 +4718,51 @@ local function ShowObjectiveDocTooltip(element, liveEncounter, doc)
         }
     end
 
+    local zoneTypes = PlayerZoneTypes()
+    local titleBar = rawget(_G, "CodexTitleBar")
+    if #zoneTypes > 0 and titleBar ~= nil and titleBar.CreateZoneRow ~= nil then
+        children[#children + 1] = gui.Label{
+            classes = cond(pinned, {"sizeXs", "fgMuted"}, {"sizeXs"}),
+            text = "Zones",
+            fontSize = 12,
+            color = cond(pinned, nil, "#bdb6a6"),
+            width = "100%",
+            height = "auto",
+            tmargin = 10,
+            bmargin = 2,
+        }
+        for _, zoneType in ipairs(zoneTypes) do
+            --each zone's rules sit under its row, so the card needs no hover.
+            if pinned then
+                children[#children + 1] = titleBar.CreateZoneRow(zoneType, { showRules = true })
+            else
+                children[#children + 1] = titleBar.CreateZoneRow(zoneType, { noCheck = true, textColor = textColor, rulesColor = "#bdb6a6", showRules = true })
+            end
+        end
+    end
+
+    return children
+end
+
+--Show the objective card (ObjectiveCardChildren) as element's tooltip.
+--- @param element Panel
+--- @param liveEncounter LiveEncounter
+local function ShowObjectiveCardTooltip(element, liveEncounter)
+    local children = ObjectiveCardChildren(liveEncounter, false)
     if #children == 0 then
         return
     end
+    --clicking the objective pins this card, with checkboxes for the zones.
+    children[#children + 1] = gui.Label{
+        classes = {"sizeXs"},
+        text = "Click to Configure",
+        fontSize = 12,
+        italics = true,
+        color = "#bdb6a6",
+        width = "100%",
+        height = "auto",
+        tmargin = 10,
+    }
 
     local tooltip = gui.TooltipFrame(gui.Panel{
         flow = "vertical",
@@ -4922,33 +5018,173 @@ local function CreateAwardVictoryStrip(self, info)
         objectiveTipFrame:SetClass("collapsed", not active)
     end
 
-    --The objective's tooltip: the encounter's custom objective document when it
-    --links one, else the generated explanation.
-    local function ShowObjectiveTooltip(element)
+    --- @return LiveEncounter|nil
+    local function CurrentLiveEncounter()
         local q = info.initiativeQueue
         local liveEncounter = q and q:try_get("liveEncounter")
-        if type(liveEncounter) ~= "table" then return end
-        local doc = liveEncounter:ObjectiveDocument()
-        if doc ~= nil then
+        if type(liveEncounter) ~= "table" then return nil end
+        return liveEncounter
+    end
+
+    --The objective's tooltip: the full card (custom document or generated
+    --explanation, plus the map's zones) in EotW or when a document is linked,
+    --else the generated explanation alone.
+    local function ShowObjectiveTooltip(element)
+        local liveEncounter = CurrentLiveEncounter()
+        if liveEncounter == nil then return end
+        if ObjectiveUsesCard(liveEncounter) then
             CompleteObjectiveTip()
             SetObjectiveTip(false)
-            ShowObjectiveDocTooltip(element, liveEncounter, doc)
+            ShowObjectiveCardTooltip(element, liveEncounter)
             return
         end
         gui.Tooltip{ text = liveEncounter:GetObjectiveTooltip() }(element)
     end
 
+    --While the objective is hovered, every zone players can see is drawn on
+    --the map (a preview on top of their own choices; nothing is saved).
+    local previewing = false
+    local function StopZonePreview()
+        if not previewing then return end
+        previewing = false
+        local markup = rawget(_G, "MapMarkup")
+        if markup ~= nil and markup.SetZoneOverlayPreview ~= nil then
+            markup.SetZoneOverlayPreview(nil)
+        end
+    end
+    local function StartZonePreview()
+        local markup = rawget(_G, "MapMarkup")
+        if markup == nil or markup.SetZoneOverlayPreview == nil then return end
+        local ids = {}
+        for _, zoneType in ipairs(PlayerZoneTypes()) do
+            ids[#ids + 1] = zoneType.keywordid
+        end
+        previewing = true
+        markup.SetZoneOverlayPreview(ids)
+    end
+
+    --Clicking the objective pins its card under the strip until its X is
+    --clicked; there the zones have checkboxes that keep them shown on the map
+    --(the same mapoverlay:shownzones choices as the title bar's map menu).
+    --pinnedKey is the pinned encounter's onsetTimestamp, so a pin never
+    --carries over into the next fight; pinnedSignature tells when the card's
+    --contents changed and it must be rebuilt.
+    local pinnedKey = nil
+    local pinnedSignature = nil
+    --- @type Panel
+    local pinnedCard
+
+    local function Unpin()
+        pinnedKey = nil
+        pinnedSignature = nil
+        pinnedCard:SetClass("collapsed", true)
+        pinnedCard.children = {}
+    end
+
+    --What the pinned card shows, as a string: rebuilt only when this changes,
+    --so a scrolled document or a hovered checkbox is not torn down every tick.
+    --- @param liveEncounter LiveEncounter
+    --- @return string
+    local function PinnedSignature(liveEncounter)
+        local parts = {}
+        if liveEncounter:ObjectiveDocument() ~= nil then
+            parts[#parts + 1] = "doc:" .. tostring(liveEncounter:try_get("objectiveDocId", ""))
+        else
+            parts[#parts + 1] = liveEncounter:GetObjectiveTooltip()
+        end
+        for _, line in ipairs(liveEncounter:GetScriptObjectiveLines()) do
+            parts[#parts + 1] = line
+        end
+        for _, zoneType in ipairs(PlayerZoneTypes()) do
+            parts[#parts + 1] = "zone:" .. tostring(zoneType.keywordid) .. "=" .. tostring(zoneType.name)
+        end
+        return table.concat(parts, "\n")
+    end
+
+    --- @param liveEncounter LiveEncounter
+    local function RefreshPinnedCard(liveEncounter)
+        local signature = PinnedSignature(liveEncounter)
+        if signature == pinnedSignature then return end
+        pinnedSignature = signature
+        --the whole child list is replaced (not a slot's children): a late
+        --child added to an empty slot panel is never laid out.
+        pinnedCard.children = {
+            --room for the X, which floats in the top right corner.
+            gui.Panel{
+                width = "100%",
+                height = 14,
+            },
+            gui.Button{
+                classes = {"closeButton", "sizeXs"},
+                halign = "right",
+                valign = "top",
+                floating = true,
+                click = function(element)
+                    Unpin()
+                end,
+            },
+            gui.Panel{
+                flow = "vertical",
+                width = "100%",
+                height = "auto",
+                children = ObjectiveCardChildren(liveEncounter, true),
+            },
+        }
+    end
+
+    --- @param liveEncounter LiveEncounter
+    local function Pin(liveEncounter)
+        pinnedKey = liveEncounter:try_get("onsetTimestamp", 0)
+        pinnedSignature = nil
+        StopZonePreview()
+        CompleteObjectiveTip()
+        SetObjectiveTip(false)
+        RefreshPinnedCard(liveEncounter)
+        pinnedCard:SetClass("collapsed", false)
+        --place it now rather than on its first think, so it never shows a
+        --frame on top of the rows.
+        pinnedCard:FireEvent("think")
+    end
+
+    --Floating, so opening it never widens the strip: the strip sizes to its
+    --rows, and a wider strip would move them. think keeps it just below the
+    --strip's rows, whose height changes as they update.
+    pinnedCard = gui.Panel{
+        classes = {"bg", "collapsed"},
+        floating = true,
+        cornerRadius = 10,
+        width = OBJECTIVE_DOC_WIDTH + 24,
+        height = "auto",
+        pad = 12,
+        borderBox = true,
+        halign = "center",
+        valign = "top",
+        flow = "vertical",
+        data = { y = 0 },
+        thinkTime = 0.05,
+        think = function(element)
+            local strip = element.parent
+            if strip == nil or not strip.valid then return end
+            local y = math.floor((strip.renderedHeight or 0) + 4)
+            if y ~= element.data.y then
+                element.data.y = y
+                element.selfStyle.y = y
+            end
+        end,
+    }
+
     -- Shown while the encounter is in progress: the current objective + progress.
+    -- Not interactable: the row (objectivePanel) takes the hover and the click.
     local objectiveLabel = gui.Label{
         classes = {"vaStripSubHeader"},
         text = "Objective:",
-        hover = ShowObjectiveTooltip,
+        interactable = false,
     }
 
-    -- Book icon: shown when the encounter links a custom objective document.
+    -- Book icon: shown when the objective has a card to read (ObjectiveUsesCard).
     local objectiveDocIcon = gui.Panel{
         classes = {"objectiveDocIcon", "collapsed"},
-        hover = ShowObjectiveTooltip,
+        interactable = false,
     }
 
     -- Shown beneath the objective when an attached encounter script declares a
@@ -5025,6 +5261,33 @@ local function CreateAwardVictoryStrip(self, info)
         objectiveDocIcon,
         visibilityIcon,
         objectiveTipFrame,
+
+        hover = function(element)
+            local liveEncounter = CurrentLiveEncounter()
+            --pinned: the card is already open below.
+            if liveEncounter == nil or pinnedKey ~= nil then return end
+            ShowObjectiveTooltip(element)
+            if ObjectiveUsesCard(liveEncounter) then
+                StartZonePreview()
+            end
+        end,
+
+        dehover = function(element)
+            StopZonePreview()
+        end,
+
+        click = function(element)
+            --the Director's eye icon sits in this row and has its own press.
+            if visibilityIcon:HasClass("hover") then return end
+            local liveEncounter = CurrentLiveEncounter()
+            if liveEncounter == nil or not ObjectiveUsesCard(liveEncounter) then return end
+            if pinnedKey ~= nil then
+                Unpin()
+                return
+            end
+            element.tooltip = nil
+            Pin(liveEncounter)
+        end,
     }
 
     -- Shown to the director once victory is achieved.
@@ -5119,6 +5382,96 @@ local function CreateAwardVictoryStrip(self, info)
         },
     }
 
+    local function RefreshStrip(element)
+        local q = info.initiativeQueue
+        if q == nil or q.hidden then
+            element:SetClass("collapsed", true)
+            return
+        end
+
+        local liveEncounter = q:try_get("liveEncounter")
+        if type(liveEncounter) ~= "table" then
+            element:SetClass("collapsed", true)
+            return
+        end
+        local status = liveEncounter:GetScriptStatus()
+        if not EncounterHasObjective(liveEncounter, status) then
+            element:SetClass("collapsed", true)
+            return
+        end
+
+        local isDM = GameHud.DirectorUIVisible()
+        --EotW has no Director to reveal the objective, so players always see it.
+        local eotw = IsEotwGame()
+        local visible = eotw or liveEncounter:try_get("objectiveVisible", false)
+        local won = liveEncounter:CheckVictory()
+        local lost = (not won) and liveEncounter:CheckDefeat()
+        local defeatText = liveEncounter:GetDefeatText()
+        objectiveDocIcon:SetClass("collapsed", not ObjectiveUsesCard(liveEncounter))
+        local tipShowing = ObjectiveTipShowing()
+
+        if not isDM then
+            --players only ever see the objective/defeat labels, and only when
+            --revealed and not yet won.
+            if not visible or won then
+                element:SetClass("collapsed", true)
+                return
+            end
+            element:SetClass("collapsed", false)
+            objectivePanel:SetClass("collapsed", false)
+            SetObjectiveTip(tipShowing)
+            defeatRow:SetClass("collapsed", defeatText == nil)
+            RefreshStatus(status)
+            victoryPanel:SetClass("collapsed", true)
+            defeatPanel:SetClass("collapsed", true)
+            visibilityIcon:SetClass("collapsed", true)
+            objectiveLabel.text = liveEncounter:GetObjectiveText()
+            if defeatText ~= nil then
+                defeatLabel.text = defeatText
+            end
+            return
+        end
+
+        --director view. Victory wins a tie; the defeat header replaces the
+        --defeat progress line while the objective stays visible above it.
+        element:SetClass("collapsed", false)
+        objectivePanel:SetClass("collapsed", won)
+        SetObjectiveTip(tipShowing and not won)
+        defeatRow:SetClass("collapsed", won or lost or defeatText == nil)
+        RefreshStatus(won and {} or status)
+        victoryPanel:SetClass("collapsed", not won)
+        defeatPanel:SetClass("collapsed", not lost or won)
+        visibilityIcon:SetClass("collapsed", won or eotw)
+        visibilityIcon:SetClass("shown", visible)
+        if not won then
+            objectiveLabel.text = liveEncounter:GetObjectiveText()
+            if defeatText ~= nil then
+                defeatLabel.text = defeatText
+            end
+        end
+    end
+
+    --After each refresh: a pin ends when its objective goes away or the next
+    --fight starts, and a zone preview ends if the row lost its hover without a
+    --dehover (collapsed or rebuilt under the mouse).
+    local function AfterRefresh(element)
+        local liveEncounter = CurrentLiveEncounter()
+        local shown = liveEncounter ~= nil and not element:HasClass("collapsed")
+            and not objectivePanel:HasClass("collapsed")
+        if pinnedKey ~= nil then
+            if (not shown) or liveEncounter == nil
+                or liveEncounter:try_get("onsetTimestamp", 0) ~= pinnedKey
+                or not ObjectiveUsesCard(liveEncounter) then
+                Unpin()
+            else
+                RefreshPinnedCard(liveEncounter)
+            end
+        end
+        if previewing and ((not shown) or not objectivePanel:HasClass("hover")) then
+            StopZonePreview()
+        end
+    end
+
     return gui.Panel{
         classes = {"awardVictoryStrip"},
         styles = strFor(),
@@ -5133,77 +5486,13 @@ local function CreateAwardVictoryStrip(self, info)
         statusPanel,
         victoryPanel,
         defeatPanel,
+        pinnedCard,
 
         data = { themeListener = nil },
 
         refresh = function(element)
-            local q = info.initiativeQueue
-            if q == nil or q.hidden then
-                element:SetClass("collapsed", true)
-                return
-            end
-
-            local liveEncounter = q:try_get("liveEncounter")
-            if type(liveEncounter) ~= "table" then
-                element:SetClass("collapsed", true)
-                return
-            end
-            local status = liveEncounter:GetScriptStatus()
-            if not EncounterHasObjective(liveEncounter, status) then
-                element:SetClass("collapsed", true)
-                return
-            end
-
-            local isDM = GameHud.DirectorUIVisible()
-            --EotW has no Director to reveal the objective, so players always see it.
-            local eotw = IsEotwGame()
-            local visible = eotw or liveEncounter:try_get("objectiveVisible", false)
-            local won = liveEncounter:CheckVictory()
-            local lost = (not won) and liveEncounter:CheckDefeat()
-            local defeatText = liveEncounter:GetDefeatText()
-            local hasDoc = liveEncounter:ObjectiveDocument() ~= nil
-            objectiveDocIcon:SetClass("collapsed", not hasDoc)
-            local tipShowing = ObjectiveTipShowing()
-
-            if not isDM then
-                --players only ever see the objective/defeat labels, and only when
-                --revealed and not yet won.
-                if not visible or won then
-                    element:SetClass("collapsed", true)
-                    return
-                end
-                element:SetClass("collapsed", false)
-                objectivePanel:SetClass("collapsed", false)
-                SetObjectiveTip(tipShowing)
-                defeatRow:SetClass("collapsed", defeatText == nil)
-                RefreshStatus(status)
-                victoryPanel:SetClass("collapsed", true)
-                defeatPanel:SetClass("collapsed", true)
-                visibilityIcon:SetClass("collapsed", true)
-                objectiveLabel.text = liveEncounter:GetObjectiveText()
-                if defeatText ~= nil then
-                    defeatLabel.text = defeatText
-                end
-                return
-            end
-
-            --director view. Victory wins a tie; the defeat header replaces the
-            --defeat progress line while the objective stays visible above it.
-            element:SetClass("collapsed", false)
-            objectivePanel:SetClass("collapsed", won)
-            SetObjectiveTip(tipShowing and not won)
-            defeatRow:SetClass("collapsed", won or lost or defeatText == nil)
-            RefreshStatus(won and {} or status)
-            victoryPanel:SetClass("collapsed", not won)
-            defeatPanel:SetClass("collapsed", not lost or won)
-            visibilityIcon:SetClass("collapsed", won or eotw)
-            visibilityIcon:SetClass("shown", visible)
-            if not won then
-                objectiveLabel.text = liveEncounter:GetObjectiveText()
-                if defeatText ~= nil then
-                    defeatLabel.text = defeatText
-                end
-            end
+            RefreshStrip(element)
+            AfterRefresh(element)
         end,
 
         thinkTime = 0.7,
@@ -5221,6 +5510,7 @@ local function CreateAwardVictoryStrip(self, info)
         end,
 
         destroy = function(element)
+            StopZonePreview()
             if element.data.themeListener ~= nil then
                 element.data.themeListener:Deregister()
                 element.data.themeListener = nil
@@ -7631,7 +7921,14 @@ function GameHud:NextInitiative(oncomplete)
 			end
 			if liveQueue ~= nil and initiativeQueue.entries[currentInitiativeId] ~= nil then
 				local claimedBy = initiativeQueue:try_get("currentTurn")
-				if claimedBy and claimedBy ~= currentInitiativeId then
+				if not claimedBy then
+					--another client already ended this turn while the handlers above
+					--held the handoff open (the Monster AI and a hero's player both
+					--ending a monster turn whose group a triggered ability wiped).
+					--NextTurn would flip the side a second time and hand the same
+					--side two turns in a row (D8TQCTS3).
+					print(string.format("ENDTURN:: %s's turn was already ended elsewhere during the handoff; not advancing", tostring(currentInitiativeId)))
+				elseif claimedBy ~= currentInitiativeId then
 					--another entry took the turn while the handlers above held the
 					--handoff open (Hesitation is Weakness, once it gives up waiting for
 					--it: WaitToClaimTurn in TriggeredAbility.lua). NextTurn would end that

@@ -6434,6 +6434,9 @@ local function CreateShopScreenInternal(arguments)
 	--adventure they picked). The page is opened from the same create handler
 	--that focuses an initial artist.
 	local initialItemid = arguments.itemid
+	--itemSource: shopViewItem's source for that first page ("heroSheetDice"
+	--from the Hero sheet's Dice window); "createGame" when the caller names none.
+	local initialItemSource = arguments.itemSource or "createGame"
 	arguments.artistid = nil
 
 	local styles ={
@@ -6784,7 +6787,7 @@ local function CreateShopScreenInternal(arguments)
 				if initialItemid ~= nil then
 					local item = assets.shopItems[initialItemid]
 					if item ~= nil then
-						element:FireEvent("showItemDetails", item, "createGame")
+						element:FireEvent("showItemDetails", item, initialItemSource)
 					end
 				end
 
@@ -6855,7 +6858,9 @@ local function CreateShopScreenInternal(arguments)
 				--"productTile" (grid cards below), "cartRow", "bundleLink",
 				--"packContents" (a dice pack's "In this pack" row),
 				--"packBack" (Go Back from one of those sets to its pack) or
-				--"inBundle" (an item's "View <bundle>" button).
+				--"inBundle" (an item's "View <bundle>" button), "createGame" (a
+				--direct link: Create New Campaign's adventure cards) or
+				--"heroSheetDice" (the Hero sheet Dice window's View in Store).
 				--nil = a re-fire from inside the already-open details view
 				--(gallery presses), which is not a navigation, so not counted.
 				if source ~= nil then
@@ -8861,12 +8866,13 @@ end
 --it goes on the game hud's shop panel, else on the titlescreen, as the
 --title bar's Shop does.
 --- @param itemid string
-function CodexShop.OpenItem(itemid)
+--- @param source? string shopViewItem's funnel source for the opening (default "createGame")
+function CodexShop.OpenItem(itemid, source)
 	local hud = GameHud.instance
 	local host = hud and hud.shopPanel
 	if dmhub.inGame and not dmhub.isLobbyGame and host then
-		host:AddChild(CreateShopScreen{ titlescreen = host, inventory = false, itemid = itemid })
+		host:AddChild(CreateShopScreen{ titlescreen = host, inventory = false, itemid = itemid, itemSource = source })
 	elseif CodexTitlescreenRoot ~= nil and CodexTitlescreenRoot.valid then
-		CodexTitlescreenRoot:AddChild(CreateShopScreen{ titlescreen = CodexTitlescreenRoot, inventory = false, itemid = itemid })
+		CodexTitlescreenRoot:AddChild(CreateShopScreen{ titlescreen = CodexTitlescreenRoot, inventory = false, itemid = itemid, itemSource = source })
 	end
 end

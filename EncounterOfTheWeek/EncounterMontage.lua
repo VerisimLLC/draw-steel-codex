@@ -48,7 +48,14 @@
 --                                              put on another test, for
 --                                              WHOEVER takes it
 --    turn = nil | { seq, userid, heroid, entryId,
---                   status = "scene"|"choosing"|"rolling"|"perk"|"pardon"|"dice"|"resolved",
+--                   status = "scene"|"choosing"|"assist"|"assisting"|"rolling"|"perk"|"pardon"|"dice"|"resolved",
+--                                           -- "assist"/"assisting": the step before
+--                                              the dice while another hero may assist
+--                                              (any hero in a Gauntlet; in a montage a
+--                                              hero with Teamwork still to use, once
+--                                              per montage, perkUsed "teamwork:<charid>").
+--                                              turn.assist and turn.testAttrid are
+--                                              described in EncounterGauntlet.lua.
 --                   scene = { id, part = "intro"|"option"|"outcome",
 --                             steps = { { kind = "narrate"|"say", text, speaker,
 --                                         side = "left"|"right", lang, garbled,
@@ -1881,14 +1888,20 @@ local function IsChallenge()
 end
 EncounterMontage.IsChallenge = IsChallenge
 
---How many difficulty notches this game plays at (EncounterOfTheWeekGame.Notches):
---positive is harder, 0 as authored.
+--How many difficulty notches the montage plays at (EncounterOfTheWeekGame.Notches):
+--positive is harder, 0 as authored. Casual Mode is one notch down here only,
+--so it costs a threat without changing the fight's balance.
 ---@return integer
 function EncounterMontage.Notches()
     local eotw = rawget(_G, "EncounterOfTheWeekGame")
     local notches = 0
     if eotw ~= nil and eotw.Notches ~= nil then
-        pcall(function() notches = math.floor(tonumber(eotw.Notches()) or 0) end)
+        pcall(function()
+            notches = math.floor(tonumber(eotw.Notches()) or 0)
+            if eotw.IsCasual ~= nil and eotw.IsCasual() then
+                notches = notches - 1
+            end
+        end)
     end
     return notches
 end
@@ -5477,11 +5490,12 @@ local function StartRoll(m, t)
     t.status = "rolling"
 end
 
---The dice come out for a chosen test: at once in a montage; in a Gauntlet
---the assist step comes first (EncounterGauntlet.BeginAssist).
+--The dice come out for a chosen test. In a Gauntlet the assist step comes
+--first (EncounterGauntlet.BeginAssist); in a montage it does only while
+--another hero has Teamwork still to use, otherwise the dice come at once.
 local function BeginTest(m, t, beat)
     local gauntlet = rawget(_G, "EncounterGauntlet")
-    if t.gauntlet and gauntlet ~= nil then
+    if gauntlet ~= nil and (t.gauntlet or gauntlet.CanAnyoneAssist(m, t)) then
         gauntlet.BeginAssist(m, t, beat)
         return
     end
@@ -6355,6 +6369,14 @@ local function HandleRequest(m, doc, userid, req, beat, heroes)
             return result
         end
     end
+    --a montage's assist step, open while a hero has Teamwork still to use
+    --(a Gauntlet's went to it above).
+    if kind == "assist" or kind == "assistRolled" or kind == "assistCancel" or kind == "proceedTest" then
+        if gauntlet == nil then
+            return string.format("ignored %s: no assist step", tostring(kind))
+        end
+        return gauntlet.HandleAssistRequest(m, userid, req, heroes)
+    end
     if kind == "approach" then
         if m.phase ~= "rounds" or not EncounterMontage.TurnOver(m) then
             return "ignored approach: not the moment"
@@ -6434,11 +6456,18 @@ local function HandleRequest(m, doc, userid, req, beat, heroes)
         return ChooseOption(m, doc, t, beat, tonumber(req.optionIndex), heroes, userid)
     elseif kind == "cancel" then
         --backing out of the roll before the dice are thrown: back to the
-        --options.
+        --options. A test a hero has already assisted (Teamwork) stays
+        --chosen: back to the assist step, where Make the test rolls it again.
         local t = m.turn
         if t ~= nil and t.userid == userid and t.status == "rolling" and t.rollSeq == req.rollSeq then
-            t.status = "choosing"
             t.rollSeq = nil
+            if type(t.assist) == "table" and t.assist.tier ~= nil then
+                t.status = "assist"
+                return "roll cancelled; back to the assisted test"
+            end
+            t.assist = nil
+            t.testAttrid = nil
+            t.status = "choosing"
             t.optionIndex = nil
             t.optionName = nil
             t.knackIndex = nil
@@ -6823,9 +6852,9 @@ local function RollRemovals(m, beat)
     local heroes = EncounterMontage.Heroes()
     local removed = EncounterScript.ChooseRemovedEntries(beat, #heroes)
     --difficulty notches (an admin's per-encounter setting, plus one for
-    --Challenge Mode): each notch up is one more threat -- one the scaling
-    --removed comes back, else one must be vanquished once more; each notch
-    --down removes a threat.
+    --Challenge Mode, minus one for Casual Mode): each notch up is one more
+    --threat -- one the scaling removed comes back, else one must be
+    --vanquished once more; each notch down removes a threat.
     local notches = EncounterMontage.Notches()
     if notches ~= 0 then
         local pick = EncounterScript.ChooseNotchThreats(beat, removed, notches)
@@ -7183,7 +7212,8 @@ function EncounterMontage.SyncTurnToOwners(away)
     if type(t.pardon) == "table" then
         pardonTo = NewHolder(t.pardon.userid, t.pardon.heroid, t.status == "pardon")
     end
-    --a Gauntlet assist that has been claimed (and perhaps is rolling).
+    --an assist (a Gauntlet's, or Teamwork's in a montage) that has been
+    --claimed (and perhaps is rolling).
     local assistTo = nil
     if type(t.assist) == "table" and t.assist.tier == nil then
         assistTo = NewHolder(t.assist.userid, t.assist.heroid, t.status == "assisting")
@@ -7379,6 +7409,15 @@ function EncounterMontage.HostTick(script, beat, beatIndex)
             else
                 t.status = "choosing"
             end
+        end
+    end
+
+    --a Teamwork assist claimed and never rolled is handed back (a
+    --Gauntlet's own tick does this for its turns).
+    if m.turn ~= nil and not m.turn.gauntlet then
+        local gauntlet = rawget(_G, "EncounterGauntlet")
+        if gauntlet ~= nil then
+            gauntlet.ExpireAssist(m.turn)
         end
     end
 
@@ -7994,8 +8033,9 @@ local function LaunchRoll(turn, entry, option, heroToken)
     AppendRiderModifiers(modifiers, EncounterMontage.RiderVerdict(heroToken.charid, base or option, option), rollType)
     EncounterMontage.AppendPerkModifiers(modifiers, c, heroToken.charid, turn, option, skills, attrid)
     local gauntlet = rawget(_G, "EncounterGauntlet")
-    if turn.gauntlet and gauntlet ~= nil then
-        --a Gauntlet's fatigue banes and the assist's edge or bane.
+    if gauntlet ~= nil and (turn.gauntlet or turn.assist ~= nil) then
+        --a Gauntlet's fatigue banes, and the assist's edge or bane (a
+        --montage test's assist comes from Teamwork).
         gauntlet.AppendRollModifiers(modifiers, turn, heroToken.charid, true)
     end
 

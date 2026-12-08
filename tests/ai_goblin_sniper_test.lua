@@ -35,6 +35,9 @@ function AIAbilityUnavailableReason() return "no action" end
 table.values = function(t) local r = {}; for _,v in pairs(t) do r[#r+1] = v end; return r end
 MonsterAI = {
     try_get = try_get,
+    --Casual Mode (tests/ai_casual_spare_test.lua) is off here.
+    CasualSparesHeroes = function() return false end,
+    DeadlySeeksKills = function() return false end,
     ToHeroes = function(text) return {text = text, to = "heroes"} end,
     TokenIsLiveCombatant = function(t) return t ~= nil and t.valid end,
     TokenLogName = function(t) return t.name end,

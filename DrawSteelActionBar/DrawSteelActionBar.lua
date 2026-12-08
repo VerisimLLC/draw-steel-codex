@@ -8814,6 +8814,10 @@ function DrawSteelActionBar._MovementModePanel()
 
     resultPanel = gui.Panel {
         classes = { "moveModePanel", "collapsed" },
+        --Real presses bubble to every ancestor, and the Move drawer (which
+        --toggles this menu on press) is one; stop them here so mode and
+        --altitude buttons keep the menu open.
+        swallowPress = true,
         styles = {
             {
                 selectors = { "moveModePanel" },
@@ -15643,13 +15647,21 @@ CreateAbilityController = function()
                         --movement tooltip + cross-section diagram the manual token-drag
                         --uses, annotated with the predicted collision/fall damage numbers
                         --computed above so the diagram draws the same red "-N" labels as
-                        --the map. Only for straightline (true forced movement) --
-                        --straightpath (Charge) and other movement previews are left alone.
-                        --Cleared below when the movement arrow is cleared (mouse off a
+                        --the map. A straightpath move (Charge) gets one only while the flight
+                        --wheel has it climbing or descending. Cleared below when the movement arrow is cleared (mouse off a
                         --valid square) and on targeting teardown via ClearPointTargeting.
                         if targetingType == "straightline" then
                             ShowMovementDiagram(g_token, path, tr("Forced Movement"), nil,
                                 { collision = diagramCollisionDamage, fall = diagramFallDamage })
+                        elseif flightRequested ~= nil then
+                            --A Charge or rush flown up or down on the flight wheel: show the
+                            --climb or descent side-on, as an ordinary drag of a flier does.
+                            --At the creature's own altitude the move keeps no diagram.
+                            local movementType = g_currentAbility:GetMovementType(g_token, g_currentSymbols)
+                            ShowMovementDiagram(g_token, path, cond(movementType == "shift", tr("Shift"), tr("Movement")))
+                        else
+                            --wheeled back to its own altitude: drop the diagram shown above.
+                            ClearMovementDiagram()
                         end
 
                         --falling.

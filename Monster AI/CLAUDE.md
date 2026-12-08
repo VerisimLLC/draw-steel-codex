@@ -870,6 +870,95 @@ The AI's decision-making is score-based:
 3. **Edge adjustments**: For each potential target at each position, active tactics add/subtract from the edge score. Line of sight obstruction subtracts 1 edge. Being a ranged attacker adjacent to enemies subtracts 1 edge.
 4. **Score weights**: a monster's properties can carry `aiScoreWeights`, a list of `{move = <move id>, weight = <multiplier>}` set in the EotW Monster AI tab. `FindAndExecuteMove` multiplies each registered move's score (and its `maxScore`, for the skip check) by its weight, and `FindBestSynthesizedAbilityMove` does the same for generic-AI moves, keyed `"Synthesized: <ability name>"` (`MonsterAI.SynthesizedMoveId`). Weight 0 skips the move without scoring it. The weighted scoring info is a copy carrying `unweightedScore` and `scoreWeight`. Malice registrations are weighted by id with the caster's weight: the 0-1 score is clamped, then multiplied, before the `minimumScore` check, and a monster weighted 0% is never picked as the caster (another band member still may be). Villain actions and minion squad strikes are not weighted. Helpers: `MonsterAI.ScoreWeights(props)`, `ScoreWeight`, `SetScoreWeight`, and `MonsterAI.WeightableMoves(props)` (in `MonsterAISupport.lua`) for the list a monster can weight, which includes moves needing an ability a condition or ongoing effect grants (Escape Grab from Grabbed). Tests: `tests/ai_advance_test.lua`.
 
+### Casual Mode: monsters spare heroes
+
+In an Encounter of the Week game on Casual (`MonsterAI.CasualInForce()`, which
+asks `EncounterOfTheWeekGame.CasualInForce`), a monster avoids strikes that
+could kill a hero or drop one to dying. It never refuses them: with nothing
+better it still strikes. Heroes attacking (including Hero AI heroes) are never
+limited. The code is the "Casual Mode: monsters spare heroes" block after
+`MonsterAI.TargetStaminaBias` in `MonsterAI.lua`.
+
+- **The test** (`MonsterAI.CasualTargetFactor(caster, target, ability, extra)`):
+  only a hero target and a strike (the Strike keyword or a free strike).
+  `CasualStrikeDamage` reads the damage from the power roll tiers ("7 fire
+  damage; ...", "2 + M damage" adds the characteristic); a free strike is its
+  flat free strike damage. 97% of bestiary strikes get an estimate (measured
+  2026-12-07); the rest (damage not in tier text) are never spared.
+  - Could kill: best tier + `casualKillMargin` (2) brings the hero to
+    `KillThresholdStamina` (minus half max Stamina) -> `casualKillFactor` (0.2).
+  - Would drop to dying: the average hit (tiers weighted 0.3/0.45/0.25) brings
+    it to 0 or below -> `casualDyingFactor` (0.6). A hero already dying passes.
+  - Temporary Stamina counts toward the hero's Stamina.
+- **Targets**: `FindValidTargetsOfStrike` adds `CasualTargetEdges` last, sized
+  so the target's `1 + 0.1*edges` is multiplied by the factor (edge reason
+  `casual: could kill ...`). Every planner and band ranking reads edges, so a
+  monster that can reach a safer hero plans and strikes that one instead.
+  Minions are skipped here: the squad planner does it.
+- **Moves**: `CasualMoveScore` runs after `AdjustMoveScore` in `ScoreMoves`.
+  If the plan still strikes such a hero (its `strikePlans` entry at the plan's
+  `loc`, or the info's own `targets`/`target`), the score is multiplied by the
+  worst factor on a copy (`casualFactor`), logged as `AI:: CASUAL SPARE`.
+  Synthesized single-target plans get the same through `CasualSynthesizedScore`.
+- **Minion squads**: `PlanMember` adds `CasualSquadPenalty` to each option's
+  cost, counting one free strike per squad-mate already assigned to that hero
+  (the rules add those to the hit): `casualSquadKillPenalty` (10000000) if the
+  volley could kill, `casualSquadDyingPenalty` (1000000) if it would drop the
+  hero to dying, else `casualSquadWindedPenalty` (100000) if the hero is
+  Winded (`IsWinded`: Stamina at or below half; a dying hero counts). Each
+  squad-mate already on a target costs 10000 and at most 3 stack on one (6 for
+  two-strike minions, `ActivatedAbility.SquadStackLimit`), so every penalty
+  outweighs any pile-up: minions stack on a hero who is not Winded, and hit a
+  weaker one only when every healthier one is out of reach or full. The
+  assignment log names it. Squads only: single monsters use the dying and kill
+  checks, not Winded. Tested in `tests/ai_squad_volley_test.lua` (the Casual block).
+- **Not covered**: area attacks, Malice abilities, villain actions, triggered
+  strikes and opportunity attacks, damage from forced movement or ongoing
+  effects, and band moves whose plan records no targets.
+- Test: `../dependencies/lua/bin/lua.exe tests/ai_casual_spare_test.lua`.
+
+### Deadly Mode: monsters go for the kill
+
+In an Encounter of the Week game on Deadly (`MonsterAI.DeadlyInForce()`, which
+asks `EncounterOfTheWeekGame.DeadlyInForce`), a monster weighs each strike by
+its real chance to drop a hero to dying or kill one. Heroes attacking
+(including Hero AI heroes) are unaffected. EotW also turns Bully on for every
+monster on Deadly (`ScriptAIBehaviorSetting`). The code is the "Deadly Mode:
+monsters go for the kill" block right after the Casual block. David 2026-12-07;
+unit-tested, NOT live-tested.
+
+- **The chances** (`MonsterAI.HeroStrikeOdds(caster, target, ability, extra)`):
+  only a hero target and a strike. `StrikeTierDamages` reads each tier's damage
+  (as Casual does) and the roll bonus (the best characteristic named in the
+  roll, else `2d10 + N`); `PowerRollTierOdds(bonus, edges)` is the exact 2d10
+  tier distribution (natural 19-20 always tier 3; same rule as
+  `HeroAI.TierOdds`). Net edges are taken as 0. Dying = the tiers that take a
+  hero above 0 to 0 or below but not dead; kill = the tiers that reach
+  `KillThresholdStamina`. A free strike is flat: certain or nothing.
+- **The bonus** (`DeadlyStrikeBonus`): `deadlyDyingBonus` (1.5) x dying +
+  `deadlyKillBonus` (4) x kill. Moves score about 0.2 to 3, so a sure kill
+  beats any move that kills no one.
+- **Targets**: `FindValidTargetsOfStrike` adds `DeadlyTargetEdges` (10 per
+  point of bonus, edge reason `deadly: dying 45% kill 10%`), cached in the
+  planning memo's `deadlyBonuses`. Minions are skipped here.
+- **Moves**: `DeadlyMoveScore` runs after `CasualMoveScore` in `ScoreMoves` and
+  adds the bonus for each distinct hero the plan strikes (a hero struck twice
+  counts once, at its best), on a copy (`deadlyBonus`), logged as
+  `AI:: DEADLY KILL SEEK`. Only moves already scoring above 0. Synthesized
+  single-target plans get it through `DeadlySynthesizedScore`. The maxScore
+  shortcut does not skip a strike move on Deadly (`DeadlyMayRaise`).
+- **Minion squads**: `PlanMember` subtracts `DeadlySquadBonus` from each
+  option's cost: the dying and kill chance this minion's free strike adds to
+  the volley (one free strike per extra attacker), x `deadlySquadDyingBonus`
+  (20000) / `deadlySquadKillBonus` (50000). Each squad-mate already on a target
+  costs 10000, so minions pile onto a hero they can drop or kill and spread
+  once more hits add nothing. Logged as `deadly: volley ...` on the assignment.
+  Tested in `tests/ai_squad_volley_test.lua` (the Deadly block).
+- **Not covered**: the same gaps as Casual (area attacks, Malice abilities,
+  villain actions, triggered strikes, forced-movement damage, band moves that
+  record no targets), and real edges/banes on the roll.
+- Test: `tests/ai_casual_spare_test.lua` (the Deadly half).
+
 ### Decision Logging
 
 The framework writes structured decision records to `Player.log` through a

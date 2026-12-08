@@ -2961,6 +2961,15 @@ function ActivatedAbilityBehavior:AuraEditor(parentPanel, list)
         end,
     }
 
+    list[#list+1] = gui.Check{
+        text = "One Aura per Targeted Square",
+        value = self:try_get("perTargetSquare", false),
+        change = function(element)
+            self.perTargetSquare = element.value
+			parentPanel:FireEvent('refreshBehavior')
+        end,
+    }
+
 	list[#list+1] = gui.Button{
 		width = 160,
 		height = 32,

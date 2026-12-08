@@ -1291,13 +1291,20 @@ function EncounterOfTheWeek.IsSiegeEncounter(key)
     return EncounterOfTheWeek.SplitPartKey(key) == EncounterOfTheWeek.SiegeEncounterKey()
 end
 
+--Casual Mode's colours: the difficulty slider's track, and its text (the
+--slider's level name, the party's Casual note).
+EncounterOfTheWeek.CASUAL_COLOR = "#5f9e6e"
+EncounterOfTheWeek.CASUAL_TEXT_COLOR = "#8fcf9c"
+
 --A party record's encounter name with its mode: "Goblin Ambush (Challenge
---Mode)", "Demon Portal (Deadly Mode)".
+--Mode)", "Demon Portal (Deadly Mode)", "Goblin Ambush (Casual Mode)".
 function EncounterOfTheWeek.WithModeSuffix(record, name)
     if record ~= nil and record.deadly == true and record.challenge == true then
         return T("eotw.party.deadly_suffix", { encounter = name })
     elseif record ~= nil and record.challenge == true then
         return T("eotw.party.challenge_suffix", { encounter = name })
+    elseif record ~= nil and record.casual == true then
+        return T("eotw.party.casual_suffix", { encounter = name })
     end
     return name
 end
@@ -5358,6 +5365,9 @@ CreateScreen = function(args)
             challenge = encounterMap ~= nil and record ~= nil and record.challenge == true,
             --Deadly Mode: Challenge Mode, every monster a Level higher.
             deadly = encounterMap ~= nil and record ~= nil and record.challenge == true and record.deadly == true,
+            --Casual Mode: the host stamps it into the game, which plays the
+            --encounter easier; its win is an ordinary win.
+            casual = encounterMap ~= nil and record ~= nil and record.casual == true and record.challenge ~= true,
             --the Forge's siege is its fight alone: the game starts at the
             --encounter's combat, with none of its story.
             combatOnly = encounterMap ~= nil and EncounterOfTheWeek.IsSiegeEncounter(encounterMap),
@@ -6435,6 +6445,18 @@ CreateScreen = function(args)
                 text = cond(record.deadly == true, cond(EncounterOfTheWeek.IsDangerRoomEncounter(record.encounter), T("eotw.party.deadly_note_practice"), T("eotw.party.deadly_note")), T("eotw.party.challenge_note")),
                 fontSize = 17,
                 color = "#ff9a7a",
+                width = "86%",
+                height = "auto",
+                halign = "center",
+                textAlignment = "center",
+                textWrap = true,
+                vmargin = 6,
+            }
+        elseif record.casual == true then
+            children[#children+1] = gui.Label{
+                text = T("eotw.party.casual_note"),
+                fontSize = 17,
+                color = EncounterOfTheWeek.CASUAL_TEXT_COLOR,
                 width = "86%",
                 height = "auto",
                 halign = "center",
@@ -8433,11 +8455,14 @@ CreateScreen = function(args)
         local m_communication = "text"
         ---@type string|nil
         local m_partyTag = nil
-        --The difficulty slider (Normal, Challenging, Deadly): shown once this
-        --account has won the normal mode, with Deadly open once it has won
-        --the challenge (unless the board already chose the difficulty).
-        local challengeOffered = difficulty == nil and EncounterOfTheWeek.ChallengeUnlocked(encounterKey)
+        --The difficulty slider (Casual, Normal, Challenging, Deadly): shown
+        --unless the board already chose the difficulty. Casual and Normal are
+        --always open, Challenging once this account has won the normal mode
+        --(a Casual win counts), Deadly once it has won the challenge.
+        local sliderShown = difficulty == nil
+        local challengeOffered = sliderShown and EncounterOfTheWeek.ChallengeUnlocked(encounterKey)
         local deadlyOffered = challengeOffered and EncounterOfTheWeek.DeadlyUnlocked(encounterKey)
+        local m_casual = false
         local m_challenge = difficulty == "challenge" or difficulty == "deadly"
         local challengeAllowed = challengeOffered or difficulty ~= nil
         local m_deadly = difficulty == "deadly"
@@ -8509,6 +8534,7 @@ CreateScreen = function(args)
                     encounter = m_encounter,
                     challenge = m_challenge and challengeAllowed,
                     deadly = m_deadly and deadlyAllowed,
+                    casual = m_casual and sliderShown,
                 },
                 success = function()
                     --sent once the game exists, so it carries the party's
@@ -8523,6 +8549,7 @@ CreateScreen = function(args)
                         communication = communication,
                         challenge = m_challenge and challengeAllowed,
                         deadly = m_deadly and deadlyAllowed,
+                        casual = m_casual and sliderShown,
                     }
                     SetDialogStatus(T("eotw.create.creating"))
                     --one EotW game per account: capture the current slot
@@ -8987,33 +9014,42 @@ CreateScreen = function(args)
             }
         end
 
-        --The difficulty slider: the Allow Observers switch made three notches
-        --wide (Normal, Challenging, Deadly). The track takes the chosen level's
-        --colour, the chosen level is named under it, and Deadly adds a line of
-        --warning there. Deadly shows a lock until this encounter's challenge is
-        --won. Click a notch to pick it, or drag the knob.
-        local DIFFICULTY_COLORS = { GOLD, "#ff6a1a", "#b3121b" }
+        --The difficulty slider: the Allow Observers switch made four notches
+        --wide (Casual, Normal, Challenging, Deadly). The track takes the chosen
+        --level's colour, the chosen level is named under it, and Casual and
+        --Deadly add a line about themselves there. Challenging shows a lock
+        --until the normal mode is won, Deadly until the challenge is. Click a
+        --notch to pick it, or drag the knob.
+        local DIFFICULTY_LEVELS = 4
+        local DIFFICULTY_NORMAL = 2
+        local DIFFICULTY_COLORS = { EncounterOfTheWeek.CASUAL_COLOR, GOLD, "#ff6a1a", "#b3121b" }
         --the name under the track: deep red is too dark to read as text.
-        local DIFFICULTY_TEXT_COLORS = { GOLD, "#ff6a1a", "#e8424a" }
-        local DIFFICULTY_TRACK_WIDTH = 120
+        local DIFFICULTY_TEXT_COLORS = { EncounterOfTheWeek.CASUAL_TEXT_COLOR, GOLD, "#ff6a1a", "#e8424a" }
+        local DIFFICULTY_TRACK_WIDTH = 150
         local DIFFICULTY_KNOB = 16
         --the knob's left edge at each notch: 4px in from either end.
         local DifficultyKnobX = function(i)
-            return 4 + (i - 1) * (DIFFICULTY_TRACK_WIDTH - 8 - DIFFICULTY_KNOB) / 2
+            return 4 + (i - 1) * (DIFFICULTY_TRACK_WIDTH - 8 - DIFFICULTY_KNOB) / (DIFFICULTY_LEVELS - 1)
         end
         local DifficultyLevel = function()
             if m_deadly then
-                return 3
+                return 4
             elseif m_challenge then
-                return 2
+                return 3
+            elseif m_casual then
+                return 1
             end
-            return 1
+            return DIFFICULTY_NORMAL
         end
         local DifficultySlider = function()
-            local names = { T("eotw.create.difficulty_normal"), T("eotw.create.difficulty_challenging"), T("eotw.create.difficulty_deadly") }
-            local deadlyLocked = not deadlyOffered
-            --the knob cannot be dragged onto a locked Deadly.
-            local maxLevel = cond(deadlyLocked, 2, 3)
+            local names = { T("eotw.create.difficulty_casual"), T("eotw.create.difficulty_normal"), T("eotw.create.difficulty_challenging"), T("eotw.create.difficulty_deadly") }
+            --each locked level's tooltip; nil = open.
+            local lockedWhy = {
+                [3] = cond(challengeOffered, nil, T("eotw.create.challenge_locked")),
+                [4] = cond(deadlyOffered, nil, T("eotw.create.deadly_locked")),
+            }
+            --the knob cannot be dragged onto a locked level (they lock in order).
+            local maxLevel = cond(deadlyOffered, 4, cond(challengeOffered, 3, 2))
             local notches = {}
             local zones = {}
             --set below, once the panels it restyles exist.
@@ -9026,12 +9062,13 @@ CreateScreen = function(args)
                 return math.max(1, math.min(maxLevel, level))
             end
             local SetLevel = function(level)
-                m_challenge = level >= 2
-                m_deadly = level == 3
+                m_casual = level == 1
+                m_challenge = level >= 3
+                m_deadly = level == 4
                 RefreshChoices()
             end
-            for i = 1, 3 do
-                local locked = i == 3 and deadlyLocked
+            for i = 1, DIFFICULTY_LEVELS do
+                local locked = lockedWhy[i] ~= nil
                 local size = cond(locked, 14, 8)
                 notches[i] = gui.Panel{
                     floating = true,
@@ -9044,16 +9081,16 @@ CreateScreen = function(args)
                     y = 12 - size / 2,
                     interactable = false,
                 }
-                --click anywhere in a notch's third of the track to pick it.
+                --click anywhere in a notch's share of the track to pick it.
                 zones[i] = gui.Panel{
                     floating = true,
                     bgimage = "panels/square.png",
                     bgcolor = "#00000000",
-                    x = (i - 1) * DIFFICULTY_TRACK_WIDTH / 3,
+                    x = (i - 1) * DIFFICULTY_TRACK_WIDTH / DIFFICULTY_LEVELS,
                     y = 0,
-                    width = DIFFICULTY_TRACK_WIDTH / 3,
+                    width = DIFFICULTY_TRACK_WIDTH / DIFFICULTY_LEVELS,
                     height = 24,
-                    linger = locked and gui.Tooltip(T("eotw.create.deadly_locked")) or nil,
+                    linger = locked and gui.Tooltip(lockedWhy[i]) or nil,
                     click = function(element)
                         if locked then
                             return
@@ -9071,7 +9108,7 @@ CreateScreen = function(args)
                 width = DIFFICULTY_KNOB,
                 height = DIFFICULTY_KNOB,
                 cornerRadius = DIFFICULTY_KNOB / 2,
-                x = DifficultyKnobX(1),
+                x = DifficultyKnobX(DIFFICULTY_NORMAL),
                 y = 12 - DIFFICULTY_KNOB / 2,
                 draggable = true,
                 dragInPlace = true,
@@ -9104,9 +9141,11 @@ CreateScreen = function(args)
                 notches[1],
                 notches[2],
                 notches[3],
+                notches[4],
                 zones[1],
                 zones[2],
                 zones[3],
+                zones[4],
                 knob,
             }
             local skull = gui.Panel{
@@ -9120,7 +9159,7 @@ CreateScreen = function(args)
                 interactable = false,
             }
             local nameLabel = gui.Label{
-                text = names[1],
+                text = names[DIFFICULTY_NORMAL],
                 fontSize = 17,
                 bold = true,
                 color = GOLD,
@@ -9128,8 +9167,9 @@ CreateScreen = function(args)
                 height = "auto",
                 interactable = false,
             }
-            --always laid out, shown only for Deadly, so the dialog keeps its
-            --height when the level changes.
+            --always laid out, shown only for Casual and Deadly (each with its
+            --own line), so the dialog keeps its height when the level changes.
+            local descriptions = { [1] = T("eotw.create.casual_description"), [4] = T("eotw.create.deadly_description") }
             local deadlyLabel = gui.Label{
                 text = T("eotw.create.deadly_description"),
                 fontSize = 15,
@@ -9140,8 +9180,8 @@ CreateScreen = function(args)
                 opacity = 0,
                 interactable = false,
             }
-            --show a level: the track, skull and name in its colour, Deadly's
-            --line only for Deadly. The knob is placed unless it is being dragged.
+            --show a level: the track, skull and name in its colour, and its
+            --line if it has one. The knob is placed unless it is being dragged.
             paint = function(level)
                 local color = DIFFICULTY_COLORS[level]
                 track.selfStyle.bgcolor = color
@@ -9152,7 +9192,10 @@ CreateScreen = function(args)
                 end
                 nameLabel.text = names[level]
                 nameLabel.selfStyle.color = DIFFICULTY_TEXT_COLORS[level]
-                deadlyLabel.selfStyle.opacity = cond(level == 3, 1, 0)
+                if descriptions[level] ~= nil then
+                    deadlyLabel.text = descriptions[level]
+                end
+                deadlyLabel.selfStyle.opacity = cond(descriptions[level] ~= nil, 1, 0)
             end
             local parts = {}
             parts.Refresh = function()
@@ -9160,7 +9203,7 @@ CreateScreen = function(args)
             end
             difficultyParts = parts
             return gui.Panel{
-                classes = { cond(not challengeOffered, "collapsed", nil) },
+                classes = { cond(not sliderShown, "collapsed", nil) },
                 width = BODY_WIDTH,
                 height = "auto",
                 flow = "vertical",
@@ -9435,10 +9478,10 @@ CreateScreen = function(args)
                 end,
             },
             Rule(),
-            --only once the normal mode has been won (ChallengeUnlocked).
+            --unless the board chose the difficulty (the Forge's siege).
             DifficultySlider(),
             gui.Panel{
-                classes = { cond(not challengeOffered, "collapsed", nil) },
+                classes = { cond(not sliderShown, "collapsed", nil) },
                 bgimage = "panels/square.png",
                 bgcolor = RULE,
                 width = BODY_WIDTH,

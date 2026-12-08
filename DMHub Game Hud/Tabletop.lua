@@ -5998,13 +5998,13 @@ local function CardFace(charid, tok, hosted)
             return creature.GetTokenDescription(t)
         end,
         --where the creature is: a card can stand for a token on a map. A
-        --scene card is where its creature is, so off a map it has no line.
+        --scene card is where its creature is, so it has no line.
         subtitle = function(t)
+            if hosted.inScene then
+                return nil
+            end
             local mapid = t.mapid
             if mapid == nil or mapid == "" then
-                if hosted.inScene then
-                    return nil
-                end
                 return "Not on a map"
             end
             return MapName(mapid)

@@ -5156,14 +5156,15 @@ function GameHud.CreateEmbeddedRollDialog()
                                 change = function(element)
                                     mod.override = element.value
 
-                                    -- A named after-roll group is a single choice,
-                                    -- not a set of independent checkboxes. Enabling
-                                    -- one member clears every peer before the roll
-                                    -- is recalculated.
+                                    -- A named group is a single choice, not a set of
+                                    -- independent checkboxes. Enabling one member clears
+                                    -- every peer on the same side of the roll (pre-roll
+                                    -- here, e.g. Mariam XXI's bomb options) before the
+                                    -- roll is recalculated.
                                     local group = mod.modifier:try_get("afterRollExclusiveGroup", "")
                                     if element.value and group ~= "" then
                                         for _, peer in ipairs(m_options.modifiers or {}) do
-                                            if peer ~= mod and peer.isAfterRoll and peer.modifier ~= nil
+                                            if peer ~= mod and (not peer.isAfterRoll) == (not mod.isAfterRoll) and peer.modifier ~= nil
                                                     and peer.modifier:try_get("afterRollExclusiveGroup", "") == group then
                                                 peer.override = false
                                             end
@@ -5177,6 +5178,29 @@ function GameHud.CreateEmbeddedRollDialog()
                                             if peer ~= mod and peer.modifier ~= nil
                                                     and peer.modifier:try_get("ticksWith", "") == name then
                                                 peer.override = element.value
+                                            end
+                                        end
+                                    end
+
+                                    --Multi-target rolls keep a copy of each option per target.
+                                    --An option flagged applyToAllTargets is one choice for the
+                                    --whole roll (e.g. Mariam XXI's bomb), so copy this row's
+                                    --on/off state for every flagged option to the other targets.
+                                    if m_multitargets ~= nil and #m_multitargets > 1 then
+                                        local function Same(a, b)
+                                            if a == b then return true end
+                                            local guid = a:try_get("guid")
+                                            return guid ~= nil and guid == b:try_get("guid")
+                                        end
+                                        for _, entry in ipairs(m_options.modifiers or {}) do
+                                            if entry.modifier ~= nil and entry.modifier:try_get("applyToAllTargets", false) then
+                                                for _, target in ipairs(m_multitargets) do
+                                                    for _, other in ipairs(target.modifiers or {}) do
+                                                        if other ~= entry and other.modifier ~= nil and Same(entry.modifier, other.modifier) then
+                                                            other.override = entry.override
+                                                        end
+                                                    end
+                                                end
                                             end
                                         end
                                     end
@@ -5990,8 +6014,25 @@ function GameHud.CreateEmbeddedRollDialog()
                     resultPanel.data.Cancel()
                     return
                 end
-                if string.find(rollInput.text, "d") ~= nil then
-                    dice.Click()
+                --Ask the engine whether there are dice to throw: a fixed (forced) roll
+                --with edges reads e.g. "13 2 edges", whose "d" used to send it down the
+                --dice path with no dice, hanging the card at Roll Dice.
+                if not dmhub.IsRollDeterministic(rollInput.text) then
+                    --The most recently registered cage receives the preview dice, so a
+                    --card created (or destroyed) after this one can take them away and
+                    --the click then throws nothing. Re-claim them for this card first,
+                    --and throw a moment later so the dice have landed in the cage.
+                    if m_diceCagePanel ~= nil and m_diceCagePanel.valid then
+                        local cage = m_diceCagePanel
+                        pcall(function() cage:SetAsDicePreviewPanel(true) end)
+                        dmhub.Schedule(0.05, function()
+                            if (not mod.unloaded) and cage.valid then
+                                dice.Click()
+                            end
+                        end)
+                    else
+                        dice.Click()
+                    end
                 else
                     resultPanel:FireEvent('submit')
                 end

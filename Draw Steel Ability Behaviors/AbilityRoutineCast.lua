@@ -2,6 +2,7 @@ local mod = dmhub.GetModLoading()
 
 --- @class ActivatedAbilityRoutineControlBehavior:ActivatedAbilityBehavior
 --- @field new fun(o?: table): ActivatedAbilityRoutineControlBehavior
+--- @field aiChooser nil|fun(casterToken: CharacterToken, routines: RoutineDisplay[], numRoutines: number): string[]|nil
 ActivatedAbilityRoutineControlBehavior = RegisterGameType("ActivatedAbilityRoutineControlBehavior", "ActivatedAbilityBehavior")
 
 ActivatedAbilityRoutineControlBehavior.summary = "Routine Control"
@@ -57,6 +58,36 @@ function ActivatedAbilityRoutineControlBehavior:Cast(ability, casterToken, targe
     end
 
     local routineAbilities = caster:GetRoutines()
+
+    -- An AI-controlled caster picks without the dialog (Hero AI sets aiChooser): it
+    -- returns the guids to select, or nil to show the dialog as usual.
+    local aiChooser = rawget(ActivatedAbilityRoutineControlBehavior, "aiChooser")
+    --an error in the chooser falls back to the dialog rather than breaking the cast.
+    local aiGuids = nil
+    if aiChooser ~= nil then
+        local ok, result = pcall(aiChooser, casterToken, routineAbilities or {}, numRoutines)
+        if ok then
+            aiGuids = result
+        else
+            dmhub.Debug("Routine aiChooser failed: " .. tostring(result))
+        end
+    end
+    if aiGuids ~= nil then
+        casterToken:ModifyProperties{
+            description = "Routine Selection",
+            execute = function()
+                local selected = {}
+                for _,guid in ipairs(aiGuids) do
+                    selected[guid] = selectedRoutines[guid] or ServerTimestamp()
+                end
+                casterToken.properties.routinesSelected = selected
+            end,
+        }
+        game.Refresh{
+            tokens = {casterToken.charid},
+        }
+        return
+    end
 
     -- Build chip panels for each routine ability.
     local chipPanels = {}

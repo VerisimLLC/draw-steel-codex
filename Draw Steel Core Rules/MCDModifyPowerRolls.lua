@@ -11,7 +11,9 @@ CharacterModifier.displayCondition = ""
 
 -- Optional coordination metadata for modifiers chosen after the dice land.
 -- An empty group preserves the ordinary independent-checkbox behavior. Mods
--- that share a non-empty group behave as a single choice. consumeOncePerRoll
+-- that share a non-empty group behave as a single choice. Despite the name, the
+-- group works the same way for options chosen before the roll: a pre-roll option
+-- clears only pre-roll peers, an after-roll option only after-roll peers. consumeOncePerRoll
 -- prevents a modifier copied across several targets from billing once per
 -- target; it is deliberately opt-in so existing Draw Steel modifiers retain
 -- their current semantics.
@@ -1301,6 +1303,8 @@ CharacterModifier.TypeInfo.power = {
 
                     if damageMultiplier == "half" then
                         rollProperties.tiers[i] = string.format("%s (half)%s", before, after)
+                    elseif damageMultiplier == "double" then
+                        rollProperties.tiers[i] = string.format("%s (double)%s", before, after)
                     else
                         rollProperties.tiers[i] = string.format("%s (no damage)%s", before, after)
                     end
@@ -1472,6 +1476,8 @@ CharacterModifier.TypeInfo.power = {
                     tier = m.damage
                     if damageMultiplier == "half" then
                         tier = tier .. " (half)"
+                    elseif damageMultiplier == "double" then
+                        tier = tier .. " (double)"
                     elseif damageMultiplier ~= "full" then
                         tier = tier .. " (no damage)"
                     end
@@ -2692,6 +2698,10 @@ CharacterModifier.TypeInfo.power = {
                         {
                             id = "half",
                             text = "Half Damage",
+                        },
+                        {
+                            id = "double",
+                            text = "Double Damage",
                         },
                         {
                             id = "none",

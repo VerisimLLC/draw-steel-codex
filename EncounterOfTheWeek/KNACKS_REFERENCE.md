@@ -17,7 +17,8 @@ vocabulary, `CreatureFacts`). The montage parts are in
 `tests/encounter_script_test.lua` and `tests/test_riders_damage_test.lua`.
 
 **Only the hero at the entry counts** (montages). A hero approaches an
-entry alone -- companions and assists were removed 2026-10-18 -- so knack
+entry alone -- companions and assists were removed 2026-10-18 (a Teamwork
+hero's assist came back 2026-12-06, but only adds an edge or bane) -- so knack
 versions (`#### If ...`), secret options (`Allow` lines), languages
 (garbled speech, `PC speaks X`), edge and bane riders and the other scene
 conditions all read the hero making the test.
@@ -281,7 +282,7 @@ These need no authoring. They work in every montage.
 | Put Your Back Into It! | Once per montage, the perk's owner is offered "turn an ally's tier 1 into tier 2" when another hero fails (delves included). |
 | Pardon My Friend | When the hero fails (tier 1) a Presence test, any other hero with the perk may make the test instead, with a bane: Presence + their own skill, edges and perks, on the test's table. Their roll replaces the hero's. Once per test. |
 | Team Leader | In round 1, before anyone acts: spend a hero token, and every hero tests as if they had the leader's exploration skills. |
-| Teamwork | No montage effect (it used to let a hero go along twice in round 1; going along was removed 2026-10-18). |
+| Teamwork | Montage: once per montage, in any round (delves included), the hero may assist another hero's test before the dice, on the assist table (11 or less a bane, 12-16 an edge, 17+ a double edge). It does not use their turn. Narrative: their first assist in the beat adds no Weary. (2026-12-06) |
 | Ritualist | Once a round, bless your own test at an entry (the ritual needs a touch). A double edge. A button appears for the Ritualist's player while the hero chooses. |
 | Born Tracker | An edge on a test that lists Track or Navigate. |
 | Polymath / Handy | +1 on a lore / crafting test when the hero has none of the listed skills. |

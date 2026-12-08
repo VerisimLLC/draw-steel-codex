@@ -1590,7 +1590,26 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
             return
         end
         local subjectRangeFormula = self:try_get("subjectRange", "")
-        if subjectRangeFormula ~= "" then
+        if self:try_get("trigger", "") == "enterwithinrange" then
+            --The mover's path was already checked against this range
+            --(creature:DispatchEnterWithinRange), once per distinct range on the
+            --observer, so answer only the dispatch made for this trigger's own range.
+            local range = 1
+            if trim(tostring(subjectRangeFormula)) ~= "" then
+                range = tonumber(ExecuteGoblinScript(subjectRangeFormula, creature:LookupSymbol(symbols), 1, "Calculate Subject Range")) or 1
+            end
+            local enterRange = symbols and tonumber(rawget(symbols, "enterrange")) or nil
+            if enterRange == nil or math.abs(enterRange - range) > 0.001 then
+                if argOptions.debugLog then
+                    argOptions.debugLog[#argOptions.debugLog+1] = {
+                        name = self.name,
+                        success = false,
+                        reason = "Out of range",
+                    }
+                end
+                return
+            end
+        elseif subjectRangeFormula ~= "" then
             local range = ExecuteGoblinScript(subjectRangeFormula, creature:LookupSymbol(symbols), nil, "Calculate Subject Range")
             if range ~= nil then
                 local distance = SubjectRangeDistance(self:try_get("trigger", ""), subjectToken, casterToken, symbols)
@@ -2528,6 +2547,12 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 				end
 			else
 				CompleteAIReaction()
+				--Declined with nothing to run: release a DispatchEventAndWait or Relentless
+				--death waiting on this event, which no cast will finish now.
+				if casterToken ~= nil and casterToken.valid and casterToken.properties ~= nil
+					and type(symbols) == "table" and rawget(symbols, "eventwaitid") ~= nil then
+					casterToken.properties:AckEventWait(symbols)
+				end
 			end
 		end
 
@@ -2650,7 +2675,11 @@ function TriggeredAbility:ExecuteTriggerCast(args)
 	--which also stops the downstream Cast/CastCoroutine payment steps.
 	if not argOptions.alreadyPaid then
 		if not isDismissExec then
-			self:ConsumeResources(casterToken, {})
+			--Pass the chosen mode so a mode-priced cost (e.g. "2 when Mode = 2 else 0") is charged.
+			self:ConsumeResources(casterToken, {
+				costOverride = options.costOverride,
+				mode = options.symbols and options.symbols.mode,
+			})
 		end
 		argOptions.alreadyPaid = true
 	end

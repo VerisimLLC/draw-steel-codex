@@ -988,6 +988,14 @@ text("stage.gauntlet.step_back_button", [[Step back]])
 --On the other heroes' cards while a test is open to an assist.
 text("stage.gauntlet.assist_button", [[Assist]])
 text("stage.gauntlet.assist_tooltip", [[Roll to help: 11 or less gives the test a bane, 12-16 an edge, 17+ a double edge. An assist is a roll, so it adds to your Weary.]])
+--The same, for a hero whose Teamwork perk is still unused in this narrative.
+text("stage.gauntlet.assist_tooltip_teamwork", [[Roll to assist. Teamwork: this assist adds no Weary.]])
+--A montage test's assist step, open while a hero has the Teamwork perk still
+--to use. {helpers} are those heroes' names, {hero} takes the test.
+text("stage.montage.teamwork_assist_open", [[{helpers} may assist {hero} before the roll (Teamwork).]])
+--The button a Teamwork hero's player presses to assist. {hero} is the helper.
+text("stage.montage.teamwork_assist_button", [[Assist as {hero}]])
+text("stage.montage.teamwork_assist_tooltip", [[Teamwork: roll to assist this test. Once per montage.]])
 --The Weary chip on a hero's card: its tooltip's first line.
 text("stage.gauntlet.weary_one", [[Weary: a bane]])
 text("stage.gauntlet.weary_double", [[Weary: double bane]])

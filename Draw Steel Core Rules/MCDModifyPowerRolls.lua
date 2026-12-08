@@ -522,6 +522,29 @@ local function AbilityTarget(modifier)
     return abilityTarget
 end
 
+--- Takes edges or banes off a roll text. Each source adds its own count, so the text
+--- can read "2d10 + 2 1 edge 1 edge": Ignore Edges/Banes (all = true) clears every
+--- count, Remove Edge/Bane takes one from the first count above 0.
+--- @param roll string
+--- @param word "edge"|"bane"
+--- @param all boolean
+--- @return string
+local function TakeEdgesOrBanes(roll, word, all)
+    local taken = false
+    local result = string.gsub(roll, "(%d+)(%s+" .. word .. ")", function(count, rest)
+        local n = tonumber(count) or 0
+        if all then
+            return "0" .. rest
+        end
+        if not taken and n > 0 then
+            taken = true
+            return tostring(n - 1) .. rest
+        end
+        return nil
+    end)
+    return result
+end
+
 CharacterModifier.TypeInfo.power = {
 
     init = function(modifier)
@@ -982,31 +1005,9 @@ CharacterModifier.TypeInfo.power = {
             return roll
         end
         if modType.remove_edge or modType.ignore_edges then
-            local m = regex.MatchGroups(roll, "^(?<prefix>.*?)(?<edge>\\d+)\\s+edge(?<suffix>.*)$")
-            if m ~= nil then
-                local val = tonumber(m.edge)
-                if val > 0 then
-                    val = val-1
-                end
-
-                if modType.ignore_edges then
-                    val = 0
-                end
-                roll = m.prefix .. val .. " edge" .. m.suffix
-            end
+            roll = TakeEdgesOrBanes(roll, "edge", modType.ignore_edges == true)
         elseif modType.remove_bane or modType.ignore_banes then
-            local m = regex.MatchGroups(roll, "^(?<prefix>.*?)(?<bane>\\d+)\\s+bane(?<suffix>.*)$")
-            if m ~= nil then
-                local val = tonumber(m.bane)
-                if val > 0 then
-                    val = val-1
-                end
-
-                if modType.ignore_banes then
-                    val = 0
-                end
-                roll = m.prefix .. val .. " bane" .. m.suffix
-            end
+            roll = TakeEdgesOrBanes(roll, "bane", modType.ignore_banes == true)
         end
 
         return roll .. " " .. modType.mod

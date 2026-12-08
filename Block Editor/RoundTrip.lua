@@ -215,7 +215,7 @@ Commands.RegisterMacro{
     doc = "Usage: /blockroundtrip [forced]\nOpens every record the Block Editor's hosts list as blocks and saves it back without an edit, and reports how many come back identical and how many open with every step as a block. \"forced\" saves every piece through its writer as if edited. Developer mode only.",
     command = function(str)
         if not BlockEditor.SimpleEnabled() then
-            dmhub.Log("The Block Editor is in development: turn on developer mode and the Block Editor setting (developer settings) to run its checks.")
+            dmhub.Log("The Block Editor is in development: turn on developer mode and the Block Editor setting (Settings > General) to run its checks.")
             return
         end
         local forced = trim(str or "") == "forced"

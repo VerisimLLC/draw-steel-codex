@@ -49,7 +49,7 @@ text("blockeditor.ask.body", [[You have changes you haven't saved.]])
 text("blockeditor.ask.save", [[Save]])
 text("blockeditor.ask.discard", [[Discard Simple editor changes]])
 text("blockeditor.ask.keep", [[Keep editing]])
---The Block Editor's developer setting (Settings > Developer).
+--The Block Editor's setting (Settings > General, shown in developer mode).
 text("blockeditor.setting.dev", [[Block Editor (in development)]])
 text("blockeditor.setting.dev_help", [[Adds a Simple tab to Edit Ability, where an ability is edited as blocks, makes the Edit Ability window movable, resizable and minimizable, and turns on /blockeditor and /blockroundtrip. Needs developer mode.]])
 --The words joining the parts of a test ("this and that"). Short: they sit between the parts.
@@ -228,7 +228,7 @@ text("blockeditor.block.unknown", [[Unknown block (kept as saved)]])
 --Logged when the editor is asked to open a record no game system describes.
 text("blockeditor.no_host", [[The Block Editor has no host for this record yet.]])
 --The /blockeditor command's replies. {name} is what was typed after it.
-text("blockeditor.command.disabled", [[The Block Editor is in development: turn on developer mode and the Block Editor setting (Settings > Developer) to open it.]])
+text("blockeditor.command.disabled", [[The Block Editor is in development: turn on developer mode and the Block Editor setting (Settings > General) to open it.]])
 text("blockeditor.command.usage", [[Usage: /blockeditor followed by the name of an ability.]])
 text("blockeditor.command.not_found", [[Nothing the Block Editor opens is called '{name}'.]])
 --The /blockeditor command's entry in the command list: a one-line summary, then its help.

@@ -14,14 +14,20 @@ local T = UIText.T
 
 --The editor's setting (id and meaning in BlockEditor.lua). Declared here because
 --its words come from BlockEditorText.lua, which loads after BlockEditor.lua.
+--It sits in Settings > General, shown only in developer mode: the settings screen
+--draws no page for the "dev" section, and the editor only works for developers.
 setting{
     id = BlockEditor.SETTING_ID,
-    section = "dev",
-    text = T("blockeditor.setting.dev"),
-    description = T("blockeditor.setting.dev_help"),
+    section = "General",
+    description = T("blockeditor.setting.dev"),
+    help = T("blockeditor.setting.dev_help"),
     storage = "preference",
     editor = "check",
     default = false,
+    monitorVisible = { "dev" },
+    visible = function()
+        return devmode() == true
+    end,
 }
 
 --The Simple tab in Edit Ability. Registered from here so its name comes from

@@ -612,8 +612,12 @@ function CharacterFeature:EditorPanel(editorPanelOptions)
 							local createEditor = typeInfo.createEditor
 							if createEditor ~= nil then
 								--lets a game system know which list this modifier is in before its editor opens.
+								--A hook that fails is reported, and the editor still opens.
 								for _, hook in ipairs(g_modifierEditorHooks) do
-									hook.callback(mod, self.modifiers)
+									local ok, err = pcall(hook.callback, mod, self.modifiers)
+									if not ok then
+										dmhub.Error(string.format("CharacterFeature: the modifier editor hook '%s' failed: %s", hook.id, tostring(err)))
+									end
 								end
 								createEditor(mod, element)
 							end

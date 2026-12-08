@@ -37,6 +37,17 @@ end
 
 Install(_G, "dmhub", { GetModLoading = function() return {} end, Error = function(message) error(message) end })
 Install(_G, "DeepCopy", Copy)
+--the engine adds table.contains (DMHub Utils/Utils.lua); plain Lua does not have it.
+Install(table, "contains", function(list, element)
+    for _, value in pairs(list) do
+        if value == element then
+            return true
+        end
+    end
+    return false
+end)
+--the engine adds string.starts_with (DMHub Utils/Utils.lua); plain Lua does not have it.
+Install(string, "starts_with", function(text, prefix) return string.sub(text, 1, #prefix) == prefix end)
 Install(_G, "UIText", {
     Define = function() return function(id, text) g_text[id] = text end end,
     T = function(id, args)

@@ -104,7 +104,7 @@ function BEStyles.ColumnWidth(name)
         return width
     end
     --never narrower than written: a Font Size under 100% keeps the columns as they are.
-    local scale = tonumber(ThemeEngine.GetAccessibility().scale) or 1
+    local scale = rawget(_G, "ThemeEngine") ~= nil and tonumber(ThemeEngine.GetAccessibility().scale) or 1
     return math.floor(width * math.max(1, scale))
 end
 

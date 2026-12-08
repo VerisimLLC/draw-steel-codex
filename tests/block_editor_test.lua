@@ -39,6 +39,15 @@ local function Copy(t)
     return result
 end
 Install(_G, "DeepCopy", Copy)
+--the engine adds table.contains (DMHub Utils/Utils.lua); plain Lua does not have it.
+Install(table, "contains", function(list, element)
+    for _, value in pairs(list) do
+        if value == element then
+            return true
+        end
+    end
+    return false
+end)
 
 local g_checks = 0
 local function Check(condition, what)

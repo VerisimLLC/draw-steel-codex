@@ -5955,6 +5955,24 @@ function MonsterAI.LiveTriggeredCast(since, excludeCo)
     return nil
 end
 
+--- True while a cast that began before `since` is still running here, such as
+--- a hero's cast whose prompt the AI is answering (To the Death!'s free strike).
+--- A trigger deferred until casts finish waits for that cast too, so it cannot
+--- go off before the AI's answer returns; waiting for it would only stall.
+--- Casts parked on AWAITING_TRIGGERS_ACTIVITY don't hold triggers back, so they
+--- don't count.
+--- @param since number dmhub.Time() when the AI's cast began
+--- @return boolean
+function MonsterAI.OuterCastRunning(since)
+    for co,info in pairs(ActivatedAbility.coroutineStorage) do
+        if coroutine.status(co) ~= "dead" and (info.startTime or 0) < since
+            and info.activity ~= ActivatedAbility.AWAITING_TRIGGERS_ACTIVITY then
+            return true
+        end
+    end
+    return false
+end
+
 --After an AI cast, wait while a hero's cast it set off is still running here,
 --so the next monster does not act, and roll dice, under the hero's target
 --prompt or roll. A player can take their time, so the limit is generous, as
@@ -13427,14 +13445,17 @@ function MonsterAI:ExecuteAbility(casterToken, ability, targets, options)
         if completed then
             completed, reason = self:WaitForHeroCasts(nil, enclosingCo, startedAt)
         end
-        --A monster this cast killed may explode now (Loyalty Collar). Only the
-        --outermost cast waits, since a collar can't go off while an outer cast runs.
-        if completed and previousInProgress == nil and self:ResolveDyingCreatureTriggers() > 0 then
+        --Only the outermost cast resolves the triggers below: inside another
+        --cast (the AI's own, or a hero's whose prompt it is answering) they
+        --can't go off until that cast ends, and waiting stalled up to 30s.
+        local outermost = previousInProgress == nil and not MonsterAI.OuterCastRunning(startedAt)
+        --A monster this cast killed may explode now (Loyalty Collar).
+        if completed and outermost and self:ResolveDyingCreatureTriggers() > 0 then
             completed, reason = self:WaitForHeroCasts(nil, enclosingCo, startedAt)
         end
         --Bleeding costs Stamina right after the action, before the creature does
         --anything else and before End Turn's save can end it.
-        if completed and previousInProgress == nil and self:ResolveOwnHostileTriggers(casterToken) > 0 then
+        if completed and outermost and self:ResolveOwnHostileTriggers(casterToken) > 0 then
             completed, reason = self:WaitForHeroCasts(nil, enclosingCo, startedAt)
         end
     end)

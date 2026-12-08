@@ -483,7 +483,12 @@ answers such prompts mid-turn: `ExecuteAbility` and `MoveToken` call it before
 returning, so the blast lands before the AI acts again. Both call it only when no
 AI cast is in progress (`creature.GetAIActivityInProgress()`), since a collar
 queued behind a running cast cannot go off until that cast ends; the outermost
-cast's own call picks it up. It returns at once when no dying creature has a
+cast's own call picks it up. `ExecuteAbility` also skips it, and
+`ResolveOwnHostileTriggers`, while any cast that began before it is still
+running here (`MonsterAI.OuterCastRunning`): a hero's cast whose prompt the AI
+is answering (To the Death!'s free strike) is no AI activity, and the waits
+stalled until their 20s and 10s limits (SGR7XHNR). The panel's trigger poll
+answers the collar once that cast ends. It returns at once when no dying creature has a
 prompt open or queued (`ActivatedAbility.HasDeferredCastFor`).
 `TokenIsDyingOnMap` is also true for bodies left on the map, so on those the
 AI answers only prompts younger than the prompt expiry age

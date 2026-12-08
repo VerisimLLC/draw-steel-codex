@@ -84,6 +84,32 @@ function CharacterPanel.TokenIsReadOnly(token)
     return CharacterPanel.TokenAccessLevel(token) == "view"
 end
 
+--- True if asking for this token's full sheet would open one for the local
+--- player, so a menu can leave "Character Sheet" out instead of offering a
+--- click that is only refused. View access opens a sheet only where one has
+--- a read-only mode: the Hero sheet window, or a game mode's own sheet.
+--- @param token nil|CharacterToken
+--- @return boolean
+function CharacterPanel.CanOpenSheet(token)
+    if token == nil then
+        return false
+    end
+    if not token.valid then
+        --the sheet does not turn these away (see SheetRefused in CharacterSheetFramework.lua).
+        return true
+    end
+    local access = CharacterPanel.TokenAccessLevel(token)
+    if access ~= "view" then
+        return access == "edit"
+    end
+    --HeroSheet.lua (Draw Steel V) loads after this file, hence rawget.
+    local heroSheet = rawget(_G, "HeroSheet")
+    if heroSheet ~= nil and heroSheet.OwnsSheet(token) then
+        return true
+    end
+    return GameHud.CustomInterfaceOwnsSheet(token)
+end
+
 --Remembers which party folders the local user has collapsed, on a per-user-per-game
 --basis. Value is a map of party key -> collapsed boolean.
 setting{

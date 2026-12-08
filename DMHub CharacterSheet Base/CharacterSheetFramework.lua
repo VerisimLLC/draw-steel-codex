@@ -1093,6 +1093,15 @@ end
 
 local g_charSheet = nil
 
+--- True when the local user may not open this token's sheet here. This sheet
+--- has no read-only mode, so Party Member Controls' "View" is refused as well
+--- as "None" (G2K392JP). An invalid token is left to open as it always has.
+--- @param token nil|CharacterToken
+--- @return boolean
+local function SheetRefused(token)
+	return token ~= nil and token.valid and CharacterPanel.TokenAccessLevel(token) ~= "edit"
+end
+
 function CharSheet.CreateCharacterSheet(params)
 	local selectedTab = CharSheet.defaultSheet
 
@@ -1494,6 +1503,21 @@ function CharSheet.CreateCharacterSheet(params)
 				element:SetClass("collapsed", true)
 				return
 			end
+			--every route to this sheet lands here, so this is the one place that
+			--turns away a player who may not edit the token.
+			if SheetRefused(token) then
+				element:SetClass("collapsed", true)
+				dmhub.Schedule(0.01, function()
+					if not mod.unloaded and dmhub.inCharacterSheet then
+						dmhub.CloseCharacterSheet()
+					end
+				end)
+				local toast = rawget(_G, "ViewsToast")
+				if toast ~= nil then
+					toast("Only your Director can open this sheet.")
+				end
+				return
+			end
 			if element.data.refreshDeferred then
 				element:FireEvent("refreshAll")
 			end
@@ -1587,6 +1611,11 @@ function CharSheet.CreateCharacterSheet(params)
 			--this old sheet for it, also on a remote update while hidden.
 			local heroSheet = rawget(_G, "HeroSheet")
 			if contextInfo ~= nil and heroSheet ~= nil and heroSheet.OwnsSheet(contextInfo.token) then
+				element.data.refreshDeferred = true
+				return
+			end
+			--a sheet show will turn away is not built either.
+			if contextInfo ~= nil and SheetRefused(contextInfo.token) then
 				element.data.refreshDeferred = true
 				return
 			end

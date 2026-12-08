@@ -527,18 +527,11 @@ function Sections.words(d, tok, p)
     end
 
     d.languages = {}
-    --Leaves out languages deleted from the compendium since the Hero learned them, as the
-    --Character panel does.
-    local languagesTable = dmhub.GetTableVisible(Language.tableName) or {}
-    for langid,_ in pairs(p:LanguagesKnown()) do
-        local lang = languagesTable[langid]
-        if lang ~= nil then
-            --must match the labels HeroSkillsLanguages.LanguageSources gives,
-            --which the hero sheet's Languages card is keyed by.
-            d.languages[#d.languages+1] = lang:DisplayName()
-        end
+    for _,lang in ipairs(p:VisibleLanguagesKnown()) do
+        --must match the labels HeroSkillsLanguages.LanguageSources gives,
+        --which the hero sheet's Languages card is keyed by.
+        d.languages[#d.languages+1] = lang:DisplayName()
     end
-    table.sort(d.languages)
 
     d.immunities = {}
     d.weaknesses = {}

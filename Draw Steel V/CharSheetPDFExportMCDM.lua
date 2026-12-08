@@ -411,15 +411,9 @@ local BaseFields = {
     -- Languages
     ["Languages"] = function(token, creature)
         local names = {}
-        -- Leaves out languages deleted from the compendium since the Hero learned them.
-        local languagesTable = dmhub.GetTableVisible(Language.tableName) or {}
-        for langid,_ in pairs(creature:LanguagesKnown()) do
-            local lang = languagesTable[langid]
-            if lang ~= nil then
-                names[#names+1] = lang:DisplayName()
-            end
+        for _,lang in ipairs(creature:VisibleLanguagesKnown()) do
+            names[#names+1] = lang:DisplayName()
         end
-        table.sort(names)
         return Join(names, ", ")
     end,
 

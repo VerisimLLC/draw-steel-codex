@@ -25,27 +25,16 @@ local mod = dmhub.GetModLoading()
 --- @class BlockFieldCodec
 --- @field field? string the behaviour field it shows
 --- @field default? any what an absent field reads as
---- @field read? fun(behavior: table): any the slot value, when it is not one field as it is
---- @field write? fun(behavior: table, value: any) sets the behaviour for a value
+--- @field read? fun(behavior: ActivatedAbilityBehavior): any the slot value, when it is not one field as it is
+--- @field write? fun(behavior: ActivatedAbilityBehavior, value: any) sets the behaviour for a value
 
 --- A block declaration with its fields: Block.RegisterBehaviorBlock builds its read and write.
 --- @class BlockBehaviorSpec: BlockDecl
 --- @field fields table<string, BlockFieldCodec> by slot id
---- @field accept? fun(behavior: table, ctx: BlockContext): boolean whether this block can show a behaviour (otherwise it opens as an Advanced block)
---- @field new? fun(): table a new behaviour for a block dragged from the shelf; when absent, the claimed type's own creator (the one the Advanced editor's "add behavior" uses)
---- @field readBodies? fun(behavior: table, ctx: BlockContext): table<string, BlockInstance[]>|nil the lists in its bodies
---- @field writeBodies? fun(behavior: table, bodies: table<string, BlockInstance[]>, ctx: BlockContext) writes its bodies back into the behaviour
-
---- Whether two plain values are equal (tables compared deeply).
---- @param first any
---- @param second any
---- @return boolean
-local function Same(first, second)
-    if type(first) == "table" and type(second) == "table" then
-        return dmhub.DeepEqual(first, second)
-    end
-    return first == second
-end
+--- @field accept? fun(behavior: ActivatedAbilityBehavior, ctx: BlockContext): boolean whether this block can show a behaviour (otherwise it opens as an Advanced block)
+--- @field new? fun(): ActivatedAbilityBehavior a new behaviour for a block dragged from the shelf; when absent, the claimed type's own creator (the one the Advanced editor's "add behavior" uses)
+--- @field readBodies? fun(behavior: ActivatedAbilityBehavior, ctx: BlockContext): table<string, BlockInstance[]>|nil the lists in its bodies
+--- @field writeBodies? fun(behavior: ActivatedAbilityBehavior, bodies: table<string, BlockInstance[]>, ctx: BlockContext) writes its bodies back into the behaviour
 
 --- Whether a slot's new value is the one saved: formula slots compare by
 --- meaning (Block.SameFormula), so "Might*2" retyped as "Might * 2" keeps the
@@ -58,11 +47,11 @@ local function SameSlotValue(slot, first, second)
     if slot ~= nil and slot.kind == "formula" and type(first) == "string" and type(second) == "string" and Block.SameFormula ~= nil then
         return Block.SameFormula(first, second)
     end
-    return Same(first, second)
+    return Block.SameValue(first, second)
 end
 
 --- A slot's value for a behaviour.
---- @param behavior table
+--- @param behavior ActivatedAbilityBehavior
 --- @param codec BlockFieldCodec
 --- @return any
 local function ReadField(behavior, codec)
@@ -81,7 +70,7 @@ local function ReadField(behavior, codec)
     return value
 end
 
---- @param behavior table
+--- @param behavior ActivatedAbilityBehavior
 --- @param codec BlockFieldCodec
 --- @param value any
 --- @param always? boolean write a plain field even when the value is what it reads as unsaved
@@ -91,7 +80,7 @@ local function WriteField(behavior, codec, value, always)
         --("2d10 +Agility") instead of the writer's rebuilt form.
         if codec.read ~= nil then
             local ok, current = pcall(codec.read, behavior)
-            if ok and current ~= nil and Same(current, value) then
+            if ok and current ~= nil and Block.SameValue(current, value) then
                 return
             end
         end
@@ -99,7 +88,7 @@ local function WriteField(behavior, codec, value, always)
     elseif codec.field ~= nil then
         --nothing saved and the value is what an unsaved field reads as (the type's
         --default, else the block's): leave it unsaved.
-        if not always and rawget(behavior, codec.field) == nil and Same(value, ReadField(behavior, codec)) then
+        if not always and rawget(behavior, codec.field) == nil and Block.SameValue(value, ReadField(behavior, codec)) then
             return
         end
         behavior[codec.field] = type(value) == "table" and DeepCopy(value) or value
@@ -273,14 +262,25 @@ end
 -- Slot options read from data tables.
 ----------------------------------------------------------------------------
 
---- Options listing a data table's rows by name (asked each time the slot's
---- menu opens, so new rows show up).
+--how long a table's option list is reused: every sentence draw asks for it, and
+--a big table (1000+ ongoing effects) is slow to walk, but new rows must show up soon.
+local TABLE_OPTIONS_SECONDS = 5
+
+--- Options listing a data table's rows by name. The list is rebuilt at most once
+--- every few seconds, so new rows show up shortly after they are added.
 --- @param tableName string
 --- @param none? {id: string, text: string} an option for nothing, first
 --- @param groups? {name: string, test?: fun(row: table): boolean}[] rows go in the first group whose test passes (a group with no test takes the rest), in this order; a searchable picker heads each group
 --- @return fun(): {id: string, text: string, group?: string}[]
 function Block.TableOptions(tableName, none, groups)
+    --- @type {id: string, text: string, group?: string}[]|nil
+    local cached = nil
+    local cachedTime = -1
     return function()
+        local now = dmhub.Time ~= nil and dmhub.Time() or nil
+        if cached ~= nil and now ~= nil and now - cachedTime < TABLE_OPTIONS_SECONDS then
+            return cached
+        end
         local result = {}
         --- @type table<table, integer> each option's group, by its place in groups
         local rank = {}
@@ -312,6 +312,10 @@ function Block.TableOptions(tableName, none, groups)
         end)
         if none ~= nil then
             table.insert(result, 1, none)
+        end
+        if now ~= nil then
+            cached = result
+            cachedTime = now
         end
         return result
     end

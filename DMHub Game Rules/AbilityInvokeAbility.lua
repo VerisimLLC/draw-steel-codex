@@ -3398,7 +3398,7 @@ end
 ----------------------------------------------------------------------------
 
 --- The kind of ability an invoke uses ("custom" when the field is absent).
---- @param behavior table
+--- @param behavior ActivatedAbilityBehavior
 --- @return string
 local function InvokeType(behavior)
     local abilityType = rawget(behavior, "abilityType")

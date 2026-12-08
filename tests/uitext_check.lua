@@ -90,6 +90,7 @@ local DEFAULT_CODE = {
     "Block Editor/Shelf.lua",
     "Block Editor/Page.lua",
     "Block Editor/SidePanel.lua",
+    "Block Editor/RecordCache.lua",
 }
 
 local textFiles, codeFiles = {}, {}

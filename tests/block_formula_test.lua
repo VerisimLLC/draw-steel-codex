@@ -157,6 +157,9 @@ do
     Check(Block.SplitRoll("1d6") == nil and Block.SplitRoll("Might + 2d10") == nil, "other rolls do not split")
     Check(Block.SameFormula("Might*2", "Might * 2") and not Block.SameFormula("Might * 2", "Might * 3"), "formulas compare by meaning")
     Check(Block.SameFormula("not a ( formula", "not a ( formula") and not Block.SameFormula("(", ")"), "text that is not a formula compares exactly")
+    Check(not Block.SameFormula("Might * 2 {doubled vs prone}", "Might*2"), "adding a note is a change")
+    Check(not Block.SameFormula("Might * 2 {doubled vs prone}", "Might * 2 {doubled}"), "rewording a note is a change")
+    Check(Block.SameFormula("Might * 2 {doubled vs prone}", "Might*2 {  doubled  vs prone }"), "spacing in a formula or its note is not a change")
 end
 
 --deliberately the wrong type: the parser must refuse it, not raise.

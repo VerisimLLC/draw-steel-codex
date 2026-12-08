@@ -79,6 +79,14 @@ Install(_G, "CharacterFeature", { OnEditModifier = function() end })
 Install(_G, "CharacterResource", { triggerResourceId = "res-trigger", freeTriggeredActionResourceId = "res-free" })
 --the engine adds string.starts_with; plain Lua does not have it.
 Install(string, "starts_with", function(text, prefix) return string.sub(text, 1, #prefix) == prefix end)
+--as DMHub Utils/Utils.lua's table.keys.
+Install(table, "keys", function(source)
+    local keys = {}
+    for key, _ in pairs(source) do
+        keys[#keys + 1] = key
+    end
+    return keys
+end)
 --more of the engine's helpers (DMHub Utils/Utils.lua) that plain Lua does not have.
 Install(string, "upper_first", function(text) return (string.gsub(text, "^%l", string.upper)) end)
 Install(string, "split", function(text, separator)
@@ -206,7 +214,26 @@ Install(_G, "AbilityBlocks", {
     end,
     --no tables or monsters to list in this test.
     WalkTables = function() end,
-    WalkRecord = function() end,
+    --as MCDMAbilityBlocks.lua walks a record: each table once, with its parent and key;
+    --a card is found beside its trigger this way.
+    WalkRecord = function(root, maxDepth, visit, seen)
+        seen = seen or {}
+        local function Walk(obj, depth, path, parent, parentKey)
+            if type(obj) ~= "table" or depth > maxDepth or seen[obj] then
+                return
+            end
+            seen[obj] = true
+            if visit(obj, path, parent, parentKey) then
+                return
+            end
+            for key, value in pairs(obj) do
+                local inner = { table.unpack(path) }
+                inner[#inner + 1] = key
+                Walk(value, depth + 1, inner, obj, key)
+            end
+        end
+        Walk(root, 0, {}, nil, nil)
+    end,
     EachMonster = function() end,
     MonsterAbilities = function() return {} end,
     PlainField = PlainField,
@@ -609,6 +636,17 @@ for _, check in ipairs(host.checks(wordy)) do
     said = said or string.find(check.text, "must be a number", 1, true) ~= nil
 end
 Check(said, "a distance that is not a number is named by the checks")
+--the power modifier holds one of each change, so a second copy is named, not dropped quietly.
+local twice = BERecordCache.Open(Copy(prt), host) --[[@as table]]
+twice.rollChanges[#twice.rollChanges + 1] = Block.Instantiate("trigger.roll.surges") --[[@as BlockInstance]]
+twice.rollChanges[#twice.rollChanges + 1] = Block.Instantiate("trigger.roll.surges") --[[@as BlockInstance]]
+local warned = 0
+for _, check in ipairs(host.checks(twice)) do
+    if string.find(check.text, "\"Add surges\" is placed more than once", 1, true) ~= nil then
+        warned = warned + 1
+    end
+end
+Check(warned == 1, "a roll change placed twice is named once by the checks")
 
 -- "Change the potency": the engine's five settings, or a formula of the author's.
 local function Potency(setting, formula)

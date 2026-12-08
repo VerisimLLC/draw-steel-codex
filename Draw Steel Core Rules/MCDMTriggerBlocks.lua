@@ -310,7 +310,7 @@ end
 
 --- Where one kind of trigger keeps a field.
 --- @class TriggerFieldSpec
---- @field get fun(record: table): table|nil the table holding the field (the record, or an ability inside it)
+--- @field get? fun(record: table): table|nil the table holding the field (an ability inside the record); the record itself when absent
 --- @field field string
 --- @field default any what it reads as when not saved
 
@@ -326,8 +326,8 @@ end
 --- with its own field name and default.
 --- @param ta TriggerFieldSpec
 --- @param prt TriggerFieldSpec
---- @param fromSaved fun(kind: string, saved: any): any the editor's value for a saved one
---- @param toSaved fun(kind: string, value: any): any the saved value for the editor's (nil: this kind cannot save it)
+--- @param fromSaved? fun(kind: string, saved: any): any the editor's value for a saved one; the saved value itself when absent
+--- @param toSaved? fun(kind: string, value: any): any the saved value for the editor's (nil: this kind cannot save it); the editor's value itself when absent
 --- @return BlockField
 local function KindField(ta, prt, fromSaved, toSaved)
     local function Spec(record)
@@ -342,6 +342,9 @@ local function KindField(ta, prt, fromSaved, toSaved)
         if spec == nil then
             return nil, nil, nil
         end
+        if spec.get == nil then
+            return kind, spec, record
+        end
         return kind, spec, spec.get(record)
     end
     return {
@@ -355,11 +358,18 @@ local function KindField(ta, prt, fromSaved, toSaved)
             if saved == nil then
                 saved = spec.default
             end
+            if fromSaved == nil then
+                return saved
+            end
             return fromSaved(kind, saved)
         end,
         write = function(record, value, original)
             local kind, spec, target = Spec(record)
             if kind == nil or spec == nil or target == nil then
+                return
+            end
+            if toSaved == nil then
+                AbilityBlocks.Set(target, spec.field, value, original)
                 return
             end
             local saved = toSaved(kind, value)
@@ -368,13 +378,6 @@ local function KindField(ta, prt, fromSaved, toSaved)
             end
         end,
     }
-end
-
---- The record itself.
---- @param record table
---- @return table
-local function RecordItself(record)
-    return record
 end
 
 --- A value kept as saved when the editor has no word for it ("ta:hit").
@@ -457,7 +460,7 @@ FIELDS.name = {
 
 FIELDS.event = KindField(
     { get = TriggeredAbilityOf, field = "trigger", default = "losehitpoints" },
-    { get = RecordItself, field = "trigger", default = "takedamage" },
+    { field = "trigger", default = "takedamage" },
     function(kind, saved)
         local entry = TriggerBlocks.EventFor(kind, tostring(saved))
         return entry ~= nil and entry.id or Raw(kind, saved)
@@ -479,7 +482,7 @@ FIELDS.event = KindField(
 
 FIELDS.who = KindField(
     { get = TriggeredAbilityOf, field = "subject", default = "self" },
-    { get = RecordItself, field = "targetType", default = "self" },
+    { field = "targetType", default = "self" },
     function(kind, saved)
         for _, who in ipairs(WHO) do
             if who[kind] == saved then
@@ -502,18 +505,9 @@ FIELDS.who = KindField(
     end
 )
 
---- Passes a value through unchanged, for fields both kinds save alike.
---- @param kind string
---- @param value any
---- @return any
-local function AsSaved(kind, value)
-    return value
-end
-
 FIELDS.range = KindField(
     { get = TriggeredAbilityOf, field = "subjectRange", default = "" },
-    { get = RecordItself, field = "range", default = "" },
-    AsSaved, AsSaved
+    { field = "range", default = "" }
 )
 
 --- The two action resources a triggered ability names, by the editor's word.
@@ -529,7 +523,7 @@ end
 
 FIELDS.action = KindField(
     { get = TriggeredAbilityOf, field = "actionResourceId", default = "none" },
-    { get = RecordItself, field = "type", default = "trigger" },
+    { field = "type", default = "trigger" },
     function(kind, saved)
         if kind == "prt" then
             if saved == "trigger" or saved == "free" or saved == "passive" then
@@ -561,8 +555,7 @@ FIELDS.action = KindField(
 --unticked follow-up left from before (it is reused), else "you".
 local AFFECTS_FIELD = KindField(
     { get = TriggeredAbilityOf, field = "targetType", default = "self" },
-    { get = TriggerBlocks.Inner, field = "targetType", default = "self" },
-    AsSaved, AsSaved
+    { get = TriggerBlocks.Inner, field = "targetType", default = "self" }
 )
 --- @type BlockField
 FIELDS.affects = {
@@ -596,8 +589,7 @@ FIELDS.affects = {
 --"Only triggers if". A power roll trigger's formula can read fewer names than a triggered ability's.
 FIELDS.condition = KindField(
     { get = TriggeredAbilityOf, field = "conditionFormula", default = "" },
-    { get = RecordItself, field = "targetFilter", default = "" },
-    AsSaved, AsSaved
+    { field = "targetFilter", default = "" }
 )
 
 --Which kind the record is ("ta" or "prt"), so rows can show for one kind only. The
@@ -810,7 +802,7 @@ local POTENCY_SETTINGS = { ["1"] = true, ["2"] = true, ["-1"] = true, ["-2"] = t
 
 --- The potency change a power modifier has, as the editor shows it: a number or a
 --- formula, or nil when it has none.
---- @param modifier table
+--- @param modifier CharacterModifier
 --- @return string|nil
 local function PotencyAmount(modifier)
     local setting = rawget(modifier, "potencymod")
@@ -1065,7 +1057,7 @@ local ROLL_CHANGE_LIST = {
         return result
     end,
     --writes the fields of each change present, and clears those taken away. A
-    --change placed twice saves once (the first).
+    --change placed twice saves once (the first); the host's checks warn of it.
     write = function(result, instances, record)
         local modifier = PowerModifier(result)
         local opened = PowerModifier(record)
@@ -2287,7 +2279,7 @@ SLOTS.kind = {
 ----------------------------------------------------------------------------
 
 --- The name a trigger's card is linked by.
---- @param record table
+--- @param record CharacterModifier
 --- @return string
 local function CardName(record)
     local inner = TriggerBlocks.Kind(record) == "ta" and TriggeredAbilityOf(record) or nil
@@ -2321,7 +2313,7 @@ CharacterFeature.OnEditModifier("triggerblocks", TriggerBlocks.RememberList)
 
 --- Where a live trigger is kept: the list its opener named (while it still holds the
 --- trigger), else its monster, else the table row it is stored in.
---- @param record table
+--- @param record CharacterModifier
 --- @return table|nil
 local function RootOf(record)
     record = g_liveOf[record] or record
@@ -2345,7 +2337,7 @@ end
 --- Everywhere a live trigger's card may be kept, nearest first: its own list, then its
 --- monster or table row. The game links a card by name across the whole creature, so a
 --- card in a sibling feature must be found too, not made a second time.
---- @param record table
+--- @param record CharacterModifier
 --- @return table[]
 local function SearchRoots(record)
     record = g_liveOf[record] or record
@@ -2369,38 +2361,8 @@ local function SearchRoots(record)
     return roots
 end
 
---- Calls visit(modifier, list, index) for each modifier in a list anywhere
---- inside root, until it returns true.
---- @param root table
---- @param visit fun(modifier: table, list: table, index: integer): boolean|nil
-local function EachInList(root, visit)
-    local seen = {}
-    local stop = false
-    local function Walk(obj, depth)
-        if stop or type(obj) ~= "table" or depth > 18 or seen[obj] then
-            return
-        end
-        seen[obj] = true
-        pcall(function()
-            for key, value in pairs(obj) do
-                if stop then
-                    return
-                end
-                if type(value) == "table" then
-                    if type(key) == "number" and visit(value, obj, key) then
-                        stop = true
-                        return
-                    end
-                    Walk(value, depth + 1)
-                end
-            end
-        end)
-    end
-    Walk(root, 0)
-end
-
 --- Whether a modifier is a card with this name (the link is by name, in any case).
---- @param modifier table
+--- @param modifier CharacterModifier|table any table met in a walk; only a card matches
 --- @param name string in lower case
 --- @return boolean
 local function IsCardNamed(modifier, name)
@@ -2414,7 +2376,7 @@ end
 
 --- The card with this name kept beside a live trigger, and whether another trigger
 --- there has the name too (so the card may be that one's).
---- @param live table
+--- @param live CharacterModifier
 --- @param name string
 --- @return table|nil card
 --- @return boolean shared
@@ -2428,8 +2390,9 @@ local function CardAndSharers(live, name)
     live = g_liveOf[live] or live
     --the nearest list first, so a card right beside the trigger wins over one further away.
     for _, root in ipairs(roots) do
-        EachInList(root, function(modifier)
-            if modifier ~= live then
+        --only an entry of a list (a numeric key) can be a modifier.
+        AbilityBlocks.WalkRecord(root, 18, function(modifier, _, _, key)
+            if type(key) == "number" and modifier ~= live then
                 if IsCardNamed(modifier, wanted) then
                     card = card or modifier
                 elseif TriggerBlocks.Kind(modifier) ~= nil and string.lower(CardName(modifier)) == wanted then
@@ -2453,12 +2416,12 @@ local CardHolder
 --- @return table|nil, integer|nil
 local function ListHolding(root, target)
     local list, index = nil, nil
-    EachInList(root, function(modifier, inList, at)
-        if modifier == target then
+    --once found, every other table is skipped, which ends the walk quickly.
+    AbilityBlocks.WalkRecord(root, 18, function(modifier, _, inList, at)
+        if list == nil and modifier == target and type(at) == "number" then
             list, index = inList, at
-            return true
         end
-        return false
+        return list ~= nil
     end)
     return list, index
 end
@@ -2479,7 +2442,7 @@ end
 local g_cardOf = setmetatable({}, { __mode = "k" })
 
 --- The card of a live trigger: the display beside it with its name.
---- @param record table
+--- @param record CharacterModifier
 --- @return table|nil
 local function FindCard(record)
     local live = g_liveOf[record] or record
@@ -2502,8 +2465,8 @@ local function FindCard(record)
 end
 
 --- Takes a card away from beside a live trigger.
---- @param record table
---- @param card table
+--- @param record CharacterModifier
+--- @param card CharacterModifier
 local function RemoveCard(record, card)
     local list, index = CardHolder(record, card)
     if list ~= nil and index ~= nil then
@@ -2624,7 +2587,7 @@ local CARD_FIELDS = {
 
 --- The list that holds a live trigger and its place in it, where a new card
 --- goes right after it; nil when the trigger is not in a stored record yet.
---- @param record table
+--- @param record CharacterModifier
 --- @return table|nil list
 --- @return number|nil index
 local function CardPlace(record)
@@ -2836,6 +2799,16 @@ Block.RegisterHost{
             local target = instance.values or {}
             if instance.block == "trigger.roll.target" and target.from == "distance" and tonumber(target.range) == nil then
                 result[#result + 1] = { severity = "warning", text = "Change the target: the number of squares must be a number, so it was not saved." }
+            end
+        end
+        --the power modifier holds one of each roll change, so a second copy is not saved.
+        local placedCount = {}
+        for _, instance in ipairs(model.rollChanges or {}) do
+            placedCount[instance.block] = (placedCount[instance.block] or 0) + 1
+            if placedCount[instance.block] == 2 then
+                local block = Block.GetBlock(instance.block)
+                local label = block ~= nil and block.label or instance.block
+                result[#result + 1] = { severity = "warning", text = string.format("\"%s\" is placed more than once; only the first is saved.", label) }
             end
         end
         --a round-trip failure is for whoever builds the editor, so only they see it.

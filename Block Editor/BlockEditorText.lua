@@ -112,6 +112,8 @@ text("blockeditor.notice.failed", [[That change couldn't be made, so nothing was
 text("blockeditor.notice.undo_reset", [[Undo starts again from here. To go back, switch it back.]])
 text("blockeditor.notice.deleted", [[Deleted {name}.]])
 text("blockeditor.notice.undo", [[Undo]])
+--The title bar's dropdown (a host's toolbar) before the record has a value for it.
+text("blockeditor.toolbar.unset", [[Not set]])
 --How many steps a section holds, beside its name. {count} is a number.
 text("blockeditor.count.steps.one", [[{count} block]])
 text("blockeditor.count.steps.other", [[{count} blocks]])
@@ -216,12 +218,23 @@ text("blockeditor.amount.change", [[Change what it is based on...]])
 text("blockeditor.check.ready", [[Ready to save]])
 --Why Save failed for a kind of record the floating window has no way to upload.
 text("blockeditor.save.not_supported", [[records of this kind cannot be saved from the Block Editor yet]])
+--More reasons Save refuses, so no change is lost. {block} is a block's name.
+text("blockeditor.save.block_failed", [[the block '{block}' could not be written; fix it or undo the change]])
+text("blockeditor.save.option_failed", [[the steps in an option of '{block}' could not be written]])
+text("blockeditor.save.options_failed", [[the options of '{block}' could not be written]])
+text("blockeditor.save.no_steps_place", [[this record has no place to keep its blocks yet]])
+--Shown in place of a saved block this editor has no block for; it is saved back untouched.
+text("blockeditor.block.unknown", [[Unknown block (kept as saved)]])
 --Logged when the editor is asked to open a record no game system describes.
 text("blockeditor.no_host", [[The Block Editor has no host for this record yet.]])
 --The /blockeditor command's replies. {name} is what was typed after it.
 text("blockeditor.command.disabled", [[The Block Editor is in development: turn on developer mode and the Block Editor setting (Settings > Developer) to open it.]])
 text("blockeditor.command.usage", [[Usage: /blockeditor followed by the name of an ability.]])
 text("blockeditor.command.not_found", [[Nothing the Block Editor opens is called '{name}'.]])
+--The /blockeditor command's entry in the command list: a one-line summary, then its help.
+text("blockeditor.command.summary", [[open a record in the Block Editor (developers)]])
+text("blockeditor.command.doc", [[Usage: /blockeditor [name]
+With a name, opens the record of that name as blocks; blocks the Simple editor cannot read yet open as Advanced blocks. Nothing is written until you press Save. Developer mode only.]])
 text("blockeditor.check.to_fix.one", [[{count} thing to fix before saving.]])
 text("blockeditor.check.to_fix.other", [[{count} things to fix before saving.]])
 text("blockeditor.check.cannot_save", [[Changes here cannot be saved: {reason}]])

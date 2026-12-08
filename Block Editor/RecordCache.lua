@@ -17,8 +17,8 @@ local mod = dmhub.GetModLoading()
 --- @class BERecordCache
 BERecordCache = {}
 
---Passed as a writer's "opened" value to force the write: it equals no real
---value, so the writer cannot skip by comparing.
+--Given to a header writer as the "opened" value when it must write whatever
+--it is given (the lock probe, a forced save): equal to no value.
 local NOT_OPENED = {}
 
 --The saved lists of steps opened so far, by id. A placed block remembers the id
@@ -33,17 +33,6 @@ local g_nextListId = 0
 --reports it, so the record stays unsaved instead of quietly losing the block.
 --- @type string|nil
 local g_saveFailure = nil
-
---- Whether two plain values are the same (nil-safe; tables compared deeply).
---- @param first any
---- @param second any
---- @return boolean
-local function Same(first, second)
-    if type(first) == "table" and type(second) == "table" then
-        return dmhub.DeepEqual(first, second)
-    end
-    return first == second
-end
 
 --- A readable name for a step no block reads: the host's stepName, or the
 --- step's typeName split into words.
@@ -74,6 +63,14 @@ end
 local function SplitFor(blockId)
     local decl = Block.GetBlock(blockId)
     return decl ~= nil and decl.split or nil
+end
+
+--- A split block's name for a "cannot save" reason: its label, or its id.
+--- @param blockId string
+--- @return string
+local function SplitLabel(blockId)
+    local decl = Block.GetBlock(blockId)
+    return decl ~= nil and decl.label or blockId
 end
 
 --- The registered split blocks.
@@ -303,12 +300,13 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
             if ok then
                 behavior = written
             else
-                --a writer that fails keeps the step as saved, and says why. A new step
-                --has nothing to keep, so the save is refused rather than lose it.
+                --a writer that fails keeps the step as saved, and says why. If the author
+                --added or edited this step, keeping the old one would lose their edit, so
+                --the save is refused instead. An untouched step saves back as it was.
                 dmhub.Error(string.format("BlockEditor: block '%s' failed to write: %s", decl.id, tostring(written)))
                 behavior = saved ~= nil and DeepCopy(saved) or nil
-                if saved == nil and g_saveFailure == nil then
-                    g_saveFailure = string.format("the new block '%s' could not be written", decl.label or decl.id)
+                if (saved == nil or not Block.InstanceUnchanged(instance)) and g_saveFailure == nil then
+                    g_saveFailure = UIText.T("blockeditor.save.block_failed", { block = decl.label or decl.id })
                 end
             end
         end
@@ -344,10 +342,7 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
             local wrapper = Block.WrapperFor(instance.block)
             local split = SplitFor(instance.block)
             if wrapper ~= nil then
-                local inner = {}
-                for wrapperId, key in pairs(context) do
-                    inner[wrapperId] = key
-                end
+                local inner = table.shallow_copy(context)
                 inner[wrapper.id] = wrapper.keyOf(instance.values or {}, ctx)
                 Walk((instance.bodies or {})[wrapper.body or "steps"], inner, into, inSplit)
             elseif split ~= nil then
@@ -361,15 +356,17 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
                     for index, option in ipairs((instance.bodies or {})[split.body] or {}) do
                         local first = #parts + 1
                         local ok, key = pcall(split.key, option, index, ctx)
+                        local optionSteps = (option.bodies or {})[split.steps] or {}
                         if not ok then
                             dmhub.Error(string.format("BlockEditor: block '%s' failed to key an option: %s", instance.block, tostring(key)))
-                        elseif key ~= false then
-                            local inner = {}
-                            for wrapperId, value in pairs(context) do
-                                inner[wrapperId] = value
+                            --the option's steps cannot be placed without a key, so saving would drop them.
+                            if #optionSteps > 0 and g_saveFailure == nil then
+                                g_saveFailure = UIText.T("blockeditor.save.option_failed", { block = SplitLabel(instance.block) })
                             end
+                        elseif key ~= false then
+                            local inner = table.shallow_copy(context)
                             inner[split.wrapper] = key
-                            Walk((option.bodies or {})[split.steps], inner, parts, true)
+                            Walk(optionSteps, inner, parts, true)
                         end
                         for i = first, #parts do
                             local before = i > first and parts[i - 1].src or nil
@@ -389,6 +386,10 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
                     local ok, err = pcall(split.saveRecord, instance, ctx)
                     if not ok then
                         dmhub.Error(string.format("BlockEditor: block '%s' failed to save its options: %s", instance.block, tostring(err)))
+                        --the record keeps its saved options; refuse only when the author changed them.
+                        if not Block.InstanceUnchanged(instance) and g_saveFailure == nil then
+                            g_saveFailure = UIText.T("blockeditor.save.options_failed", { block = SplitLabel(instance.block) })
+                        end
                     end
                 end
             else
@@ -423,9 +424,8 @@ function BERecordCache.SaveSteps(instances, source, host, ctx)
     return out, untouched
 end
 
---- Hand-written rather than Block.EachInstance: each level needs its own context
---- (inside a split's options or not, the split blocks already in this list), and
---- a split block's option bodies other than its steps are not walked.
+--- Counts the blocks in a list that Save would drop. Each level keeps its own
+--- context: whether it is inside a split's options, and the splits it already holds.
 --- @param list BlockInstance[]|nil
 --- @param inSplit boolean inside a split block's options
 --- @return integer
@@ -468,8 +468,8 @@ function BERecordCache.CountUnsaveable(list)
 end
 
 --- CountUnsaveable over every list of steps a model saves through block writers:
---- its main steps and each of the host's stepLists (a power roll trigger's
---- before-the-roll blocks). host.lists are not counted: their rows are written whole.
+--- its main steps and each of the host's stepLists (extra lists of steps kept in
+--- other inner abilities). host.lists are not counted: their rows are written whole.
 --- @param model BERecordModel
 --- @param host BlockHost
 --- @return integer
@@ -552,18 +552,15 @@ end
 function BERecordCache.SavePartner(model, partner, host, forced)
     local result = DeepCopy(partner)
     local openValues = model.openValues or {}
-    local slotIds = {}
-    for slotId, _ in pairs((host.partner or {}).fields or {}) do
-        slotIds[#slotIds + 1] = slotId
-    end
+    local slotIds = table.keys((host.partner or {}).fields or {})
     table.sort(slotIds)
     for _, slotId in ipairs(slotIds) do
         local field = host.partner.fields[slotId]
         local value = model.values[slotId]
         if not (model.locked or {})[slotId] and value ~= nil then
             local ok, current = pcall(field.read, result)
-            local readsSame = ok and current ~= nil and Same(current, value)
-            if not readsSame and (forced or not Same(value, openValues[slotId])) then
+            local readsSame = ok and current ~= nil and Block.SameValue(current, value)
+            if not readsSame and (forced or not Block.SameValue(value, openValues[slotId])) then
                 field.write(result, value, openValues[slotId])
             end
         end
@@ -607,7 +604,7 @@ function BERecordCache.Open(record, host, partner)
             if wrote then
                 readOk, readBack = pcall(field.read, probe)
             end
-            if not readOk or not Same(readBack, value) then
+            if not readOk or not Block.SameValue(readBack, value) then
                 locked[slotId] = true
             end
         end
@@ -686,10 +683,7 @@ function BERecordCache.Save(model, record, host, forced)
     local locked = model.locked or {}
     local openValues = model.openValues or {}
     --a fixed order, so two slots that touch one field always save the same way.
-    local slotIds = {}
-    for slotId, _ in pairs(host.fields or {}) do
-        slotIds[#slotIds + 1] = slotId
-    end
+    local slotIds = table.keys(host.fields or {})
     table.sort(slotIds, function(first, second)
         --a field that rebuilds the record as another kind goes first, so the rest land in the new shape.
         local reshapesFirst, reshapesSecond = host.fields[first].reshapes == true, host.fields[second].reshapes == true
@@ -710,13 +704,13 @@ function BERecordCache.Save(model, record, host, forced)
             local readsSame = false
             if field.read ~= nil then
                 local ok, current = pcall(field.read, result)
-                readsSame = ok and current ~= nil and Same(current, value)
+                readsSame = ok and current ~= nil and Block.SameValue(current, value)
             end
             if readsSame then
                 --nothing to write
             elseif forced or (reshaped and value ~= nil) then
                 field.write(result, value, NOT_OPENED)
-            elseif not Same(value, original) then
+            elseif not Block.SameValue(value, original) then
                 field.write(result, value, original)
                 reshaped = reshaped or field.reshapes == true
             end
@@ -742,9 +736,10 @@ function BERecordCache.Save(model, record, host, forced)
             if not untouched then
                 ownerResult[host.stepsField] = out
             end
-        elseif #(model.blocks or {}) > 0 then
-            --the record has nowhere to keep steps yet (a power roll trigger with no follow-up).
-            dmhub.Error("BlockEditor: this record has no place for its steps yet, so they were not saved.")
+        elseif #(model.blocks or {}) > 0 and g_saveFailure == nil then
+            --the record has nowhere to keep steps and the host could not make one:
+            --refuse the save, so no block is lost.
+            g_saveFailure = UIText.T("blockeditor.save.no_steps_place")
         end
     end
 
@@ -766,10 +761,11 @@ function BERecordCache.Save(model, record, host, forced)
             if not untouched then
                 listResult[host.stepsField] = out
             end
-        elseif #instances > 0 and stepList.create == nil then
-            --No create hook: the record has no place for this list, so its blocks are not saved.
-            --(A create hook that returns nil is an intended refusal; the host's checks warn.)
-            dmhub.Error(string.format("BlockEditor: this record has no place for the list '%s' yet, so it was not saved.", stepList.field))
+        elseif #instances > 0 and stepList.create == nil and g_saveFailure == nil then
+            --No create hook: the record has no place for this list, so the save is refused
+            --rather than drop its blocks. (A create hook that returns nil drops them on
+            --purpose: the host warns about that first, e.g. when the record changes kind.)
+            g_saveFailure = UIText.T("blockeditor.save.no_steps_place")
         end
     end
 

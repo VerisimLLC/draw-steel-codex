@@ -99,6 +99,7 @@ end
 --- @field owner? table the container the record sits in (an ability's modifier), for the kind switch
 --- @field kindChanged? fun(container: table) called after a Save that changed the record's kind, with the live container
 --- @field switch? BlockEditorSwitched set by the kind switch itself, never by an opener
+--- @field openedFrom? table set by the kind switch itself: the record the opener gave, which HasUnsaved is asked about
 
 --- What the kind switch hands the editor it opens on the converted copy.
 --- @class BlockEditorSwitched
@@ -517,7 +518,7 @@ end
 local function TitleBar(decl, embedded)
     local tools = {}
     local toolbar = decl.toolbar
-    if toolbar ~= nil then
+    if toolbar ~= nil and #toolbar.options > 0 then
         tools[#tools + 1] = gui.Label{
             classes = {"beToolLabel"},
             text = toolbar.label,
@@ -529,7 +530,10 @@ local function TitleBar(decl, embedded)
             valign = "center",
             rmargin = 8,
             options = toolbar.options,
-            idChosen = toolbar.options[1].id,
+            --Starts unset, as the record is: showing the first option would claim a
+            --value that Save never writes. The refresh below shows the model's value.
+            idChosen = nil,
+            textDefault = T("blockeditor.toolbar.unset"),
             change = function(element)
                 local value = element.idChosen
                 for _, option in ipairs(toolbar.options) do
@@ -549,7 +553,8 @@ local function TitleBar(decl, embedded)
                 --- @cast state BEState
                 local model = state:Model()
                 local value = model ~= nil and (model.values or {})[toolbar.field] or nil
-                if value ~= nil and element.idChosen ~= value then
+                --nil too (undo back to unset), so the dropdown never shows a value the model lacks.
+                if element.idChosen ~= value then
                     element.idChosen = value
                 end
             end,
@@ -828,7 +833,7 @@ local function AskToSave(controller, proceed)
                     local state = controller.valid and controller.data.state or nil
                     if state ~= nil then
                         --a word being typed over belongs to the discarded edits.
-                        BESlots.CancelEdit()
+                        BESlots.CancelEdit(controller)
                         state:Discard()
                         --the records went back to what was saved: if the editor stays
                         --open (Keep editing on the opener's own prompt), it shows that.
@@ -945,7 +950,8 @@ function BlockEditor.CreatePanel(record, options)
                     FireControllerEvent(element, "editorSwitchKind", id)
                 end,
             }
-        elseif kindSwitch.disabledReason ~= nil then
+        elseif kindSwitch.disabledReason ~= nil and #kindOptions > 0 then
+            --the greyed-out switch shows the first kind, so it needs at least one.
             local ok, reason = pcall(kindSwitch.disabledReason, record)
             if ok and type(reason) == "string" then
                 switchSpec = { label = kindSwitch.label, options = kindOptions, current = kindOptions[1].id, disabled = reason, onPick = function() end }
@@ -1083,7 +1089,7 @@ function BlockEditor.CreatePanel(record, options)
         escapePriority = EscapePriority.EXIT_MODAL_DIALOG,
         escape = function(element)
             --Escape while typing over a word cancels that edit, not the window.
-            if BESlots.CancelEdit() then
+            if BESlots.CancelEdit(element) then
                 return
             end
             element:FireEvent("editorClose")
@@ -1115,6 +1121,8 @@ function BlockEditor.CreatePanel(record, options)
             --keeps the edits: they are written, unless the author chose Discard.
             --A record held for a conflict is not written: their version stays.
             g_open[element] = nil
+            --Written even while the mod unloads (a reload): the upload only calls the host's
+            --save, and skipping it would silently lose the author's edits.
             if not state.discarded then
                 state:UploadDirty()
             end
@@ -1222,7 +1230,7 @@ function BlockEditor.CreatePanel(record, options)
             if info == nil or switcher == nil or toKind == info.kind then
                 return
             end
-            BESlots.CancelEdit()
+            BESlots.CancelEdit(element)
             local current = state:Model()
             if current == nil then
                 return
@@ -1261,6 +1269,8 @@ function BlockEditor.CreatePanel(record, options)
                 --switched editor is unsaved from the start, so only its own edits count.
                 unsaved = unsaved,
             }
+            --the opener still asks HasUnsaved about the record it gave, not the converted copy.
+            newOptions.openedFrom = options.openedFrom or record
             local replacement = BlockEditor.CreatePanel(newRecord, newOptions)
             if replacement == nil then
                 return
@@ -1375,7 +1385,7 @@ function BlockEditor.CreatePanel(record, options)
                 if state.dirty[id] == nil and not state.held[id] then
                     --nothing of ours is waiting: show theirs. A word being typed
                     --over is dropped first, as the page is about to be redrawn.
-                    BESlots.CancelEdit()
+                    BESlots.CancelEdit(element)
                     ReloadRecord(state, host, decl, id, current)
                     element:FireEvent("editorRefresh")
                     --a conflict bar for another record stays up instead of this note.
@@ -1400,14 +1410,20 @@ function BlockEditor.CreatePanel(record, options)
             local current = host.changedElsewhere(id) or (host.changedInPlace ~= nil and host.changedInPlace(id) or nil)
             conflicts[id] = nil
             state:Release(id)
-            BESlots.CancelEdit()
             if current ~= nil then
+                BESlots.CancelEdit(element)
                 ReloadRecord(state, host, decl, id, current)
-            else
-                state.dirty[id] = nil
+                element:FireEvent("editorRefresh")
+                element:FireEvent("editorNextConflict")
+                return
             end
-            element:FireEvent("editorRefresh")
+            --Their change is gone (undone, or already taken in): there is nothing to
+            --load. The author's edits stay on screen and stay unsaved, never marked
+            --saved without being written; a note says the choice changed nothing.
+            --Only the status redraws (the record is no longer held), so a word being typed stays.
+            element:FireEventTree(STATUS_EVENT, state)
             element:FireEvent("editorNextConflict")
+            element:FireEventTree("editorNotice", "failed")
         end,
 
         --- Keeps this editor's version: it saves over the other one (last save wins).
@@ -1448,7 +1464,8 @@ function BlockEditor.CreatePanel(record, options)
     end
 
     --known while it is open, so the Simple tab can say it has unsaved changes.
-    g_open[controller] = { state = state, record = record }
+    --After a kind switch the record is a converted copy, so match on the opener's own record.
+    g_open[controller] = { state = state, record = options.openedFrom or record }
     return controller
 end
 
@@ -1466,8 +1483,8 @@ end
 
 Commands.RegisterMacro{
     name = "blockeditor",
-    summary = "open an ability in the Block Editor (developers)",
-    doc = "Usage: /blockeditor [ability name]\nWith a name, opens that class or subclass ability as blocks; blocks the Simple editor cannot read yet open as Advanced blocks. Nothing is written until you press Save. Developer mode only.",
+    summary = T("blockeditor.command.summary"),
+    doc = T("blockeditor.command.doc"),
     command = function(str)
         if not BlockEditor.SimpleEnabled() then
             dmhub.Log(T("blockeditor.command.disabled"))

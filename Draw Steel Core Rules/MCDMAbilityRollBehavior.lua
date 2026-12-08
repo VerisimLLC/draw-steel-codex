@@ -4784,9 +4784,6 @@ Block.RegisterBehaviorBlock{
         local tiers = rawget(behavior, "tiers")
         return RollStat(rawget(behavior, "roll")) ~= nil and type(tiers) == "table" and #tiers == 3
     end,
-    new = function()
-        return ActivatedAbilityPowerRollBehavior.new{ roll = "2d10 + " .. HIGHEST.words, tiers = { "", "", "" } }
-    end,
     fields = {
         stat = {
             read = function(behavior)
@@ -4809,6 +4806,8 @@ Block.RegisterBehaviorBlock{
         return bodies
     end,
     writeBodies = function(behavior, bodies)
+        --this block claims only power roll behaviours.
+        --- @cast behavior ActivatedAbilityPowerRollBehavior
         local tiers = rawget(behavior, "tiers")
         if type(tiers) ~= "table" then
             tiers = {}

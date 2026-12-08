@@ -4396,6 +4396,7 @@ Block.RegisterBehaviorBlock{
         return { results = Block.TierInstances(rawget(behavior, "rule") or "") }
     end,
     writeBodies = function(behavior, bodies)
+        ---@cast behavior ActivatedAbilityDrawSteelCommandBehavior
         local rule = Block.TierText(bodies.results)
         if (rawget(behavior, "rule") or "") ~= rule then
             behavior.rule = rule

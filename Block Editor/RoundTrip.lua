@@ -169,7 +169,7 @@ function BERoundTrip.Describe(report, forced)
         string.format("Block Editor round trip%s: %d of %d records save back identical; %d open with every step as a block (%d of them with all their saved text read too).",
             forced and " (forced through the writers)" or "", report.identical, report.total, report.allBlocks, report.allRead),
     }
-    --one line per group (a table, or monsters), largest first.
+    --one line per group (a data table, or another source of records), largest first.
     local groups = {}
     for groupId, group in pairs(report.groups or {}) do
         groups[#groups + 1] = { id = groupId, group = group }

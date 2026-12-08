@@ -210,10 +210,10 @@ function ActivatedAbilityAddNewTargetsBehavior:EditorItems(parentPanel)
 	return result
 end
 
---Block Editor block (DMHub Utils/BlockBehaviors.lua): picks more targets (or
---new ones in place of the old) partway through the ability, measured from
---each of "who". Its prompt text and duplicate setting are kept as saved.
---The targeting shapes the block offers, and (as a set) the ones it can open.
+--Block Editor block: picks more targets partway through the ability, measured from each of 'who'.
+--Its prompt text and duplicate setting are kept as saved.
+
+--The targeting shapes the block offers.
 local ADD_TARGET_SHAPE_OPTIONS = {
     { id = "target", text = "creatures" },
     { id = "all", text = "creatures in a burst" },
@@ -221,14 +221,15 @@ local ADD_TARGET_SHAPE_OPTIONS = {
     { id = "line", text = "creatures in a line" },
     { id = "self", text = "the one choosing" },
 }
+--the same shapes as a set: a step whose targeting uses another shape opens as an Advanced block.
 local ADD_TARGET_SHAPES = {}
 for _, option in ipairs(ADD_TARGET_SHAPE_OPTIONS) do
     ADD_TARGET_SHAPES[option.id] = true
 end
 
 --- The targeting ability inside, whose fields the block shows.
---- @param behavior table
---- @return table|nil
+--- @param behavior ActivatedAbilityBehavior
+--- @return ActivatedAbility|nil
 local function Targeting(behavior)
     local targeting = Block.FieldValue(behavior, "targetingAbility")
     return type(targeting) == "table" and targeting or nil

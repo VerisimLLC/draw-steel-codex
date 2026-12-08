@@ -48,6 +48,14 @@ Install(table, "contains", function(list, element)
     end
     return false
 end)
+--as DMHub Utils/Utils.lua's table.keys.
+Install(table, "keys", function(source)
+    local keys = {}
+    for key, _ in pairs(source) do
+        keys[#keys + 1] = key
+    end
+    return keys
+end)
 
 local g_checks = 0
 local function Check(condition, what)

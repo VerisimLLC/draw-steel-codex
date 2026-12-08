@@ -78,16 +78,23 @@ local function Choices(slot, value, values)
     return result
 end
 
---- The word being typed over, if any: its box and how to end or cancel it.
---- @type {input: Panel, finish: fun(), cancel: fun()}|nil
+--- The word being typed over, if any: its box, the editor it is in, and how to
+--- end or cancel it. Only one box is open at a time across every editor.
+--- @type {input: Panel, controller: Panel|nil, finish: fun(), cancel: fun()}|nil
 local g_activeEdit = nil
 
---- Cancels the word being typed over, if there is one (the editor's Escape).
---- @return boolean cancelled whether there was an edit to cancel
-function BESlots.CancelEdit()
+--- Cancels the word being typed over in one editor (its Escape, or before it
+--- redraws). A box open in another editor is left alone, so a refresh of one
+--- editor never throws away what the author is typing in another.
+--- @param controller Panel the editor's controller panel
+--- @return boolean cancelled whether that editor had an edit to cancel
+function BESlots.CancelEdit(controller)
     local edit = g_activeEdit
     if edit == nil or not edit.input.valid then
         g_activeEdit = nil
+        return false
+    end
+    if edit.controller ~= controller then
         return false
     end
     edit.cancel()
@@ -222,7 +229,8 @@ local function EditInPlace(word, value, commit, start)
             return
         end
     end
-    g_activeEdit = { input = input, finish = Finish, cancel = function()
+    --the editor is looked up from the clicked word: the box is not in the tree yet.
+    g_activeEdit = { input = input, controller = BlockEditor.GetController(word), finish = Finish, cancel = function()
         if not done then
             Restore()
         end
@@ -709,7 +717,7 @@ local function AmountKinds(slot, query, words)
             name = T("blockeditor.amount.stat"),
             example = named ~= nil and T("blockeditor.amount.stat_found", { stat = named }) or T("blockeditor.amount.stat_example", { stat = stat }),
             value = stat,
-            words = "stat characteristic attribute",
+            words = "stat attribute score " .. (words.statSearch or ""),
         },
         {
             name = T("blockeditor.amount.math"),
@@ -1169,7 +1177,8 @@ local function TestGroups(query, scope)
     for _, test in ipairs(Block.TestsFor(scope)) do
         --a scope's own tests share its heading, whatever group they name.
         local title = own[test] and scope ~= nil and scope.testsTitle or test.group
-        if title ~= nil and test.label ~= nil then
+        --a test with no way to build it would close the picker and do nothing, so it is not offered.
+        if title ~= nil and test.label ~= nil and test.make ~= nil then
             local words = string.lower(title .. " " .. test.label .. " " .. (test.search or ""))
             if query == "" or string.find(words, query, 1, true) ~= nil then
                 local group = byTitle[title]
@@ -1241,6 +1250,12 @@ local function OpenTestPicker(word, current, put, typeInstead, who, scope)
                     local ok, node = pcall(test.make, scope)
                     if ok and node ~= nil then
                         put(node)
+                    else
+                        --the popup has already closed: tell the author nothing changed.
+                        local controller = BlockEditor.GetController(word)
+                        if controller ~= nil then
+                            controller:FireEventTree("editorNotice", "failed")
+                        end
                     end
                 end)
             end
@@ -1427,7 +1442,6 @@ local function Chips(row, decl, slotId, slot, value, onChange, gap)
             lmargin = (i > 1 or gap) and BEStyles.SIZES.WORD_GAP or 0,
             lpad = 2,
             rpad = 2,
-            borderBox = true,
             hover = function(element)
                 element:SetClass("beWordHot", true)
             end,
@@ -1457,7 +1471,6 @@ local function Chips(row, decl, slotId, slot, value, onChange, gap)
         text = T("blockeditor.add_keyword"),
         lmargin = (#chosen > 0 or gap) and BEStyles.SIZES.WORD_GAP or 0,
         hpad = 4,
-        borderBox = true,
         data = { slot = slotId },
         hover = function(element)
             element:SetClass("beWordHot", true)
@@ -1497,7 +1510,6 @@ local function PieceWord(args)
         lmargin = args.lmargin,
         lpad = args.lpad or 2,
         rpad = args.rpad or 2,
-        borderBox = true,
         data = { slot = args.pieceId },
         hover = function(element)
             LightSlot(element.parent, args.pieceId, element)
@@ -1752,7 +1764,6 @@ local function AddSlotWords(children, args)
             text = "<i>fx</i>",
             lmargin = 2,
             hpad = 3,
-            borderBox = true,
             data = { slot = slotId },
             hover = function(element)
                 LightSlot(element.parent, slotId, element)

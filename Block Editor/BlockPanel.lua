@@ -39,7 +39,9 @@ function BEBlockPanel.ChangeBlock(element, uid, description, fn)
 end
 
 --- A copy of a placed block that saves as a new one: no editor id, and no
---- link back to the saved step it was read from (inside it too).
+--- link back to the saved step it was read from (inside it too). Kept: host
+--- marks, and `saved`, a private copy of what the block cannot show (a table
+--- formula): without it the copy would write a placeholder instead.
 --- @param instance BlockInstance
 --- @return BlockInstance
 local function FreshCopy(instance)
@@ -55,7 +57,7 @@ local function FreshCopy(instance)
 end
 
 --- Every other list on the page this block could move into, for "Move to": the
---- host's sections, and the inner lists of other blocks (a power roll's results,
+--- host's sections, and the inner lists of other blocks (a block's results,
 --- a wrapper's inside), never the block's own list, its own inside, or a full list.
 --- @param model BERecordModel
 --- @param hostDecl BlockHost|nil
@@ -81,8 +83,7 @@ local function MoveTargets(model, hostDecl, uid, fits, current)
             result[#result + 1] = { label = section.title, ref = { field = section.stack } }
         end
     end
-    --Hand-written rather than Block.EachInstance: it must skip the moved block's
-    --whole inside, and EachInstance has no way to skip a block's bodies.
+    --- Adds every block's inner list, at any depth, that this block could move into.
     --- @param items BlockInstance[]|nil
     --- @param field string the model field of the top list, for the refs it makes
     local function Walk(items, field)
@@ -123,27 +124,30 @@ local function ListLimits(model, hostDecl, list)
             return section.fits or BEState.DEFAULT_KIND, nil
         end
     end
-    --the body that is this list, as one table (EachInstance stops at the first non-nil).
-    local function Holder(other)
-        local otherDecl = Block.GetBlock(other.block)
-        for _, body in ipairs(otherDecl ~= nil and otherDecl.bodies or {}) do
-            if (other.bodies or {})[body.id] == list then
-                return body
+    local function Walk(items)
+        for _, other in ipairs(items or {}) do
+            local otherDecl = Block.GetBlock(other.block)
+            for _, body in ipairs(otherDecl ~= nil and otherDecl.bodies or {}) do
+                local inner = (other.bodies or {})[body.id]
+                if inner == list then
+                    return body.fits, body.max
+                end
+                local kind, max = Walk(inner)
+                if kind ~= nil then
+                    return kind, max
+                end
             end
         end
-        return nil
-    end
-    local found = Block.EachInstance(model.blocks, Holder)
-    for _, field in ipairs(model.lists or {}) do
-        if found ~= nil then
-            break
-        end
-        found = Block.EachInstance(model[field], Holder)
-    end
-    if found == nil then
         return nil, nil
     end
-    return found.fits, found.max
+    local kind, max = Walk(model.blocks)
+    for _, field in ipairs(model.lists or {}) do
+        if kind ~= nil then
+            break
+        end
+        kind, max = Walk(model[field])
+    end
+    return kind, max
 end
 
 --- Whether a block may go in a list of a kind, by its own fits (a block being

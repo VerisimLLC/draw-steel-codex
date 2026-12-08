@@ -109,7 +109,7 @@ local function TierText(parts)
     local children = {}
     for _, part in ipairs(parts) do
         if type(part) == "table" and part.box ~= nil then
-            --an outlined phrase (the host decides which, e.g. a potency).
+            --an outlined phrase (the host decides which, e.g. a rules keyword).
             children[#children + 1] = gui.Panel{
                 classes = {"beCardBox"},
                 halign = "left",
@@ -510,22 +510,32 @@ local function EditableCard(card, entries)
         if trim(entry.value or "") == "" and entry.empty ~= nil then
             label.text = "<i>" .. entry.empty .. "</i>"
             label:SetClass("beCardEmpty", true)
-        elseif entry.generated ~= nil and entry.value ~= "" then
+        elseif entry.generated ~= nil and (entry.value or "") ~= "" then
             local text = label.text
-            local at = string.find(text, entry.value, 1, true)
+            local value = entry.value or ""
+            local at = string.find(text, value, 1, true)
             if at ~= nil then
-                local marked = BESidePanel.MarkChangedWords(entry.value, entry.generated, BEStyles.FIXED.CARD_CHANGED)
-                label.text = string.sub(text, 1, at - 1) .. marked .. string.sub(text, at + #entry.value)
+                local marked = BESidePanel.MarkChangedWords(value, entry.generated, BEStyles.FIXED.CARD_CHANGED)
+                label.text = string.sub(text, 1, at - 1) .. marked .. string.sub(text, at + #value)
             end
         end
-        label.events = {
-            press = function(element)
-                EditCardLine(element, entry)
-            end,
-            linger = function(element)
-                BlockEditor.Tooltip(T("blockeditor.card.edit", { what = entry.what }))(element)
-            end,
-        }
+        --the card drew this label with its own handlers (a keyword's tooltip):
+        --add ours beside them, calling theirs first, rather than replacing them.
+        local events = label.events or {}
+        local ownPress, ownLinger = events.press, events.linger
+        events.press = function(element, ...)
+            if ownPress ~= nil then
+                ownPress(element, ...)
+            end
+            EditCardLine(element, entry)
+        end
+        events.linger = function(element, ...)
+            if ownLinger ~= nil then
+                ownLinger(element, ...)
+            end
+            BlockEditor.Tooltip(T("blockeditor.card.edit", { what = entry.what }))(element)
+        end
+        label.events = events
     end
     local function Walk(panel)
         for _, child in ipairs(panel.children) do
@@ -596,7 +606,7 @@ function BESidePanel.Create(host)
                     dmhub.Error("BlockEditor: the ability tooltip failed: " .. tostring(result))
                 end
             end
-            --rows about the card itself (a trigger's card toggle), right above it.
+            --rows about the card itself (e.g. a toggle for the partner record), right above it.
             if host.cardRows ~= nil then
                 local group = BEPage.HeaderGroup(host.cardRows)
                 group:FireEventTree(BlockEditor.REFRESH_EVENT, state)

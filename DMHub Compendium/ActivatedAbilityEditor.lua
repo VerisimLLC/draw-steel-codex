@@ -1400,7 +1400,7 @@ function ActivatedAbility:TargetTypeEditor()
                         gui.Input{
                             classes = "formInput",
                             width = 360,
-                            text = filter.reason,
+                            text = filter.reason or "",
                             lmargin = 60,
                             change = function(element)
                                 filter.reason = element.text
@@ -4009,7 +4009,7 @@ end
 ---  onKindChanged: called with that modifier after the Simple tab switched it between
 ---    an ability and a triggered ability.
 ---  saved: fired on each Save after the first, so the opener can upload at once.
---- @param options? {owner?: table, onKindChanged?: fun(modifier: table), saved?: fun(element: Panel), add?: fun(element: Panel), [string]: any}
+--- @param options? {owner?: CharacterModifier, onKindChanged?: fun(modifier: CharacterModifier), saved?: fun(element: Panel), add?: fun(element: Panel), [string]: any}
 --- @return Panel
 function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	options = options or {}
@@ -4118,6 +4118,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	--ability): the dialog reopens on its new inner ability, then the opener is told.
 	local onKindChanged = options.onKindChanged
 	options.onKindChanged = nil
+	--- @type fun(modifier: CharacterModifier)|nil
 	local kindChanged = nil
 
 
@@ -4878,6 +4879,7 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 	resultPanel = gui.Panel(args)
 
 	--after a kind-changing Save the modifier holds a different inner ability: show that one.
+	--- @param modifier CharacterModifier
 	kindChanged = function(modifier)
 		local inner = rawget(modifier, "triggeredAbility") or rawget(modifier, "activatedAbility")
 		--a type with no inner ability (a power roll trigger) gives the dialog its own item.

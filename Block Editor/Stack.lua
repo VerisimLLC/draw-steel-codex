@@ -235,6 +235,17 @@ local function AddRow(ref, kind)
     return row, label
 end
 
+--- Stands in for a placed block whose block is not registered (its game system
+--- is not loaded, or it was renamed). Saving keeps its step as saved; showing
+--- it keeps every block visible and the drop gaps counted right.
+--- @return Panel
+local function UnknownBlock()
+    return gui.Panel{
+        classes = {"beBlock"},
+        gui.Label{ classes = {"beAddText"}, text = T("blockeditor.block.unknown"), interactable = false },
+    }
+end
+
 --- The add row's words for a kind of list: the host's (BlockHost.addTexts), or "add".
 --- @param kind string
 --- @param addTexts table<string, string>|nil the host's addTexts
@@ -301,15 +312,13 @@ function BEStack.Create(args)
                     --- @type Panel|nil
                     local panel = panels[uid]
                     if panel == nil or not panel.valid then
-                        panel = BEBlockPanel.Create(instance, { field = ref.field, addTexts = addTexts })
+                        panel = BEBlockPanel.Create(instance, { field = ref.field, addTexts = addTexts }) or UnknownBlock()
                         panels[uid] = panel
                     else
                         panel:FireEvent("refreshBlock", instance)
                     end
-                    if panel ~= nil then
-                        children[#children + 1] = panel
-                        children[#children + 1] = Sliver(ref, index + 1, kind, full)
-                    end
+                    children[#children + 1] = panel
+                    children[#children + 1] = Sliver(ref, index + 1, kind, full)
                 end
             end
             for uid, panel in pairs(panels) do

@@ -71,6 +71,24 @@ Install(table, "contains", function(list, element)
     end
     return false
 end)
+--as DMHub Utils/Utils.lua's table.keys.
+Install(table, "keys", function(source)
+    local keys = {}
+    for key, _ in pairs(source) do
+        keys[#keys + 1] = key
+    end
+    return keys
+end)
+--as DMHub Utils/Utils.lua's table.shallow_copy.
+Install(table, "shallow_copy", function(source)
+    local copy = {}
+    for key, value in pairs(source) do
+        copy[key] = value
+    end
+    return copy
+end)
+--the save's "cannot save" reasons come from the Block Editor's words; here the id stands in.
+Install(_G, "UIText", { T = function(id) return id end })
 
 local function readSource(path)
     local f = assert(io.open(path, "rb"))
@@ -270,14 +288,23 @@ Check(BERecordCache.CountUnsaveable(BERecordCache.Open(record, host).blocks) == 
 
 Check(#g_errors == 0, "no errors were reported: " .. table.concat(g_errors, "; "))
 
---a writer that fails keeps the saved step rather than breaking the save.
+--a writer that fails on a step the author edited refuses the save: keeping the
+--saved step would quietly lose the edit.
 local heal = Block.GetBlock("t.heal") --[[@as BlockDecl]]
 local realWrite = heal.write
 heal.write = function() error("broken") end
 model = BERecordCache.Open(record, host)
 model.blocks[2].bodies.steps[1].values.amount = "9"
-saved = BERecordCache.Save(model, record, host)
-Check(Equal(saved.behaviors[2], record.behaviors[2]) and #g_errors == 1, "a failing writer keeps the saved step and reports it")
+local refused
+saved, refused = BERecordCache.Save(model, record, host)
+Check(refused == "blockeditor.save.block_failed" and #g_errors == 1, "a failing writer on an edited step refuses the save and reports it")
+--the same writer on a step the author did not touch keeps it as saved, even
+--when the save goes through every writer, and the save goes ahead.
+model = BERecordCache.Open(record, host)
+model.blocks[1].values.amount = "5"
+saved, refused = BERecordCache.Save(model, record, host, true)
+Check(refused == nil and saved.behaviors[1].roll == "5" and Equal(saved.behaviors[2], record.behaviors[2]) and #g_errors == 2,
+    "a failing writer on an untouched step keeps it as saved and the save goes ahead")
 heal.write = realWrite
 
 --a writer is skipped when what is saved already reads as the value, so a

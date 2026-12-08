@@ -271,7 +271,7 @@ local function PowerRollTriggerSummary(modifier, element)
                             end,
                             reopen = mount,
                             owner = modifier,
-                            --switched to happen after the event: this form is for the old type, so rebuild it.
+                            --The Simple tab changed this modifier's type, so this form is out of date: rebuild it.
                             onKindChanged = function()
                                 if element.valid then
                                     element:FireEvent("create")

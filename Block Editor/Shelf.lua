@@ -231,7 +231,7 @@ local function CategoryShelf(host)
 
         if kind == BEState.DEFAULT_KIND then
             --Common: the host's most-used blocks; those that only go in other
-            --lists (a power roll tier) wait behind a toggle.
+            --lists (e.g. a result inside another block) wait behind a toggle.
             local here, elsewhere = {}, {}
             for _, blockId in ipairs(host.shelfCommon or {}) do
                 local decl = Block.GetBlock(blockId)
@@ -248,7 +248,7 @@ local function CategoryShelf(host)
                 children[#children + 1] = Row(decl, kind)
             end
             if open and #elsewhere > 0 then
-                --"Only inside a power roll" when they all go in one kind of list the host names.
+                --"Only inside <list>" when they all go in one kind of list; the host supplies its name.
                 local where = nil
                 for _, decl in ipairs(elsewhere) do
                     local listKind = (decl.fits or {})[1]

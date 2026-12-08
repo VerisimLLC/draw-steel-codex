@@ -1000,7 +1000,7 @@ end
 
 --- The damage types as choice options for a block slot, led by an option for
 --- no type (shown as nothing). noneId is the value a record stores for that:
---- an ability's damage stores "" and a tier's damage stores "untyped".
+--- "untyped", or "" for an older step that was saved that way.
 --- @param noneId string
 --- @return {id: string, text: string}[]
 function Block.DamageTypeOptions(noneId)

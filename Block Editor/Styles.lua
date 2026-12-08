@@ -9,10 +9,6 @@ local mod = dmhub.GetModLoading()
 BEStyles = {}
 
 BEStyles.SIZES = {
-    -- Columns: the detail column takes what the other two leave
-    COLUMN_GAP = 8,
-    COLUMN_PAD = 8,
-
     -- Blocks. "sp" scales with the Font Size setting; "em" also with the font.
     BLOCK_FONT_SIZE = 15,
     BLOCK_RADIUS = 5,
@@ -31,7 +27,7 @@ BEStyles.SIZES = {
     EDITOR_WIDTH = 1480,
     EDITOR_HEIGHT = 900,
     EDITOR_SHELF_WIDTH = 330,  -- wide enough for long block names
-    EDITOR_SIDE_WIDTH = 420,   -- room for the Codex ability tooltip (crowds below about 350) on its plate
+    EDITOR_SIDE_WIDTH = 420,   -- room for the host's record card on its plate
     EDITOR_PAGE_MIN_WIDTH = 300, -- the page column between them is never squeezed below this
     WORD_FONT = 16,          -- a block's sentence
     WORD_GAP = 4,            -- the space between two words
@@ -57,17 +53,15 @@ BEStyles.FIXED = {
     -- The shadow under the copy of a block that follows the pointer.
     GHOST_SHADOW = "#000000a0",
     NO_FIT_EDGE = "#ffffffcc",
+    -- Faint washes in the gap a dragged block would drop into; they show over any page colour.
+    SLIVER_HINT_FILL = "#ffffff12",
+    SLIVER_OPEN_FILL = "#ffffff26",
     -- The book-style ability card
     PAPER = "#fdfcf8",
     INK = "#141414",
-    -- The fill behind a changeable word, for <mark=...> in a sentence label.
-    -- <mark> draws OVER the text, so these stay translucent.
-    WORD_REST = "#00000055",
-    WORD_HOVER = "#ffffff70",
-    CHIP = "#14141438",
     -- A changeable word in the editor: a solid line under it and a faint dark wash,
-    -- so it reads as changeable on every block colour (a dotted line alone was hard
-    -- to see); a light outlined fill under the pointer or while its menu is open.
+    -- so it reads as changeable on every block colour; a light outlined fill
+    -- under the pointer or while its menu is open.
     WORD_EDGE = "#ffffffd9",
     WORD_FILL_REST = "#00000030",
     WORD_FILL_HOT = "#ffffff2e",
@@ -707,7 +701,7 @@ local function EditorChromeStyles()
             selectors = {"beSliver", "beSliverHint"},
             height = SIZES.SLIVER_HINT,
             vmargin = 4,
-            bgcolor = "@bgAlt",
+            bgcolor = FIXED.SLIVER_HINT_FILL,
             border = 1,
             borderStyle = "dashed",
             borderColor = "@accent",
@@ -715,7 +709,7 @@ local function EditorChromeStyles()
         {
             selectors = {"beSliver", "beSliverOpen"},
             height = SIZES.SLIVER_OPEN,
-            bgcolor = "@bgRaised",
+            bgcolor = FIXED.SLIVER_OPEN_FILL,
             border = 2,
             borderStyle = "solid",
             borderColor = "@accentHover",
@@ -1049,7 +1043,6 @@ local function EditorChromeStyles()
             color = "@fg",
             hpad = 8,
             vpad = 2,
-            borderBox = true,
             rmargin = 6,
             bgimage = true,
             bgcolor = "clear",
@@ -1068,7 +1061,6 @@ local function EditorChromeStyles()
             height = "auto",
             valign = "center",
             hpad = 3,
-            borderBox = true,
             bgimage = true,
             bgcolor = "clear",
             border = 1,
@@ -1518,7 +1510,7 @@ local function EditorBlockStyles()
         },
         {
             selectors = {"beGrip", "parent:hover"},
-            bgcolor = "white",
+            bgcolor = FIXED.BLOCK_TEXT,
             priority = 10,
         },
         {
@@ -1534,7 +1526,7 @@ local function EditorBlockStyles()
         },
         {
             selectors = {"beGear", "hover"},
-            bgcolor = "white",
+            bgcolor = FIXED.BLOCK_TEXT,
             priority = 11,
         },
         {
@@ -1559,7 +1551,6 @@ local function EditorBlockStyles()
             color = FIXED.BLOCK_TEXT,
             hpad = 5,
             vpad = 2,
-            borderBox = true,
             bgimage = true,
             bgcolor = "clear",
             border = 1,
@@ -1936,7 +1927,6 @@ local function EditorBlockStyles()
             valign = "center",
             hpad = 4,
             vpad = 1,
-            borderBox = true,
             bgimage = true,
             bgcolor = FIXED.INK,
             cornerRadius = 2,
@@ -2024,7 +2014,7 @@ local function BlockStyles()
             height = SIZES.GLYPH,
             valign = "center",
             rmargin = SIZES.GLYPH_GAP,
-            bgcolor = "white",
+            bgcolor = FIXED.BLOCK_TEXT,
             priority = 10,
         },
 
@@ -2148,8 +2138,8 @@ function BEStyles.BlockPanel(args)
         classes[#classes + 1] = class
     end
     options.classes = classes
-    --Inline, not in the beBlock rule (the rule's valign did not apply): a
-    --vertical list centres each row in an equal share of the spare height.
+    --Set inline because the beBlock rule's valign does not apply here; without
+    --it a vertical list centres each row in an equal share of the spare height.
     options.valign = options.valign or "top"
 
     local labelClasses = {"beBlockText"}

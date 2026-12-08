@@ -50,7 +50,7 @@ Block.Reword("block", "ability.invokenamed", { desc = "Use an existing ability a
 Block.Reword("block", "ability.invokestandard", { desc = "Use a standard ability as part of this one, such as Shift or Spend a Recovery." })
 
 --- The resources of a grouping, as slot options, by name.
---- @param keep fun(resource: table): boolean
+--- @param keep fun(resource: CharacterResource): boolean
 --- @param none {id: string, text: string}
 --- @return {id: string, text: string}[]
 local function ResourceOptions(keep, none)
@@ -68,7 +68,7 @@ end
 
 --- The grouping a resource is filed under ("Actions", "Hidden", ...): its own,
 --- or the one every resource has until it is given another.
---- @param resource table
+--- @param resource CharacterResource
 --- @return string|nil
 local function Grouping(resource)
     return Block.FieldValue(resource, "grouping")
@@ -595,12 +595,12 @@ local function CardDistance(model, record)
     --a targeting the menu has no word for (a cone, self or an ally): the game's own words for it.
     local words = nil
     if record ~= nil and TARGET_TYPE_FOR[distance] == nil then
-        local kept = rawget(record, "rangeTextOverride")
+        --asked of a copy with the saved wording cleared, so drawing the card never writes the record.
         pcall(function()
-            record.rangeTextOverride = ""
-            words = record:DescribeRange(nil)
+            local copy = table.shallow_copy_with_meta(record)
+            copy.rangeTextOverride = ""
+            words = copy:DescribeRange(nil)
         end)
-        record.rangeTextOverride = kept
     end
     if type(words) == "string" and string.find(words, "%S") ~= nil then
         return words
@@ -715,16 +715,32 @@ local function TierProblems(list, inTier)
     return afterNote, bare
 end
 
---- A tier's text as card parts, with a lone characteristic letter as a chip.
+--- Characteristic letters that follow a chip in a list ("+ M, R, or I"), each with
+--- the words before it, longest first so ", or " is not read as ", ".
+local TIER_LIST_JOINS = { "^(,%s*or%s+)([MARIP])%f[%W]", "^(,%s*)([MARIP])%f[%W]", "^(%s+or%s+)([MARIP])%f[%W]" }
+
+--- A tier's text as card parts: a potency ("M < weak") as a box and a characteristic
+--- added to a number ("2 + M", "+ M or A") as chips. Any other capital letter is a word
+--- ("A creature"), and a note the game skips (from a "#" on) is shown as plain words.
 --- @param text string
 --- @return (string|{chip?: string, box?: string})[]
 local function TierParts(text)
     local parts = {}
+    --the game stops reading a tier at a "#" that starts it or follows a space.
+    local note = nil
+    if string.sub(text, 1, 1) == "#" then
+        text, note = "", text
+    else
+        local mark = string.find(text, " #", 1, true)
+        if mark ~= nil then
+            text, note = string.sub(text, 1, mark), string.sub(text, mark + 1)
+        end
+    end
     local position = 1
     while true do
-        --a potency ("M < weak") is boxed whole, as the book prints it; a lone letter is a chip.
-        local pFirst, pLast, pLetter, pWord = string.find(text, "%f[%w]([MARIP])%s*<%s*(%a+)", position)
-        local first, last, letter = string.find(text, "%f[%w]([MARIP])%f[%W]", position)
+        --a threshold may be written in brackets ("M < [weak]"); the box drops them.
+        local pFirst, pLast, pLetter, pWord = string.find(text, "%f[%w]([MARIP])%s*<%s*[%[{]?(%a+)[%]}]?", position)
+        local first, last = string.find(text, "%+%s*[MARIP]%f[%W]", position)
         if first == nil and pFirst == nil then
             break
         end
@@ -735,15 +751,34 @@ local function TierParts(text)
             parts[#parts + 1] = { box = pLetter .. "<" .. string.upper(pWord) }
             position = pLast + 1
         else
-            if first > position then
-                parts[#parts + 1] = string.sub(text, position, first - 1)
-            end
-            parts[#parts + 1] = { chip = letter }
+            --the "+" stays words; the letter at the end of the match is the chip.
+            --last is found with first, so it is never nil here.
+            --- @cast last integer
+            parts[#parts + 1] = string.sub(text, position, last - 1)
+            parts[#parts + 1] = { chip = string.sub(text, last, last) }
             position = last + 1
+            local listed = true
+            while listed do
+                listed = false
+                for _, join in ipairs(TIER_LIST_JOINS) do
+                    local _, joinLast, words, letter = string.find(text, join, position)
+                    if joinLast ~= nil then
+                        parts[#parts + 1] = words
+                        parts[#parts + 1] = { chip = letter }
+                        position = joinLast + 1
+                        listed = true
+                        break
+                    end
+                end
+            end
         end
     end
     if position <= #text then
         parts[#parts + 1] = string.sub(text, position)
+    end
+    if note ~= nil then
+        --the "#" is the game's mark, not card text.
+        parts[#parts + 1] = (string.gsub(note, "^#%s*", ""))
     end
     return parts
 end
@@ -1136,6 +1171,8 @@ Block.RegisterBlock{
             local modeList = {}
             local anyVariation = false
             local newVariation = false
+            --- @type table<string, boolean> the variation abilities' guids written so far
+            local variationGuids = {}
             for index, option in ipairs((instance.bodies or {}).options or {}) do
                 local values = option.values or {}
                 local entry = DeepCopy(option.saved or {})
@@ -1157,6 +1194,11 @@ Block.RegisterBlock{
                     anyVariation = true
                     newVariation = newVariation or not rawget(entry, "hasAbility")
                     local variation = rawget(entry, "variation")
+                    --a duplicated option carries its original's ability: it gets its own guid.
+                    local variationGuid = type(variation) == "table" and rawget(variation, "guid") or nil
+                    if variationGuid ~= nil and variationGuids[variationGuid] then
+                        variation.guid = dmhub.GenerateGuid()
+                    end
                     if type(variation) ~= "table" then
                         variation = ActivatedAbility.Create{
                             name = rawget(result, "name"),
@@ -1167,6 +1209,10 @@ Block.RegisterBlock{
                         }
                         --"none" keeps the base ability's cost when the game swaps this in.
                         variation.resourceCost = "none"
+                    end
+                    local writtenGuid = rawget(variation, "guid")
+                    if writtenGuid ~= nil then
+                        variationGuids[writtenGuid] = true
                     end
                     for _, slotId in ipairs(TARGETING_SLOTS) do
                         local value = targets.values[slotId]
@@ -1497,10 +1543,9 @@ local REQUIREMENTS = {
                     --a test that means the same keeps its saved spelling.
                     entry.formula = test
                 end
+                --a reason is written only when the author changed it; the game reads a missing one as "".
                 if tostring(rawget(entry, "reason") or "") ~= tostring(values.reason or "") then
                     entry.reason = tostring(values.reason or "")
-                elseif rawget(entry, "reason") == nil then
-                    entry.reason = ""
                 end
                 list[#list + 1] = entry
             end
@@ -2051,19 +2096,20 @@ local g_sources = setmetatable({}, { __mode = "k" })
 --- Visits every table inside root, depth first, each once, with the keys that
 --- lead to it from root. When visit returns true the walk does not look inside
 --- that table (it is what the caller was looking for). A table the engine will
---- not let Lua list is skipped.
+--- not let Lua list is skipped. visit also gets the table holding obj and obj's
+--- key in it (both nil for root), so a caller can find or replace obj in place.
 --- @param root any
 --- @param maxDepth integer how many levels down to look
---- @param visit fun(obj: table, path: any[]): boolean
+--- @param visit fun(obj: table, path: any[], parent: table|nil, key: any): boolean
 --- @param seen? table<any, boolean> tables already visited; pass one to share it between walks
 local function WalkRecord(root, maxDepth, visit, seen)
     seen = seen or {}
-    local function Walk(obj, depth, path)
+    local function Walk(obj, depth, path, parent, parentKey)
         if (type(obj) ~= "table" and type(obj) ~= "userdata") or depth > maxDepth or seen[obj] then
             return
         end
         seen[obj] = true
-        if visit(obj, path) then
+        if visit(obj, path, parent, parentKey) then
             return
         end
         pcall(function()
@@ -2071,12 +2117,12 @@ local function WalkRecord(root, maxDepth, visit, seen)
                 if type(value) == "table" then
                     local inner = { table.unpack(path) }
                     inner[#inner + 1] = key
-                    Walk(value, depth + 1, inner)
+                    Walk(value, depth + 1, inner, obj, key)
                 end
             end
         end)
     end
-    Walk(root, 0, {})
+    Walk(root, 0, {}, nil, nil)
 end
 
 --- Walks every row of the tables that hold abilities (WalkRecord on each row),
@@ -2098,7 +2144,7 @@ end
 
 --- Calls visit with each monster's properties and name, until visit returns
 --- true. A monster whose properties cannot be read is skipped.
---- @param visit fun(properties: table, name: string|nil): boolean|nil
+--- @param visit fun(properties: creature, name: string|nil): boolean|nil
 local function EachMonster(visit)
     for _, monster in pairs(assets.monsters or {}) do
         local name, properties = nil, nil
@@ -2113,7 +2159,7 @@ local function EachMonster(visit)
 end
 
 --- A monster's own list of abilities, or an empty list when it has none.
---- @param properties table
+--- @param properties creature
 --- @return table[]
 local function MonsterAbilities(properties)
     local list = nil
@@ -2176,7 +2222,7 @@ end
 
 --- A step's name for its Advanced block: the behaviour type without the
 --- "ActivatedAbility" and "Behavior" parts ("Apply Riders").
---- @param step table
+--- @param step ActivatedAbilityBehavior
 --- @return string
 local function StepName(step)
     local typeName = TypeNameOf(step) or "Behavior"
@@ -2790,6 +2836,7 @@ local ABILITY_HOST = {
         testValue = "2 when Target.Winded else 1",
         testExample = "2 if the target is winded, otherwise 1",
         levelSearch = "echelon",
+        statSearch = "characteristic",
         amountSearch = "What should it be based on? e.g. level, might",
         testSearch = "Search requirements (prone, enemy, level...)",
     },
@@ -2845,8 +2892,7 @@ local ABILITY_HOST = {
             card.roll = string.format("Power Roll + %s:", ActivatedAbilityPowerRollBehavior.BlockRollWord(roll))
             card.tiers = {}
             for i, text in ipairs(ActivatedAbilityPowerRollBehavior.BlockTierTexts(roll)) do
-                --"#" marks words the game skips but the card shows: drop the mark.
-                card.tiers[i] = { parts = TierParts((string.gsub(text, "#%s*", ""))) }
+                card.tiers[i] = { parts = TierParts(text) }
             end
         else
             --a roll no block reads (2d10 + Reason Modifier, ...): the card reads the saved roll.
@@ -2961,7 +3007,7 @@ AbilityBlocks = {
     UploadOwner = UploadOwner,
     --- @type fun(record: ActivatedAbility|CharacterModifier): table|nil
     Locate = Locate,
-    --- @type fun(step: table): string
+    --- @type fun(step: ActivatedAbilityBehavior): string
     StepName = StepName,
     --where a record is stored: the row it was listed from, or the one holding its guid and name.
     --- @type fun(record: ActivatedAbility|CharacterModifier): {tableid: string, key: string, path: any[]}|nil
@@ -2969,13 +3015,13 @@ AbilityBlocks = {
     --the ability host as registered, for its shelf and add-row words.
     Host = ABILITY_HOST,
     --finding records: walking the tables' rows, and each monster's abilities.
-    --- @type fun(root: any, maxDepth: integer, visit: (fun(obj: table, path: any[]): boolean), seen?: table<any, boolean>)
+    --- @type fun(root: any, maxDepth: integer, visit: (fun(obj: table, path: any[], parent: table|nil, key: any): boolean), seen?: table<any, boolean>)
     WalkRecord = WalkRecord,
     --- @type fun(maxDepth: integer, visit: (fun(obj: table, path: any[], source: {tableid: string, key: any, where: string}): boolean), seen?: table<any, boolean>)
     WalkTables = WalkTables,
-    --- @type fun(visit: fun(properties: table, name: string|nil): boolean|nil)
+    --- @type fun(visit: fun(properties: creature, name: string|nil): boolean|nil)
     EachMonster = EachMonster,
-    --- @type fun(properties: table): table[]
+    --- @type fun(properties: creature): table[]
     MonsterAbilities = MonsterAbilities,
     --a role of a test's scope by id, else its first (the trigger file's tests have their own roles).
     --- @type fun(id: string|nil, scope: BlockTestScope|nil): BlockTestRole

@@ -1498,6 +1498,7 @@ Block.RegisterBehaviorBlock{
                 return Block.FieldValue(behavior, "swapCreatures") and "swap" or "space"
             end,
             write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityRelocateCreatureBehavior
                 behavior.swapCreatures = value == "swap"
             end,
         },
@@ -1511,6 +1512,7 @@ Block.RegisterBehaviorBlock{
                 return "none"
             end,
             write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityRelocateCreatureBehavior
                 behavior.targetPassedSquares = value == "passed"
                 behavior.targetMoveVicinity = value == "vicinity"
             end,

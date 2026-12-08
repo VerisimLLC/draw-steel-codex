@@ -521,8 +521,27 @@ function Block.FormulaCanonical(text)
     return Block.PrintFormula(ast, { canonical = true })
 end
 
+--- A parsed formula's {notes} as one string, in the order PrintFormula writes
+--- them, each trimmed and with its inner spacing collapsed, so only a change of
+--- wording counts as a different note.
+--- @param ast BlockFormulaNode
+--- @return string
+local function FormulaNotes(ast)
+    local before, after = {}, {}
+    for _, comment in ipairs(ast.comments or {}) do
+        local list = comment.before and before or after
+        local text = string.gsub(comment.text, "%s+", " ")
+        list[#list + 1] = string.match(text, "^%s*(.-)%s*$")
+    end
+    for _, text in ipairs(after) do
+        before[#before + 1] = text
+    end
+    return table.concat(before, "\n")
+end
+
 --- Whether two formulas mean the same ("Might*2" and "Might * 2"); texts that
---- are not formulas must match exactly.
+--- are not formulas must match exactly. Their {notes} must match too, as the
+--- plain form leaves them out: adding a note is a change worth saving.
 --- @param first any
 --- @param second any
 --- @return boolean
@@ -530,8 +549,15 @@ function Block.SameFormula(first, second)
     if first == second then
         return true
     end
-    local firstCanonical, secondCanonical = Block.FormulaCanonical(first), Block.FormulaCanonical(second)
-    return firstCanonical ~= nil and firstCanonical == secondCanonical
+    if type(first) ~= "string" or type(second) ~= "string" then
+        return false
+    end
+    local firstAst, secondAst = Block.ParseFormula(first), Block.ParseFormula(second)
+    if firstAst == nil or secondAst == nil then
+        return false
+    end
+    return Block.PrintFormula(firstAst, { canonical = true }) == Block.PrintFormula(secondAst, { canonical = true })
+        and FormulaNotes(firstAst) == FormulaNotes(secondAst)
 end
 
 --- A roll of dice plus something ("2d10 + Might", "2d10 + Might or Agility"),

@@ -1845,10 +1845,12 @@ function ActivatedAbility:Render(options, params)
     -- inside modifyRollProperties can match plain numeric values. Characteristic
     -- and potency notes plus one note per applicable modifier are appended to the
     -- optional `notes` table. Resistance rolls and cases with no token are
-    -- returned unmodified.
+    -- returned unmodified. The second result marks, by tier number, each tier
+    -- whose text the creature's tier damage bonuses or a modifier changed.
+    --- @return string[] tiers, table<integer, boolean> changed
     local function applyModsToTiers(ptBehavior, notes)
         if creatureProperties == nil or ptBehavior:try_get("resistanceRoll", false) then
-            return ptBehavior.tiers
+            return ptBehavior.tiers, {}
         end
         -- Fully evaluate each tier (damage expressions, potency markers, GoblinScript)
         -- so that modifyRollProperties regexes can match plain numeric values.
@@ -1861,6 +1863,10 @@ function ActivatedAbility:Render(options, params)
         local rollProperties = RollPropertiesPowerTable.new{
             tiers = normalizedTiers,
         }
+        local tiersBeforeBonuses = {}
+        for i, tierText in ipairs(normalizedTiers) do
+            tiersBeforeBonuses[i] = tierText
+        end
         -- Bake in this creature's monster level-scaling tier-damage bonuses
         -- (rollProperties.tiers is the same table as normalizedTiers). Done
         -- BEFORE the snapshot so the scaled numbers are the baseline and only
@@ -1868,8 +1874,12 @@ function ActivatedAbility:Render(options, params)
         rollProperties:ApplyCreatureTierDamage(creatureProperties, self)
         -- Snapshot pre-modifier tier text for diff highlighting later.
         local originalTiers = {}
+        local changed = {}
         for i, t in ipairs(normalizedTiers) do
             originalTiers[i] = t
+            if t ~= tiersBeforeBonuses[i] then
+                changed[i] = true
+            end
         end
         -- Pre-compute what the ability's tiers contain so note parts can be
         -- filtered to only show information relevant to this ability.
@@ -2077,6 +2087,7 @@ function ActivatedAbility:Render(options, params)
             local orig = originalTiers[i]
             local modified = normalizedTiers[i]
             if orig ~= modified then
+                changed[i] = true
                 if accentHex == nil then
                     accentHex = ThemeEngine.ResolveTokens("@accent")
                 end
@@ -2116,19 +2127,24 @@ function ActivatedAbility:Render(options, params)
                     .. modified:sub(modEnd + 1)
             end
         end
-        return rollProperties.tiers
+        return rollProperties.tiers, changed
     end
 
     local powerRollLabel = nil
     local powerRollTable = nil
 
     local rulesNotes = {}
-    local displayTiers = powerTableBehavior ~= nil and applyModsToTiers(powerTableBehavior, rulesNotes) or nil
-    --tiers the author typed over on the card show their words (a copy: the roll keeps the real tiers).
+    local displayTiers = nil
+    local tiersChanged = {}
+    if powerTableBehavior ~= nil then
+        displayTiers, tiersChanged = applyModsToTiers(powerTableBehavior, rulesNotes)
+    end
+    --tiers the author typed over on the card show their words (a copy: the roll keeps the real tiers),
+    --except a tier this creature's bonuses changed: the typed words would hide what the roll adds.
     if displayTiers ~= nil and self:try_get("cardText") ~= nil then
         local shown = {}
         for i, tier in ipairs(displayTiers) do
-            shown[i] = self:CardTextOverride("tier" .. i) or tier
+            shown[i] = (not tiersChanged[i] and self:CardTextOverride("tier" .. i)) or tier
         end
         displayTiers = shown
     end

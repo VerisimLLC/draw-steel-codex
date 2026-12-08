@@ -24,7 +24,7 @@ local mod = dmhub.GetModLoading()
 --- @field hidden? boolean soft-deleted; undo clears it
 --- @field lists? string[] the model fields holding the host's other lists of blocks (BlockHost.lists)
 --- @field listCounts? table<string, integer> how many blocks each of those lists held when opened
---- @field partnerSource? table a copy of the partner record as opened (BlockHost.partner: a trigger's card)
+--- @field partnerSource? table a copy of the partner record as opened (BlockHost.partner: a second record kept beside it)
 
 --- Where a list of blocks lives in a model: the record's own list (owner nil),
 --- or one body of a placed block.
@@ -200,10 +200,7 @@ end
 --- @param snapshot table<string, BERecordModel|false>
 --- @return string[]
 local function SnapshotIds(snapshot)
-    local ids = {}
-    for id, _ in pairs(snapshot) do
-        ids[#ids + 1] = id
-    end
+    local ids = table.keys(snapshot)
     table.sort(ids)
     return ids
 end
@@ -447,24 +444,28 @@ end
 --- @param uid string
 --- @return BlockInstance|nil, BlockInstance[]|nil, integer|nil
 function BEState.FindInstance(model, uid)
-    --EachInstance stops at the first non-nil return, so the match comes back as one table.
-    local function Match(instance, list, index)
-        if instance.uid == uid then
-            return { instance = instance, list = list, index = index }
+    local function Search(list)
+        for index, instance in ipairs(list or {}) do
+            if instance.uid == uid then
+                return instance, list, index
+            end
+            for _, body in pairs(instance.bodies or {}) do
+                local found, foundList, foundIndex = Search(body)
+                if found ~= nil then
+                    return found, foundList, foundIndex
+                end
+            end
         end
-        return nil
+        return nil, nil, nil
     end
-    local found = Block.EachInstance(model.blocks, Match)
+    local found, foundList, foundIndex = Search(model.blocks)
     for _, field in ipairs(model.lists or {}) do
         if found ~= nil then
             break
         end
-        found = Block.EachInstance(model[field], Match)
+        found, foundList, foundIndex = Search(model[field])
     end
-    if found == nil then
-        return nil, nil, nil
-    end
-    return found.instance, found.list, found.index
+    return found, foundList, foundIndex
 end
 
 --- The list a ref names, created empty if the block has no such body yet.

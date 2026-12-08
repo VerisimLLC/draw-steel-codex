@@ -25,7 +25,7 @@
 
  FILES (BlockEditor.lua must load first)
 
- BlockEditor.lua      this file: constants, helpers, RegisterSlotWidget
+ BlockEditor.lua      this file: shared types, constants and helpers
  State.lua            BEState: the editing model, undo and redo, saving
  BlockEditorText.lua  every string the UI shows
  Styles.lua           BEStyles: sizes, styles, block colours and glyphs
@@ -62,6 +62,7 @@ local mod = dmhub.GetModLoading()
 --- @field testValue? string the formula "Depends on a requirement" puts in ("2 when Level >= 3 else 1")
 --- @field testExample? string how that formula reads, under the row ("2 from 3rd level, otherwise 1")
 --- @field levelSearch? string more words that find "More as you level" in the amount search
+--- @field statSearch? string more words that find the stat-based amounts in the amount search ("characteristic")
 --- @field amountSearch? string the amount picker's search box placeholder
 --- @field testSearch? string the test picker's search box placeholder
 
@@ -80,11 +81,6 @@ local mod = dmhub.GetModLoading()
 --- @field kind string the kind of list ("step", "tier"), for what fits
 --- @field afterUid? string the block it follows; the end of the list when nil
 --- @field label? string the block's or list's name, for the shelf's hint
-
---- A control that edits one kind of slot.
---- @class BESlotWidget
---- @field kind string the BlockSlot kind it edits
---- @field create fun(args: table): Panel|nil builds the control (opened as a popup at the word)
 
 --- @class BlockEditor
 BlockEditor = {}
@@ -117,31 +113,6 @@ BlockEditor.SETTING_ID = "blockeditor:enabled"
 
 --Seconds the "updated by someone else" note stays under the title bar.
 BlockEditor.NOTICE_SECONDS = 6
-
---[[
-    Slot widgets: the module's one registration point
-]]
-
---- @type table<string, BESlotWidget>
-local g_slotWidgets = {}
-
---- Registers the control for a kind of slot. Registering a kind again
---- replaces it.
---- @param widget BESlotWidget
-function BlockEditor.RegisterSlotWidget(widget)
-    if type(widget) ~= "table" or type(widget.kind) ~= "string" or type(widget.create) ~= "function" then
-        dmhub.Error("BlockEditor: RegisterSlotWidget needs { kind = <string>, create = <function> }")
-        return
-    end
-    g_slotWidgets[widget.kind] = widget
-end
-
---- The control registered for a kind of slot, or nil.
---- @param kind string
---- @return BESlotWidget|nil
-function BlockEditor.GetSlotWidget(kind)
-    return g_slotWidgets[kind]
-end
 
 --[[
     Helpers

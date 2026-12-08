@@ -625,11 +625,12 @@ Block.RegisterBehaviorBlock{
         amount = { kind = "formula", style = "formula", default = "2", amount = true, dice = true, title = "Damage", help = "How much damage each target takes.", who = DSBlockWords.formulaWho },
         damageType = {
             kind = "choice",
-            default = "",
+            default = "untyped",
             empty = "+ type",
-            options = function()
-                --the game's own list (custom damage types included); "" is untyped.
-                return Block.DamageTypeOptions("")
+            options = function(value)
+                --the game's own list (custom damage types included). No type is "untyped", but
+                --older steps saved "": keep that spelling as the no-type choice so they save unchanged.
+                return Block.DamageTypeOptions(value == "" and "" or "untyped")
             end,
         },
         who = Block.WhoSlot(),

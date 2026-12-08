@@ -4,6 +4,16 @@ local mod = dmhub.GetModLoading()
 --this resets the game rules, allowing us to start from scratch and define our system.
 GameSystem.ClearRules()
 
+--- Help lines the Block Editor shows under Draw Steel formula boxes, saying whose
+--- numbers a plain name reads. Kept here so every Draw Steel file can read them as it loads.
+--- @class DSBlockWords
+--- @field formulaWho string a formula box's "Who:" line
+--- @field forcedDistanceWho string the same, for a forced movement distance (it reads the target's Stability)
+DSBlockWords = {
+	formulaWho = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's.",
+	forcedDistanceWho = "Worked out for you, the creature using the ability: Might is yours, Target.Stability is the target's.",
+}
+
 --what this game system calls things.
 GameSystem.HitpointsName = "Stamina"
 GameSystem.AttributeName = "Characteristic"

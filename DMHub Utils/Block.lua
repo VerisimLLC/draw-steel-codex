@@ -178,7 +178,7 @@ local mod = dmhub.GetModLoading()
 --- @field create? fun(result: table): table|nil makes that inner ability in the copy being saved, when the author adds the first block
 
 --- A second record a host edits with its own, kept beside it rather than
---- inside it (a trigger's card, the Triggered Ability Display). Its slots join
+--- inside it (a trigger's card, the Display Tooltip modifier). Its slots join
 --- the model's values; saving writes them into the partner.
 --- @class BlockPartner
 --- @field find fun(record: table): table|nil the partner of a live record (not a copy: it is found beside it), nil when it has none
@@ -1011,6 +1011,18 @@ function Block.FieldValue(record, fieldName)
         pcall(function() value = record[fieldName] end)
     end
     return value
+end
+
+--- Whether two plain values are equal: tables compared deeply
+--- (dmhub.DeepEqual), anything else by ==.
+--- @param first any
+--- @param second any
+--- @return boolean
+function Block.SameValue(first, second)
+    if type(first) == "table" and type(second) == "table" then
+        return dmhub.DeepEqual(first, second)
+    end
+    return first == second
 end
 
 --- A stable string for a plain value (tables by sorted keys).

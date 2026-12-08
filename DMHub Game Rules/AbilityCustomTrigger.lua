@@ -261,6 +261,7 @@ Block.RegisterBehaviorBlock{
                 return value ~= nil and tostring(value) or ""
             end,
             write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityCustomTriggerBehavior
                 behavior.value = value
             end,
         },
@@ -269,6 +270,7 @@ Block.RegisterBehaviorBlock{
                 return Block.FieldValue(behavior, "waitForResolution") and "yes" or "no"
             end,
             write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityCustomTriggerBehavior
                 behavior.waitForResolution = value == "yes"
             end,
         },

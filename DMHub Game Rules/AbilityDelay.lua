@@ -126,6 +126,7 @@ Block.RegisterBehaviorBlock{
                 return delay ~= nil and tostring(delay) or "1"
             end,
             write = function(behavior, value)
+                ---@cast behavior ActivatedAbilityDelayBehavior
                 behavior.delay = tonumber(value) or value
             end,
         },

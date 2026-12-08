@@ -1562,7 +1562,7 @@ function Sections.features(d, tok, p, ctx)
             performances = {}
             pcall(function()
                 for _,routine in ipairs(p:GetRoutines()) do
-                    performances[#performances+1] = { name = routine.name, trigger = routine }
+                    performances[#performances+1] = { name = routine.name or "", trigger = routine }
                 end
             end)
         end

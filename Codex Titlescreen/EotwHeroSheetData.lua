@@ -1545,6 +1545,23 @@ function Sections.features(d, tok, p, ctx)
                 core = true
             end
         end
+        --The Troubadour's performances go on the card of the feature that picks
+        --one each round (Routines). Their own features are hidden, so this is
+        --the only place the sheet shows them.
+        local performances = nil
+        pcall(function()
+            for _,modifier in ipairs(feature:try_get("modifiers", {})) do
+                local triggered = modifier:try_get("triggeredAbility")
+                for _,behavior in ipairs(triggered ~= nil and triggered.behaviors or {}) do
+                    if behavior.typeName == "ActivatedAbilityRoutineControlBehavior" and performances == nil then
+                        performances = {}
+                        for _,routine in ipairs(p:GetRoutines()) do
+                            performances[#performances+1] = { name = routine.name, trigger = routine }
+                        end
+                    end
+                end
+            end
+        end)
         local section = sections[cond(core, "core", sectionid)] or sections.class
         section.items[#section.items+1] = {
             guid = feature:try_get("guid"),
@@ -1553,6 +1570,7 @@ function Sections.features(d, tok, p, ctx)
             pillars = pillars,
             chosenFor = chosenFor,
             feature = feature,
+            performances = performances,
         }
         total = total + 1
     end

@@ -1134,6 +1134,38 @@ local function BuildRules()
             selectors = { "eotwsShowMore", "hover" },
             color = C.CREAM_LIGHT,
         },
+        --the Routines card's performances: a ruled-off line of names
+        {
+            selectors = { "eotwsPerformanceRule" },
+            width = "100%",
+            height = 1,
+            tmargin = 10,
+            bgimage = "panels/square.png",
+            bgcolor = C.BORDER,
+        },
+        {
+            selectors = { "eotwsPerformancesLabel" },
+            color = C.MUTED,
+            fontSize = 12,
+            halign = "left",
+            tmargin = 8,
+        },
+        {
+            selectors = { "eotwsPerformance" },
+            fontSize = 13,
+            halign = "left",
+            tmargin = 4,
+            rmargin = 14,
+            underline = true,
+        },
+        {
+            selectors = { "eotwsPerformance", "hover" },
+            color = C.CREAM_LIGHT,
+        },
+        {
+            selectors = { "eotwsPerformance", "focus" },
+            color = C.CREAM_LIGHT,
+        },
         {
             selectors = { "eotwsEmpty" },
             color = C.MUTED,
@@ -4860,15 +4892,20 @@ local function FeatureSectionSignature(s, items)
     for _,item in ipairs(items) do
         parts[#parts+1] = string.format("%s|%s|%s|%s", tostring(item.name), tostring(item.chosenFor),
             table.concat(item.pillars or {}, ","), tostring(item.text))
+        for _,performance in ipairs(item.performances or {}) do
+            parts[#parts+1] = performance.name
+        end
     end
     return table.concat(parts, "\n")
 end
 
 --One feature card (F5, F6): name and pillar tags, "Chosen for {choice}", the
---text folded behind Show more when long.
+--text folded behind Show more when long. The Routines card also names the
+--Hero's performances; hovering a name shows its card, a click keeps it open.
 ---@param item table a d.features item
+---@param getTok fun(): CharacterToken|nil the Hero on show
 ---@return Panel
-local function FeatureCard(item)
+local function FeatureCard(item, getTok)
     local head = { Text(item.name or "", { "eotwsFeatureName" }, { valign = "center" }) }
     local tagPanels = {}
     for _,p in ipairs(item.pillars or {}) do
@@ -4922,6 +4959,36 @@ local function FeatureCard(item)
             })
             children[#children+1] = toggle
         end
+    end
+    if #(item.performances or {}) > 0 then
+        local names = {}
+        for _,performance in ipairs(item.performances) do
+            local function Card()
+                local card = AbilityCardContent(performance, getTok())
+                return card ~= nil and CardFrame(card, true) or nil
+            end
+            names[#names+1] = Text(performance.name, { "eotwsPerformance", "eotwsFocusable" }, {
+                canFocus = true,
+                data = {},
+                hover = function(element)
+                    HoverCard(element, Card)
+                end,
+                dehover = LeaveCard,
+                click = function(element)
+                    LeaveCard(element)
+                    PinPanel(element, Card)
+                end,
+            })
+        end
+        children[#children+1] = gui.Panel{ classes = { "eotwsPerformanceRule" } }
+        children[#children+1] = Text(T("herosheet.features.performances"), { "eotwsPerformancesLabel" })
+        children[#children+1] = gui.Panel{
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+            wrap = true,
+            children = names,
+        }
     end
     return gui.Panel{
         classes = { "eotwsFeatureCard" },
@@ -5037,6 +5104,10 @@ local function ListsRegion(ctx)
                 end
                 if ok and query ~= "" then
                     local hay = string.lower((item.name or "") .. " " .. (item.text or ""))
+                    --searching for a performance finds the card that names it
+                    for _,performance in ipairs(item.performances or {}) do
+                        hay = hay .. " " .. string.lower(performance.name)
+                    end
                     ok = string.find(hay, query, 1, true) ~= nil
                 end
                 if ok then
@@ -5051,7 +5122,7 @@ local function ListsRegion(ctx)
                 if entry == nil or entry.sig ~= sig or not entry.panel.valid then
                     local cards = {}
                     for _,item in ipairs(items) do
-                        cards[#cards+1] = FeatureCard(item)
+                        cards[#cards+1] = FeatureCard(item, ctx.Token)
                     end
                     entry = {
                         sig = sig,

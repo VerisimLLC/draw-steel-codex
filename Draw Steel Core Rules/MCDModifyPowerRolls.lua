@@ -523,23 +523,24 @@ local function AbilityTarget(modifier)
 end
 
 --- Takes edges or banes off a roll text. Each source adds its own count, so the text
---- can read "2d10 + 2 1 edge 1 edge": Ignore Edges/Banes (all = true) clears every
---- count, Remove Edge/Bane takes one from the first count above 0.
+--- can read "2d10 + 2 1 edge 1 edge": Ignore Edges/Banes clears every count, and
+--- Remove Edge/Bane takes one from the first count above 0.
 --- @param roll string
 --- @param word "edge"|"bane"
---- @param all boolean
+--- @param all boolean true clears every count (Ignore), false takes one (Remove)
 --- @return string
 local function TakeEdgesOrBanes(roll, word, all)
     local taken = false
-    local result = string.gsub(roll, "(%d+)(%s+" .. word .. ")", function(count, rest)
-        local n = tonumber(count) or 0
+    local result = string.gsub(roll, "(%d+)(%s+" .. word .. ")", function(count, spaceAndWord)
+        local amount = tonumber(count) or 0
         if all then
-            return "0" .. rest
+            return "0" .. spaceAndWord
         end
-        if not taken and n > 0 then
+        if not taken and amount > 0 then
             taken = true
-            return tostring(n - 1) .. rest
+            return tostring(amount - 1) .. spaceAndWord
         end
+        --nil keeps this count as it is
         return nil
     end)
     return result

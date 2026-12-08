@@ -4961,13 +4961,13 @@ local function FeatureCard(item, getTok)
         end
     end
     if #(item.performances or {}) > 0 then
-        local names = {}
+        local nameLinks = {}
         for _,performance in ipairs(item.performances) do
             local function Card()
                 local card = AbilityCardContent(performance, getTok())
                 return card ~= nil and CardFrame(card, true) or nil
             end
-            names[#names+1] = Text(performance.name, { "eotwsPerformance", "eotwsFocusable" }, {
+            nameLinks[#nameLinks+1] = Text(performance.name, { "eotwsPerformance", "eotwsFocusable" }, {
                 canFocus = true,
                 data = {},
                 hover = function(element)
@@ -4987,7 +4987,7 @@ local function FeatureCard(item, getTok)
             height = "auto",
             flow = "horizontal",
             wrap = true,
-            children = names,
+            children = nameLinks,
         }
     end
     return gui.Panel{

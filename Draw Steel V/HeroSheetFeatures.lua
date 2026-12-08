@@ -1644,10 +1644,11 @@ local function NewCard(expanded, from)
             performanceHolder.children = {}
             return
         end
-        local links = {}
+        local nameLinks = {}
         for i, name in ipairs(names) do
-            links[i] = gui.Label(HeroSheetTheme.HoverCard(LinkArgs(name, "heroSheetFeatLinkLight", {halign = "left"}), function(pinned, close)
-                --read when the card opens: this card may be showing another Hero by then.
+            nameLinks[i] = gui.Label(HeroSheetTheme.HoverCard(LinkArgs(name, "heroSheetFeatLinkLight", {halign = "left"}), function(pinned, close)
+                --looked up when the hover card opens: the feature card is reused,
+                --so by then it may be showing another Hero.
                 local performance = card.item ~= nil and (card.item.performances or {})[i] or nil
                 if performance == nil then
                     return nil
@@ -1672,7 +1673,7 @@ local function NewCard(expanded, from)
                 height = "auto",
                 flow = "horizontal",
                 wrap = true,
-                children = links,
+                children = nameLinks,
             },
         }
     end

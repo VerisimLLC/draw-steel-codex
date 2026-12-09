@@ -3220,8 +3220,8 @@ function ActivatedAbility:Render(options, params)
                     --The single place that decides whether the cancel affordance is on
                     --offer. Three reasons it is not: no interactive dialog is embedded,
                     --the Monster AI is driving the roll, or "Strictly Enforce Rolls" is
-                    --on and the cast has already committed to paying its cost
-                    --(RollDialogCancelOffered -- see DMHub Utils/Utils.lua).
+                    --on and the cast's dice are thrown or it has committed to paying its
+                    --cost (see RollDialogCancelOffered in DMHub Utils/Utils.lua).
                     refreshCancel = function(element)
                         local dialog = element.data.rollDialog
                         local offer = dialog ~= nil and dialog.valid and dialog.data ~= nil
@@ -3255,11 +3255,9 @@ function ActivatedAbility:Render(options, params)
                         element:FireEvent("refreshCancel")
                     end,
 
-                    --options.pay is set deep inside the cast coroutine, which offers the
-                    --card no hook to listen to, so poll for it. Cheap (a few table
-                    --reads) and self-terminating: the button starts collapsed, is
-                    --revealed by embedRollDialog, and think stops the moment this
-                    --collapses it again -- and `pay` is never unset.
+                    --The cast sets options.pay and the roll dialog sets diceThrown, with no
+                    --hook for the card to listen to, so poll. Cheap and self-ending: neither
+                    --is ever unset, and think stops once this collapses the button.
                     thinkTime = 0.25,
                     think = function(element)
                         element:FireEvent("refreshCancel")

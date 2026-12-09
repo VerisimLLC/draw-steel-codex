@@ -3194,9 +3194,14 @@ ActivatedAbilityPowerRollBehavior.s_modificationTypes = {
 {text = "Double Edge", id = "double_edge", mod = "2 edge", value = 2},
 {text = "Bane", id = "bane", mod = "1 bane", value = -1},
 {text = "Double Bane", id = "double_bane", mod = "2 banes", value = -2},
-{text = "Edge becomes Bane", id = "edge_bane", mod = "1 bane", value = -2, remove_edge = true},
-{text = "Bane becomes Edge", id = "bane_edge", mod = "1 edge", value = 2, remove_bane = true},
-{text = "Bane becomes Double Edge", id = "bane_double_edge", mod = "2 edges", value = 4, remove_bane = true},
+--lateness sets the order modifiers apply in, lowest first. Edge becomes Bane and Bane
+--becomes Edge (Turnabout is Fair Play) change the roll's final result (an edge becomes a
+--bane, a double edge an edge), so they go after everything else, Remove and Ignore included.
+{text = "Edge becomes Bane", id = "edge_bane", mod = "1 bane", value = -2, remove_edge = true, final_result = true, lateness = 200},
+{text = "Bane becomes Edge", id = "bane_edge", mod = "1 edge", value = 2, remove_bane = true, final_result = true, lateness = 200},
+--Replaces one source's bane (Soft Underbelly: the prone bane becomes a double edge), so it
+--goes after the other edges and banes are on the roll, and before Remove and Ignore.
+{text = "Bane becomes Double Edge", id = "bane_double_edge", mod = "2 edges", value = 4, remove_bane = true, lateness = 50},
 {text = "Remove Edge", id = "remove_edge", mod = "", value = -1, remove_edge = true, lateness = 100},
 {text = "Remove Bane", id = "remove_bane", mod = "", value = 1, remove_bane = true, lateness = 100},
 {text = "Ignore Edges", id = "ignore_edges", mod = "", value = -2, ignore_edges = true, lateness = 100},

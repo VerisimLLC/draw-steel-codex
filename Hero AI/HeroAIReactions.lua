@@ -61,10 +61,18 @@ local function EdgeDelta(modtype, current)
     if delta ~= nil then
         return delta
     end
+    --These change the final result: a double edge becomes an edge, an edge a bane, and a
+    --roll with no edge left after cancelling stays as it is (banes the other way round).
     if modtype == "edge_bane" then
-        return current > 0 and -2 or -1
+        if current >= 2 then
+            return -1
+        end
+        return current > 0 and -2 or 0
     elseif modtype == "bane_edge" then
-        return current < 0 and 2 or 1
+        if current <= -2 then
+            return 1
+        end
+        return current < 0 and 2 or 0
     elseif modtype == "bane_double_edge" then
         return current < 0 and 3 or 2
     elseif modtype == "remove_edge" or modtype == "ignore_edges" then

@@ -522,6 +522,88 @@ local function AbilityTarget(modifier)
     return abilityTarget
 end
 
+--- Adds up the edges (or banes) in a roll text. Each source adds its own count, so the
+--- text can read "2d10 + 2 1 bane 1 bane 1 bane".
+--- @param roll string
+--- @param word "edge"|"bane"
+--- @return integer
+local function CountEdgesOrBanes(roll, word)
+    local total = 0
+    for count in string.gmatch(roll, "(%d+)%s+" .. word) do
+        total = total + (tonumber(count) or 0)
+    end
+    return total
+end
+
+--- Rewrites a roll text's edges (or banes) to total `count`: the first count holds it and
+--- every other count becomes 0. A text with no edge (or bane) count is left as it is.
+--- @param roll string
+--- @param word "edge"|"bane"
+--- @param count integer
+--- @return string
+local function SetEdgesOrBanes(roll, word, count)
+    local first = true
+    local result = string.gsub(roll, "(%d+)(%s+" .. word .. ")", function(_, spaceAndWord)
+        if first then
+            first = false
+            return tostring(count) .. spaceAndWord
+        end
+        return "0" .. spaceAndWord
+    end)
+    return result
+end
+
+--- Takes edges or banes off a roll text.
+--- - ignore clears every count.
+--- - remove counts at most two (a double) and then takes one, so three banes and
+---   Remove Bane leave one bane, not two.
+--- - convert (Bane becomes Double Edge) takes one from the full count: it replaces one
+---   source's bane, so with three banes the other two still make a double bane.
+--- @param roll string
+--- @param word "edge"|"bane"
+--- @param how "ignore"|"remove"|"convert"
+--- @return string
+local function TakeEdgesOrBanes(roll, word, how)
+    local total = CountEdgesOrBanes(roll, word)
+    if total == 0 then
+        return roll
+    end
+    local remaining = 0
+    if how == "remove" then
+        remaining = math.min(total, 2) - 1
+    elseif how == "convert" then
+        remaining = total - 1
+    end
+    return SetEdgesOrBanes(roll, word, remaining)
+end
+
+--- Applies Edge becomes Bane or Bane becomes Edge (Turnabout is Fair Play) to a roll text.
+--- They change the roll's final result, where each side counts at most two and edges and
+--- banes cancel: a double edge becomes an edge, and a single edge becomes a bane. Bane
+--- becomes Edge mirrors this. Three edges and a bane end as one edge, so they become one bane.
+--- Returns nil when the final result has no edge (or bane) to change.
+--- @param roll string
+--- @param word "edge"|"bane" the side that is changed
+--- @param becomes string what a single edge (or bane) turns into, e.g. "1 bane"
+--- @return string|nil
+local function TurnFinalResult(roll, word, becomes)
+    local other = "edge"
+    if word == "edge" then
+        other = "bane"
+    end
+    local left = math.min(CountEdgesOrBanes(roll, word), 2) - math.min(CountEdgesOrBanes(roll, other), 2)
+    if left <= 0 then
+        return nil
+    end
+    --The other side was used up cancelling, so it goes to 0. Left in, it would count again:
+    --Edge becomes Bane on three edges and a bane would give a double bane, not a bane.
+    roll = SetEdgesOrBanes(roll, other, 0)
+    if left == 2 then
+        return SetEdgesOrBanes(roll, word, 1)
+    end
+    return SetEdgesOrBanes(roll, word, 0) .. " " .. becomes
+end
+
 CharacterModifier.TypeInfo.power = {
 
     init = function(modifier)
@@ -981,32 +1063,24 @@ CharacterModifier.TypeInfo.power = {
         if modType == nil then
             return roll
         end
+        if modType.final_result then
+            local word = "bane"
+            if modType.remove_edge then
+                word = "edge"
+            end
+            --With no edge (or bane) in the final result, the roll stays as it was.
+            return TurnFinalResult(roll, word, modType.mod) or roll
+        end
+        local how = "convert"
+        if modType.ignore_edges or modType.ignore_banes then
+            how = "ignore"
+        elseif modtype == "remove_edge" or modtype == "remove_bane" then
+            how = "remove"
+        end
         if modType.remove_edge or modType.ignore_edges then
-            local m = regex.MatchGroups(roll, "^(?<prefix>.*?)(?<edge>\\d+)\\s+edge(?<suffix>.*)$")
-            if m ~= nil then
-                local val = tonumber(m.edge)
-                if val > 0 then
-                    val = val-1
-                end
-
-                if modType.ignore_edges then
-                    val = 0
-                end
-                roll = m.prefix .. val .. " edge" .. m.suffix
-            end
+            roll = TakeEdgesOrBanes(roll, "edge", how)
         elseif modType.remove_bane or modType.ignore_banes then
-            local m = regex.MatchGroups(roll, "^(?<prefix>.*?)(?<bane>\\d+)\\s+bane(?<suffix>.*)$")
-            if m ~= nil then
-                local val = tonumber(m.bane)
-                if val > 0 then
-                    val = val-1
-                end
-
-                if modType.ignore_banes then
-                    val = 0
-                end
-                roll = m.prefix .. val .. " bane" .. m.suffix
-            end
+            roll = TakeEdgesOrBanes(roll, "bane", how)
         end
 
         return roll .. " " .. modType.mod
@@ -1601,10 +1675,18 @@ CharacterModifier.TypeInfo.power = {
     end,
 
     applyToRollLateness = function(self)
+        local lateness = 0
         local modType = ActivatedAbilityPowerRollBehavior.s_modificationTypesById[self:try_get("modtype", "none")]
         if modType ~= nil then
-            return modType.lateness or 0
+            lateness = modType.lateness or 0
         end
+        --An additional-cost option applies its base modifier first (Turnabout is Fair Play+
+        --adds a bane after Edge becomes Bane), so it is never sorted earlier than its base.
+        local baseModifier = self:try_get("baseModifier") --[[@as CharacterModifier|nil]]
+        if baseModifier ~= nil and not self:try_get("overrideBase", false) then
+            lateness = math.max(lateness, baseModifier:ApplyToRollLateness())
+        end
+        return lateness
     end,
 
     createEditor = function(modifier, element, options)

@@ -3613,6 +3613,10 @@ end
 --each thing it did. These are the same words as any other line.
 local function AddLoneTrigger(items, entry, key, kids)
     local causetext = entry.ability.name
+    --the trigger's Log Reason, so the line says why at a glance: "Slip and Fall . Ended turn...".
+    if entry.ability.reason ~= nil then
+        causetext = causetext .. DOT .. entry.ability.reason
+    end
     if entry.landedby ~= nil then
         causetext = T("history.tray.landed_on_by", {name = ShownName(entry.landedby)})
     end

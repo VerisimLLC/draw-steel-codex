@@ -2943,6 +2943,10 @@ local ShowPDFViewerDialogInternal = function(doc, starting_page, focus)
             end
 
             local mousePoint = element.mousePoint
+            if mousePoint == nil then
+                element.data.prev_drag = nil
+                return
+            end
 
             local x = mousePoint.x * document.summary.pageWidth
             local y = mousePoint.y * document.summary.pageHeight

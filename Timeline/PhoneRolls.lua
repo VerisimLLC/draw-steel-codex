@@ -962,6 +962,10 @@ function PhoneRolls.TriggerListenerPanel()
                 thinkTime = 2,
                 think = function(element)
                     PublishAbilities()
+                    --the phone map's scene of the current map (PhoneMaps.lua).
+                    if rawget(_G, "PhoneMaps") ~= nil then
+                        PhoneMaps.Think()
+                    end
                 end,
             },
         },

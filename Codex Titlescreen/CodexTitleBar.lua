@@ -8809,7 +8809,7 @@ local function CreateTopBar()
             end,
             menuItems = function()
                 local codexCursor = g_devtestCodexCursorSetting:Get() == true
-                return {
+                local items = {
                     {
                         text = "Crows cursor",
                         check = not codexCursor,
@@ -8827,6 +8827,18 @@ local function CreateTopBar()
                         end,
                     },
                 }
+
+                --rows the Crows mod adds (its zoo). rawget: the Crows mod is not
+                --loaded outside Crows, or before its base mod is set up.
+                local crowsDevtest = rawget(_G, "CrowsDevtest")
+                if crowsDevtest ~= nil and crowsDevtest.MenuItems ~= nil then
+                    for _,item in ipairs(crowsDevtest.MenuItems()) do
+                        item.group = item.group or "crows"
+                        items[#items+1] = item
+                    end
+                end
+
+                return items
             end,
         },
 

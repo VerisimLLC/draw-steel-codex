@@ -375,8 +375,327 @@ MonsterAI:RegisterMaliceAbility{
 }
 
 --------------------------------------------------------------------------------
+-- Unstable Terrain: three size 2 stones. Each is placed by aiming a 4 cube: the
+-- stone fills the cube's middle 2 x 2, and each creature in the rest of the cube
+-- (the squares next to the stone) with A<2 takes 5 damage. The first cube is the
+-- ability's own target; the second and third arrive as prompts, answered from
+-- the plan stored here. Stones go on open ground right next to enemies.
+--------------------------------------------------------------------------------
+
+local unstableTerrainPrompt = "Chimera:Unstable Terrain"
+local stoneCubeSize = 4
+
+--charid -> list of stone anchors still to place this cast. An anchor is the
+--lowest-x, lowest-y square of a stone's 2 x 2 footprint.
+local g_pendingStones = {}
+
+local function SquareKey(x, y)
+    return string.format("%d,%d", x, y)
+end
+
+local chimeraStoneObjectId = "905466c6-57ab-4e3a-8769-deebb6318439"
+
+--Squares under Chimera Stones already on the map (2 x 2 each, centred on the
+--object's position).
+local function StoneSquares()
+    local result = {}
+    local floor = game.currentFloor
+    if floor == nil then
+        return result
+    end
+    for _,obj in pairs(floor.objects) do
+        local ok, assetid = pcall(function() return obj.assetid end)
+        if ok and assetid == chimeraStoneObjectId then
+            local x0 = math.floor(obj.x - 0.5)
+            local y0 = math.floor(obj.y - 0.5)
+            for dx = 0, 1 do
+                for dy = 0, 1 do
+                    result[SquareKey(x0 + dx, y0 + dy)] = true
+                end
+            end
+        end
+    end
+    return result
+end
+
+local function MovesThroughWalls(token)
+    local result = false
+    pcall(function() result = token.properties:CanMoveThroughWalls() == true end)
+    return result
+end
+
+--Squares an enemy could stand on near itself if no creatures were in the way:
+--open ground, without walls, movement-blocking objects or earlier stones.
+--A stone square is at most 2 squares from the enemy it is aimed at, so a
+--3-square search (30 tenths) is enough. CalculatePathfindingArea is ~10x
+--cheaper here than CalculateMovementPerimeter, which froze a frame for ~300ms.
+--An enemy that moves through walls (a specter) sees inside walls and stones as
+--open, so its squares only count where another enemy can stand too.
+local function OpenGround(enemies)
+    local solid = {}
+    local phasing = {}
+    local anySolid = false
+    for _,enemy in ipairs(enemies) do
+        local target = solid
+        if MovesThroughWalls(enemy) then
+            target = phasing
+        else
+            anySolid = true
+        end
+        pcall(function()
+            local area = enemy:CalculatePathfindingArea(30, {"IgnoreOtherCreatures"})
+            for _,entry in pairs(area or {}) do
+                local loc = entry.loc
+                target[SquareKey(loc.x, loc.y)] = loc
+            end
+        end)
+    end
+    if not anySolid then
+        solid = phasing
+    end
+    for key,_ in pairs(StoneSquares()) do
+        solid[key] = nil
+    end
+    return solid
+end
+
+--Each live creature with the squares it covers.
+local function CreatureFootprints()
+    local result = {}
+    for _,other in ipairs(dmhub.allTokens) do
+        if LiveCreature(other) then
+            local squares = {}
+            for _,loc in ipairs(other:LocsOccupyingWhenAt(other.loc) or {other.loc}) do
+                squares[#squares+1] = loc
+            end
+            result[#result+1] = {token = other, squares = squares}
+        end
+    end
+    return result
+end
+
+local function FailsAgilityPotency(target)
+    local attrid = GameSystem.AttributeByFirstLetter["a"]
+    return (target.properties:AttributeForPotencyResistance(attrid) or 0) < 2
+end
+
+--Value of a stone at anchor (ax, ay), or nil when its 2 x 2 is not open, empty
+--ground. Enemies with A<2 next to it take the damage; other enemies next to it
+--are still hemmed in. Allies with A<2 next to it would be hurt.
+local function EvaluateStone(token, ax, ay, open, footprints)
+    for dx = 0, 1 do
+        for dy = 0, 1 do
+            if open[SquareKey(ax + dx, ay + dy)] == nil then
+                return nil
+            end
+        end
+    end
+
+    local hits, near, allyHits = 0, 0, 0
+    local hitTargets = {}
+    for _,info in ipairs(footprints) do
+        local inMiddle, inRing = false, false
+        for _,sq in ipairs(info.squares) do
+            if sq.x >= ax and sq.x <= ax + 1 and sq.y >= ay and sq.y <= ay + 1 then
+                inMiddle = true
+            elseif sq.x >= ax - 1 and sq.x <= ax + 2 and sq.y >= ay - 1 and sq.y <= ay + 2 then
+                inRing = true
+            end
+        end
+        if inMiddle then
+            return nil
+        end
+        if inRing then
+            local fails = FailsAgilityPotency(info.token)
+            if info.token:IsFriend(token) then
+                if fails then
+                    allyHits = allyHits + 1
+                end
+            elseif fails then
+                hits = hits + 1
+                hitTargets[#hitTargets+1] = info.token
+            else
+                near = near + 1
+            end
+        end
+    end
+
+    return {
+        anchor = open[SquareKey(ax, ay)],
+        x = ax,
+        y = ay,
+        hits = hits,
+        near = near,
+        allyHits = allyHits,
+        value = hits - allyHits*1.5 + near*0.3,
+    }
+end
+
+--Up to `count` stones whose 4 cubes do not overlap, so no creature is next to
+--two of them. Only anchors that put an enemy next to the stone are considered.
+local function PlanStones(token, enemies, count)
+    local open = OpenGround(enemies)
+    local footprints = CreatureFootprints()
+    local candidates = {}
+    local seen = {}
+    for _,enemy in ipairs(enemies) do
+        for _,sq in ipairs(enemy:LocsOccupyingWhenAt(enemy.loc) or {enemy.loc}) do
+            for ax = sq.x - 2, sq.x + 1 do
+                for ay = sq.y - 2, sq.y + 1 do
+                    local key = SquareKey(ax, ay)
+                    if not seen[key] then
+                        seen[key] = true
+                        local stone = EvaluateStone(token, ax, ay, open, footprints)
+                        if stone ~= nil and stone.allyHits == 0 then
+                            candidates[#candidates+1] = stone
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(candidates, function(a, b)
+        if a.value ~= b.value then
+            return a.value > b.value
+        end
+        return a.x*1000 + a.y < b.x*1000 + b.y
+    end)
+
+    local chosen = {}
+    local hits = 0
+    for _,c in ipairs(candidates) do
+        local overlaps = false
+        for _,other in ipairs(chosen) do
+            if math.abs(c.x - other.x) < stoneCubeSize and math.abs(c.y - other.y) < stoneCubeSize then
+                overlaps = true
+                break
+            end
+        end
+        if not overlaps then
+            chosen[#chosen+1] = c
+            hits = hits + c.hits
+            if #chosen >= count then
+                break
+            end
+        end
+    end
+
+    if #chosen == 0 then
+        return nil
+    end
+    return {stones = chosen, hits = hits}
+end
+
+--The 4 cube whose middle 2 x 2 starts at anchor. Where an even-sized cube lands
+--depends on the exact point aimed at, so try points around the anchor and keep
+--the one whose squares come out right.
+local function BuildStoneArea(token, ability, anchor)
+    local base = token:PosAtLoc(anchor)
+    local offsets = {0, 0.5, -0.5, 1, -1}
+    for _,ox in ipairs(offsets) do
+        for _,oy in ipairs(offsets) do
+            local area = dmhub.CalculateShape{
+                shape = "cube",
+                targetPoint = core.Vector3(base.x + ox, base.y + oy, base.z),
+                token = token,
+                range = ability:GetRange(token.properties),
+                radius = stoneCubeSize,
+                checklos = false,
+                altitude = anchor.altitude * dmhub.unitsPerSquare,
+            }
+            local count, minx, miny = 0, nil, nil
+            for _,loc in ipairs(area.locations or {}) do
+                count = count + 1
+                minx = math.min(minx or loc.x, loc.x)
+                miny = math.min(miny or loc.y, loc.y)
+            end
+            if count == stoneCubeSize*stoneCubeSize and minx == anchor.x - 1 and miny == anchor.y - 1 then
+                return area
+            end
+        end
+    end
+    return nil
+end
+
+--The creatures in the cube; the damage behavior picks out those with A<2.
+local function StoneTargets(area)
+    local result = {}
+    for _,target in pairs(dmhub.tokenInfo.TokensInShape(area)) do
+        if LiveCreature(target) then
+            result[#result+1] = {token = target}
+        end
+    end
+    return result
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Chimera Malice: Unstable Terrain",
+    monsterGroups = chimeraGroup,
+    abilities = {"Unstable Terrain"},
+    description = "Spend 5 Malice to drop three stones on open ground next to enemies, when they catch enemies with A<2.",
+    score = function(self, ai, token, ability, context)
+        local plan = PlanStones(token, context.enemyTokens, 3)
+        if plan == nil then
+            return nil, "no open 2 x 2 ground next to an enemy"
+        end
+        if plan.hits == 0 then
+            return nil, "no stone placement catches an enemy with A<2"
+        end
+        local anchors = {}
+        for _,stone in ipairs(plan.stones) do
+            anchors[#anchors+1] = stone.anchor
+        end
+        return {score = math.min(0.95, 0.62 + plan.hits*0.06), anchors = anchors, hits = plan.hits}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local anchors = scoringInfo.anchors
+        local area = BuildStoneArea(token, ability, anchors[1])
+        if area == nil then
+            error("could not aim the first stone's cube")
+        end
+        local pending = {}
+        for i = 2, #anchors do
+            pending[#pending+1] = anchors[i]
+        end
+        g_pendingStones[token.charid] = pending
+        local ok, err = pcall(ExecuteAreaAbility, ai, token, ability, area, StoneTargets(area))
+        g_pendingStones[token.charid] = nil
+        if not ok then
+            error(err)
+        end
+    end,
+}
+
+--------------------------------------------------------------------------------
 -- Trigger and nested prompt decisions.
 --------------------------------------------------------------------------------
+
+--The second and third stones. The answer carries the cube as targetArea: the
+--parent's area is passed down to its invokes otherwise. With no stored plan
+--(the Director cast it while the AI runs), plan one now.
+MonsterAI:RegisterPrompt{
+    prompts = {unstableTerrainPrompt},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local pending = g_pendingStones[casterToken.charid]
+        local anchor = nil
+        if pending ~= nil and #pending > 0 then
+            anchor = table.remove(pending, 1)
+        else
+            local plan = PlanStones(casterToken, EnemyTokens(casterToken), 1)
+            anchor = plan ~= nil and plan.stones[1].anchor or nil
+        end
+        if anchor == nil then
+            return nil
+        end
+        local area = BuildStoneArea(casterToken, abilityClone, anchor)
+        if area == nil then
+            return nil
+        end
+        symbols.targetArea = area
+        return {targets = StoneTargets(area), targetArea = area}
+    end,
+}
 
 MonsterAI:RegisterTrigger{
     id = "Chimera: Volant",

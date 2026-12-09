@@ -3995,6 +3995,7 @@ local function SlideLaneToken(tok, dir, dist, state)
                 collidewithobject = withobject,
                 distance = math.floor((path ~= nil and path.numSteps) or 0),
                 melee = false,
+                strike = false,
             })
 
             if collisionInfo ~= nil then

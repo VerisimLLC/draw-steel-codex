@@ -109,6 +109,7 @@ function ActivatedAbilityThrowObjectBehavior:Cast(ability, casterToken, targets,
         collidewithobject = false,
         distance = math.floor(distance),
         melee = false,
+        strike = false,
     })
 end
 

@@ -904,6 +904,8 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
                 --clone, which InvokeAbility populates with the parent ability's keywords.
                 forcemoveEvent.distance = math.floor((path ~= nil and path.numSteps) or 0)
                 forcemoveEvent.melee = ability.keywords ~= nil and ability.keywords["Melee"] == true
+                --Strike: the forcing ability was a strike (Punishing Regrowth restrains only after a strike's forced movement).
+                forcemoveEvent.strike = ability.keywords ~= nil and ability.keywords["Strike"] == true
                 --pcall: this is only news for play observers and must not stop the move.
                 if path ~= nil then pcall(function()
                     --copied as plain numbers, so observers can keep the route after this path object is gone.

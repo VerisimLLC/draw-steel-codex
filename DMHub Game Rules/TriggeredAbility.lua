@@ -470,6 +470,11 @@ TriggeredAbility.triggers = {
                 type = "boolean",
                 desc = "True if the ability that forced the movement had the Melee keyword.",
             },
+            strike = {
+                name = "Strike",
+                type = "boolean",
+                desc = "True if the ability that forced the movement had the Strike keyword.",
+            },
 		}
     },
 	{

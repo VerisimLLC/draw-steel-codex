@@ -5855,11 +5855,11 @@ GameSystem.RegisterGoblinScriptField {
     target = ActivatedAbility,
     name = "Trigger",
     type = "boolean",
-    desc = "True if this ability is a trigger.",
+    desc = "True if this ability is a triggered action or a free triggered action.",
     seealso = {},
     examples = {},
     calculate = function(c)
-        return c:ActionResource() == CharacterResource.triggerResourceId
+        return c:IsTriggeredAction()
     end,
 }
 

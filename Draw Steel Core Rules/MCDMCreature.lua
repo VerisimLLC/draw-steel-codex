@@ -9334,6 +9334,34 @@ creature.RegisterSymbol {
     }
 }
 
+--How deep the map water level's water is where this creature stands (shallow or
+--deep), in squares; 0 with no water there. Painted water tiles do not count.
+creature.RegisterSymbol {
+    symbol = "waterdepth",
+
+    lookup = function(c)
+        local token = dmhub.LookupToken(c)
+        if token == nil or not token.valid then
+            return 0
+        end
+        local floor = game.GetFloor(token.floorid)
+        if floor == nil then
+            return 0
+        end
+        local ok, water = pcall(function() return floor:GetWaterAtLoc(token.loc) end)
+        if ok and water ~= nil and type(water.depth) == "number" then
+            return water.depth
+        end
+        return 0
+    end,
+    help = {
+        name = "Water Depth",
+        type = "number",
+        desc = "How deep the map's water is where this creature stands, in squares. 0 if there is no water there.",
+        seealso = {"InWater", "Underwater"},
+    }
+}
+
 creature.RegisterSymbol {
     symbol = "onground",
 

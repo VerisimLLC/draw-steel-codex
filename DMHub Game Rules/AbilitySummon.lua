@@ -1412,6 +1412,9 @@ function ActivatedAbilitySummonBehavior:CastDuplicate(ability, casterToken, targ
     local initiativeGrouping = nil
     if self.groupInitiativeWithCaster then
         initiativeGrouping = InitiativeQueue.GetInitiativeId(casterToken)
+    elseif self.newInitiativeGroup then
+        --one fresh entry for this cast's duplicates (Green Phantom takes its own turn).
+        initiativeGrouping = dmhub.GenerateGuid()
     end
 
     --targets comes from ApplyToTargets, which determines the SOURCE tokens to duplicate.
@@ -1631,6 +1634,16 @@ function ActivatedAbilitySummonBehavior:CastDuplicate(ability, casterToken, targ
         end
 
         ::continue_duplicate::
+    end
+
+    --give a fresh group its entry on the caster's side, as CastSummons does.
+    local q = dmhub.initiativeQueue
+    if initiativeGrouping ~= nil and self.newInitiativeGroup and (not self.groupInitiativeWithCaster) and #summonedTokens > 0 and q ~= nil and (not q.hidden) then
+        local entry = q:SetInitiative(initiativeGrouping, 0, 0)
+        if casterToken.valid and casterToken.properties ~= nil then
+            entry.player = q:IsEntryPlayer(InitiativeQueue.GetInitiativeId(casterToken))
+        end
+        dmhub:UploadInitiativeQueue()
     end
 
     --inject spawned duplicates into the target list so subsequent behaviors
@@ -3694,6 +3707,15 @@ function ActivatedAbilitySummonBehavior:EditorItems(parentPanel)
 			value = self.groupInitiativeWithCaster,
 			change = function(element)
 				self.groupInitiativeWithCaster = element.value
+			end,
+		}
+
+		result[#result+1] = gui.Check{
+			text = "New initiative group (if not grouped)",
+			minWidth = 300,
+			value = self.newInitiativeGroup,
+			change = function(element)
+				self.newInitiativeGroup = element.value
 			end,
 		}
 

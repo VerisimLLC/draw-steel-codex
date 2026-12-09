@@ -1153,6 +1153,10 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
                     symbols.aiActivityId = aiActivityId
                 end
 
+                --The squares of this ability's area, for a relocate to the nearest
+                --space outside it (Geyser). Plain strings, so safe for the remote record.
+                symbols.parentAreaSquares = ActivatedAbilityRelocateCreatureBehavior.AreaSquareKeys(options.targetArea)
+
                 if parentTargetToken ~= nil then
                     symbols.parenttarget = GenerateSymbols(parentTargetToken.properties)
                 end
@@ -2089,6 +2093,19 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
         --resolved, so the cast below must NOT be routed through the action bar UI
         --(which would wait for player clicks that will never come).
         local aiResolvedTargeting = false
+
+        --A relocate to the nearest space outside the invoking ability's area may only
+        --pick those squares. A creature that is no longer in the area, or has nowhere
+        --to go, does not move.
+        if targeting == "prompt" or targeting == "prompt_inherit" then
+            local restricted = ActivatedAbilityRelocateCreatureBehavior.PrepareOutsideAreaPick(abilityClone, casterToken, symbols)
+            if restricted == false then
+                print("INVOKE:: no space outside the area for", abilityClone.name)
+                canceled = true
+                break
+            end
+        end
+
         if (targeting == "prompt" or targeting == "prompt_inherit") and aiPromptCallback then
             print("PUSH:: INVOKING!!!!!")
             targeting = aiPromptCallback(invokerToken, casterToken, abilityClone, symbols, options)

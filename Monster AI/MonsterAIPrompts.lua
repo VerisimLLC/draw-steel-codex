@@ -1354,6 +1354,22 @@ MonsterAI:RegisterPrompt{
     end,
 }
 
+--Shifting to the nearest unoccupied space outside an area (Geyser). The equally near
+--squares arrive in _tmp_restrictLocs and any of them follows the rule, so take the first.
+MonsterAI:RegisterPrompt{
+    prompts = {"Shift Out of Area"},
+
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local locs = abilityClone:try_get("_tmp_restrictLocs")
+        if locs == nil or #locs == 0 then
+            return nil
+        end
+        return {
+            targets = { {loc = locs[1]} }
+        }
+    end,
+}
+
 MonsterAI:RegisterPrompt{
     prompts = {"Decrepit Skeleton:Invoked Ability"},
 

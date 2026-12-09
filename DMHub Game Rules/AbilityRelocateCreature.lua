@@ -167,6 +167,167 @@ ActivatedAbilityRelocateCreatureBehavior.expendFullMovement = false
 --Movement" trigger, exactly like a Ctrl-drag teleport (creature:HandleTeleportMove).
 ActivatedAbilityRelocateCreatureBehavior.teleportCountsAsMovement = false
 
+--Where the creature may go.
+--  "chosen": any space the ability can target (the default).
+--  "outsidearea": only the nearest unoccupied spaces outside the area of the ability
+--  that invoked this one ("The target shifts to the nearest unoccupied space outside
+--  the area", the Arixx's Geyser). The invoking behavior passes that area's squares in
+--  symbols.parentAreaSquares (see ActivatedAbilityInvokeAbilityBehavior:CastInvoke), and
+--  ExecuteInvoke restricts the prompt to the qualifying squares with
+--  PrepareOutsideAreaPick below. With no parent area the option does nothing.
+ActivatedAbilityRelocateCreatureBehavior.destination = "chosen"
+
+--- "x,y,floor" key for a square, as used in symbols.parentAreaSquares.
+--- @param loc Loc
+--- @return string
+function ActivatedAbilityRelocateCreatureBehavior.AreaSquareKey(loc)
+    return string.format("%d,%d,%s", loc.x, loc.y, tostring(loc.floor))
+end
+
+--- The squares of a targeted area, as keys that survive the remote invocation record.
+--- @param targetArea any options.targetArea of a cast
+--- @return nil|string[]
+function ActivatedAbilityRelocateCreatureBehavior.AreaSquareKeys(targetArea)
+    if targetArea == nil then
+        return nil
+    end
+    local locs = targetArea.locations
+    if locs == nil or #locs == 0 then
+        return nil
+    end
+    local result = {}
+    for _, loc in ipairs(locs) do
+        result[#result+1] = ActivatedAbilityRelocateCreatureBehavior.AreaSquareKey(loc)
+    end
+    return result
+end
+
+--- The nearest squares outside an area where tok can stand: no part of its footprint
+--- in the area, on another token or off the map, and reachable by walking from where it
+--- stands if other creatures are ignored (so never through a wall). All equally near
+--- squares are returned. Returns nil when tok is not in the area at all.
+--- @param tok CharacterToken
+--- @param areaKeys string[] squares as AreaSquareKey strings
+--- @return nil|Loc[]
+function ActivatedAbilityRelocateCreatureBehavior.NearestSpacesOutsideArea(tok, areaKeys)
+    local inArea = {}
+    for _, key in ipairs(areaKeys) do
+        inArea[key] = true
+    end
+    local Key = ActivatedAbilityRelocateCreatureBehavior.AreaSquareKey
+
+    local function TouchesArea(loc)
+        for _, occLoc in ipairs(tok:LocsOccupyingWhenAt(loc) or {}) do
+            if inArea[Key(occLoc)] then
+                return true
+            end
+        end
+        return false
+    end
+
+    if not TouchesArea(tok.loc) then
+        return nil
+    end
+
+    local function IsFree(loc)
+        local locs = tok:LocsOccupyingWhenAt(loc)
+        if locs == nil or #locs == 0 then
+            return false
+        end
+        for _, occLoc in ipairs(locs) do
+            if not occLoc.isOnMap then
+                return false
+            end
+            for _, other in ipairs(dmhub.GetTokensAtLoc(occLoc) or {}) do
+                if other.charid ~= tok.charid then
+                    return false
+                end
+            end
+        end
+        return true
+    end
+
+    --Far enough to clear the whole area from any square in it.
+    local searchRadius = (tok.tileSize or 1) + 2
+    for _, key in ipairs(areaKeys) do
+        local x, y = key:match("^(-?%d+),(-?%d+),")
+        if x ~= nil then
+            local d = math.max(math.abs(tonumber(x) - tok.loc.x), math.abs(tonumber(y) - tok.loc.y))
+            searchRadius = math.max(searchRadius, d + (tok.tileSize or 1) + 1)
+        end
+    end
+    searchRadius = math.min(searchRadius, 20)
+
+    local walkable = nil
+    local ok, tiles = pcall(function()
+        return tok:CalculateMovementPerimeter((searchRadius + 1) * 10, { moveFlags = { "IgnoreOtherCreatures" } })
+    end)
+    if ok and tiles ~= nil then
+        walkable = {}
+        for _, l in ipairs(tiles) do
+            walkable[string.format("%d,%d", l.x, l.y)] = true
+        end
+    end
+
+    local nearest = {}
+    local nearestDist = nil
+    for _, loc in ipairs(tok.loc:LocsInRadius(searchRadius) or {}) do
+        local dist = loc:DistanceInTiles(tok.loc)
+        if (nearestDist == nil or dist <= nearestDist)
+                and (walkable == nil or walkable[string.format("%d,%d", loc.x, loc.y)])
+                and (not TouchesArea(loc))
+                and IsFree(loc) then
+            if nearestDist == nil or dist < nearestDist then
+                nearest = { loc }
+                nearestDist = dist
+            else
+                nearest[#nearest+1] = loc
+            end
+        end
+    end
+    return nearest
+end
+
+--- Called by ExecuteInvoke before it prompts. If abilityClone moves its caster to the
+--- nearest space outside the invoking ability's area, restrict the pick to those squares
+--- (and widen the range to reach them).
+--- Returns nil if the ability has no such behavior or no area was passed; false if the
+--- creature has nothing to do (it is not in the area, or there is no free square); true
+--- if the pick is now restricted.
+--- @param abilityClone ActivatedAbility
+--- @param casterToken CharacterToken the creature that moves
+--- @param symbols table the invoke's symbols
+--- @return nil|boolean
+function ActivatedAbilityRelocateCreatureBehavior.PrepareOutsideAreaPick(abilityClone, casterToken, symbols)
+    if symbols == nil or type(symbols.parentAreaSquares) ~= "table" or casterToken == nil or not casterToken.valid then
+        return nil
+    end
+
+    local wanted = false
+    for _, behavior in ipairs(abilityClone:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityRelocateCreatureBehavior" and behavior:try_get("destination") == "outsidearea" then
+            wanted = true
+        end
+    end
+    if not wanted then
+        return nil
+    end
+
+    local candidates = ActivatedAbilityRelocateCreatureBehavior.NearestSpacesOutsideArea(casterToken, symbols.parentAreaSquares)
+    if candidates == nil or #candidates == 0 then
+        return false
+    end
+
+    local maxDist = 1
+    for _, loc in ipairs(candidates) do
+        maxDist = math.max(maxDist, loc:DistanceInTiles(casterToken.loc))
+    end
+
+    abilityClone._tmp_restrictLocs = candidates
+    abilityClone.range = tostring((maxDist + 1) * dmhub.unitsPerSquare)
+    return true
+end
+
 --A relocate never charges movement (see the _tmp_freeMovement flag in Cast), so
 --when "Expend Full Movement" is set we bill the creature's entire remaining
 --movement for the turn no matter how far it actually travelled. Only meaningful
@@ -1310,6 +1471,28 @@ function ActivatedAbilityRelocateCreatureBehavior:EditorItems(parentPanel)
 		},
 	}
 
+	result[#result+1] = gui.Panel{
+		classes = {"formPanel"},
+		gui.Label{
+			classes = "formLabel",
+			text = "Destination:",
+		},
+
+		gui.Dropdown{
+			classes = "formDropdown",
+			options = {
+				{id = "chosen", text = "Chosen space"},
+				{id = "outsidearea", text = "Nearest space outside the area"},
+			},
+			idChosen = self:try_get("destination", "chosen"),
+			hover = gui.Tooltip("Nearest space outside the area: for an ability invoked by an area ability."),
+			change = function(element)
+				---@cast element Dropdown
+				self.destination = element.idChosen
+			end,
+		},
+	}
+
 	result[#result+1] = gui.Check{
 		text = "Expend Full Movement",
 		tooltip = "If set, the creature uses up all of its movement for the turn, no matter how many squares it actually moved.",
@@ -1475,6 +1658,7 @@ Block.RegisterBehaviorBlock{
             options = {
                 { id = "space", text = "to the chosen space" },
                 { id = "swap", text = "to the chosen space, swapping places with a creature there" },
+                { id = "outsidearea", text = "to the nearest unoccupied space outside the area" },
             },
         },
         --what the later steps hit: the ability's own targets, or creatures on the way.
@@ -1508,11 +1692,15 @@ Block.RegisterBehaviorBlock{
         how = { field = "movementType", default = "teleport" },
         where = {
             read = function(behavior)
+                if Block.FieldValue(behavior, "destination") == "outsidearea" then
+                    return "outsidearea"
+                end
                 return Block.FieldValue(behavior, "swapCreatures") and "swap" or "space"
             end,
             write = function(behavior, value)
                 ---@cast behavior ActivatedAbilityRelocateCreatureBehavior
                 behavior.swapCreatures = value == "swap"
+                behavior.destination = value == "outsidearea" and "outsidearea" or nil
             end,
         },
         ["then"] = {

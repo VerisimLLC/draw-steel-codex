@@ -522,23 +522,49 @@ local function AbilityTarget(modifier)
     return abilityTarget
 end
 
---- Takes edges or banes off a roll text. Each source adds its own count, so the text
---- can read "2d10 + 2 1 bane 1 bane 1 bane".
+--- Adds up the edges (or banes) in a roll text. Each source adds its own count, so the
+--- text can read "2d10 + 2 1 bane 1 bane 1 bane".
+--- @param roll string
+--- @param word "edge"|"bane"
+--- @return integer
+local function CountEdgesOrBanes(roll, word)
+    local total = 0
+    for count in string.gmatch(roll, "(%d+)%s+" .. word) do
+        total = total + (tonumber(count) or 0)
+    end
+    return total
+end
+
+--- Rewrites a roll text's edges (or banes) to total `count`: the first count holds it and
+--- every other count becomes 0. A text with no edge (or bane) count is left as it is.
+--- @param roll string
+--- @param word "edge"|"bane"
+--- @param count integer
+--- @return string
+local function SetEdgesOrBanes(roll, word, count)
+    local first = true
+    local result = string.gsub(roll, "(%d+)(%s+" .. word .. ")", function(_, spaceAndWord)
+        if first then
+            first = false
+            return tostring(count) .. spaceAndWord
+        end
+        return "0" .. spaceAndWord
+    end)
+    return result
+end
+
+--- Takes edges or banes off a roll text.
 --- - ignore clears every count.
 --- - remove counts at most two (a double) and then takes one, so three banes and
 ---   Remove Bane leave one bane, not two.
---- - convert (Edge becomes Bane and the like) takes one from the full count: it replaces
----   one source's edge or bane, so with three banes the other two still make a double bane.
+--- - convert (Bane becomes Double Edge) takes one from the full count: it replaces one
+---   source's bane, so with three banes the other two still make a double bane.
 --- @param roll string
 --- @param word "edge"|"bane"
 --- @param how "ignore"|"remove"|"convert"
 --- @return string
 local function TakeEdgesOrBanes(roll, word, how)
-    local pattern = "(%d+)(%s+" .. word .. ")"
-    local total = 0
-    for count in string.gmatch(roll, pattern) do
-        total = total + (tonumber(count) or 0)
-    end
+    local total = CountEdgesOrBanes(roll, word)
     if total == 0 then
         return roll
     end
@@ -548,16 +574,34 @@ local function TakeEdgesOrBanes(roll, word, how)
     elseif how == "convert" then
         remaining = total - 1
     end
-    --The first count holds what remains; every other count becomes 0.
-    local first = true
-    local result = string.gsub(roll, pattern, function(_, spaceAndWord)
-        if first then
-            first = false
-            return tostring(remaining) .. spaceAndWord
-        end
-        return "0" .. spaceAndWord
-    end)
-    return result
+    return SetEdgesOrBanes(roll, word, remaining)
+end
+
+--- Applies Edge becomes Bane or Bane becomes Edge (Turnabout is Fair Play) to a roll text.
+--- They change the roll's final result, where each side counts at most two and edges and
+--- banes cancel: a double edge becomes an edge, and a single edge becomes a bane. Bane
+--- becomes Edge mirrors this. Three edges and a bane end as one edge, so they become one bane.
+--- Returns nil when the final result has no edge (or bane) to change.
+--- @param roll string
+--- @param word "edge"|"bane" the side that is changed
+--- @param becomes string what a single edge (or bane) turns into, e.g. "1 bane"
+--- @return string|nil
+local function TurnFinalResult(roll, word, becomes)
+    local other = "edge"
+    if word == "edge" then
+        other = "bane"
+    end
+    local left = math.min(CountEdgesOrBanes(roll, word), 2) - math.min(CountEdgesOrBanes(roll, other), 2)
+    if left <= 0 then
+        return nil
+    end
+    --The roll is rewritten as its final result. The other side was used up cancelling, so it
+    --goes to 0; left in, it would count again next to an extra bane (Turnabout's Drama option).
+    roll = SetEdgesOrBanes(roll, other, 0)
+    if left == 2 then
+        return SetEdgesOrBanes(roll, word, 1)
+    end
+    return SetEdgesOrBanes(roll, word, 0) .. " " .. becomes
 end
 
 CharacterModifier.TypeInfo.power = {
@@ -1018,6 +1062,14 @@ CharacterModifier.TypeInfo.power = {
         local modType = ActivatedAbilityPowerRollBehavior.s_modificationTypesById[modtype]
         if modType == nil then
             return roll
+        end
+        if modType.final_result then
+            local word = "bane"
+            if modType.remove_edge then
+                word = "edge"
+            end
+            --With no edge (or bane) in the final result, the roll stays as it was.
+            return TurnFinalResult(roll, word, modType.mod) or roll
         end
         local how = "convert"
         if modType.ignore_edges or modType.ignore_banes then
@@ -1623,10 +1675,18 @@ CharacterModifier.TypeInfo.power = {
     end,
 
     applyToRollLateness = function(self)
+        local lateness = 0
         local modType = ActivatedAbilityPowerRollBehavior.s_modificationTypesById[self:try_get("modtype", "none")]
         if modType ~= nil then
-            return modType.lateness or 0
+            lateness = modType.lateness or 0
         end
+        --An additional-cost option applies its base modifier first (Turnabout is Fair Play+
+        --adds a bane after Edge becomes Bane), so it waits until the base's turn.
+        local baseModifier = self:try_get("baseModifier") --[[@as CharacterModifier|nil]]
+        if baseModifier ~= nil and not self:try_get("overrideBase", false) then
+            lateness = math.max(lateness, baseModifier:ApplyToRollLateness())
+        end
+        return lateness
     end,
 
     createEditor = function(modifier, element, options)

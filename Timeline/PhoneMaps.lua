@@ -21,6 +21,8 @@ PhoneMaps = {}
 
 local DOC_MAPS = "phoneMaps"
 local DOC_PRESENCE = "phonePresence"
+--the map the Director has open, { map = mapid }: the companion's Director map opens it first.
+local DOC_DIRECTOR = "phoneDirector"
 
 --A phone counts as present while its heartbeat (every 15s) is this fresh.
 local PRESENCE_FRESH_MS = 45000
@@ -201,6 +203,18 @@ local function Publish(mapid, sceneid, url)
     doc:CompleteChange("Phone map", { undoable = false })
 end
 
+--- Records the map the Director has open, when it changes.
+--- @param mapid string
+local function PublishDirectorMap(mapid)
+    local doc = mod:GetDocumentSnapshot(DOC_DIRECTOR)
+    if doc.data.map == mapid then
+        return
+    end
+    doc:BeginChange()
+    doc.data.map = mapid
+    doc:CompleteChange("Director map", { undoable = false })
+end
+
 --- Uploads the scene text to /m/<sceneid>/scene.
 --- @param mapid string
 --- @param state table
@@ -255,6 +269,7 @@ function PhoneMaps.Think()
     if mapid == nil or map == nil then
         return
     end
+    PublishDirectorMap(mapid)
     --clients older than 0.0.901 have no ExportWebScene, and reading a missing member can raise.
     local hasExport = false
     pcall(function() hasExport = map.ExportWebScene ~= nil end)

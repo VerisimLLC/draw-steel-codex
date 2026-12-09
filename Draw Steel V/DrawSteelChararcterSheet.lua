@@ -1817,8 +1817,12 @@ function CharSheet.CharacterSheetAndAvatarPanel()
                                         local token = CharacterSheet.instance.data.info.token
                                         local band = t[token.properties:try_get("groupid", "none")]
                                         if band ~= nil then
-                                            token.properties.keywords = token.properties.keywords or {}
-                                            token.properties.keywords[band.name] = true
+                                            local kw = rawget(token.properties, "keywords")
+                                            if kw == nil then
+                                                kw = {}
+                                                token.properties.keywords = kw
+                                            end
+                                            kw[band.name] = true
                                         end
 
                                         CharacterSheet.instance:FireEvent('refreshAll')

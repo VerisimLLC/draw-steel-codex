@@ -42,11 +42,18 @@ CreateSessionsPanel = function()
 		click = function(element)
 
 
+			--Players at the table scan this to join from their phone, on the
+			--Codex website's join page (draw-steel-codex /join/<gameid>).
+			local qrPanel = rawget(_G, "QRCode") ~= nil
+				and QRCode.CreatePanel("https://draw-steel-codex.com/join/" .. dmhub.gameid, 300, { halign = "center", tmargin = 8 })
+				or nil
+
 			local inviteDialog
 			inviteDialog = gui.Panel{
 				classes = {"framedPanel"},
 				width = 600,
-				height = 400,
+				height = cond(qrPanel ~= nil, 620, 400),
+				flow = "vertical",
 				styles = ThemeEngine.GetStyles(),
 
 				gui.Label{
@@ -69,7 +76,8 @@ CreateSessionsPanel = function()
 
 				gui.Panel{
 					halign = "center",
-					valign = "center",
+					valign = cond(qrPanel ~= nil, "top", "center"),
+					tmargin = cond(qrPanel ~= nil, 16, 0),
 					flow = "horizontal",
 					width = "auto",
 					height = "auto",
@@ -118,6 +126,19 @@ CreateSessionsPanel = function()
 							hmargin = 4,
 						},
 					}
+				},
+
+				--a nil here would end the child list early.
+				qrPanel or gui.Panel{ width = 0, height = 0 },
+
+				gui.Label{
+					classes = {"sizeS", cond(qrPanel == nil, "collapsed")},
+					width = "80%",
+					height = "auto",
+					halign = "center",
+					textAlignment = "center",
+					tmargin = 8,
+					text = "Players at the table can scan this with a phone to join. They sign in with Steam.",
 				},
 			}
 

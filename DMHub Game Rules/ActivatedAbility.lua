@@ -2941,6 +2941,9 @@ function ActivatedAbility:ConsumeResources(casterToken, options)
                     tok.properties:SpendMovementInFeet(cost.moveCost)
                 end
 
+                --freeAction: the ability was taken as a free action (e.g. a free triggered
+                --action), so its action resource is not spent; other costs still are.
+                local skipResource = cond(options.freeAction, self:ActionResource(), nil)
                 for i,entry in ipairs(cost.details) do
                     for _,payment in ipairs(entry.paymentOptions) do
                         local resourceid = payment.resourceid
@@ -2952,7 +2955,7 @@ function ActivatedAbility:ConsumeResources(casterToken, options)
                             end
                         end
 
-                        if refreshType ~= nil then
+                        if refreshType ~= nil and resourceid ~= skipResource then
                             local payerid = entry.payerTokenId
                             if payerid ~= nil and payerid ~= tok.charid then
                                 --Only the caster's pass records it, so the payer is charged once.

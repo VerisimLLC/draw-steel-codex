@@ -210,6 +210,7 @@ local function RunEnhancementTriggerBefore(triggerToken, trigger, index, targetI
     local needsRetarget = trigger.powerRollModifier.powerRollModifier:try_get("changeTarget", false)
 
     triggerBefore:Trigger(enhancement, triggerToken.properties, enhancement:AppendSymbols(symbols), nil, { mod = trigger.powerRollModifier }, {
+        holdDurationEffects = true,
         complete = function()
             --let the attacker's roll continue, even if this panel has closed.
             if not triggerToken.valid then
@@ -956,6 +957,7 @@ mod.shared.CreateTriggerPanel = function()
 
                                         --parenttriggerid lets the before-ability find the trigger that started it.
                                         triggerBefore:Trigger(trigger.powerRollModifier.powerRollModifier, g_token.properties, trigger.powerRollModifier.powerRollModifier:AppendSymbols{ parenttriggerid = trigger.id }, nil, { mod = trigger.powerRollModifier }, {
+                                            holdDurationEffects = true,
                                             complete = function()
                                                 --set when resolution continues in the retarget picker,
                                                 --which then owns clearing the resolving flag.
@@ -1442,6 +1444,7 @@ mod.shared.CreateTriggerPanel = function()
 
                                         --parenttriggerid lets the before-ability find the trigger that started it.
                                         triggerBefore:Trigger(trigger.powerRollModifier.powerRollModifier, g_token.properties, trigger.powerRollModifier.powerRollModifier:AppendSymbols{ parenttriggerid = trigger.id }, nil, { mod = trigger.powerRollModifier }, {
+                                            holdDurationEffects = true,
                                             complete = function()
                                                 --set when resolution continues in the retarget picker,
                                                 --which then owns clearing the resolving flag.

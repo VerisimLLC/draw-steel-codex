@@ -4716,6 +4716,31 @@ creature.RegisterSymbol {
     }
 }
 
+--For "while no enemy has line of effect to them" rules (Banded Predator's hide).
+--Named without "has", a reserved GoblinScript operator (see the NOTE above).
+creature.RegisterSymbol {
+    symbol = "inenemylineofeffect",
+    lookup = function(c)
+        local token = dmhub.LookupToken(c)
+        if token == nil or not token.valid then
+            return false
+        end
+        for _,enemyTok in ipairs(c:GetRelevantEnemyTokens()) do
+            if RuleUtils.HasLineOfEffect(enemyTok, token) then
+                return true
+            end
+        end
+        return false
+    end,
+    help = {
+        name = "In Enemy Line Of Effect",
+        type = "boolean",
+        desc = "True if at least one living enemy has line of effect to this creature (in combat, only enemies in the initiative queue count). Measured fresh each time.",
+        seealso = {"CanHideHere", "Has Line Of Effect To"},
+        examples = {"CanHideHere and not InEnemyLineOfEffect"},
+    }
+}
+
 creature.RegisterSymbol {
     symbol = "automaticruleadjudication",
     lookup = function(c)

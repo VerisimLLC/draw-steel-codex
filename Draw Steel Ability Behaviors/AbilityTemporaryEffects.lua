@@ -114,6 +114,7 @@ function ActivatedAbilityApplyAbilityDurationEffect:Cast(ability, casterToken, t
     --Purging by effect cleans up after both runs from whichever handler survives.
     local effect = self.momentaryEffect
     local lingerTime = self.lingerTime
+    local holdUntilCastsComplete = options.holdDurationEffects == true
     options.OnFinishCastHandlers = options.OnFinishCastHandlers or {}
     options.OnFinishCastHandlers[#options.OnFinishCastHandlers+1] = function()
         local function purge()
@@ -128,6 +129,15 @@ function ActivatedAbilityApplyAbilityDurationEffect:Cast(ability, casterToken, t
 
         if lingerTime > 0 then
             dmhub.Schedule(math.min(lingerTime,10), purge)
+            return
+        end
+
+        --A power roll trigger's "trigger before" ability finishes before the roll
+        --it answers lands, so its effect (e.g. ignore the roll's effects) waits
+        --for the casts involving the caster to finish. Temporary effects are local
+        --to this machine, so this only covers a roll cast on the same machine.
+        if holdUntilCastsComplete and casterToken ~= nil and casterToken.valid then
+            ActivatedAbility.RunWhenCastsComplete(purge, {involving = casterToken})
             return
         end
 

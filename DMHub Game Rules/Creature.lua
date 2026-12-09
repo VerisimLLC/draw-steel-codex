@@ -11153,7 +11153,14 @@ creature.lookupSymbols = {
 	end,
 
 	movementtype = function(c)
-		return c.currentMoveType
+		--Walk vs swim comes from where the creature stands, not the stored value.
+		--Other stored types are returned as is: CurrentMoveType reads speeds for
+		--them, and speed modifiers may test Movement Type (Earth Sink) -- a loop.
+		local stored = c.currentMoveType
+		if stored == "walk" or stored == "swim" then
+			return c:CurrentMoveType()
+		end
+		return stored
 	end,
 
 	inventoryweight = function(c)

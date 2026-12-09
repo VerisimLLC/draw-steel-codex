@@ -5061,6 +5061,7 @@ function GameHud.CreateActionBar(self, dialog, tokenInfo)
                                         local triggerToken = token
 
                                         triggerBefore:Trigger(trigger.powerRollModifier.powerRollModifier, token.properties, trigger.powerRollModifier.powerRollModifier:AppendSymbols{}, nil, { mod = trigger.powerRollModifier }, {
+                                            holdDurationEffects = true,
                                             complete = function()
                                                 if parentElement ~= nil and parentElement.valid then
                                                     --Bail-outs below skip to the flag clear, never past it.

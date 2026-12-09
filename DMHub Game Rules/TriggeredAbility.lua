@@ -1374,12 +1374,14 @@ end
 --- @class TriggeredAbilityTriggerOptions
 --- @field complete nil|function
 --- @field debugLog nil|table Receives {name, success, reason} records when set.
---- @field remoteExecution nil|{targets: table, dismiss: boolean, alreadyPaid: boolean, aiActivityId: string|false|nil, aiReactionId: string|false|nil} An accepted trigger shipped to this client to execute.
+--- @field remoteExecution nil|{targets: table, dismiss: boolean, alreadyPaid: boolean, freeTriggeredAction: boolean|nil, aiActivityId: string|false|nil, aiReactionId: string|false|nil} An accepted trigger shipped to this client to execute.
 --- @field aiActivityId nil|string
 --- @field aiReactionId nil|string
 --- @field aiReactionForceComplete nil|boolean Completion writes the marker even when this client cannot see it (a mandatory trigger's marker; see Trigger).
 --- @field aiReactionAbility nil|string The ability name a force-completed marker records.
 --- @field alreadyPaid nil|boolean
+--- @field holdDurationEffects nil|boolean A power roll trigger's "trigger before" ability: its Ability Duration Effects last until the roll it answers has resolved, not just until it finishes.
+--- @field freeTriggeredAction nil|boolean Set by Trigger when the prompt was taken as a free triggered action: the cast does not spend the triggered action.
 --- @field triggerDispatched nil|boolean Set by Trigger once a cast is started or scheduled; that cast answers complete.
 --- @field triggerPrompting nil|boolean Set by Trigger while a prompt is open; the prompt's end answers complete.
 --- @field promptId nil|string Set with triggerPrompting: the id of the prompt in the caster's available triggers.
@@ -1499,6 +1501,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 			dismiss = remoteExecution.dismiss,
 			argOptions = {
 				alreadyPaid = remoteExecution.alreadyPaid,
+				freeTriggeredAction = remoteExecution.freeTriggeredAction,
 				aiActivityId = remoteExecution.aiActivityId,
 				aiReactionId = remoteExecution.aiReactionId,
 			},
@@ -2454,6 +2457,11 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 			end
 
 			local accepted = trigger ~= nil and trigger.triggered
+			--A triggered action made free by a Modify Trigger "Free Triggered Action"
+			--mode (MCDMModifyTriggers sets free on the prompt) spends no triggered action.
+			if accepted and trigger.free and self:ActionResource() == CharacterResource.triggerResourceId then
+				argOptions.freeTriggeredAction = true
+			end
 			--Before the cast, which pays upfront: a claim that comes too late costs nothing.
 			if accepted and claimsTurn then
 				if not TriggeredAbility.WaitToClaimTurn(turnWatch) then
@@ -2532,6 +2540,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 					self:SendTriggerCastToController(controllerid, {
 						dismiss = isDismiss,
 						alreadyPaid = argOptions.alreadyPaid,
+						freeTriggeredAction = argOptions.freeTriggeredAction,
 						casterToken = casterToken,
 						symbols = symbols,
 						targets = targets,
@@ -2632,10 +2641,12 @@ function TriggeredAbility:ExecuteTriggerCast(args)
 	--DispatchEventOnOthers installs subject = the actor for every other token.
 	--Skipped on dismiss (the reaction was declined, not used).
 	--Gate on the normal trigger resource so free triggered actions don't count.
-	if not isDismissExec and self:ActionResource() == CharacterResource.triggerResourceId then
+	if not isDismissExec and self:ActionResource() == CharacterResource.triggerResourceId and not argOptions.freeTriggeredAction then
 		casterToken.properties:DispatchEvent("usetriggeredaction", {usedability = self, cast = symbols and symbols.cast, partofanotherability = false, outerability = ActivatedAbility.NoOuterAbility()})
 	end
-	local options = { symbols = symbols, alreadyPaid = argOptions.alreadyPaid, dismiss = isDismissExec, modContext = args.modContext }
+	local options = { symbols = symbols, alreadyPaid = argOptions.alreadyPaid, dismiss = isDismissExec, modContext = args.modContext, holdDurationEffects = argOptions.holdDurationEffects == true }
+	--Taken as a free triggered action: pay every other cost, but not the triggered action.
+	local freeAction = argOptions.freeTriggeredAction == true
 	local needCoroutine = self:CastInstantPortion(casterToken, targets, options)
 	if not needCoroutine then
 		--an all-instant trigger never reaches Cast or FinishCast; its observers still hear of it.
@@ -2648,6 +2659,7 @@ function TriggeredAbility:ExecuteTriggerCast(args)
 			self:ConsumeResources(casterToken, {
 				costOverride = options.costOverride,
 				mode = options.symbols and options.symbols.mode,
+				freeAction = freeAction,
 			})
 		end
 
@@ -2680,6 +2692,7 @@ function TriggeredAbility:ExecuteTriggerCast(args)
 			self:ConsumeResources(casterToken, {
 				costOverride = options.costOverride,
 				mode = options.symbols and options.symbols.mode,
+				freeAction = freeAction,
 			})
 		end
 		argOptions.alreadyPaid = true
@@ -2782,6 +2795,7 @@ function TriggeredAbility:SendTriggerCastToController(controllerid, args)
 		targets = serializedTargets,
 		dismiss = args.dismiss == true,
 		alreadyPaid = args.alreadyPaid == true,
+		freeTriggeredAction = args.freeTriggeredAction == true,
 		aiActivityId = args.aiActivityId or false,
 		aiReactionId = args.aiReactionId or false,
 	}
@@ -2897,6 +2911,7 @@ function TriggeredAbilityRemoteExecution:Invoke()
 			targets = targets,
 			dismiss = self:try_get("dismiss", false),
 			alreadyPaid = self:try_get("alreadyPaid", false),
+			freeTriggeredAction = self:try_get("freeTriggeredAction", false),
 			aiActivityId = self:try_get("aiActivityId", false),
 			aiReactionId = self:try_get("aiReactionId", false),
 		},
@@ -3080,6 +3095,7 @@ function TriggeredAbility.ActivateOrphanedTrigger(casterToken, triggerid)
 				targets = targets,
 				dismiss = false,
 				alreadyPaid = false,
+				freeTriggeredAction = record.free and ability:ActionResource() == CharacterResource.triggerResourceId,
 				aiActivityId = aiReactionOptions.aiActivityId,
 				aiReactionId = aiReactionOptions.aiReactionId,
 			},
@@ -3124,6 +3140,7 @@ function TriggeredAbility:TriggerCo(targets, characterModifier, casterToken, cre
 		--the modifier's context (its ongoing effect, if any), for behaviors
 		--that act for whoever applied the effect.
 		modContext = modContext,
+		holdDurationEffects = argOptions.holdDurationEffects == true,
         OnFinishCastHandlers = {
             function()
                 if argOptions.complete then

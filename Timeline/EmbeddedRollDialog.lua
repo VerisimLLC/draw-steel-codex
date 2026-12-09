@@ -1209,6 +1209,11 @@ function GameHud.CreateEmbeddedRollDialog()
     --- @type nil|EmbeddedRollMultiTarget[]
     local m_multitargets = nil
     local m_CalculateMultiTargets = nil
+    --When this dialog first saw each trigger row switched on, as a count, keyed by the row.
+    --Triggers apply to the roll in this order (RecalculateMultiTargets).
+    --- @type table<table, integer>
+    local m_triggerUseOrder = {}
+    local m_triggerUseCount = 0
     local m_afterRollModifierEntries = nil
     -- Non-dice modifier portion of the roll (total - naturalRoll), computed on first
     -- pending call.  On re-rolls the engine provides a fresh naturalRoll but a stale
@@ -1776,8 +1781,19 @@ function GameHud.CreateEmbeddedRollDialog()
             end
         end
 
+        --Modifiers with the same lateness keep their list order (table.sort alone may swap
+        --them), so triggers apply in the order they were used.
+        local position = {}
+        for i, entry in ipairs(enabledModifiers) do
+            position[entry] = i
+        end
         table.sort(enabledModifiers, function(a, b)
-            return a.modifier:ApplyToRollLateness(a) < b.modifier:ApplyToRollLateness(b)
+            local latenessA = a.modifier:ApplyToRollLateness(a)
+            local latenessB = b.modifier:ApplyToRollLateness(b)
+            if latenessA ~= latenessB then
+                return latenessA < latenessB
+            end
+            return position[a] < position[b]
         end)
 
         return enabledModifiers
@@ -6622,7 +6638,22 @@ function GameHud.CreateEmbeddedRollDialog()
             m_options.targetCreature = targetCreature
             m_options.modifiers = table.shallow_copy(m_multitargets[index].modifiers)
 
-            local triggers = m_multitargets[index].triggers or {}
+            --Triggers apply in the order they were used, not the order they are listed: a later
+            --one reacts to the roll as the earlier ones left it (Turnabout is Fair Play turning
+            --a bane, made by another Turnabout, back into an edge).
+            local triggers = {}
+            for _, trigger in ipairs(m_multitargets[index].triggers or {}) do
+                if trigger.triggered then
+                    if m_triggerUseOrder[trigger] == nil then
+                        m_triggerUseCount = m_triggerUseCount + 1
+                        m_triggerUseOrder[trigger] = m_triggerUseCount
+                    end
+                    triggers[#triggers + 1] = trigger
+                else
+                    m_triggerUseOrder[trigger] = nil
+                end
+            end
+            table.sort(triggers, function(a, b) return m_triggerUseOrder[a] < m_triggerUseOrder[b] end)
 
             for j, trigger in ipairs(triggers) do
                 if trigger.triggered then
@@ -8462,6 +8493,8 @@ function GameHud.CreateEmbeddedRollDialog()
                 targetCreature = options.targetCreature
                 m_multitargets = options.multitargets
                 m_CalculateMultiTargets = options.CalculateMultiTargets
+                m_triggerUseOrder = {}
+                m_triggerUseCount = 0
 
                 --How this roll is allowed to be re-rolled: the roll's own
                 --`rerollRule`, else the game system's default for a roll of

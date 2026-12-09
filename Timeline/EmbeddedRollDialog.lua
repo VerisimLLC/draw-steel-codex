@@ -6633,10 +6633,20 @@ function GameHud.CreateEmbeddedRollDialog()
                     local additionalModifiers = (triggerer and triggerer.valid and triggerer.properties:GetAdditionalCostModifiersForPowerTableTrigger(trigger.modifier)) or
                     {}
 
+                    --An active additional cost option is copied fresh each time the dialog recalculates. Copy the
+                    --player's dropdown choice (e.g. damage type) over from the last copy, or it resets as soon as it is made.
+                    local previousModifier = trigger.triggerInfo ~= nil and trigger.triggerInfo.modifier or nil
+                    local previousAugmentationIndex = trigger.augmentationIndex
+                    trigger.augmentationIndex = nil
                     local augmentations = trigger.augmentations or {}
                     for j = #additionalModifiers, 1, -1 do
                         if augmentations[j] then
                             local additionalModifier = DeepCopy(additionalModifiers[j])
+                            --Only carry choices over to the same option; a different option has its own dropdown.
+                            if previousModifier ~= nil and previousAugmentationIndex == j then
+                                additionalModifier:CopyRollTimeChoicesFrom(previousModifier)
+                            end
+                            trigger.augmentationIndex = j
                             additionalModifier.baseModifier = powerRollModifier
                             powerRollModifier = additionalModifier
                             break

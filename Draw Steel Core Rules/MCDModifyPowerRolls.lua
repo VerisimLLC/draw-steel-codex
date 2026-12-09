@@ -117,6 +117,22 @@ function CharacterModifier:SetAddTextChoice(chosen)
     self._tmp_addTextChoice = chosen
 end
 
+--- Copies the player's dropdown choices in the roll dialog (which damage type to convert to,
+--- which text option to add) from another copy of this same modifier. The roll dialog rebuilds
+--- some modifiers every time it recalculates, such as a trigger's additional cost option, and
+--- without this the player's choice would reset to the first option.
+--- @param other CharacterModifier
+function CharacterModifier:CopyRollTimeChoicesFrom(other)
+    local damageTypeChoices = other:try_get("_tmp_damageTypeChoices")
+    if damageTypeChoices ~= nil then
+        self._tmp_damageTypeChoices = table.shallow_copy(damageTypeChoices)
+    end
+    local addTextChoice = other:try_get("_tmp_addTextChoice")
+    if addTextChoice ~= nil then
+        self:SetAddTextChoice(addTextChoice)
+    end
+end
+
 --- The addText option currently picked for a modifier that has addTextChoices (first choice by default).
 --- @param modifier CharacterModifier
 --- @return string

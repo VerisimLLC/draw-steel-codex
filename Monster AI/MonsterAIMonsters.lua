@@ -177,7 +177,8 @@ local function ForcedMoveDistanceAgainst(token, ability, targetToken, movement, 
         end
     end
     local stability = target:Stability()
-    if token.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0 then
+    --An ally chooses not to resist, so its stability is ignored.
+    if token:IsFriend(targetToken) or token.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0 then
         stability = 0
     end
     return math.max(0, distance - stability + sizeBonus

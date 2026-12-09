@@ -1552,9 +1552,10 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
                                 end
                             end
 
+                            --An ally chooses not to resist, so its stability is ignored.
                             local stability = target.token.properties:Stability()
                             local stabilityIgnored = false
-                            if stability ~= 0 and casterToken.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0 then
+                            if stability ~= 0 and (casterToken:IsFriend(target.token) or casterToken.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0) then
                                 stability = 0
                                 stabilityIgnored = true
                                 adjustments[#adjustments+1] = "Ignoring Stability"
@@ -3206,9 +3207,10 @@ function AbilityInvocation:Invoke()
 		local sizeDifferenceBonus = 0
 		-- Big Versus Little check
 
+		--An ally chooses not to resist, so its stability is ignored.
 		local stability = targetToken.properties:Stability()
 		local stabilityIgnored = false
-		if stability ~= 0 and pusherToken.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0 then
+		if stability ~= 0 and (pusherToken:IsFriend(targetToken) or pusherToken.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0) then
 			stability = 0
 			stabilityIgnored = true
 			adjustments[#adjustments+1] = "Ignoring Stability"

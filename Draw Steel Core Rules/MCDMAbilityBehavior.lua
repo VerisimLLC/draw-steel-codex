@@ -745,11 +745,10 @@ local g_rulePatterns = {
                     ignoreForCompanion = companionToken.loc:DistanceInTiles(targetToken.loc) <= 1
                 end
             end
-            --"allies ignore stability": zero stability only when the pusher counts the target as a friend.
-            local ignoreForAlly = false
-            if match.ignorestabilityifally then
-                ignoreForAlly = casterToken:IsFriend(targetToken)
-            end
+            --A creature may choose not to use its stability, and always does against an ally,
+            --so an ally's stability never reduces the move. ("allies ignore stability" in an
+            --ability's text is still parsed, but is now the default.)
+            local ignoreForAlly = (originalInvokerToken or casterToken):IsFriend(targetToken)
             local stabilityIgnored = false
             if stability ~= 0 and (match.ignorestability or ignoreForCompanion or ignoreForAlly or casterToken.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0) then
                 stability = 0

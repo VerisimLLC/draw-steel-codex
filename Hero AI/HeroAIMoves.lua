@@ -2256,7 +2256,8 @@ local function PushDistanceAgainst(token, target, distance)
     pcall(function()
         local props = target.properties
         local stability = props:Stability()
-        if token.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0 then
+        --An ally chooses not to resist, so its stability is ignored.
+        if token:IsFriend(target) or token.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0 then
             stability = 0
         end
         result = distance - stability + props:CalculateNamedCustomAttribute("Forced Movement Increase")

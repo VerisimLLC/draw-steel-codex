@@ -6748,9 +6748,9 @@ function ActivatedAbilityForcedMovementBehavior:Cast(ability, casterToken, targe
 			end
 		end
 
-		-- Stability
+		-- Stability. An ally chooses not to resist, so its stability is ignored.
 		local stability = target.properties:Stability()
-		if stability ~= 0 and casterToken.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0 then
+		if stability ~= 0 and (casterToken:IsFriend(target) or casterToken.properties:CalculateNamedCustomAttribute("Ignore Stability") > 0) then
 			stability = 0
 			adjustments[#adjustments+1] = "Ignoring Stability"
 		end

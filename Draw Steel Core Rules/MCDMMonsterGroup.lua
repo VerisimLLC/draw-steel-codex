@@ -162,6 +162,22 @@ MaliceAbility = RegisterGameType("MaliceAbility", "ActivatedAbility")
 MaliceAbility.categorization = "Malice"
 MaliceAbility.minLevel = 1
 
+--- A Malice feature with no action cost is the Director spending Malice, not the
+--- monster acting, so it never ends Hidden: it always has Remain Hidden. One that is
+--- used as a main action or maneuver (Gift From an Accursed Tome, Grab Iron Ball)
+--- reveals the user like any other ability.
+--- @param id string
+--- @return boolean
+function MaliceAbility:HasProperty(id)
+	if id == "remainhidden" then
+		local resource = self:try_get("actionResourceId")
+		if resource == nil or resource == "none" then
+			return true
+		end
+	end
+	return ActivatedAbility.HasProperty(self, id)
+end
+
 function MaliceAbility.Create(options)
 	local args = ActivatedAbility.StandardArgs()
 

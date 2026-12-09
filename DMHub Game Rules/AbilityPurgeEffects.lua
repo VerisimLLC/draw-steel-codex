@@ -136,6 +136,13 @@ ActivatedAbilityPurgeEffectsBehavior.value = ""
 ActivatedAbilityPurgeEffectsBehavior.conferTo = ""
 ActivatedAbilityPurgeEffectsBehavior.conferCasterIsInflicter = false
 
+--- The condition ids this purge is limited to; empty means every condition. A
+--- row saved without the field (an effect purge with a chat message) reads as empty.
+--- @return string[]
+function ActivatedAbilityPurgeEffectsBehavior:GetConditions()
+    return self:try_get("conditions") or {}
+end
+
 --Hook for an automated caster (the Monster AI): consulted before the "chosen"
 --/ "one" selection dialog opens. Called as aiChooser(behavior, targetDataList,
 --ability, casterToken, maxSelections) and returns what ShowPurgeDialog would:
@@ -300,14 +307,14 @@ function ActivatedAbilityPurgeEffectsBehavior:CastPurge(ability, casterToken, ta
 
                 if self.chatMessage ~= "" then
                     local existingMessage = messages[#messages]
-                    if existingMessage ~= nil and dmhub.DeepEqual(existingMessage.conditions, self.conditions) then
+                    if existingMessage ~= nil and dmhub.DeepEqual(existingMessage.conditions, self:GetConditions()) then
                         existingMessage.targetids[#existingMessage.targetids+1] = target.token.charid
                     else
                         local msg = ActivatedAbilityPurgeEffectsChatMessage.new{
                             ability = ability,
                             casterid = casterToken.charid,
                             chatMessage = self.chatMessage,
-                            conditions = self.conditions,
+                            conditions = self:GetConditions(),
                             targetids = { target.token.charid },
                         }
                         messages[#messages+1] = msg
@@ -382,14 +389,14 @@ function ActivatedAbilityPurgeEffectsBehavior:CastPurge(ability, casterToken, ta
 
                     if self.chatMessage ~= "" then
                         local existingMessage = messages[#messages]
-                        if existingMessage ~= nil and dmhub.DeepEqual(existingMessage.conditions, self.conditions) then
+                        if existingMessage ~= nil and dmhub.DeepEqual(existingMessage.conditions, self:GetConditions()) then
                             existingMessage.targetids[#existingMessage.targetids+1] = data.token.charid
                         else
                             messages[#messages+1] = ActivatedAbilityPurgeEffectsChatMessage.new{
                                 ability = ability,
                                 casterid = casterToken.charid,
                                 chatMessage = self.chatMessage,
-                                conditions = self.conditions,
+                                conditions = self:GetConditions(),
                                 targetids = { data.token.charid },
                             }
                         end
@@ -541,14 +548,14 @@ function ActivatedAbilityPurgeEffectsBehavior:CastPurge(ability, casterToken, ta
                 -- Chat message per target.
                 if self.chatMessage ~= "" then
                     local existingMessage = messages[#messages]
-                    if existingMessage ~= nil and dmhub.DeepEqual(existingMessage.conditions, self.conditions) then
+                    if existingMessage ~= nil and dmhub.DeepEqual(existingMessage.conditions, self:GetConditions()) then
                         existingMessage.targetids[#existingMessage.targetids+1] = data.token.charid
                     else
                         messages[#messages+1] = ActivatedAbilityPurgeEffectsChatMessage.new{
                             ability = ability,
                             casterid = casterToken.charid,
                             chatMessage = self.chatMessage,
-                            conditions = self.conditions,
+                            conditions = self:GetConditions(),
                             targetids = { data.token.charid },
                         }
                     end
@@ -661,7 +668,7 @@ function ActivatedAbilityPurgeEffectsBehavior:CastOnTarget(casterToken, targetTo
 
         for key, conditionInfo in pairs(targetCreature.inflictedConditions) do
             if not coveredConditions[key] then
-                if #self.conditions == 0 or table.contains(self.conditions, key) then
+                if #self:GetConditions() == 0 or table.contains(self:GetConditions(), key) then
                     local passFilter = false
                     for _, durationEntry in ipairs(durationTable) do
                         if durationEntry == "all" or string.lower(durationEntry) == string.lower(conditionInfo.duration or "") then
@@ -715,7 +722,7 @@ function ActivatedAbilityPurgeEffectsBehavior:CastOnTarget(casterToken, targetTo
         local targetDuration = self:try_get("targetDuration", "all")
         local durationTable = string.split(targetDuration, "|")
         for key,conditionInfo in pairs(targetCreature.inflictedConditions) do
-            if #self.conditions == 0 or table.contains(self.conditions, key) then
+            if #self:GetConditions() == 0 or table.contains(self:GetConditions(), key) then
                 for _,durationEntry in ipairs(durationTable) do
                     if durationEntry == "all" or string.lower(durationEntry) == string.lower(conditionInfo.duration) then
                         local shouldAdd = true
@@ -842,13 +849,13 @@ function ActivatedAbilityPurgeEffectsBehavior:AppliesToEffect(effect)
             return false
         end
 
-        for _,condid in ipairs(self.conditions) do
+        for _,condid in ipairs(self:GetConditions()) do
             if condid == effectInfo.condition then
                 return true
             end
         end
 
-        return #self.conditions == 0
+        return #self:GetConditions() == 0
     else
         return effect.ongoingEffectid == self.ongoingEffect
     end
@@ -877,7 +884,7 @@ function ActivatedAbilityPurgeEffectsBehavior:CollectPurgeItems(targetToken, lim
         local conditionFound = false
 
         for key, conditionInfo in pairs(targetCreature.inflictedConditions) do
-            if #self.conditions == 0 or table.contains(self.conditions, key) then
+            if #self:GetConditions() == 0 or table.contains(self:GetConditions(), key) then
                 local passFilter = false
                 for _, durationEntry in ipairs(durationTable) do
                     if durationEntry == "all" or string.lower(durationEntry) == string.lower(conditionInfo.duration or "") then
@@ -1011,7 +1018,7 @@ function ActivatedAbilityPurgeEffectsBehavior:CollectPurgeItems(targetToken, lim
         if targetCreature:has_key("inflictedConditions") then
             for key, conditionInfo in pairs(targetCreature.inflictedConditions) do
                 if not coveredConditions[key] then
-                    if #self.conditions == 0 or table.contains(self.conditions, key) then
+                    if #self:GetConditions() == 0 or table.contains(self:GetConditions(), key) then
                         local passFilter = false
                         for _, durationEntry in ipairs(durationTable) do
                             if durationEntry == "all" or string.lower(durationEntry) == string.lower(conditionInfo.duration or "") then
@@ -1730,15 +1737,15 @@ function ActivatedAbilityPurgeEffectsBehavior:ShowReplaceDialog(targetDataList, 
     end
 
     -- Build the ordered list of conditions available as replacements.
-    -- Uses self.conditions when set, or all conditions when the list is empty.
+    -- Uses the purge's conditions when set, or all conditions when the list is empty.
     local conditionsTable = dmhub.GetTable(CharacterCondition.tableName) or {}
     local replaceOptions = {}
-    if #self.conditions == 0 then
+    if #self:GetConditions() == 0 then
         for k, v in unhidden_pairs(conditionsTable) do
             replaceOptions[#replaceOptions+1] = {id = k, text = v.name}
         end
     else
-        for _, condId in ipairs(self.conditions) do
+        for _, condId in ipairs(self:GetConditions()) do
             local v = conditionsTable[condId]
             if v ~= nil then
                 replaceOptions[#replaceOptions+1] = {id = condId, text = v.name}

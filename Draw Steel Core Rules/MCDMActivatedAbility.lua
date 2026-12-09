@@ -6261,6 +6261,10 @@ function ActivatedAbility.RegisterProperty(args)
         desc = args.description,
         examples = { "Ability has '" .. args.name .. "'" },
         calculate = function(c)
+            --HasProperty, so a type can grant a property by default (MaliceAbility: Remain Hidden).
+            if c.HasProperty ~= nil then
+                return c:HasProperty(args.id)
+            end
             local properties = c:try_get("properties")
             if properties == nil then
                 return false

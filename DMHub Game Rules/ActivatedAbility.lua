@@ -4062,11 +4062,15 @@ end
 
 --- True while an action deferred by RunWhenCastsComplete on behalf of this
 --- creature (an accepted trigger whose cast has not started yet) is still queued.
+--- ignoreCo skips actions that are themselves waiting for that coroutine, so a
+--- cast can wait on the creature's queued triggers without waiting on itself.
 --- @param token CharacterToken
+--- @param ignoreCo? thread
 --- @return boolean
-function ActivatedAbility.HasDeferredCastFor(token)
+function ActivatedAbility.HasDeferredCastFor(token, ignoreCo)
     for _,entry in ipairs(g_deferredCastCompleteActions) do
-        if entry.casterid ~= nil and entry.casterid == token.charid then
+        if entry.casterid ~= nil and entry.casterid == token.charid
+            and (ignoreCo == nil or not entry.casts[ignoreCo]) then
             return true
         end
     end

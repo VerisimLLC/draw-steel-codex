@@ -281,9 +281,14 @@ function ActivatedAbilityRemoveCreatureBehavior:Cast(ability, casterToken, targe
             local startTime = dmhub.Time()
 
             if minion then
+                --Also wait for the minion's own triggers still queued behind other casts
+                --(Necrotic Rupture on 0 Stamina while a hero's roll is open): a trigger
+                --whose creature is gone by the time it runs is silently dropped.
+                local selfCo = coroutine.running()
                 while dmhub.Time() < startTime + 120
                     and target.token.valid and target.token.properties ~= nil
-                    and ActivatedAbility.TokenHasOtherActiveCasts(target.token) do
+                    and (ActivatedAbility.TokenHasOtherActiveCasts(target.token)
+                        or ActivatedAbility.HasDeferredCastFor(target.token, selfCo)) do
                     coroutine.yield(0.1)
                 end
             else
@@ -295,7 +300,9 @@ function ActivatedAbilityRemoveCreatureBehavior:Cast(ability, casterToken, targe
                 --target's triggers: that one waits on a Recovery on Death queued behind
                 --this cast, so the two deadlocked until the 30s stall watchdog fired.
                 local ignored = {reaping = true, [ActivatedAbility.AWAITING_TRIGGERS_ACTIVITY] = true}
-                while dmhub.Time() < startTime + 120 and ActivatedAbility.CountActiveCasts(ignored) > 0 do
+                local selfCo = coroutine.running()
+                while dmhub.Time() < startTime + 120 and (ActivatedAbility.CountActiveCasts(ignored) > 0
+                    or (target.token.valid and ActivatedAbility.HasDeferredCastFor(target.token, selfCo))) do
                     coroutine.yield(0.1)
                 end
 

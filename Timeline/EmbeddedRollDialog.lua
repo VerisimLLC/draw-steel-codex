@@ -1209,8 +1209,8 @@ function GameHud.CreateEmbeddedRollDialog()
     --- @type nil|EmbeddedRollMultiTarget[]
     local m_multitargets = nil
     local m_CalculateMultiTargets = nil
-    --When this dialog first saw each trigger row switched on, as a count, keyed by the row.
-    --Triggers apply to the roll in this order (RecalculateMultiTargets).
+    --The order this dialog first saw each trigger row switched on (1, 2, 3...), keyed by the
+    --row. Triggers apply to the roll in that order, so a later one sees what an earlier one did.
     --- @type table<table, integer>
     local m_triggerUseOrder = {}
     local m_triggerUseCount = 0
@@ -1781,19 +1781,10 @@ function GameHud.CreateEmbeddedRollDialog()
             end
         end
 
-        --Modifiers with the same lateness keep their list order (table.sort alone may swap
-        --them), so triggers apply in the order they were used.
-        local position = {}
-        for i, entry in ipairs(enabledModifiers) do
-            position[entry] = i
-        end
-        table.sort(enabledModifiers, function(a, b)
-            local latenessA = a.modifier:ApplyToRollLateness(a)
-            local latenessB = b.modifier:ApplyToRollLateness(b)
-            if latenessA ~= latenessB then
-                return latenessA < latenessB
-            end
-            return position[a] < position[b]
+        --Modifiers with the same lateness keep their list order, so triggers apply in the
+        --order they were used.
+        table.stable_sort(enabledModifiers, function(first, second)
+            return first.modifier:ApplyToRollLateness(first) < second.modifier:ApplyToRollLateness(second)
         end)
 
         return enabledModifiers
@@ -6653,7 +6644,7 @@ function GameHud.CreateEmbeddedRollDialog()
                     m_triggerUseOrder[trigger] = nil
                 end
             end
-            table.sort(triggers, function(a, b) return m_triggerUseOrder[a] < m_triggerUseOrder[b] end)
+            table.sort(triggers, function(first, second) return m_triggerUseOrder[first] < m_triggerUseOrder[second] end)
 
             for j, trigger in ipairs(triggers) do
                 if trigger.triggered then

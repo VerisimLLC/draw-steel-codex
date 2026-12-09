@@ -595,8 +595,8 @@ local function TurnFinalResult(roll, word, becomes)
     if left <= 0 then
         return nil
     end
-    --The roll is rewritten as its final result. The other side was used up cancelling, so it
-    --goes to 0; left in, it would count again next to an extra bane (Turnabout's Drama option).
+    --The other side was used up cancelling, so it goes to 0. Left in, it would count again:
+    --Edge becomes Bane on three edges and a bane would give a double bane, not a bane.
     roll = SetEdgesOrBanes(roll, other, 0)
     if left == 2 then
         return SetEdgesOrBanes(roll, word, 1)
@@ -1681,7 +1681,7 @@ CharacterModifier.TypeInfo.power = {
             lateness = modType.lateness or 0
         end
         --An additional-cost option applies its base modifier first (Turnabout is Fair Play+
-        --adds a bane after Edge becomes Bane), so it waits until the base's turn.
+        --adds a bane after Edge becomes Bane), so it is never sorted earlier than its base.
         local baseModifier = self:try_get("baseModifier") --[[@as CharacterModifier|nil]]
         if baseModifier ~= nil and not self:try_get("overrideBase", false) then
             lateness = math.max(lateness, baseModifier:ApplyToRollLateness())

@@ -249,6 +249,10 @@ BuiltinGoblinScriptFunctions = {
         if toka == nil or tokb == nil then
             return 1
         end
+        --Seismic Step / Seismic Sense: no line of effect needed to a target on the ground.
+        if RuleUtils ~= nil and RuleUtils.IgnoresLineOfEffectTo(toka, tokb) then
+            return 1
+        end
         local pierceWalls = (toka.properties ~= nil) and toka.properties:GetPierceWalls() or 0
         local coverInfo = dmhub.GetCoverInfo(toka, tokb, pierceWalls)
         if coverInfo == nil then

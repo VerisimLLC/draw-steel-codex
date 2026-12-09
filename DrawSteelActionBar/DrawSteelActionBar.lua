@@ -10230,7 +10230,9 @@ function DrawSteelActionBar.LineOfEffectFailReason(sourceToken, targetToken, ori
     originToken = originToken or sourceToken
 
     local pierceWalls = originToken.properties:GetPierceWalls()
-    if originToken:GetLineOfSight(targetToken, pierceWalls) == 0 then
+    --Seismic Step / Seismic Sense: no line of effect needed to a target on the ground.
+    local needsLineOfEffect = not RuleUtils.IgnoresLineOfEffectTo(originToken, targetToken)
+    if needsLineOfEffect and originToken:GetLineOfSight(targetToken, pierceWalls) == 0 then
         local coverInfo = dmhub.GetCoverInfo(originToken, targetToken, pierceWalls)
         return DrawSteelActionBar.NoLineOfEffectText(coverInfo ~= nil and coverInfo.description or nil)
     end

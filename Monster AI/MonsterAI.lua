@@ -7281,7 +7281,8 @@ function MonsterAI:FindValidTargetsOfStrike(token, ability, loc, range)
                 local los = sightFromLoc[enemy.charid]
                 if los == nil then
                     local losProf = ProfBegin("engine: GetLineOfSight")
-                    los = token:GetLineOfSight(enemy, token.properties:GetPierceWalls())
+                    --Seismic Step / Seismic Sense: no line of effect needed to a target on the ground.
+                    los = RuleUtils.IgnoresLineOfEffectTo(token, enemy) and 1 or token:GetLineOfSight(enemy, token.properties:GetPierceWalls())
                     ProfEnd(losProf)
                     sightFromLoc[enemy.charid] = los
                 else
@@ -7803,7 +7804,7 @@ function MonsterAI:ExecuteSquadStrike(ability)
         else
             distance = MonsterAI.TargetDistance(memberToken, targetToken)
             range = plan.ability:GetRange(memberToken.properties)
-            lineOfSight = memberToken:GetLineOfSight(targetToken, memberToken.properties:GetPierceWalls())
+            lineOfSight = RuleUtils.IgnoresLineOfEffectTo(memberToken, targetToken) and 1 or memberToken:GetLineOfSight(targetToken, memberToken.properties:GetPierceWalls())
             if distance > range then
                 rejectionReason = "target is out of range after movement"
             elseif lineOfSight <= 0 then
@@ -12896,7 +12897,7 @@ function MonsterAI:StrikePairIsLegal(ability, actor, target, symbols)
     local range = ability:GetRange(actor.properties, symbols)
     return MonsterAI.TargetDistance(ability:GetRangeSource(actor), target) <= range
         and ability:TargetPassesFilter(actor, target, symbols or {})
-        and actor:GetLineOfSight(target, actor.properties:GetPierceWalls()) > 0
+        and (RuleUtils.IgnoresLineOfEffectTo(actor, target) or actor:GetLineOfSight(target, actor.properties:GetPierceWalls()) > 0)
 end
 
 --The most channel steps the AI considers for one ability; each costs a

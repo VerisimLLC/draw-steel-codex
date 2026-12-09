@@ -1771,7 +1771,9 @@ function ActivatedAbility:TargetPassesFilter(casterToken, targetToken, symbols, 
         end
     end
 
-    if self.targetType == "all" and sightToken.floorIndex == targetToken.floorIndex and sightToken:GetLineOfSight(targetToken, casterToken.properties:GetPierceWalls()) <= 0 then
+    --Seismic Step / Seismic Sense: no line of effect needed to a target on the ground.
+    if self.targetType == "all" and sightToken.floorIndex == targetToken.floorIndex and sightToken:GetLineOfSight(targetToken, casterToken.properties:GetPierceWalls()) <= 0
+        and not RuleUtils.IgnoresLineOfEffectTo(casterToken, targetToken) then
         --A sight-blocking object (a boulder, a solid block) hides its own square, so the engine reports no
         --sight to it. It still counts as reached if the line to one of its squares is stopped only at that
         --square's own edge (within 1 tile of its centre), not by something further out such as a wall.

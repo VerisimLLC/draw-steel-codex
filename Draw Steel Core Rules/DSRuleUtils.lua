@@ -556,9 +556,45 @@ RuleUtils = {
             return false
         end
 
+        --Seismic Step / Seismic Sense: no line of effect needed to a target on the ground.
+        if RuleUtils.IgnoresLineOfEffectTo(toka, tokb) then
+            return true
+        end
+
         local pierceWalls = (toka.properties ~= nil) and toka.properties:GetPierceWalls() or 0
         local coverInfo = dmhub.GetCoverInfo(toka, tokb, pierceWalls)
         return coverInfo == nil or coverInfo.coverModifier < 1
+    end,
+
+    --- True when tok is touching the ground: not flying, and no higher than the ground
+    --- (or terrain top) under it. A creature in the air, climbing up a wall or riding
+    --- a mount is not touching the ground.
+    --- @param tok CharacterToken
+    --- @return boolean
+    TouchingGround = function(tok)
+        if tok == nil or not tok.valid or tok.loc == nil then return false end
+        local flying = false
+        if tok.properties ~= nil and not tok.isObject then
+            pcall(function() flying = tok.properties:IsFlying() end)
+        end
+        if flying then return false end
+        local ground = tok.loc.withGroundAltitude
+        if ground == nil or ground.altitude == nil then return true end
+        return tok.altitude <= ground.altitude
+    end,
+
+    --- True when sourceToken doesn't need line of effect to targetToken: it has the
+    --- "Ignore Line Of Effect To Grounded" attribute (Seismic Step, Seismic Sense) and
+    --- the target is touching the ground.
+    --- @param sourceToken CharacterToken
+    --- @param targetToken CharacterToken
+    --- @return boolean
+    IgnoresLineOfEffectTo = function(sourceToken, targetToken)
+        if sourceToken == nil or targetToken == nil or sourceToken.properties == nil then return false end
+        local value = 0
+        pcall(function() value = sourceToken.properties:CalculateNamedCustomAttribute("Ignore Line Of Effect To Grounded") end)
+        if (value or 0) <= 0 then return false end
+        return RuleUtils.TouchingGround(targetToken)
     end,
 
     --- True when `viewerToken` can see `targetToken` through its hiding because the target is
@@ -962,56 +998,134 @@ GameSystem.RegisterGoblinScriptField{
     end,
 }
 
---Per-square answers for "Cover From Any Enemy" below. The move picker runs the
---filter for every square in range on each refresh, and each answer raycasts
---from every enemy, so answers are kept for half a second.
+--Cover and concealment at a SQUARE, for square filters: "move only to a square
+--where you'd have cover" (At'ot's Sundown Shot), "teleport to a space that has
+--cover or concealment" (The Wode Protects Us). They are measured for the creature
+--using the ability, which a square filter stamps on the Loc as _tmp_casterid.
+--Cover asks each relevant enemy for line of effect to the square. The engine call
+--places the ENEMY's footprint there, so for a mover of another size it is an
+--approximation. (ExecuteWithTheoreticalLoc can't be used: the cover raycast still
+--starts from where the token really stands.) The move picker runs the filter for
+--every square in range on each refresh, so answers are kept for half a second.
 local g_locCoverCache = {}
 local g_locCoverCacheTime = -1
 
---"Move only to a square where you'd have cover" (At'ot's Sundown Shot): put
---"target.Cover From Any Enemy" in a Move/Shift invoke's target filter. The
---creature using the ability is placed on the square in theory and the creature
---Cover From Any Enemy test is run there.
+--- The token a square filter is placing, or nil.
+--- @param c Loc
+--- @return CharacterToken|nil
+local function LocMoverToken(c)
+    local casterid = rawget(c, "_tmp_casterid")
+    if casterid == nil then
+        return nil
+    end
+    local tok = dmhub.GetTokenById(casterid)
+    if tok == nil or not tok.valid or tok.properties == nil then
+        return nil
+    end
+    return tok
+end
+
+--- {all, any}: whether every / at least one relevant enemy of the mover would have
+--- the mover in cover at this square. With no enemies, all is true and any false.
+--- The Has Cover attribute counts as cover from everyone, as it does for the
+--- creature's own Cover From Any Enemy.
+--- @param c Loc
+--- @return {all: boolean, any: boolean}
+local function LocCoverFromEnemies(c)
+    local engineLoc = rawget(c, "_tmp_loc")
+    local mover = LocMoverToken(c)
+    if engineLoc == nil or mover == nil then
+        return { all = false, any = false }
+    end
+
+    local now = dmhub.Time()
+    if now - g_locCoverCacheTime > 0.5 then
+        g_locCoverCache = {}
+        g_locCoverCacheTime = now
+    end
+    local key = mover.charid .. ":" .. engineLoc.str
+    local cached = g_locCoverCache[key]
+    if cached ~= nil then
+        return cached
+    end
+
+    local props = mover.properties
+    local result = { all = true, any = false }
+    if (props:CalculateNamedCustomAttribute("Has Cover") or 0) > 0 then
+        result.any = true
+    else
+        --A flier may be placed in the air; everyone else stands on the ground there.
+        local space = engineLoc
+        local flying = false
+        pcall(function() flying = props:IsFlying() end)
+        if not flying then
+            space = engineLoc.withGroundAltitude
+        end
+        for _,enemyTok in ipairs(props:GetRelevantEnemyTokens()) do
+            local pierce = 0
+            if enemyTok.properties ~= nil then
+                pierce = enemyTok.properties:GetPierceWalls()
+            end
+            --1 = clear; 0.5, 0.25 and 0 all leave the square in cover from this enemy.
+            if enemyTok:GetLineOfSightToSpace(space, pierce) < 1 then
+                result.any = true
+            else
+                result.all = false
+            end
+        end
+    end
+
+    g_locCoverCache[key] = result
+    return result
+end
+
 GameSystem.RegisterGoblinScriptField{
     target = Loc,
     name = "Cover From Any Enemy",
     type = "boolean",
     desc = "True if the creature using the ability would have cover from at least one enemy while standing on this location (or has the Has Cover attribute). False when there is no such creature.",
-    seealso = {"LineOfEffect"},
+    seealso = {"LineOfEffect", "Cover From All Enemies", "Concealed"},
     examples = {"target.Cover From Any Enemy"},
     calculate = function(c)
+        return LocCoverFromEnemies(c).any
+    end,
+}
+
+GameSystem.RegisterGoblinScriptField{
+    target = Loc,
+    name = "Cover From All Enemies",
+    type = "boolean",
+    desc = "True if the creature using the ability would have cover from every enemy while standing on this location (or has the Has Cover attribute). True when there are no enemies.",
+    seealso = {"Cover From Any Enemy", "Concealed"},
+    examples = {"target.Concealed or target.Cover From All Enemies"},
+    calculate = function(c)
+        return LocCoverFromEnemies(c).all
+    end,
+}
+
+GameSystem.RegisterGoblinScriptField{
+    target = Loc,
+    name = "Concealed",
+    type = "boolean",
+    desc = "True if this location grants concealment (concealing terrain, or a zone or aura that conceals). In a square filter it checks every square the creature's body would fill there.",
+    seealso = {"Cover From Any Enemy", "Cover From All Enemies"},
+    examples = {"target.Concealed or target.Cover From Any Enemy"},
+    calculate = function(c)
         local engineLoc = rawget(c, "_tmp_loc")
-        local casterid = rawget(c, "_tmp_casterid")
-        if engineLoc == nil or casterid == nil then
+        if engineLoc == nil then
             return false
         end
-        local caster = dmhub.GetTokenById(casterid)
-        if caster == nil or not caster.valid or caster.properties == nil then
-            return false
+        local locs = { engineLoc }
+        local mover = LocMoverToken(c)
+        if mover ~= nil then
+            locs = mover:LocsOccupyingWhenAt(engineLoc) or locs
         end
-
-        local now = dmhub.Time()
-        if now - g_locCoverCacheTime > 0.5 then
-            g_locCoverCache = {}
-            g_locCoverCacheTime = now
+        for _,l in ipairs(locs) do
+            local rules = dmhub.GetTileRulesAtLoc(l)
+            if rules == nil or not rules.concealment then
+                return false
+            end
         end
-        local key = string.format("%s:%d:%d:%s", casterid, engineLoc.x, engineLoc.y, tostring(engineLoc.floor))
-        local cached = g_locCoverCache[key]
-        if cached ~= nil then
-            return cached
-        end
-
-        --The cover result is cached on the creature; keep the real square's answer.
-        local props = caster.properties
-        local savedCache = props:try_get("_tmp_coverFromEnemies")
-        local result = false
-        caster:ExecuteWithTheoreticalLoc(engineLoc, function()
-            local ok, cover = pcall(function() return props:CalculateCoverFromEnemies(true) end)
-            result = ok and cover ~= nil and cover.any == true
-        end)
-        props._tmp_coverFromEnemies = savedCache
-
-        g_locCoverCache[key] = result
-        return result
+        return true
     end,
 }

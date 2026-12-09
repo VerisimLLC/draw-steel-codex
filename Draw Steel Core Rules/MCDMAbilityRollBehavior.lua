@@ -829,6 +829,148 @@ function RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
         conditional.cost, conditional.discountedCost, table.concat(phrases, " or "))
 end
 
+--Discount requirements a trigger's edge can meet, with the most banes the roll may have for
+--that edge to count: two or more banes rule out an edge, and any bane a double edge.
+local g_edgeRequirements = { edge = 1, doubleedge = 0 }
+local g_edgeModTypes = { edge = true, double_edge = true, bane_edge = true, bane_double_edge = true }
+--Trigger effects that turn a bane into an edge, so the roll's banes don't stop them.
+local g_baneTurningModTypes = { bane_edge = true, bane_double_edge = true }
+
+--- True when the discount waits for an edge and a friendly power roll trigger offered on
+--- this roll could give one (e.g. the Conduit's Word of Guidance). Those triggers are only
+--- offered once the dice are thrown, so a roll held before the throw could never get it.
+--- The second value is the most banes a target's roll can have for that edge to still
+--- count (see CharacterModifier:CheckRollRequirement): 1 for "an edge", 0 for "a double
+--- edge". It is nil when a trigger turns banes into edges, as banes don't stop that one.
+--- @param multitargets table[] the roll's target rows, with the triggers TriggerModsPowerRoll found
+--- @param conditional {requirements: string[], guids: string[]} GetCost's conditionalDiscount
+--- @return boolean couldHelp
+--- @return integer|nil maxBanes
+function RollUtils.TriggerCouldGiveDiscountEdge(multitargets, conditional)
+    local maxBanes = nil
+    for _,requirement in ipairs(conditional.requirements or {}) do
+        local allowed = g_edgeRequirements[requirement]
+        if allowed ~= nil and (maxBanes == nil or allowed > maxBanes) then
+            maxBanes = allowed
+        end
+    end
+    --A trigger can only help a discount that needs an edge, and the hold ends only once one
+    --of the discount's own modifiers (guids) is on the roll. With none listed, waiting for a
+    --trigger can't help.
+    if maxBanes == nil or #(conditional.guids or {}) == 0 then
+        return false, nil
+    end
+    local couldHelp = false
+    for _,target in ipairs(multitargets or {}) do
+        for _,row in ipairs(target.triggers or {}) do
+            local effect = row.modifier ~= nil and row.modifier:try_get("powerRollModifier") or nil
+            --A trigger that needs something on the roll first (Turnabout is Fair Play needs a
+            --bane) can't be judged before the throw, so it doesn't count.
+            if not row.hostile and effect ~= nil and effect:try_get("rollRequirement", "none") == "none" then
+                --The trigger's own effect, and the options its owner can pay for now. The roll
+                --card hides an option the owner can't afford (Focus Fire!'s edge costs 1 Essence).
+                local powerMods = { effect }
+                local owner = dmhub.GetTokenById(row.charid)
+                if owner ~= nil and owner.valid and owner.properties ~= nil then
+                    for _,option in ipairs(owner.properties:GetAdditionalCostModifiersForPowerTableTrigger(row.modifier)) do
+                        local _, affordable = owner.properties:GetTriggerOptionCost(option)
+                        if affordable then
+                            powerMods[#powerMods+1] = option
+                        end
+                    end
+                end
+                for _,powerMod in ipairs(powerMods) do
+                    local modtype = powerMod:try_get("modtype", "none")
+                    if g_edgeModTypes[modtype] then
+                        couldHelp = true
+                        if g_baneTurningModTypes[modtype] then
+                            return true, nil
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return couldHelp, couldHelp and maxBanes or nil
+end
+
+--- @class creature
+--- @field keptPowerRollDice? {turnid: string, dice: {numFaces: integer, result: integer}[]} Dice this creature threw and then cancelled under "Strictly Enforce Rolls"; its next power roll this turn lands on them. See RollUtils.KeepThrownDice.
+
+--The turn kept dice belong to: the turn in progress, whoever is taking it. Between turns
+--they belong to that gap, which ends when the next turn starts. Out of combat this is nil
+--and no dice are kept: a cancelled roll there can simply be made again.
+--- @return string|nil
+local function KeptDiceTurn()
+    local queue = dmhub.initiativeQueue
+    if queue == nil or queue.hidden then
+        return nil
+    end
+    local turnid = queue:GetTurnId()
+    if turnid ~= nil then
+        return turnid
+    end
+    --turnNumber counts the turns started this combat, so each gap between turns differs.
+    return string.format("%s-%s-%s-between", tostring(queue.guid), tostring(queue.round), tostring(queue.turnNumber))
+end
+
+--- Keeps the dice of a roll that was thrown and then cancelled (a roll held for its cost
+--- discount), so the caster's next power roll this turn lands on them. Under "Strictly
+--- Enforce Rolls" a roll's result stands: cancelling must not buy a fresh roll. Stored on
+--- the creature, so it is synced and survives a reload.
+--- @param casterToken CharacterToken
+--- @param rollInfo ChatMessageDiceRollInfoLua the thrown roll
+--- @param turnid string|nil KeptDiceTurn when the dice were thrown, so a card left open into the next turn doesn't carry them there. Nil (out of combat) keeps nothing.
+function RollUtils.KeepThrownDice(casterToken, rollInfo, turnid)
+    if turnid == nil then
+        return
+    end
+    local dice = {}
+    for _,die in ipairs(rollInfo.rolls or {}) do
+        if die.numFaces ~= nil and die.result ~= nil then
+            dice[#dice+1] = {numFaces = die.numFaces, result = die.result}
+        end
+    end
+    if #dice == 0 then
+        return
+    end
+    casterToken:ModifyProperties{
+        description = "Keep cancelled dice",
+        --Not undoable: undoing it would hand back the fresh roll it exists to prevent.
+        undoable = false,
+        execute = function()
+            casterToken.properties.keptPowerRollDice = {turnid = turnid, dice = dice}
+        end,
+    }
+end
+
+--- The dice the caster's next power roll must land on (see RollUtils.KeepThrownDice), or
+--- nil when none were kept this turn.
+--- @param casterToken CharacterToken
+--- @return nil|{numFaces: integer, result: integer}[]
+function RollUtils.KeptDice(casterToken)
+    local kept = casterToken.properties:try_get("keptPowerRollDice")
+    if kept == nil or kept.turnid ~= KeptDiceTurn() then
+        return nil
+    end
+    return DeepCopy(kept.dice)
+end
+
+--- Forgets the kept dice, if any: the caster's next throw uses them up.
+--- @param casterToken CharacterToken
+function RollUtils.ClearKeptDice(casterToken)
+    if casterToken.properties:try_get("keptPowerRollDice") == nil then
+        return
+    end
+    casterToken:ModifyProperties{
+        description = "Use kept dice",
+        undoable = false,
+        execute = function()
+            casterToken.properties.keptPowerRollDice = nil
+        end,
+    }
+end
+
 -- Local alias so existing call sites in this file keep working.
 local DiceResultToTier = RollUtils.DiceResultToTier
 
@@ -2457,11 +2599,30 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
         return
     end
 
+    --Dice the caster threw and cancelled earlier this turn (keepThrownDice below): this roll
+    --lands on them. Read once the card is ours, after any roll queued ahead has used them up.
+    --A hazard roll made in the caster's name neither uses nor clears them.
+    local keptDice = nil
+    if followUpDice == nil and replayDice == nil and not environmentRoll then
+        keptDice = RollUtils.KeptDice(casterToken)
+    end
+    --The turn the dice were thrown in (nil out of combat), set at the throw, for keepThrownDice.
+    local thrownTurnId = nil
+
+    local rollLabel = ": Power Roll"
+    if followUpDice ~= nil then
+        rollLabel = ": Power Roll (same dice)"
+    elseif keptDice ~= nil then
+        rollLabel = ": Power Roll (kept dice)"
+    end
+
     --The caster can only afford this cast if a roll modifier's discount (e.g. an edge)
-    --applies. Under strict resources the roll card holds the roll, offering Cancel
-    --instead, until it does. Otherwise it shows the same explanation as a warning and
-    --lets them roll; without the discount the full cost is charged (CommitToPayingPowerRoll).
+    --applies. Under strict resources the roll card offers Cancel instead of Roll Dice (or,
+    --when an ally's trigger could still add the edge, instead of Accept Result) until it does.
+    --Otherwise it warns and lets them roll; without the discount the full cost is charged.
     local requireCostDiscount = nil
+    local requireCostDiscountAfterRoll = nil
+    local requireCostDiscountMaxBanes = nil
     local costDiscountWarning = nil
     local requireCostDiscountGuids = nil
     if not options.pay and followUpDice == nil then
@@ -2471,7 +2632,15 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
         if conditional ~= nil then
             local explanation = RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
             if StrictActionEconomyEnforced() then
-                requireCostDiscount = explanation
+                local couldHelp, maxBanes = RollUtils.TriggerCouldGiveDiscountEdge(multitargets, conditional)
+                if couldHelp then
+                    --An ally's triggered action could give the edge once the dice are thrown,
+                    --so the roll goes ahead and Accept Result is held instead.
+                    requireCostDiscountAfterRoll = explanation
+                    requireCostDiscountMaxBanes = maxBanes
+                else
+                    requireCostDiscount = explanation
+                end
             else
                 costDiscountWarning = explanation
             end
@@ -2481,16 +2650,26 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
 
     rollKey = dialog.data.ShowDialog{
         requireCostDiscount = requireCostDiscount,
+        requireCostDiscountAfterRoll = requireCostDiscountAfterRoll,
+        --With more banes than this on every target, a trigger's edge can't give the
+        --discount, so the card holds the roll before the throw after all.
+        requireCostDiscountMaxBanes = requireCostDiscountMaxBanes,
+        --The roll card calls this when a held roll is cancelled after its throw under
+        --"Strictly Enforce Rolls": in combat the dice stand for the caster's next power roll
+        --this turn. It is only called after the throw, so thrownTurnId is set by then.
+        keepThrownDice = function(thrownRoll)
+            RollUtils.KeepThrownDice(casterToken, thrownRoll, thrownTurnId)
+        end,
         costDiscountWarning = costDiscountWarning,
         --Only these modifiers release the hold or clear the warning: another cost change
         --the roll used (Hexed by the Jade Hand's +2) must not let an unaffordable cast roll.
         requireCostDiscountGuids = requireCostDiscountGuids,
-        description = ability.name .. cond(followUpDice ~= nil, ": Power Roll (same dice)", ": Power Roll"),
+        description = ability.name .. rollLabel,
         title = ability.name,
         type = "ability_power_roll",
         ability = ability,
         roll = roll,
-        forcedDice = followUpDice or replayDice,
+        forcedDice = followUpDice or replayDice or keptDice,
         --Only set autoroll when forcing -- the dialog's autoroll branch treats
         --any non-nil value (including false) as a table-with-.id and crashes.
         --A Double Strike's second strike reuses dice already rolled, so it rolls itself,
@@ -2554,6 +2733,14 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
                     rollid = dialog.data.rollid
                 end
                 fn(ability, casterToken, targets, rollInfo, rollid)
+            end
+
+            --Any throw by the caster uses up kept dice, even one that didn't land on them.
+            --Turn Rewind restores them with the creature, so the replayed throw must clear
+            --them again.
+            if not environmentRoll then
+                thrownTurnId = KeptDiceTurn()
+                RollUtils.ClearKeptDice(casterToken)
             end
 
             --Turn Rewind: the dice are thrown, so this is a roll point. Re-rolls are not.

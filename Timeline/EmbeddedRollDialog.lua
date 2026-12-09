@@ -444,6 +444,10 @@ local g_rollOptionsPlayer = {
 
 local g_boonsLabels = { "BANE", "BANE", "X", "EDGE", "EDGE" }
 
+--Accept Result's label. A roll held for a cost discount renames the button Cancel and
+--puts this back once the hold ends.
+local g_acceptResultText = "Accept Result"
+
 --------------------------------------------------------------------------------
 -- Spoiler support for power roll modifiers.
 --
@@ -1638,8 +1642,37 @@ function GameHud.CreateEmbeddedRollDialog()
 
     --Holds a roll whose cast the caster can only pay with a conditional discount
     --(options.requireCostDiscount), or warns about it when not bound by strict resources
-    --(options.costDiscountWarning). Its functions are set once the roll button exists.
-    local m_costGate = { blocked = false, warning = false, shown = false, lastDisallowed = nil, Recompute = nil, Show = nil, DiscountUsed = nil }
+    --(options.costDiscountWarning). With options.requireCostDiscountAfterRoll the dice
+    --may be thrown, so an ally's trigger can give the edge, and Accept Result is held
+    --instead (acceptHeld). Its functions are set once the roll button exists.
+    local m_costGate = {
+        blocked = false,      --held before the throw: Roll Dice reads Cancel
+        warning = false,      --the explanation shows as a warning and Roll Dice stays
+        shown = false,        --the hold or warning is on screen
+        acceptHeld = false,   --thrown without the discount: Accept Result cancels instead
+        acceptShown = false,  --Accept Result is on screen as Cancel
+        cancelled = false,    --the held Accept has already cancelled this cast
+        fewestBanes = nil,    --the fewest banes on any target, for options.requireCostDiscountMaxBanes
+        lastDisallowed = nil, --the roll-disabled message, shown in place of the warning
+        Recompute = nil,
+        Show = nil,
+        DiscountUsed = nil,
+        CancelIfAcceptHeld = nil,
+    }
+
+    --True for a roll accepted the moment it lands, with no one pressing Accept: the Monster
+    --or Hero AI's rolls, a monster's roll requested while the Monster AI runs (aiRoll, see
+    --DSRequestRollsDialog), and a player's roll into the Dice Tower.
+    local function RollAcceptsItself()
+        if creature ~= nil and creature:IsAIControlled() then
+            return true
+        end
+        if m_options ~= nil and m_options.aiRoll then
+            return true
+        end
+        local dicetower = GetRollVisibility() == "dicetower" or (m_options ~= nil and m_options.dicetower == true)
+        return dicetower and not dmhub.isDM
+    end
 
     --The roller asked for "Roll all prompts" (see rollAllPromptsCheck): tell
     --the request listener so its remaining prompts for this request follow suit.
@@ -2629,7 +2662,8 @@ function GameHud.CreateEmbeddedRollDialog()
             dice = dialogState.dice,
             total = dialogState.total,
             canRoll = preparing and rollDiceButton ~= nil and not rollDiceButton:HasClass("hidden"),
-            canAccept = finished and m_acceptBound and proceedAfterRollButton ~= nil and not proceedAfterRollButton:HasClass("collapsed"),
+            --Off while a roll is held for its discount: Accept would cancel the cast (see ApplyPhoneInput).
+            canAccept = finished and m_acceptBound and not m_costGate.acceptHeld and proceedAfterRollButton ~= nil and not proceedAfterRollButton:HasClass("collapsed"),
             reroll = nil,
         }
         if finished and m_rerollGhost ~= nil and m_rerollGhost.visible and rollAgainButton ~= nil
@@ -2907,7 +2941,7 @@ function GameHud.CreateEmbeddedRollDialog()
                     enabled = m_rerollGhost.enabled,
                 }
             end
-            dialogState.pingButtons = { accept = { text = "Accept Result" }, reroll = reroll }
+            dialogState.pingButtons = { accept = { text = g_acceptResultText }, reroll = reroll }
         end
 
         PublishPhoneCard(dialogState)
@@ -3202,18 +3236,8 @@ function GameHud.CreateEmbeddedRollDialog()
                         local modifier = additionalModifiers[i]
                         panel:SetClass("collapsed", modifier == nil)
                         if modifier ~= nil then
-                            local costType = modifier:try_get("resourceCostType")
-                            local amount = ExecuteGoblinScript(modifier:try_get("resourceCostAmount", 1),
-                                creature:LookupSymbol {}, 0)
-                            local available, resourceName
-                            if costType == "cost" then
-                                available = tok.properties:GetHeroicOrMaliceResourcesAvailableToSpend()
-                                resourceName = tok.properties:GetHeroicResourceName()
-                            elseif costType == "epic" then
-                                available = tok.properties:GetEpicResources()
-                                resourceName = tok.properties:GetEpicResourceName()
-                            end
-                            if (costType ~= "cost" and costType ~= "epic") or amount > (available or 0) then
+                            local amount, affordable, resourceName = tok.properties:GetTriggerOptionCost(modifier)
+                            if not affordable then
                                 panel:SetClass("collapsed", true)
                             else
                                 panel.text = string.format("%d %s", amount, resourceName)
@@ -5965,7 +5989,7 @@ function GameHud.CreateEmbeddedRollDialog()
     }
 
     proceedAfterRollButton = gui.PrettyButton {
-        text = "Accept Result",
+        text = g_acceptResultText,
         classes = { "shownWhenPending", "hideWhenAI" },
         width = 140,
         height = 30,
@@ -6051,15 +6075,16 @@ function GameHud.CreateEmbeddedRollDialog()
             m_costGate.shown = true
             rollDiceButton.text = "Cancel"
             rollDiceButton:SetClass("hidden", false)
-            rollDisabledLabel.text = m_options.requireCostDiscount
+            rollDisabledLabel.text = m_options.requireCostDiscount or m_options.requireCostDiscountAfterRoll
             rollDisabledLabel:SetClass("collapsed-anim", false)
         elseif m_costGate.warning then
-            --Not bound by strict resources: Roll Dice stays, and the explanation shows as a
-            --warning. A roll-disabled message, if any, takes the label instead.
+            --Not bound by strict resources, or a trigger may still give the discount after the
+            --throw: Roll Dice stays, and the explanation shows as a warning. A roll-disabled
+            --message, if any, takes the label instead.
             m_costGate.shown = true
             rollDiceButton.text = "Roll Dice"
             rollDiceButton:SetClass("hidden", m_costGate.lastDisallowed ~= nil)
-            rollDisabledLabel.text = m_costGate.lastDisallowed or m_options.costDiscountWarning
+            rollDisabledLabel.text = m_costGate.lastDisallowed or m_options.costDiscountWarning or m_options.requireCostDiscountAfterRoll
             rollDisabledLabel:SetClass("collapsed-anim", false)
         elseif m_costGate.shown then
             m_costGate.shown = false
@@ -6069,6 +6094,24 @@ function GameHud.CreateEmbeddedRollDialog()
             if m_costGate.lastDisallowed ~= nil then
                 rollDisabledLabel.text = m_costGate.lastDisallowed
             end
+        end
+
+        --The dice are thrown but the roll still lacks the discount: Accept Result reads
+        --Cancel (its press cancels the cast unpaid) until a trigger gives it.
+        local wasHeld = m_costGate.acceptShown
+        if m_costGate.acceptHeld then
+            m_costGate.acceptShown = true
+            proceedAfterRollButton.text = "Cancel"
+            rollDisabledLabel.text = m_options.requireCostDiscountAfterRoll
+            rollDisabledLabel:SetClass("collapsed-anim", false)
+        elseif m_costGate.acceptShown then
+            m_costGate.acceptShown = false
+            proceedAfterRollButton.text = g_acceptResultText
+            rollDisabledLabel:SetClass("collapsed-anim", true)
+        end
+        --A phone player's Accept is off while the roll is held: tell the phone when that changes.
+        if wasHeld ~= m_costGate.acceptShown then
+            BroadcastDialogState()
         end
     end
 
@@ -6090,13 +6133,46 @@ function GameHud.CreateEmbeddedRollDialog()
     end
 
     --Decides whether the roll is held (or warned about), so it goes ahead freely exactly
-    --when the discount will be charged. Once the dice are thrown neither applies.
+    --when the discount will be charged. Once the dice are thrown only the held Accept
+    --(requireCostDiscountAfterRoll) can still apply.
     m_costGate.Recompute = function()
         local rolled = resultPanel:HasClass("rolling") or resultPanel:HasClass("finishedRolling")
-        local waiting = m_options ~= nil and not rolled and not m_costGate.DiscountUsed()
-        m_costGate.blocked = waiting and m_options.requireCostDiscount ~= nil
-        m_costGate.warning = waiting and not m_costGate.blocked and m_options.costDiscountWarning ~= nil
+        local discountMissing = m_options ~= nil and not m_costGate.DiscountUsed()
+        local waiting = discountMissing and not rolled
+        local afterRoll = m_options ~= nil and m_options.requireCostDiscountAfterRoll ~= nil
+        --A roll that accepts itself the moment it lands leaves no time for a trigger's edge,
+        --so it is held before the throw.
+        local acceptsItself = afterRoll and RollAcceptsItself()
+        --Two banes rule out an edge however many edges the roll has (a double edge is the
+        --most it can have). With too many banes on every target, a trigger's edge can't
+        --give the discount, so there is no point throwing the dice: hold the roll now.
+        local maxBanes = afterRoll and m_options.requireCostDiscountMaxBanes or nil
+        local edgeOutOfReach = maxBanes ~= nil and m_costGate.fewestBanes ~= nil and m_costGate.fewestBanes > maxBanes
+        m_costGate.blocked = waiting and (m_options.requireCostDiscount ~= nil or acceptsItself or edgeOutOfReach)
+        m_costGate.warning = waiting and not m_costGate.blocked and (m_options.costDiscountWarning ~= nil or afterRoll)
+        m_costGate.acceptHeld = discountMissing and rolled and afterRoll and not acceptsItself
         m_costGate.Show()
+    end
+
+    --Every press of Accept Result comes through here (the button, the phone's Accept, an
+    --automatic accept). While the roll is held for its discount, the press cancels the cast
+    --unpaid instead and returns true.
+    m_costGate.CancelIfAcceptHeld = function()
+        if not m_costGate.acceptHeld then
+            return false
+        end
+        --Cancel once: a second press before the card has closed must not cancel or keep the
+        --dice again, as the dialog may already belong to the next roll.
+        if not m_costGate.cancelled then
+            m_costGate.cancelled = true
+            --Under "Strictly Enforce Rolls" the thrown dice stand: in combat the caster's next
+            --power roll this turn lands on them, so cancelling can't buy a fresh roll.
+            if m_strictRolls and m_options.keepThrownDice ~= nil and m_rollInfo ~= nil then
+                m_options.keepThrownDice(m_rollInfo)
+            end
+            resultPanel.data.Cancel()
+        end
+        return true
     end
 
     --Cancel button removed: cancelling is now done via the close (X) button in
@@ -6173,14 +6249,19 @@ function GameHud.CreateEmbeddedRollDialog()
         elseif op == "roll" or op == "virtual" then
             if preparing and rollDiceButton ~= nil and not rollDiceButton:HasClass("hidden") then
                 SetPhoneView(false)
-                if op == "roll" then
-                    local forcedDice = PhoneRolls.ForcedDice(input.faces)
-                    if forcedDice == nil then
-                        return
+                --Dice the roll must land on (kept dice, a Double Strike's second strike, a Turn
+                --Rewind replay) stand: the phone's own dice don't replace them.
+                local presetDice = m_options.forcedDice ~= nil and not m_options.phoneRolled
+                if not presetDice then
+                    if op == "roll" then
+                        local forcedDice = PhoneRolls.ForcedDice(input.faces)
+                        if forcedDice == nil then
+                            return
+                        end
+                        m_options.forcedDice = forcedDice
+                    else
+                        m_options.forcedDice = nil
                     end
-                    m_options.forcedDice = forcedDice
-                else
-                    m_options.forcedDice = nil
                 end
                 m_options.phoneRolled = true
                 rollDiceButton:FireEvent("press")
@@ -6193,7 +6274,9 @@ function GameHud.CreateEmbeddedRollDialog()
                 m_phoneRerollDice = nil
             end
         elseif op == "accept" then
-            if finished and m_acceptBound and proceedAfterRollButton ~= nil and not proceedAfterRollButton:HasClass("collapsed") then
+            --While a roll is held for its discount this press would cancel the cast, and the
+            --phone's button can't say so: only the Cancel on the card does that.
+            if finished and m_acceptBound and not m_costGate.acceptHeld and proceedAfterRollButton ~= nil and not proceedAfterRollButton:HasClass("collapsed") then
                 proceedAfterRollButton:FireEvent("press")
             end
         elseif op == "target" then
@@ -6925,6 +7008,14 @@ function GameHud.CreateEmbeddedRollDialog()
             t.tokenid = target.token.charid
             t.token = nil
             rollProperties.multitargets[#rollProperties.multitargets + 1] = t
+        end
+
+        --Read before the targets' banes are made relative to the selected target below.
+        m_costGate.fewestBanes = nil
+        for _, target in ipairs(m_multitargets) do
+            if m_costGate.fewestBanes == nil or (target.banes or 0) < m_costGate.fewestBanes then
+                m_costGate.fewestBanes = target.banes or 0
+            end
         end
 
         --the 'index' refers to the 'main'/selected target which everything else is normalized against.
@@ -8456,6 +8547,13 @@ function GameHud.CreateEmbeddedRollDialog()
                 --RecalculateMultiTargets below decides them again for this roll.
                 m_costGate.blocked = false
                 m_costGate.warning = false
+                m_costGate.acceptHeld = false
+                m_costGate.cancelled = false
+                m_costGate.fewestBanes = nil
+                if m_costGate.acceptShown then
+                    m_costGate.acceptShown = false
+                    proceedAfterRollButton.text = g_acceptResultText
+                end
 
                 --This dialog is reused, so clear the last roll's lock. Only a noCancel roll
                 --starts with cancel withdrawn; strict rolls lock a cast's cancel separately,
@@ -8717,6 +8815,9 @@ function GameHud.CreateEmbeddedRollDialog()
 
 
                     proceedAfterRollButton.events.press = function()
+                        if m_costGate.CancelIfAcceptHeld() then
+                            return
+                        end
                         resultPanel:SetClass('hidden', true)
                         RelinquishPanel()
                         showingDialog = false
@@ -9638,6 +9739,9 @@ function GameHud.CreateEmbeddedRollDialog()
                         if showingDialog then
                             proceedAfterRollButton.events.press = function()
                                 print("AI:: PRESSED PROCEED AFTER ROLL")
+                                if m_costGate.CancelIfAcceptHeld() then
+                                    return
+                                end
                                 resultPanel:SetClass('hidden', true)
                                 RelinquishPanel()
 
@@ -9648,9 +9752,8 @@ function GameHud.CreateEmbeddedRollDialog()
                             BroadcastDialogState()
 
                             print("AI:: ROLL COMPLETE...")
-                            --aiRoll: a monster's roll requested while the Monster AI is
-                            --running (see DSRequestRollsDialog) proceeds on its own too.
-                            if (creature ~= nil and creature:IsAIControlled()) or (m_options ~= nil and m_options.aiRoll) or (dicetower and not dmhub.isDM) then
+                            --A roll nobody presses Accept on proceeds on its own.
+                            if RollAcceptsItself() then
                             print("AI:: ROLL PRESS PROCEED...")
                                 proceedAfterRollButton:FireEvent("press")
                             end
@@ -9730,9 +9833,10 @@ function GameHud.CreateEmbeddedRollDialog()
                 m_activeRollArgs.originalRoll = rollArgs.roll
 
                 -- Hook for external mods to intercept rolls. Not for dice the
-                -- phone already rolled: those are the roll.
+                -- phone already rolled, or dice the roll must land on (kept dice,
+                -- a Double Strike's second strike): those are the roll.
                 local hookResult = nil
-                if RollDialog.OnBeforeRoll and not m_options.phoneRolled then
+                if RollDialog.OnBeforeRoll and not m_options.phoneRolled and m_options.forcedDice == nil then
                     hookResult = RollDialog.OnBeforeRoll({
                         rollArgs = rollArgs,
                         roll = rollArgs.roll,

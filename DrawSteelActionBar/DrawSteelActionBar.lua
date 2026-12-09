@@ -11679,6 +11679,29 @@ function DrawSteelActionBar.IsTeleportPick()
     return ability:GetMovementType(g_token, g_currentSymbols) == "teleport"
 end
 
+--- True when the hovered/clicked square is beyond the ability's range for a direct
+--- space pick (emptyspace, emptyspacefriend, anyspace): e.g. a teleport destination or
+--- the pillar square of Ripples in the Earth. The engine shape does not enforce range,
+--- so without this any square on the map could be picked.
+--- @param loc nil|Loc
+--- @return boolean
+function DrawSteelActionBar.DirectSpaceOutOfRange(loc)
+    local ability = g_currentAbility
+    if loc == nil or ability == nil or g_token == nil then
+        return false
+    end
+    local targetType = ability.targetType
+    if targetType ~= "emptyspace" and targetType ~= "emptyspacefriend" and targetType ~= "anyspace" then
+        return false
+    end
+    --A casterLocOverride measures range from another square, which this check doesn't model.
+    if ability:try_get("targeting", "direct") ~= "direct" or ability:try_get("casterLocOverride") ~= nil then
+        return false
+    end
+    local range = ability:GetRange(g_token.properties, g_currentSymbols)
+    return ability:GetRangeSource(g_token):Distance(loc) > range
+end
+
 --- The loc a teleport or straight-move pick lands the mover on for the hovered loc.
 --- An odd-sized large creature is aimed by its centre square but anchored on its
 --- south-west square (a map click shifts the same way before casting); altitude is kept.
@@ -15821,6 +15844,11 @@ CreateAbilityController = function()
                     g_pointTargeting.shape = nil
                 end
 
+                --A space outside the range ring gets no preview, so it reads as unpickable.
+                if g_pointTargeting.shape ~= nil and DrawSteelActionBar.DirectSpaceOutOfRange(startingLoc) then
+                    g_pointTargeting.shape = nil
+                end
+
                 if g_pointTargeting.shape ~= nil and g_pointTargeting.teleportLoe ~= nil then
                     targetColor = "red"
                 end
@@ -16276,6 +16304,11 @@ CreateAbilityController = function()
             local teleportLoe = g_pointTargeting.teleportLoe
             if teleportLoe ~= nil and loc ~= nil and teleportLoe.key == loc.str
                 and (not dmhub.isDM) and dmhub.GetSettingValue("strict:targeting") then
+                return
+            end
+
+            --The hover already hides out-of-range spaces; this stops a click landing first.
+            if DrawSteelActionBar.DirectSpaceOutOfRange(loc) then
                 return
             end
 

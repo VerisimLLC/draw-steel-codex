@@ -6394,6 +6394,12 @@ function EncounterScript.Parse(text, opts)
                     if partyResult == "median" or partyResult == "the median" or partyResult == "median tier"
                         or partyResult == "the median tier" or partyResult == "the median roll" then
                         entry.partyResult = "median"
+                    elseif partyResult == "best" or partyResult == "the best" or partyResult == "best roll"
+                        or partyResult == "the best roll" or partyResult == "highest" or partyResult == "the highest"
+                        or partyResult == "highest roll" or partyResult == "the highest roll" then
+                        --"Party result: best": the highest total decides for
+                        --everyone (a group noticing danger: one sharp eye is enough).
+                        entry.partyResult = "best"
                     else
                         Warn(paragraphLine, "%s", T("author.script.narrative.party_result_unknown", { result = trim(text) }))
                     end

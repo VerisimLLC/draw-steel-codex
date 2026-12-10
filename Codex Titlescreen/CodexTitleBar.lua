@@ -941,7 +941,8 @@ if dmhub.whiteLabel == "crows" then
 end
 
 --A white label's wordmark shown in place of the app menu's icon and name, set by its mod
---with CodexTitleBar.SetAppWordmark: {image = bgimage, width = px, height = px}, or nil.
+--with CodexTitleBar.SetAppWordmark: {image = bgimage, width = px, height = px, pad = px},
+--or nil.
 local g_appWordmark = nil
 
 --Crows's devtest menu: show the Codex cursors instead of the Crows ones, to compare them.
@@ -1078,6 +1079,12 @@ local function CreateCodexMenuItem(args)
             wordmarkPanel.bgimage = wordmark.image
             wordmarkPanel.selfStyle.width = wordmark.width
             wordmarkPanel.selfStyle.height = wordmark.height
+            --an image with a transparent margin (pad) reaches that far past the art on
+            --every side; pulling the margins in by it keeps the art where an unpadded
+            --image would sit, and the bar's layout unchanged
+            local pad = wordmark.pad or 0
+            wordmarkPanel.selfStyle.hmargin = 4 - pad
+            wordmarkPanel.selfStyle.vmargin = -pad
         end
         wordmarkPanel:SetClass("collapsed", not on)
         if iconPanel ~= nil then
@@ -2046,8 +2053,11 @@ if rawget(_G, "CodexTitleBar") == nil then
 end
 
 --For a white label's mod: show its wordmark (an image) in place of the app menu's icon
---and name. wordmark = {image = bgimage, width = px, height = px}; nil goes back to the
---icon and name. Applies to the bar now and to any bar built later.
+--and name. wordmark = {image = bgimage, width = px, height = px, pad = px}; nil goes back
+--to the icon and name. width and height are the whole image's; pad (optional) is a
+--transparent margin it carries on every side, which the bar lays out as if it weren't
+--there (images uploaded to a mod wrap at their edges, so art that touches its edge shows
+--faint lines once scaled). Applies to the bar now and to any bar built later.
 function CodexTitleBar.SetAppWordmark(wordmark)
     g_appWordmark = wordmark
     if g_menuBarPanel ~= nil and g_menuBarPanel.valid then

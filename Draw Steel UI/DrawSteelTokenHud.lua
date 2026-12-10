@@ -300,6 +300,67 @@ Tip.notices["choose-minion-deaths"] = {
     end,
 }
 
+--How long a turn's end waits for squad damage to finish applying before
+--choosing the deaths owed so far.
+local g_turnEndDeathWaitSeconds = 3
+
+--- Between-turn handler body: when a turn ends with minion deaths still owed,
+--- choose them as "Choose for me" would, so nobody is left waiting on a skull
+--- the ending player never clicked (SUGSV6JZ). Covers squads this client would
+--- be asked to choose for, and squads a creature whose turn ended hit. The
+--- Monster AI's own kills are left to it. Yields; call from a coroutine.
+--- @param context table between-turn context ({endedTokens = CharacterToken[]})
+--- @return integer chosen number of squads deaths were chosen for
+function TokenHud.ChooseOwedMinionDeathsAtTurnEnd(context)
+    local ended = {}
+    for _, tok in ipairs(context ~= nil and context.endedTokens or {}) do
+        if tok ~= nil and tok.valid then
+            ended[tok.charid] = true
+        end
+    end
+
+    local function SquadsToChoose()
+        local result = {}
+        for _, group in pairs(OwedDeathSquads()) do
+            local attacker = group.attacker
+            local attackerToken = attacker ~= nil and dmhub.LookupToken(attacker) or nil
+            local endedAttacker = attackerToken ~= nil and attackerToken.valid and ended[attackerToken.charid] == true
+            if endedAttacker or ((attacker == nil or not attacker:IsAIControlled()) and ShouldChooseSquadDeaths(attacker)) then
+                result[#result+1] = group
+            end
+        end
+        return result
+    end
+
+    --A squad whose damage is still applying shows no owed deaths yet (see
+    --MinionSkullState); give it a moment to settle.
+    local function AnySquadDamageApplying()
+        for _, token in ipairs(dmhub.GetTokens{haveProperties = true}) do
+            local props = token.valid and token.properties or nil
+            if props ~= nil and props.minion and not props.minionDead and props:has_key("_tmp_minionSquad")
+                and props._tmp_minionSquad.damage_time_pending then
+                return true
+            end
+        end
+        return false
+    end
+    local deadline = dmhub.Time() + g_turnEndDeathWaitSeconds
+    while AnySquadDamageApplying() and dmhub.Time() < deadline do
+        coroutine.yield(0.1)
+    end
+
+    local chosen = 0
+    for _, group in ipairs(SquadsToChoose()) do
+        if not group.squad.damage_time_pending then
+            printf("MINIONDEATH:: turn %s ended with %d owed minion death(s) unchosen; choosing them",
+                tostring(context ~= nil and context.endedInitiativeId or "?"), #group.tokens)
+            ChooseSquadDeaths(group)
+            chosen = chosen + 1
+        end
+    end
+    return chosen
+end
+
 --True while some targeting prompt is offering this token as a pick: the action
 --bar (chooseTarget, ability targeting) stamps token.sheet.data.targetInfo on
 --every candidate and TokenUI's tokenClick executes it. While that is set, a

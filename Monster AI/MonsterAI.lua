@@ -3938,7 +3938,16 @@ function MonsterAI:WaitForActivityReactionsUnguarded(activityId)
             return false, failure
         end
         pendingMinionDeaths = self:CountPendingMinionDeathConfirmations()
-        MonsterAI.reactionStatus = status or (pendingMinionDeaths > 0 and "Waiting for minion death confirmations") or false
+        local deathsStatus = nil
+        if status == nil and pendingMinionDeaths > 0 then
+            --Name the player who has to click the skulls, so nobody else
+            --wonders what the monsters are waiting for (SUGSV6JZ).
+            local chooser = self:MinionDeathChooserName()
+            deathsStatus = chooser ~= nil
+                and string.format("Waiting for %s to choose which minions die", chooser)
+                or "Waiting for minion death confirmations"
+        end
+        MonsterAI.reactionStatus = status or deathsStatus or false
         MonsterAI.SetWaiting("reaction", NoticeTextFromReactionStatus(MonsterAI.reactionStatus),
             status ~= nil and subject or nil)
         if pending == 0 and pendingMinionDeaths == 0 then
@@ -6139,6 +6148,35 @@ local function IsAIControlledAttacker(attacker)
             or MonsterAI.IsAIHero(dmhub.LookupToken(attacker))
     end)
     return aiControlled
+end
+
+--- Display name of the player who must choose the minion deaths the AI is
+--- waiting on (whoever controls the hero whose attack owes them), so the banner
+--- everyone sees can say who the table is waiting for. nil when no owed death
+--- has a person-controlled attacker (the AI chooses those itself) or the name
+--- is unknown.
+--- @return string|nil
+function MonsterAI:MinionDeathChooserName()
+    for _,token in ipairs(dmhub.GetTokens{haveProperties = true}) do
+        local props = token.properties
+        if token.valid and props ~= nil and props.minion and not props.minionDead
+            and props:has_key("_tmp_minionSquad") and props:try_get("_tmp_minionDeathPending") == nil
+            and TokenHud.MinionDeathOwed(token) then
+            local attacker = GetMinionLastAttacker(props)
+            if attacker ~= nil and not IsAIControlledAttacker(attacker) then
+                local attackerToken = dmhub.LookupToken(attacker)
+                if attackerToken ~= nil and attackerToken.valid then
+                    local userid = TokenPromptControllerId(attackerToken) or dmhub.userid
+                    local name = nil
+                    pcall(function() name = dmhub.GetDisplayName(userid) end)
+                    if type(name) == "string" and name ~= "" then
+                        return name
+                    end
+                end
+            end
+        end
+    end
+    return nil
 end
 
 --- True when the AI should choose the deaths a squad owes when nothing records

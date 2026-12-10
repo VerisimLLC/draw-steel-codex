@@ -7826,6 +7826,22 @@ GameHud.RegisterBetweenTurnHandler{
 	end,
 }
 
+--After the ending creature's casts settle: minion deaths its attacks owe but
+--nobody chose are chosen now, so the Monster AI is not left waiting on them
+--(SUGSV6JZ). Then wait again for the Monster Death removals those start.
+GameHud.RegisterBetweenTurnHandler{
+	id = "End Turn Minion Deaths",
+	priority = 10,
+	run = function(context)
+		if TokenHud.ChooseOwedMinionDeathsAtTurnEnd == nil then
+			return
+		end
+		if TokenHud.ChooseOwedMinionDeathsAtTurnEnd(context) > 0 then
+			GameHud.WaitForEndTurnCasts(context)
+		end
+	end,
+}
+
 --The current queue if it is still the combat `queue` belongs to, else nil
 --(combat ended, or the map changed). Match on guid, not the object: a
 --reconnect re-sends the whole game and rebuilds dmhub.initiativeQueue as a new

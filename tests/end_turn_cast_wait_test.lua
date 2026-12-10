@@ -30,7 +30,10 @@ printf = function(fmt, ...) logs[#logs+1] = string.format(fmt, ...) end
 
 ---@type EndTurnCastWaitTestHandler?
 local registered = nil
-GameHud = {RegisterBetweenTurnHandler = function(args) registered = args end}
+--The section also registers End Turn Minion Deaths (minion_deaths_turn_end_test.lua).
+GameHud = {RegisterBetweenTurnHandler = function(args)
+    if args.id == "End Turn Casts" then registered = args end
+end}
 
 assert(load(section("Draw Steel Core Rules/MCDMInitiativeBar.lua",
     "--How long the ended turn stays current", "function GameHud:NextInitiative(oncomplete)")))()

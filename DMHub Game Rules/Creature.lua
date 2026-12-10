@@ -5716,8 +5716,8 @@ end
 
 --State a build leaves on the creature outside its lists, which other creatures can read.
 local function DerivedState(c)
-    return string.format("%s|%s|%s", tostring(rawget(c, "_tmp_concealed")), tostring(rawget(c, "_tmp_creaturesize")),
-        tostring(rawget(c, "_tmp_disguised")))
+    return string.format("%s|%s|%s|%s", tostring(rawget(c, "_tmp_concealed")), tostring(rawget(c, "_tmp_creaturesize")),
+        tostring(rawget(c, "_tmp_disguised")), tostring(rawget(c, "_tmp_disguiseKey")))
 end
 
 --True if two modifier lists hold the same entries: each pair is one table, or two tables
@@ -6617,6 +6617,27 @@ local function BuildActiveModifiers(self)
 	end
 
     self._tmp_disguised = self:CalculateAttribute("disguised", 0)
+
+    --The newest active Disguise effect decides which stored look the token shows: the
+    --engine reads _tmp_disguiseKey. When that effect ends, the next newest one shows again.
+    local disguiseKey = nil
+    local disguiseTraits = nil
+    local newestSeq = nil
+    for _,cond in ipairs(self:ActiveOngoingEffects(true)) do
+        --A Disguise effect cast on an app build without stored looks turns on the old single
+        --disguise slot, even when the effect itself has no Disguised modifier.
+        if cond:try_get("disguiseLegacy") and self._tmp_disguised <= 0 then
+            self._tmp_disguised = 1
+        end
+        local key = cond:try_get("disguiseKey")
+        if key ~= nil and (newestSeq == nil or cond.seq > newestSeq) then
+            newestSeq = cond.seq
+            disguiseKey = key
+            disguiseTraits = cond:try_get("disguiseTraits")
+        end
+    end
+    self._tmp_disguiseKey = disguiseKey
+    self._tmp_disguiseTraits = disguiseTraits
 
 	return result
 end
@@ -9156,6 +9177,15 @@ function creature:ApplyOngoingEffect(ongoingEffectid, duration, casterInfo, opti
 
     result.casterSet = casterSet
 
+	--A Disguise behavior's effect carries the key of its look. Applying the same effect again gives it the new look.
+	if options.disguiseKey ~= nil then
+		result.disguiseKey = options.disguiseKey
+		result.disguiseTraits = options.disguiseTraits
+	end
+	if options.disguiseLegacy then
+		result.disguiseLegacy = true
+	end
+
 	if options.temporary_hitpoints ~= nil and options.temporary_hitpoints > 0 then
 		--TODO: Work out what happens if they already have temporary stamina
 		--and it's more than the new offer. For now we just override
@@ -9251,15 +9281,16 @@ function creature:GetBodyTrait(field)
 end
 
 --- Whether the creature currently wears another creature's body, and that body's value
---- for the trait. Uses the same tests that swap the token's art: a Transform modifier
---- showing its creature's visuals (_tmp_appearance), or a Disguise (e.g. a Stormwight's
---- animal form) while the disguised attribute is up. A disguise's traits are captured
---- from its source when it is cast (ActivatedAbilityDisguiseBehavior).
+--- for the trait. Checks the same things that swap the token's art, in order: a Transform
+--- modifier showing its creature's visuals, the newest Disguise effect, then the old
+--- single disguise while the disguised attribute is up. Disguise traits are captured when
+--- the disguise is cast (ActivatedAbilityDisguiseBehavior).
 --- @param field string
 --- @return boolean inForm, nil|string value
 function creature:GetFormBodyTrait(field)
+	local activeModifiers = self:GetActiveModifiers()
 	if self:has_key("transformInfo") then
-		for _,entry in ipairs(self:GetActiveModifiers()) do
+		for _,entry in ipairs(activeModifiers) do
 			local mod = entry.mod
 			if mod.behavior == "transform" and mod:try_get("gainCreatureVisuals") ~= false then
 				local monster = assets.monsters[self.transformInfo.transformid]
@@ -9270,8 +9301,14 @@ function creature:GetFormBodyTrait(field)
 		end
 	end
 
+	--GetActiveModifiers above made sure these are current.
+	if rawget(self, "_tmp_disguiseKey") ~= nil then
+		local keyedTraits = rawget(self, "_tmp_disguiseTraits")
+		return true, keyedTraits ~= nil and keyedTraits[field] or nil
+	end
+
 	local traits = self:try_get("disguiseTraits")
-	if traits ~= nil and self:CalculateAttribute("disguised", 0) > 0 then
+	if traits ~= nil and (rawget(self, "_tmp_disguised") or 0) > 0 then
 		return true, traits[field]
 	end
 

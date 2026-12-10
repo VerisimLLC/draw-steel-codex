@@ -419,6 +419,9 @@ end
 --- @field bondid string|false if this effect tracks casters by bond, this is the bond id.
 --- @field repeatSaveModifier? CharacterModifier Trigger modifier that repeats the save each round; set when the applying ability has repeatSave.
 --- @field stolenAbility? ActivatedAbility Ability granted while the effect lasts (Steal Ability behavior).
+--- @field disguiseKey? string Key of the look this effect shows, stored on the token by CharacterToken:AddDisguise (Disguise behavior).
+--- @field disguiseTraits? table<string, string> Body traits (footprints, blood) of the creature that look was copied from.
+--- @field disguiseLegacy? boolean Set by the Disguise behavior on app builds without stored looks: the creature counts as disguised while this effect lasts.
 CharacterOngoingEffectInstance = RegisterGameType("CharacterOngoingEffectInstance")
 
 CharacterOngoingEffectInstance.timestamp = 0

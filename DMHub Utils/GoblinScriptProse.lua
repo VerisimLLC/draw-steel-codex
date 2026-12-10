@@ -2371,14 +2371,21 @@ end
 
 BP.ActivatedAbilityDisguiseBehavior = function(b, ability, depth)
     local mode = tryGet(b, "mode", "target")
+    local phrase = "disguises the creature as the target"
     if mode == "bestiary" then
         local mt = tryGet(b, "monsterType", nil)
         if isNonEmpty(mt) and mt ~= "none" then
-            return "disguises the creature as a " .. mt
+            phrase = "disguises the creature as a " .. mt
+        else
+            phrase = "disguises the creature as a chosen monster"
         end
-        return "disguises the creature as a chosen monster"
     end
-    return "disguises the creature as the target"
+    local effectId = tryGet(b, "ongoingEffect", nil)
+    if isNonEmpty(effectId) then
+        local effectName = lookupOngoingEffectName(effectId) or effectId
+        phrase = phrase .. " while " .. effectName .. " lasts"
+    end
+    return phrase
 end
 
 BP.ActivatedAbilitySetStaminaBehavior = function(b, ability, depth)

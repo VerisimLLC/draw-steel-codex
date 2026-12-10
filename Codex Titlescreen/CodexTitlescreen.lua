@@ -469,6 +469,10 @@ local function StoreBannerDieEligible(element)
     if not g_devStorePreviewSetting:Get() then
         return false
     end
+    --a white label showing its own front page hides the banner (CodexFrontPage.UseCustom)
+    if element:HasClass("customFrontPage") then
+        return false
+    end
     if g_titlescreen ~= nil and g_titlescreen.valid and g_titlescreen:HasClass("titlescreenHidden") then
         return false
     end
@@ -7937,6 +7941,17 @@ function CreateTitlescreen(dialog, options)
         end
     end
 
+    --What the Director and Player cards do: show that role's games. Also reached through
+    --CodexFrontPage (below) by a white label's own front page.
+    local function OpenGames(asDirector)
+        g_gamePageSetting = cond(asDirector, g_directorGamePageSetting, g_playerGamePageSetting)
+        SetTitlescreenState("games-screen")
+        titlescreen:SetClassTree("titlescreenDirector", asDirector)
+        titlescreen:SetClassTree("titlescreenPlayer", not asDirector)
+        titlescreen:FireEventTree("refreshLobby")
+        audio.FireSoundEvent("Mouse.Click")
+    end
+
     local m_games = {}
 
     local function DirectorMode()
@@ -8475,6 +8490,12 @@ function CreateTitlescreen(dialog, options)
                         hidden = 0,
                     },
 
+                    --hidden when a white label shows its own starting screen
+                    {
+                        classes = { 'king-panel', 'customStartingScreen' },
+                        hidden = 1,
+                        priority = 10,
+                    },
 
                 },
 
@@ -8550,6 +8571,12 @@ function CreateTitlescreen(dialog, options)
                         hidden = 0,
                     },
 
+                    --hidden when a white label shows its own starting screen
+                    {
+                        classes = { 'king-panel', 'customStartingScreen' },
+                        hidden = 1,
+                        priority = 10,
+                    },
 
                 },
 
@@ -8595,6 +8622,12 @@ function CreateTitlescreen(dialog, options)
                         hidden = 0,
                     },
 
+                    --hidden when a white label shows its own starting screen
+                    {
+                        classes = { 'king-panel', 'customStartingScreen' },
+                        hidden = 1,
+                        priority = 10,
+                    },
 
                 },
 
@@ -8763,6 +8796,14 @@ function CreateTitlescreen(dialog, options)
                         hidden = 0,
                     },
 
+                    --hidden when a white label shows its own front page here
+                    --(CodexFrontPage.UseCustom)
+                    {
+                        classes = { 'king-panel', 'customFrontPage' },
+                        hidden = 1,
+                        priority = 10,
+                    },
+
                     {
                         classes = { 'king-panel', 'makeRoomForShopBanner' },
                         width = g_selectionCardsBannerWidth,
@@ -8824,12 +8865,7 @@ function CreateTitlescreen(dialog, options)
                     end,
 
                     click = function(element)
-                        g_gamePageSetting = g_directorGamePageSetting
-                        SetTitlescreenState("games-screen")
-                        titlescreen:SetClassTree("titlescreenDirector", true)
-                        titlescreen:SetClassTree("titlescreenPlayer", false)
-                        titlescreen:FireEventTree("refreshLobby")
-                        audio.FireSoundEvent("Mouse.Click")
+                        OpenGames(true)
                     end,
 
                     gui.Panel {
@@ -8907,12 +8943,7 @@ function CreateTitlescreen(dialog, options)
                     end,
 
                     click = function(element)
-                        g_gamePageSetting = g_playerGamePageSetting
-                        SetTitlescreenState("games-screen")
-                        titlescreen:SetClassTree("titlescreenDirector", false)
-                        titlescreen:SetClassTree("titlescreenPlayer", true)
-                        titlescreen:FireEventTree("refreshLobby")
-                        audio.FireSoundEvent("Mouse.Click")
+                        OpenGames(false)
                     end,
 
                     flow = "vertical",
@@ -9281,6 +9312,14 @@ function CreateTitlescreen(dialog, options)
                     {
                         classes = { 'parent:selection-screen', 'king-panel' },
                         hidden = 0,
+                    },
+
+                    --hidden when a white label shows its own front page here
+                    --(CodexFrontPage.UseCustom)
+                    {
+                        classes = { 'king-panel', 'customFrontPage' },
+                        hidden = 1,
+                        priority = 10,
                     },
 
                     --Hover zoom, mirroring the Director/Player cards: inset the
@@ -10353,7 +10392,12 @@ function CreateTitlescreen(dialog, options)
                 selectors = { "destroying" },
                 transitionTime = 0.3,
                 opacity = 0,
-            }
+            },
+            --a white label's own starting screen covers the loading itself
+            {
+                selectors = { "customStartingScreen" },
+                hidden = 1,
+            },
         }
     }
 
@@ -10370,6 +10414,13 @@ function CreateTitlescreen(dialog, options)
                 transitionTime = 0.2,
                 opacity = 0,
                 uiscale = 2,
+            },
+            --a white label's own starting screen draws its own loading and prompt; the
+            --die stays (invisible) because its think is what waits for the key press
+            {
+                selectors = {"customStartingScreen"},
+                opacity = 0,
+                priority = 10,
             },
 
         },
@@ -10495,6 +10546,12 @@ function CreateTitlescreen(dialog, options)
                 opacity = 0,
                 hidden = 1,
             },
+            --a white label's own starting screen shows its own prompt
+            {
+                selectors = {"customStartingScreen"},
+                hidden = 1,
+                priority = 10,
+            },
         },
         thinkTime = 0.1,
         think = function(element)
@@ -10546,6 +10603,53 @@ function CreateTitlescreen(dialog, options)
         }
         discordLayer:AddChild(button)
         titlescreen:AddChild(discordLayer)
+    end
+
+    --For a white label that draws its own front page (the screen after the splash):
+    --UseCustom(true) hides the Codex's cards and store banner there, and the Open
+    --functions do what the Director and Player cards do. Rebound to each new title screen.
+    if rawget(_G, "CodexFrontPage") == nil then
+        CodexFrontPage = {}
+    end
+    CodexFrontPage.UseCustom = function(on)
+        titlescreen:SetClassTree("customFrontPage", on)
+        --the store banner's 3D die draws even with its banner hidden, so it is
+        --cleared (or brought back) to match
+        titlescreen:FireEventTree("reconcileBannerDie")
+    end
+    CodexFrontPage.OpenDirectorGames = function()
+        OpenGames(true)
+    end
+    CodexFrontPage.OpenPlayerGames = function()
+        OpenGames(false)
+    end
+    --The same for the starting screen (the "press any key" screen while the app loads):
+    --UseCustomStartingScreen(true) hides the Codex's art, title, die and prompt there.
+    --A key press still moves on as usual; Continue() is what a click there does.
+    CodexFrontPage.UseCustomStartingScreen = function(on)
+        titlescreen:SetClassTree("customStartingScreen", on)
+    end
+    CodexFrontPage.Continue = function()
+        titlescreen:FireEventTree("titlescreenClick")
+    end
+    --For a white label's own character page: the lobby's heroes as the Player page lists
+    --them (oldest first), and what its hero cards do: create (then the builder), open,
+    --join a campaign with one, delete.
+    CodexFrontPage.LobbyHeroes = function()
+        return LobbyHeroes()
+    end
+    CodexFrontPage.CreateHero = function(element, onCreated)
+        CreateHero(element, onCreated)
+    end
+    CodexFrontPage.OpenHero = function(element, character)
+        EditHero(element, character)
+    end
+    CodexFrontPage.JoinGameWithHero = function(element, character)
+        if #lobby.games >= MaxGamesAllowed() then
+            TooManyGamesDialog(element)
+            return
+        end
+        element.root:AddChild(CreateJoinGameModal(character))
     end
 
     dialog.sheet = titlescreen

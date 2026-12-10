@@ -24,6 +24,8 @@ stub("CharacterResource", {
 })
 stub("MonsterAI", {
     ScoreWeights = function() return {} end,
+    -- no multi-mode abilities here: every ability is planned as itself.
+    ExpandModes = function(_, abilities) return abilities end,
 })
 -- Locals of MonsterAI.lua that the extracted section reads as globals here.
 stub("g_synthesizedAbilityMinimumConfidence", 0.7)
@@ -40,6 +42,11 @@ local function ability(name, resource, affordable)
     local a = {name = name, resource = resource, affordable = affordable, categorization = "Signature Ability"}
     function a:ActionResource() return self.resource end
     function a:CanAfford() return self.affordable end
+    function a:try_get(key, default)
+        local v = rawget(self, key)
+        if v == nil then return default end
+        return v
+    end
     return a
 end
 
@@ -62,8 +69,16 @@ function ai:GetSynthesizedAbilityProfile(_, a)
     return {actionResource = a.resource, confidence = 0.99, targetType = "target", reason = "test"}
 end
 function ai:FindSynthesizedAbilityPlan() return {loc = "here", enemies = 1} end
+function ai:SynthesizedPlanScore(_, _, _, _, defaultScore) return defaultScore end
+function ai:CasualSynthesizedScore(_, _, p) return p.score end
+function ai:DeadlySynthesizedScore(_, _, p) return p.score end
 
 local token = {properties = {monster_type = "Test Monster"}}
+function token.properties:try_get(key, default)
+    local v = rawget(self, key)
+    if v == nil then return default end
+    return v
+end
 
 local function best(abilities)
     decisions = {}

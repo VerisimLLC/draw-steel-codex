@@ -875,6 +875,46 @@ The AI's decision-making is score-based:
 3. **Edge adjustments**: For each potential target at each position, active tactics add/subtract from the edge score. Line of sight obstruction subtracts 1 edge. Being a ranged attacker adjacent to enemies subtracts 1 edge.
 4. **Score weights**: a monster's properties can carry `aiScoreWeights`, a list of `{move = <move id>, weight = <multiplier>}` set in the EotW Monster AI tab. `FindAndExecuteMove` multiplies each registered move's score (and its `maxScore`, for the skip check) by its weight, and `FindBestSynthesizedAbilityMove` does the same for generic-AI moves, keyed `"Synthesized: <ability name>"` (`MonsterAI.SynthesizedMoveId`). Weight 0 skips the move without scoring it. The weighted scoring info is a copy carrying `unweightedScore` and `scoreWeight`. Malice registrations are weighted by id with the caster's weight: the 0-1 score is clamped, then multiplied, before the `minimumScore` check, and a monster weighted 0% is never picked as the caster (another band member still may be). Villain actions and minion squad strikes are not weighted. Helpers: `MonsterAI.ScoreWeights(props)`, `ScoreWeight`, `SetScoreWeight`, and `MonsterAI.WeightableMoves(props)` (in `MonsterAISupport.lua`) for the list a monster can weight, which includes moves needing an ability a condition or ongoing effect grants (Escape Grab from Grabbed). Tests: `tests/ai_advance_test.lua`.
 
+### Multi-mode abilities in the generic AI
+
+An ability with modes (`multipleModes` true or `"variations"`, two or more
+entries in `modeList`: "Normal" / "2 Malice", Shield Bash's enemy or ally,
+Haymaker's variation) asks for a mode when cast, so `GetSynthesizedAbilityProfile`
+refuses it. `FindBestSynthesizedAbilityMove` therefore plans it as one view per
+mode (the "Modes" block before `GetSynthesizedAbilityProfile` in `MonsterAI.lua`,
+moved from Hero AI on 2026-12-10, so monsters and AI heroes share it):
+
+- `MonsterAI.ModeViews(token, ability)` builds a view per mode, cached per
+  source ability: a copy with only that mode's behaviors (`modesSelected`), or
+  the mode's own variation ability, with `resourceNumber` worked out for that
+  mode ("2 when Mode = 2 else 0"). `MonsterAI.ExpandModes(token, abilities)`
+  offers the views whose mode the creature can use now (the mode's condition
+  and `CanAfford` for that mode). `MonsterAI.HasCastModes(ability)` says
+  whether an ability has modes.
+- A view carries `_tmp_aiMode`, `_tmp_aiModeSource` and `_tmp_aiModeName`;
+  `ExecuteAbility` casts it as its source in that mode (`SwitchModes`,
+  `symbols.mode`, `modeResolved`). Views share the source's name, so they share
+  its score weight (`Synthesized: <name>`), its claim by a hand-written move,
+  and its once-per-turn use.
+- Malice a mode spends through an "expend" Replenish behavior instead of its
+  cost (Spinous Tail Swing, Trick Crossbow) is stored as
+  `_tmp_aiModeMaliceExpend` and added by `SynthesizedMaliceCost`. With the
+  usual Malice penalty in `ScoreSynthesizedAbilityPlan`, a Malice mode with the
+  same plan scores below the free one, so **the generic AI does not spend Malice
+  on mode upgrades**; it plays the free mode. Spending it well needs
+  hand-written AI.
+- A view that dropped some of its source's behaviors does not count as harmful
+  just for its Strike keyword (`_tmp_aiModeDroppedBehaviors`): Shield Bash's
+  "Target Ally" modes keep the keyword but not the damage.
+- The planner does not check a mode's per-target Target Filter while planning.
+  `ExecuteAbility` refuses a target that fails it, and the move counts as failed.
+- `ai:GetSynthesizedProfileAnyMode(token, ability)` is the report version (the
+  bestiary assessment, the Monster AI panel): the best mode's profile, whether
+  or not the mode is usable now.
+
+Tests: `tests/ai_support_assessment_test.lua` (the views and the assessment),
+`tests/ai_synthesized_repeat_test.lua`.
+
 ### Casual Mode: monsters spare heroes
 
 In an Encounter of the Week game on Casual (`MonsterAI.CasualInForce()`, which
@@ -1349,10 +1389,10 @@ AI runs:
 - Each of the monster's own abilities (innate plus trait-granted), villain
   actions, band and own Malice, and triggered actions gets a status: tailored
   (registered for this monster or its band), generic (a shared move), squad
-  (minion signature), synthesized (`GetSynthesizedAbilityProfile`, which takes
-  `{ignoreImplementation = true}` so "blocked only by automation" can be
-  reported), automatic (mandatory trigger), narrative, or unused with a plain
-  reason.
+  (minion signature), synthesized (`GetSynthesizedProfileAnyMode`, which tries
+  each mode of a multi-mode ability and takes `{ignoreImplementation = true}`
+  so "blocked only by automation" can be reported), automatic (mandatory
+  trigger), narrative, or unused with a plain reason.
 - Every `Register*` call stamps `registeredAt` ("MonsterAIGoblins.lua:352"), so
   the report points at the hand-written AI.
 - Registrations naming abilities or triggers the monster lacks are listed as

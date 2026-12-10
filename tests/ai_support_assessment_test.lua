@@ -57,10 +57,37 @@ function MonsterAI.IsMinionSignatureAbility(ability)
     --fixture abilities are plain tables with a resource field, not ActivatedAbility.
     return ability.categorization == "Signature Ability" and (ability --[[@as table]]).resource == "action"
 end
---the generic AI takes abilities flagged synth; "automate" ones only once
---the Gold check is skipped.
+--the mode planning views (MonsterAI.ModeViews and friends) from MonsterAI.lua.
+CharacterResource.maliceResourceId = "malice"
+function DeepCopy(value)
+    if type(value) ~= "table" then return value end
+    local result = {}
+    for k, v in pairs(value) do result[k] = DeepCopy(v) end
+    return result
+end
+function table.contains(list, item)
+    for _, v in ipairs(list) do if v == item then return true end end
+    return false
+end
+do
+    local source = assert(io.open("Monster AI/MonsterAI.lua")):read("*a")
+    local first = "--Modes ---"
+    local start = assert(source:find(first, 1, true))
+    local stop = assert(source:find("--- options.ignoreImplementation skips", start, true))
+    assert(load(source:sub(start, stop - 1), "MonsterAI modes"))()
+end
+--the generic AI takes abilities flagged synth (or with a synth behavior);
+--"automate" ones only once the Gold check is skipped. Like the real check, it
+--refuses an ability that would ask for a mode.
 function MonsterAI:GetSynthesizedAbilityProfile(token, ability, options)
-    if ability.synth then
+    if ability.multipleModes and #(ability.modeList or {}) >= 2 then
+        return nil, "requires a cast-time choice"
+    end
+    local synthBehavior = false
+    for _, behavior in ipairs(ability.behaviors or {}) do
+        synthBehavior = synthBehavior or behavior.synth == true
+    end
+    if ability.synth or synthBehavior then
         return { confidence = 0.99, reason = "Strike keyword" }
     end
     if ability.automate then
@@ -292,5 +319,59 @@ local mixedKit = { Ability{ name = "Sword Stab" }, Ability{ name = "Shadow Chain
     Ability{ name = "Maul" }, Ability{ name = "Roar" }, Ability{ name = "Stomp" } }
 check(MonsterAI.SuggestSimilarMonsterType(Monster{ type = "Odd Mix", abilities = mixedKit }) == nil,
     "an ambiguous match suggests nothing")
+
+--Multi-mode abilities: the generic AI plans each mode as its own view.
+local function Behavior(args)
+    args.try_get = try_get
+    return args
+end
+local function ModeAbility(args)
+    local ability = Ability(args)
+    ability.multipleModes = args.multipleModes or true
+    ability.ModeAvailableForTarget = function(self, token, target, mode)
+        return not (self.unavailableModes or {})[mode]
+    end
+    ability.CanAfford = function() return true end
+    ability.SwitchModes = function(self, mode) return self.modeList[mode].variation end
+    return ability
+end
+local bash = ModeAbility{
+    name = "Bash", categorization = "Signature Ability",
+    modeList = { { text = "Normal" }, { text = "2 Malice" } },
+    behaviors = {
+        Behavior{ typeName = "ActivatedAbilityPowerRollBehavior", modesSelected = { 1 }, synth = true },
+        Behavior{ typeName = "ActivatedAbilityPowerRollBehavior", modesSelected = { 2 } },
+        Behavior{ typeName = "ActivatedAbilityReplenishBehavior", modesSelected = { 2 }, mode = "expend", resourceid = "malice", quantity = "2" },
+    },
+}
+local shove = ModeAbility{
+    name = "Shove", categorization = "Main Action",
+    modeList = { { text = "Enemy" }, { text = "Ally" } },
+    behaviors = { Behavior{ typeName = "ActivatedAbilityRelocateCreatureBehavior" } },
+}
+local swing = ModeAbility{
+    name = "Swing", categorization = "Heroic Ability", multipleModes = "variations",
+    modeList = { { text = "Normal" }, { text = "5 Malice", hasAbility = true,
+        variation = Ability{ name = "Swing", categorization = "Heroic Ability", synth = true } } },
+    behaviors = { Behavior{ typeName = "ActivatedAbilityCastSpellBehavior" } },
+}
+local moded = MonsterAI.AssessSupport(Monster{ type = "Mode Brute", abilities = { bash, shove, swing } })
+check(EntryNamed(moded, "Bash").status == status.synthesized, "a multi-mode signature counts when one mode plans")
+check(EntryNamed(moded, "Bash").reason:find("picks a mode", 1, true) ~= nil, "the reason says it picks a mode")
+check(EntryNamed(moded, "Shove").status == status.unused, "no mode that plans leaves it unused")
+check(EntryNamed(moded, "Swing").status == status.synthesized, "a variation mode is planned from its own ability")
+check(moded.signatureUsable and moded.rank > 1, "a usable multi-mode signature lifts it above Minimal")
+
+local fakeToken = { properties = Monster{ type = "Mode Brute" }, valid = true }
+--fixtures are plain tables, so read the views as such.
+local views = MonsterAI.ModeViews(fakeToken, bash) --[[@as table]]
+check(views ~= nil and #views == 2, "a view per mode")
+check(#views[1].behaviors == 1 and views[1]._tmp_aiModeDroppedBehaviors, "mode 1 keeps only its own behaviors")
+check(views[2]._tmp_aiModeMaliceExpend == 2 and views[1]._tmp_aiModeMaliceExpend == 0, "Malice spent by an expend behavior is counted")
+check(views[2]._tmp_aiModeSource == bash and views[2]._tmp_aiMode == 2 and views[2]._tmp_aiModeName == "2 Malice", "a view casts as its source in its mode")
+check(MonsterAI.ModeViews(fakeToken, views[1]) == nil, "a view is never expanded again")
+bash.unavailableModes = { [2] = true }
+local expanded = MonsterAI.ExpandModes(fakeToken, { bash, Ability{ name = "Plain" } }) --[[@as table]]
+check(#expanded == 2 and expanded[1]._tmp_aiMode == 1 and expanded[2].name == "Plain", "only usable modes are offered; others pass through")
 
 print(string.format("ai_support_assessment_test: %d checks passed", checks))

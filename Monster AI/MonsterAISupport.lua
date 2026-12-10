@@ -617,19 +617,25 @@ function MonsterAI.AssessSupport(props)
                 entry.source = RegistrationSource(generic)
                 entry.reason = string.format("Shared AI move \"%s\".", generic.id or "?")
             else
-                local profile, why = ai:GetSynthesizedAbilityProfile(fakeToken, ability)
+                --a multi-mode ability counts when any of its modes can be planned.
+                local profile, why = ai:GetSynthesizedProfileAnyMode(fakeToken, ability)
                 if profile ~= nil then
                     entry.status = status.synthesized
                     entry.usable = true
                     entry.confidence = profile.confidence
-                    entry.reason = string.format("Generic AI (%s, %d%% confidence).", profile.reason or "harmful effect", math.floor(profile.confidence * 100 + 0.5))
+                    entry.reason = string.format("Generic AI (%s, %d%% confidence)", profile.reason or "harmful effect", math.floor(profile.confidence * 100 + 0.5))
+                    if ai.HasCastModes(ability) then
+                        entry.reason = entry.reason .. "; it picks a mode each time."
+                    else
+                        entry.reason = entry.reason .. "."
+                    end
                 else
                     entry.status = status.unused
                     entry.usable = false
                     local plain = PlainReason(why)
                     entry.reason = string.upper(string.sub(plain, 1, 1)) .. string.sub(plain, 2) .. "."
                     if why == "is not fully automated" then
-                        entry.automationOnly = ai:GetSynthesizedAbilityProfile(fakeToken, ability, { ignoreImplementation = true }) ~= nil
+                        entry.automationOnly = ai:GetSynthesizedProfileAnyMode(fakeToken, ability, { ignoreImplementation = true }) ~= nil
                         if entry.automationOnly then
                             entry.reason = "The generic AI would use it once it is fully automated."
                         end
@@ -915,7 +921,7 @@ function MonsterAI.WeightableMoves(props)
         local id = ai.SynthesizedMoveId(ability)
         if not minion and not claimed[ability.name] and not seen[id] then
             local profile = nil
-            pcall(function() profile = ai:GetSynthesizedAbilityProfile(fakeToken, ability) end)
+            pcall(function() profile = ai:GetSynthesizedProfileAnyMode(fakeToken, ability) end)
             if profile ~= nil then
                 seen[id] = true
                 result[#result + 1] = {

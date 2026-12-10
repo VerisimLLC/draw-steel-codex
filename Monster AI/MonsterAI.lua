@@ -8266,7 +8266,10 @@ local function SynthesizedHarmConfidence(ability, visited)
     end
     visited[ability] = true
 
-    if ability:HasKeyword("Strike") then
+    --A mode view that dropped some of its source's behaviors (Shield Bash's "Target
+    --Ally" mode leaves out the strike's damage) keeps the Strike keyword, so for
+    --those only the behaviors it still has can show it does harm.
+    if ability:HasKeyword("Strike") and not ability:try_get("_tmp_aiModeDroppedBehaviors", false) then
         return 0.99, "Strike keyword"
     end
 
@@ -8386,6 +8389,193 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbac
     end
 
     return true
+end
+
+
+--Modes -----------------------------------------------------------------------------
+--An ability with modes ("Normal" or "2 Malice", Shield Bash's enemy or ally,
+--Haymaker's variation) asks the caster for a mode when cast, so the generic AI
+--cannot plan it whole. Instead each mode becomes its own planning view: a copy
+--with only that mode's behaviors (or the mode's own variation ability), its cost
+--worked out for that mode, and no mode prompt. The planner scores the views like
+--any other ability, and MonsterAI:ExecuteAbility casts a view as its source
+--ability in that mode (symbols.mode). Used for monsters and AI heroes alike.
+
+--- Planning views per source ability, rebuilt when the source changes (a new
+--- GetActivatedAbilities list). Weak keys: they go with their abilities.
+local g_modeViews = setmetatable({}, {__mode = "k"})
+
+--- True when casting the ability asks for a mode: Multiple Modes or
+--- Variations, with two or more modes. A planning view never does.
+--- @param ability ActivatedAbility
+--- @return boolean
+function MonsterAI.HasCastModes(ability)
+    local multipleModes = ability.multipleModes
+    if multipleModes ~= true and multipleModes ~= "variations" then
+        return false
+    end
+    local modeList = ability:try_get("modeList")
+    return modeList ~= nil and #modeList >= 2 and ability:try_get("_tmp_aiModeSource") == nil
+end
+
+--Malice a mode spends through an "expend" Replenish behavior rather than the
+--ability's cost (Thorn Dragon's Spinous Tail Swing, Trickshot's Trick Crossbow).
+--The cost check never sees it, so the planner adds it to the view's Malice cost.
+local function ModeExpendedMalice(token, behaviors)
+    local total = 0
+    for _,behavior in ipairs(behaviors) do
+        if behavior.typeName == "ActivatedAbilityReplenishBehavior"
+            and behavior:try_get("mode") == "expend"
+            and behavior:try_get("resourceid") == CharacterResource.maliceResourceId then
+            local quantity = behavior:try_get("quantity", "0")
+            local amount = tonumber(quantity)
+            if amount == nil then
+                pcall(function()
+                    amount = tonumber(ExecuteGoblinScript(quantity, token.properties:LookupSymbol{}, 0,
+                        "AI mode Malice"))
+                end)
+            end
+            total = total + (amount or 0)
+        end
+    end
+    return total
+end
+
+--- The planning view of one mode of a multi-mode ability.
+--- @param token CharacterToken
+--- @param source ActivatedAbility
+--- @param mode integer
+--- @return ActivatedAbility
+local function BuildModeView(token, source, mode)
+    local entry = source.modeList[mode]
+    local view
+    if entry.hasAbility and entry.variation ~= nil then
+        view = DeepCopy(source:SwitchModes(mode))
+    else
+        view = DeepCopy(source)
+    end
+    view._tmp_temporaryClone = true
+    view.multipleModes = false
+    view.modeList = nil
+    --only the behaviors the cast runs in this mode (ActivatedAbilityBehavior:SkippedInMode).
+    local allBehaviors = view:try_get("behaviors", {})
+    local behaviors = {}
+    for _,behavior in ipairs(allBehaviors) do
+        local selected = behavior:try_get("modesSelected")
+        if selected == nil or #selected == 0 or table.contains(selected, mode) then
+            behaviors[#behaviors+1] = behavior
+        end
+    end
+    view.behaviors = behaviors
+    view._tmp_aiModeDroppedBehaviors = #behaviors < #allBehaviors
+    view._tmp_aiModeMaliceExpend = ModeExpendedMalice(token, behaviors)
+    --a cost written per mode ("3 when Mode = 2 else 0") is fixed to this mode's.
+    if type(source:try_get("resourceNumber")) == "string" then
+        local ok, n = pcall(function()
+            return ExecuteGoblinScript(source.resourceNumber, token.properties:LookupSymbol{mode = mode}, 0,
+                "AI mode cost for " .. source.name)
+        end)
+        if ok and tonumber(n) ~= nil then
+            view.resourceNumber = tostring(n)
+        end
+    end
+    view._tmp_aiMode = mode
+    view._tmp_aiModeSource = source
+    view._tmp_aiModeName = entry.text
+    return view
+end
+
+--- The planning views of every mode of an ability with cast modes, indexed by
+--- mode, whether or not the caster can use each mode now; nil for an ability
+--- without modes. A mode whose view fails to build has no entry.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @return nil|table<integer, ActivatedAbility>
+function MonsterAI.ModeViews(token, ability)
+    if not MonsterAI.HasCastModes(ability) then
+        return nil
+    end
+    local views = g_modeViews[ability]
+    if views == nil then
+        views = {}
+        for mode=1,#ability.modeList do
+            local ok, view = pcall(BuildModeView, token, ability, mode)
+            if ok then
+                views[mode] = view
+            end
+        end
+        g_modeViews[ability] = views
+    end
+    return views
+end
+
+--- abilities with every multi-mode ability replaced by a planning view per mode
+--- the creature can use now (the mode's caster condition passes and it can pay
+--- for it). Others pass through unchanged.
+--- @param token CharacterToken
+--- @param abilities ActivatedAbility[]
+--- @return ActivatedAbility[]
+function MonsterAI.ExpandModes(token, abilities)
+    local result = {}
+    for _,ability in ipairs(abilities) do
+        local views = MonsterAI.ModeViews(token, ability)
+        if views == nil then
+            result[#result+1] = ability
+        else
+            for mode=1,#ability.modeList do
+                local view = views[mode]
+                if view ~= nil then
+                    local available = false
+                    pcall(function()
+                        available = ability:ModeAvailableForTarget(token, nil, mode)
+                            and ability:CanAfford(token, {mode = mode})
+                    end)
+                    if available then
+                        result[#result+1] = view
+                    end
+                end
+            end
+        end
+    end
+    return result
+end
+
+--- The generic AI's profile for an ability, trying each mode of a multi-mode
+--- ability when it has modes: the first mode with the highest confidence wins.
+--- Returns profile, reason (when nil) and the winning mode's name. For reports
+--- (the bestiary assessment, the analysis panel); the planner itself scores
+--- every mode view the creature can use now.
+--- @param token CharacterToken
+--- @param ability ActivatedAbility
+--- @param options? {ignoreImplementation: boolean}
+--- @return table|nil profile
+--- @return string|nil reason
+--- @return string|nil modeName
+function MonsterAI:GetSynthesizedProfileAnyMode(token, ability, options)
+    local views = MonsterAI.ModeViews(token, ability)
+    if views == nil then
+        local profile, reason = self:GetSynthesizedAbilityProfile(token, ability, options)
+        return profile, reason, nil
+    end
+    local best, bestName, firstReason = nil, nil, nil
+    for mode=1,#ability.modeList do
+        local view = views[mode]
+        if view ~= nil then
+            local profile, reason = self:GetSynthesizedAbilityProfile(token, view, options)
+            if profile ~= nil then
+                if best == nil or profile.confidence > best.confidence then
+                    best = profile
+                    bestName = view:try_get("_tmp_aiModeName")
+                end
+            elseif firstReason == nil then
+                firstReason = reason
+            end
+        end
+    end
+    if best == nil then
+        return nil, firstReason or "requires a cast-time choice", nil
+    end
+    return best, nil, bestName
 end
 
 
@@ -9591,7 +9781,8 @@ end
 
 
 local function SynthesizedMaliceCost(token, ability)
-    local result = 0
+    --a mode view's Malice spent by a behavior rather than the cost (BuildModeView).
+    local result = ability:try_get("_tmp_aiModeMaliceExpend", 0)
     local cost = ability:GetCost(token)
     for _,detail in ipairs(cost.details or {}) do
         if detail.cost == CharacterResource.maliceResourceId then
@@ -9646,6 +9837,8 @@ function MonsterAI.SynthesizedAbilityMayRepeat(ability)
 end
 
 function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbilities)
+    --a multi-mode ability is planned as one view per usable mode (see "Modes").
+    abilities = MonsterAI.ExpandModes(token, abilities)
     local best = nil
     local used = self:try_get("_tmp_synthesizedAbilitiesUsed", {})
     local failedMoves = self:try_get("_tmp_failedMoves", {})
@@ -9710,6 +9903,7 @@ function MonsterAI:FindBestSynthesizedAbilityMove(token, abilities, claimedAbili
                             plan.score, ScoreWeightLogSuffix(weight), profile.confidence, profile.reason))
                         self:LogDecision("MOVE CANDIDATE", {
                             ability = ability.name,
+                            mode = ability:try_get("_tmp_aiModeName"),
                             action = self.AbilityActionLogName(ability),
                             score = plan.score,
                             weight = weight ~= 1 and weight or nil,
@@ -13945,7 +14139,7 @@ function MonsterAI:Analysis()
                     local claimedAbilities = self:GetClaimedAbilityNames(tok)
                     for _,ability in ipairs(tok.properties:GetActivatedAbilities()) do
                         if not claimedAbilities[ability.name] then
-                            local profile = self:GetSynthesizedAbilityProfile(tok, ability)
+                            local profile = self:GetSynthesizedProfileAnyMode(tok, ability)
                             if profile ~= nil then
                                 resultEntry.moves[#resultEntry.moves+1] = {
                                     monsterType = monsterType,

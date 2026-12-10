@@ -8457,9 +8457,9 @@ function GameHud.CreateEmbeddedRollDialog()
                 m_costGate.blocked = false
                 m_costGate.warning = false
 
-                --this dialog is reused: a fresh roll can be backed out of
-                --until its dice are thrown (see submit), unless it was shown
-                --with noCancel.
+                --This dialog is reused, so clear the last roll's lock. Only a noCancel roll
+                --starts with cancel withdrawn; strict rolls lock a cast's cancel separately,
+                --once its dice are thrown.
                 resultPanel.data.cancelWithdrawn = options.noCancel == true
 
                 targetHints = options.targetHints
@@ -8652,8 +8652,8 @@ function GameHud.CreateEmbeddedRollDialog()
             end,
             escape = function(element)
                 --ESC is the keyboard twin of the card's close (X); under
-                --"Strictly Enforce Rolls" both are withdrawn once the cast has
-                --committed to paying. data.Cancel itself stays unguarded --
+                --"Strictly Enforce Rolls" both are withdrawn once the dice are
+                --thrown or the cast has paid. data.Cancel itself stays unguarded --
                 --system teardown paths call it directly.
                 if not RollDialogCancelOffered(element) then
                     return
@@ -8675,7 +8675,9 @@ function GameHud.CreateEmbeddedRollDialog()
                 --close (X) and ESC now (RollDialogCancelOffered), so a landed
                 --result can only be accepted. A Monster AI roll always stands
                 --once thrown: cancelling it aborted the cast unpaid and the AI
-                --cast again with fresh dice, a free reroll (6JTC7RYJ).
+                --cast again with fresh dice, a free reroll (6JTC7RYJ). A player's
+                --roll for an ability under "Strictly Enforce Rolls" stands too, from
+                --the moment its dice are thrown (see the roll's begin below).
                 local aiDriven = (creature ~= nil and creature:IsAIControlled()) or (m_options ~= nil and m_options.aiRoll == true)
                 if (m_options ~= nil and m_options.noCancelOnceThrown) or aiDriven then
                     resultPanel.data.cancelWithdrawn = true
@@ -9404,6 +9406,12 @@ function GameHud.CreateEmbeddedRollDialog()
                     begin = function(rollInfo)
                         print("ROLL:: BEGIN", rollInfo, rollIsSilent, instant)
                         m_rollInfo = rollInfo
+                        --Under "Strictly Enforce Rolls" no roll of this cast can be cancelled from now
+                        --on, or a seen result could be cancelled and cast again. Marked at the throw,
+                        --not at Roll Dice, so physical dice can still be backed out of first.
+                        if resultPanel.data.castOptions ~= nil then
+                            resultPanel.data.castOptions.diceThrown = true
+                        end
                         if beginRollFn ~= nil then
                             beginRollFn(rollInfo)
                         end

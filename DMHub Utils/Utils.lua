@@ -94,8 +94,8 @@ end
 --- withdraws the roll dialog's result-editing affordances: the Re-roll button,
 --- the editable dice expression, click-a-tier-row overrides, the modifier chips
 --- and the edge/bane bar (both become read-outs, and only the modifiers that
---- actually apply are listed), and the ability card's close button once the
---- cast has committed to paying.
+--- actually apply are listed), and the ability card's close button once a
+--- cast's dice are thrown or it has committed to paying.
 --- Gated on dmhub.isDM, NOT IsDMOrPlayerHost(): isDM is the Director-EXPERIENCE
 --- flag, so a player host is bound by rules enforcement exactly like any other
 --- player, and only a Director is exempt. This matches strict:resources,
@@ -124,19 +124,19 @@ end
 
 --- True when the user may still back out of the embedded roll `dialog` -- the
 --- ability card's close (X) button and ESC. "Strictly Enforce Rolls" withdraws
---- that the moment the cast behind the roll has committed to paying its cost:
---- ActivatedAbility:CommitToPaying sets options.pay, and the cast stashes its
+--- that once the cast behind the roll has thrown any of its dice, on this roll
+--- or an earlier one (the dialog sets options.diceThrown), or has committed to
+--- paying its cost (ActivatedAbility:CommitToPaying sets options.pay). A cancel
+--- then would buy a fresh roll or undo a payment for free. The cast stashes its
 --- options on the dialog as data.castOptions
---- (CharacterPanel.AcquireAbilityRollDialog). The resources are spent by then,
---- so a cancel would be a free undo. A roll with no cast behind it (standalone
---- and table rolls carry no castOptions) stays cancellable, as does every roll
---- for a Director.
---- A roll shown with `noCancelOnceThrown` (Encounter of the Week's montage
---- tests), and every roll the Monster AI drives, also withdraws it, for
---- everyone, once its dice are thrown: the dialog sets data.cancelWithdrawn
---- on submit. A roll shown with `noCancel`
---- (a monster's roll request to a player under "Strictly Enforce Rolls")
---- has it set from the start.
+--- (CharacterPanel.AcquireAbilityRollDialog). A roll with no cast behind it
+--- (standalone and table rolls carry no castOptions) stays cancellable, as does
+--- every roll for a Director.
+--- Some rolls withdraw it for everyone by setting data.cancelWithdrawn: a roll
+--- shown with `noCancelOnceThrown` (Encounter of the Week's montage tests) and
+--- every roll the Monster AI drives, once their dice are thrown, and a roll
+--- shown with `noCancel` (a monster's roll request to a player under "Strictly
+--- Enforce Rolls") from the start.
 --- Deliberately NOT applied to dialog.data.Cancel() itself: system teardown
 --- paths -- restoreFromBackup, the request-rolls and roll-table cleanups --
 --- call that directly and must always work.
@@ -151,7 +151,7 @@ function RollDialogCancelOffered(dialog)
         return true
     end
     local castOptions = dialog.data.castOptions
-    return castOptions == nil or not castOptions.pay
+    return castOptions == nil or not (castOptions.pay or castOptions.diceThrown)
 end
 
 -- True when the USER controls this token in their own right -- they own it,

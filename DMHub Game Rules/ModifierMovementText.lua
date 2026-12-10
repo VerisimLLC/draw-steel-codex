@@ -213,7 +213,67 @@ local g_restrictionTypes = {
         id = "leash",
         text = "Cannot Stray From Target",
     },
+    {
+        id = "shiftstop",
+        text = "Shift Ends Next to Aura Source",
+    },
 }
+
+--"shiftstop" (the radenwight bruxer's Lockdown): the creatures controlling every aura
+--named auraName that affects this creature. Cached on the creature for the frame, as
+--the pathfinder asks once per step.
+local function ShiftStopSources(modifier, creature)
+    local auraName = string.lower(modifier:try_get("auraName", ""))
+    if auraName == "" then return {} end
+
+    local currentFrame = dmhub.FrameCount()
+    local cache = creature:try_get("_tmp_shiftStopSources")
+    if cache == nil or cache.frame ~= currentFrame then
+        cache = { frame = currentFrame, sources = {} }
+        creature._tmp_shiftStopSources = cache
+    end
+
+    local sources = cache.sources[auraName]
+    if sources ~= nil then
+        return sources
+    end
+
+    sources = {}
+    local token = dmhub.LookupToken(creature)
+    if token ~= nil then
+        local seen = {}
+        for _, info in ipairs(creature:GetAurasAffecting(token) or {}) do
+            local instance = info.auraInstance
+            local casterid = instance:try_get("casterid")
+            if casterid ~= nil and (not seen[casterid]) and string.lower(instance.aura.name or "") == auraName then
+                seen[casterid] = true
+                local casterToken = dmhub.GetTokenById(casterid)
+                if casterToken ~= nil and casterToken.valid and casterToken ~= token then
+                    sources[#sources+1] = casterToken
+                end
+            end
+        end
+    end
+
+    cache.sources[auraName] = sources
+    return sources
+end
+
+--True when the creature, standing at loc, is next to (or overlapping) one of the sources.
+local function AdjacentToAnySource(creature, loc, sources)
+    local token = dmhub.LookupToken(creature)
+    local squares = (token ~= nil and token:LocsOccupyingWhenAt(loc)) or {loc}
+    for _, source in ipairs(sources) do
+        for _, sourceSquare in ipairs(source.locsOccupying or {}) do
+            for _, square in ipairs(squares) do
+                if square.floor == sourceSquare.floor and math.abs(square.x - sourceSquare.x) <= 1 and math.abs(square.y - sourceSquare.y) <= 1 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
 
 --Resolves the modifier's Target formula to a token id. Drawing one movement overlay
 --tests hundreds of tiles, so the answer is cached on the creature for the frame -- it
@@ -297,8 +357,21 @@ CharacterModifier.TypeInfo.movementrestriction = {
 
     -- Returns false if stepping onto loc would break the restriction: for "approach",
     -- getting closer to the target than the creature's starting position; for "leash",
-    -- ending up more than 'distance' squares from the anchor point.
-    MoveToLocPermitted = function(modifier, modContext, creature, startLoc, loc)
+    -- ending up more than 'distance' squares from the anchor point; for "shiftstop",
+    -- shifting out of a square next to an aura source (fromLoc and flags come from the
+    -- engine's pathfinder, which stops the shift there; other callers omit them).
+    MoveToLocPermitted = function(modifier, modContext, creature, startLoc, loc, fromLoc, flags)
+        if modifier:try_get("restrictionType", "approach") == "shiftstop" then
+            if fromLoc == nil or type(flags) ~= "table" or not flags.shifting then
+                return true
+            end
+            local sources = ShiftStopSources(modifier, creature)
+            if #sources == 0 then
+                return true
+            end
+            return not AdjacentToAnySource(creature, fromLoc, sources)
+        end
+
         local targetCharid = ResolveRestrictionTarget(modifier, creature)
         if targetCharid == nil or targetCharid == "" then return true end
 
@@ -376,6 +449,26 @@ CharacterModifier.TypeInfo.movementrestriction = {
                     end,
                 },
             }
+
+            if restrictionType == "shiftstop" then
+                children[#children+1] = gui.Panel{
+                    classes = {"formPanel"},
+                    gui.Label{
+                        classes = {"formLabel"},
+                        text = "Aura:",
+                    },
+                    gui.Input{
+                        text = modifier:try_get("auraName", ""),
+                        placeholderText = "Aura name",
+                        change = function(self)
+                            modifier.auraName = trim(self.text)
+                            Refresh()
+                        end,
+                    },
+                }
+                element.children = children
+                return
+            end
 
             children[#children+1] = gui.Panel{
                 classes = {"formPanel"},

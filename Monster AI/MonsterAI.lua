@@ -3105,8 +3105,8 @@ function MonsterAI.WantsToRetreat(token)
 end
 
 local g_baseMoveToLocPermitted = creature.MoveToLocPermitted
-function creature:MoveToLocPermitted(loc)
-    if not g_baseMoveToLocPermitted(self, loc) then
+function creature:MoveToLocPermitted(loc, fromLoc, flags)
+    if not g_baseMoveToLocPermitted(self, loc, fromLoc, flags) then
         return false
     end
     local frame = ZoneDirectivesFrame()

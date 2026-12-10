@@ -10083,8 +10083,8 @@ function creature:GetMovementRestrictionFilter(token)
         local typeInfo = CharacterModifier.TypeInfo[modContext.mod.behavior] or {}
         if typeInfo.MoveToLocPermitted ~= nil then
             calculation = calculation or {}
-            calculation[#calculation+1] = function(loc)
-                if not typeInfo.MoveToLocPermitted(modContext.mod, modContext, self, startLoc, loc) then
+            calculation[#calculation+1] = function(loc, fromLoc, flags)
+                if not typeInfo.MoveToLocPermitted(modContext.mod, modContext, self, startLoc, loc, fromLoc, flags) then
                     return false
                 end
 
@@ -10097,9 +10097,9 @@ function creature:GetMovementRestrictionFilter(token)
         return nil
     end
 
-    return function(loc)
+    return function(loc, fromLoc, flags)
         for _,calc in ipairs(calculation) do
-            if not calc(loc) then
+            if not calc(loc, fromLoc, flags) then
                 return false
             end
         end
@@ -10123,10 +10123,17 @@ local function MovementRestrictionCalculation(self)
     return calculation
 end
 
-function creature:MoveToLocPermitted(loc)
+--- The engine's pathfinder asks this on every step: loc is the square being entered,
+--- fromLoc the square being left and flags its move flags (flags.shifting). Other
+--- callers pass only loc.
+--- @param loc Loc
+--- @param fromLoc? Loc
+--- @param flags? table
+--- @return boolean
+function creature:MoveToLocPermitted(loc, fromLoc, flags)
     local calculation = MovementRestrictionCalculation(self)
     if calculation then
-        return calculation(loc)
+        return calculation(loc, fromLoc, flags)
     end
 
     return true

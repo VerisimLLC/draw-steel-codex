@@ -198,6 +198,8 @@ text("eotw.chat.placeholder_discord", [[Say something... (also posted to Discord
 text("eotw.chat.discord_tag", [[DISCORD]])
 --After a message that was edited.
 text("eotw.chat.edited", [[(edited)]])
+--Above a reply bridged in from Discord, then a quote of what it answers. {name} is who wrote that.
+text("eotw.chat.reply_to", [[Replying to {name}]])
 --A message's time. {time} is like 3:42.
 text("eotw.chat.time_am", [[{time} AM]])
 text("eotw.chat.time_pm", [[{time} PM]])

@@ -4425,6 +4425,270 @@ local Rail = {}
 --the screen that queued it.
 local CityLeaves = { pending = {} }
 
+--Town chat text helpers (file level: CreateScreen is at the 200-local limit).
+
+--Chat text shown as typed: rich-text tags in it are not applied.
+local ChatPlain = function(text)
+    return "<noparse>" .. string.gsub(text, "</?[nN][oO][pP][aA][rR][sS][eE]>", "") .. "</noparse>"
+end
+
+--Characters a web address may contain. Spaces, quotes and < > are left
+--out, so a link ends with its word and can never break the markup.
+local URL_CHARS = "[%w%-%._~:/%?#%[%]@!%$&%(%)%*%+,;=%%]"
+local URL_PATTERNS = { "https?://" .. URL_CHARS .. "+", "%f[%w]www%." .. URL_CHARS .. "+" }
+
+--ChatPlain, but with each web address turned into a link. Returns the
+--rich text and the list of urls. A link's id is its index in that list,
+--so the url itself never goes inside a tag.
+--- @param text string
+--- @param urls? string[] links found are added to this list (a new one if nil)
+--- @return string richText
+--- @return string[] urls
+local ChatLinkify = function(text, urls)
+    local parts = {}
+    urls = urls or {}
+    local pos = 1
+    while true do
+        local s, e = nil, nil
+        for _,pattern in ipairs(URL_PATTERNS) do
+            local ps, pe = string.find(text, pattern, pos)
+            if ps ~= nil and (s == nil or ps < s) then
+                s, e = ps, pe
+            end
+        end
+        if s == nil or e == nil then
+            break
+        end
+        local url = string.sub(text, s, e)
+        --punctuation ending a sentence is not part of the address, nor is
+        --a ")" closing a bracket that opened before it.
+        while #url > 0 do
+            local last = string.sub(url, -1)
+            local trim = string.find(".,;:!?", last, 1, true) ~= nil
+            if last == ")" then
+                local _, opens = string.gsub(url, "%(", "")
+                local _, closes = string.gsub(url, "%)", "")
+                trim = closes > opens
+            end
+            if not trim then
+                break
+            end
+            url = string.sub(url, 1, -2)
+        end
+        if s > pos then
+            parts[#parts+1] = ChatPlain(string.sub(text, pos, s - 1))
+        end
+        if string.find(url, "^https?://%w") or string.find(url, "^www%.%w") then
+            urls[#urls+1] = url
+            parts[#parts+1] = string.format("<link=%d><color=#8fc7ff><u>%s</u></color></link>", #urls, ChatPlain(url))
+            pos = s + #url
+        else
+            --just "http://" or "www." on its own: leave it as text.
+            parts[#parts+1] = ChatPlain(string.sub(text, s, e))
+            pos = e + 1
+        end
+    end
+    if pos <= #text then
+        parts[#parts+1] = ChatPlain(string.sub(text, pos))
+    end
+    return table.concat(parts), urls
+end
+
+--Chat markdown, the subset Discord uses, so a line reads the same in town
+--and on Discord. Only these marks become tags; the text itself always goes
+--through ChatPlain, so nothing typed can inject rich text.
+local ChatMd = {}
+ChatMd.TAGS = {
+    ["**"] = { "<b>", "</b>" },
+    ["__"] = { "<u>", "</u>" },
+    ["~~"] = { "<s>", "</s>" },
+    ["*"] = { "<i>", "</i>" },
+    ["_"] = { "<i>", "</i>" },
+}
+ChatMd.CODE_OPEN = "<mark=#ffffff1c><color=#f0d9a8>"
+ChatMd.CODE_CLOSE = "</color></mark>"
+ChatMd.QUOTE = "<color=#ffffff59><b>|</b></color> "
+--U+2022 (bullet), written as bytes because sources must stay ASCII.
+ChatMd.BULLET = string.char(0xE2, 0x80, 0xA2)
+ChatMd.HEADING_SIZES = { 130, 115, 105 }
+
+--One line's inline marks: **bold**, *italic* / _italic_, __underline__,
+--~~strike~~, `code`, [label](https://...) and \ before a mark to show it.
+--A mark with no closer later on the line shows as typed.
+--- @param line string
+--- @param urls string[] links found are added here
+--- @return string
+ChatMd.Inline = function(line, urls)
+    local out = {}
+    local buf = {}
+    ---@type string[]
+    local open = {}
+    local function Flush()
+        if #buf > 0 then
+            out[#out+1] = (ChatLinkify(table.concat(buf), urls))
+            buf = {}
+        end
+    end
+    local function IsOpen(mark)
+        for _,m in ipairs(open) do
+            if m == mark then
+                return true
+            end
+        end
+        return false
+    end
+    local i = 1
+    local n = #line
+    while i <= n do
+        local c = string.sub(line, i, i)
+        local two = string.sub(line, i, i + 1)
+        --a web address is copied whole, so a_b inside it stays text.
+        local urlEnd = nil
+        if c == "h" or c == "w" then
+            for _,pattern in ipairs(URL_PATTERNS) do
+                local _, e = string.find(line, "^" .. pattern, i)
+                if e ~= nil then
+                    urlEnd = e
+                    break
+                end
+            end
+        end
+        local label, url, afterLink = nil, nil, nil
+        if c == "[" then
+            label, url, afterLink = string.match(line, "^%[([^%]]+)%]%((https?://[^%s%)]+)%)()", i)
+        end
+        if urlEnd ~= nil then
+            buf[#buf+1] = string.sub(line, i, urlEnd)
+            i = urlEnd + 1
+        elseif c == "\\" and i < n and string.find(string.sub(line, i + 1, i + 1), "%p") then
+            buf[#buf+1] = string.sub(line, i + 1, i + 1)
+            i = i + 2
+        elseif c == "`" and (string.find(line, "`", i + 2, true) or 0) > i + 1 then
+            local close = string.find(line, "`", i + 2, true) --[[@as integer]]
+            Flush()
+            out[#out+1] = ChatMd.CODE_OPEN .. ChatPlain(string.sub(line, i + 1, close - 1)) .. ChatMd.CODE_CLOSE
+            i = close + 1
+        elseif label ~= nil and url ~= nil then
+            Flush()
+            urls[#urls+1] = url
+            out[#out+1] = string.format("<link=%d><color=#8fc7ff><u>%s</u></color></link>", #urls, ChatPlain(label))
+            i = afterLink --[[@as integer]]
+        else
+            local mark = nil
+            if two == "**" or two == "__" or two == "~~" then
+                mark = two
+            elseif c == "*" or c == "_" then
+                mark = c
+            end
+            local used = false
+            if mark ~= nil then
+                local before = string.sub(line, i - 1, i - 1)
+                local after = string.sub(line, i + #mark, i + #mark)
+                if IsOpen(mark) then
+                    --a closer follows text, and _ must end a word (so snake_case stays).
+                    if before ~= "" and string.find(before, "%s") == nil and (mark ~= "_" or string.find(after, "%w") == nil) then
+                        Flush()
+                        --close down to this mark, then reopen the ones above it, so tags nest.
+                        local reopen = {}
+                        while #open > 0 do
+                            local top = table.remove(open)
+                            out[#out+1] = ChatMd.TAGS[top][2]
+                            if top == mark then
+                                break
+                            end
+                            table.insert(reopen, 1, top)
+                        end
+                        for _,m in ipairs(reopen) do
+                            out[#out+1] = ChatMd.TAGS[m][1]
+                            open[#open+1] = m
+                        end
+                        used = true
+                    end
+                elseif after ~= "" and string.find(after, "%s") == nil
+                    and (mark ~= "_" or string.find(before, "%w") == nil)
+                    and string.find(line, mark, i + #mark + 1, true) ~= nil then
+                    Flush()
+                    out[#out+1] = ChatMd.TAGS[mark][1]
+                    open[#open+1] = mark
+                    used = true
+                end
+            end
+            local token = mark or c
+            if not used then
+                buf[#buf+1] = token
+            end
+            i = i + #token
+        end
+    end
+    Flush()
+    for k = #open, 1, -1 do
+        out[#out+1] = ChatMd.TAGS[open[k]][2]
+    end
+    return table.concat(out)
+end
+
+--A chat message as rich text, read as Discord markdown: the inline marks
+--above plus ```code blocks```, # headings, -# small text, > and >>> quotes
+--and - lists. Returns the rich text and its urls, as ChatLinkify does.
+--- @param text string
+--- @return string richText
+--- @return string[] urls
+ChatMd.Render = function(text)
+    ---@type string[]
+    local urls = {}
+    local lines = {}
+    local inCode = false
+    local quoteRest = false
+    for line in string.gmatch(text .. "\n", "(.-)\n") do
+        local oneLineCode = string.match(line, "^%s*```(.-)```%s*$")
+        if oneLineCode ~= nil and not inCode then
+            lines[#lines+1] = ChatMd.CODE_OPEN .. ChatPlain(oneLineCode) .. ChatMd.CODE_CLOSE
+        elseif string.find(line, "^%s*```") then
+            --a fence opens or closes a block; a language name after it is dropped.
+            inCode = not inCode
+        elseif inCode then
+            lines[#lines+1] = ChatMd.CODE_OPEN .. ChatPlain(line) .. ChatMd.CODE_CLOSE
+        else
+            local prefix, suffix = "", ""
+            local body = line
+            --">>> " quotes the rest of the message, "> " just its line.
+            local quoted = string.match(body, "^>>>%s(.*)$")
+            if quoted ~= nil or body == ">>>" then
+                quoteRest = true
+                body = quoted or ""
+            else
+                quoted = string.match(body, "^>%s(.*)$")
+                if quoted ~= nil then
+                    prefix = ChatMd.QUOTE
+                    body = quoted
+                end
+            end
+            if quoteRest then
+                prefix = ChatMd.QUOTE
+            end
+            local hashes, heading = string.match(body, "^(#+)%s+(.*)$")
+            local small = string.match(body, "^%-#%s+(.*)$")
+            if small ~= nil then
+                prefix = prefix .. "<size=80%><color=#ffffff99>"
+                suffix = "</color></size>"
+                body = small
+            elseif hashes ~= nil and #hashes <= #ChatMd.HEADING_SIZES then
+                prefix = string.format("%s<b><size=%d%%>", prefix, ChatMd.HEADING_SIZES[#hashes])
+                suffix = "</size></b>"
+                body = heading
+            else
+                local indent, item = string.match(body, "^(%s*)[%-%*]%s+(.*)$")
+                if item ~= nil then
+                    prefix = prefix .. string.rep("    ", math.min(math.floor(#indent / 2), 3)) .. "  " .. ChatMd.BULLET .. " "
+                    body = item
+                end
+            end
+            lines[#lines+1] = prefix .. ChatMd.Inline(body, urls) .. suffix
+        end
+    end
+    return table.concat(lines, "\n"), urls
+end
+
 --Builds the full-screen EotW panel: overview text, the games list driven by
 --the lobby's /state/games roster, and the lobby chat + presence column.
 CreateScreen = function(args)
@@ -4688,72 +4952,6 @@ CreateScreen = function(args)
             return clock
         end
         return string.format("%s, %s", os.date("%b %d", secs), clock)
-    end
-
-    --Chat text shown as typed: rich-text tags in it are not applied.
-    local ChatPlain = function(text)
-        return "<noparse>" .. string.gsub(text, "</?[nN][oO][pP][aA][rR][sS][eE]>", "") .. "</noparse>"
-    end
-
-    --Characters a web address may contain. Spaces, quotes and < > are left
-    --out, so a link ends with its word and can never break the markup.
-    local URL_CHARS = "[%w%-%._~:/%?#%[%]@!%$&%(%)%*%+,;=%%]"
-    local URL_PATTERNS = { "https?://" .. URL_CHARS .. "+", "%f[%w]www%." .. URL_CHARS .. "+" }
-
-    --ChatPlain, but with each web address turned into a link. Returns the
-    --rich text and the list of urls. A link's id is its index in that list,
-    --so the url itself never goes inside a tag.
-    --- @param text string
-    --- @return string richText
-    --- @return string[] urls
-    local ChatLinkify = function(text)
-        local parts = {}
-        local urls = {}
-        local pos = 1
-        while true do
-            local s, e = nil, nil
-            for _,pattern in ipairs(URL_PATTERNS) do
-                local ps, pe = string.find(text, pattern, pos)
-                if ps ~= nil and (s == nil or ps < s) then
-                    s, e = ps, pe
-                end
-            end
-            if s == nil or e == nil then
-                break
-            end
-            local url = string.sub(text, s, e)
-            --punctuation ending a sentence is not part of the address, nor is
-            --a ")" closing a bracket that opened before it.
-            while #url > 0 do
-                local last = string.sub(url, -1)
-                local trim = string.find(".,;:!?", last, 1, true) ~= nil
-                if last == ")" then
-                    local _, opens = string.gsub(url, "%(", "")
-                    local _, closes = string.gsub(url, "%)", "")
-                    trim = closes > opens
-                end
-                if not trim then
-                    break
-                end
-                url = string.sub(url, 1, -2)
-            end
-            if s > pos then
-                parts[#parts+1] = ChatPlain(string.sub(text, pos, s - 1))
-            end
-            if string.find(url, "^https?://%w") or string.find(url, "^www%.%w") then
-                urls[#urls+1] = url
-                parts[#parts+1] = string.format("<link=%d><color=#8fc7ff><u>%s</u></color></link>", #urls, ChatPlain(url))
-                pos = s + #url
-            else
-                --just "http://" or "www." on its own: leave it as text.
-                parts[#parts+1] = ChatPlain(string.sub(text, s, e))
-                pos = e + 1
-            end
-        end
-        if pos <= #text then
-            parts[#parts+1] = ChatPlain(string.sub(text, pos))
-        end
-        return table.concat(parts), urls
     end
 
     --The red line between unread chat messages and those already seen.
@@ -8055,7 +8253,7 @@ CreateScreen = function(args)
             if msg.edited then
                 edited = " <color=#ffffff80><size=80%>" .. T("eotw.chat.edited") .. "</size></color>"
             end
-            local body, urls = ChatLinkify(msg.text or "")
+            local body, urls = ChatMd.Render(msg.text or "")
             --a horn's announcement reads as one gold line: "Aria blows the horn! ...",
             --as does its close (horn-launched / horn-canceled / horn-expired).
             local isHorn = type(msg.kind) == "string" and (msg.kind == "horn" or msg.kind:sub(1, 5) == "horn-")
@@ -8089,14 +8287,38 @@ CreateScreen = function(args)
                     click = function() element.popup = nil end,
                 }
             end
+            --a reply bridged in from Discord: who it answers, and a quote of
+            --what they said, on a small line above it.
+            local replyLabel = nil
+            local replyTo = msg.replyTo
+            if type(replyTo) == "table" and type(replyTo.name) == "string" then
+                local quote = ""
+                if type(replyTo.text) == "string" and replyTo.text ~= "" then
+                    quote = ": " .. (ChatMd.Render(replyTo.text))
+                end
+                replyLabel = gui.Label{
+                    text = string.format("<color=#ffffff80><size=85%%>%s%s</size></color>",
+                        T("eotw.chat.reply_to", { name = "<b>" .. ChatPlain(replyTo.name) .. "</b>" }), quote),
+                    fontSize = 16,
+                    color = Styles.textColor,
+                    width = "100%-12",
+                    height = "auto",
+                    halign = "left",
+                    lmargin = 12,
+                    textWrap = false,
+                    textOverflow = "ellipsis",
+                }
+            end
+            --a badge or a reply line stacks rows in a panel; else the line stands alone.
+            local stacked = badge ~= nil or replyLabel ~= nil
             local line = gui.Label{
                 text = lineText,
                 fontSize = 16,
                 color = Styles.textColor,
-                width = cond(badge ~= nil, "100%", "96%"),
+                width = cond(stacked, "100%", "96%"),
                 height = "auto",
                 halign = "left",
-                vmargin = cond(badge ~= nil, 0, 2),
+                vmargin = cond(stacked, 0, 2),
                 --pressing a link opens it. Approved sites open at once; for
                 --any other the engine asks the player first.
                 links = #urls > 0,
@@ -8112,14 +8334,13 @@ CreateScreen = function(args)
                 end,
                 rightClick = ShowLineMenu,
             }
-            if badge ~= nil then
-                children[#children+1] = gui.Panel{
-                    width = "96%",
-                    height = "auto",
-                    halign = "left",
-                    flow = "vertical",
-                    vmargin = 3,
-                    gui.Panel{
+            if stacked then
+                local rows = {}
+                if replyLabel ~= nil then
+                    rows[#rows+1] = replyLabel
+                end
+                if badge ~= nil then
+                    rows[#rows+1] = gui.Panel{
                         width = "100%",
                         height = "auto",
                         flow = "horizontal",
@@ -8136,8 +8357,16 @@ CreateScreen = function(args)
                             rightClick = ShowLineMenu,
                         },
                         badge,
-                    },
-                    line,
+                    }
+                end
+                rows[#rows+1] = line
+                children[#children+1] = gui.Panel{
+                    width = "96%",
+                    height = "auto",
+                    halign = "left",
+                    flow = "vertical",
+                    vmargin = cond(badge ~= nil, 3, 2),
+                    children = rows,
                 }
             else
                 children[#children+1] = line

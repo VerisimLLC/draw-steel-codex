@@ -1913,8 +1913,14 @@ function EncounterGauntlet.AppendRollModifiers(modifiers, turn, charid, includeA
     return modifiers
 end
 
---the assist roll this client has launched, so it is shown once.
-local m_launchedAssistSeq = nil
+--the assist claim this client has launched a roll for, so it is shown once.
+--Keyed by rollSeq AND startedAt: m.seq restarts at 0 in every montage, so a
+--later montage's assist can reuse an old rollSeq (BJG8CEA4).
+local m_launchedAssistKey = nil
+
+local function AssistLaunchKey(a)
+    return string.format("%s:%s", tostring(a.rollSeq), tostring(a.startedAt))
+end
 
 --Show the assist roll to the assister's player: the test's characteristic,
 --Skilled +2 for a listed skill they are trained in, their own features and
@@ -1955,7 +1961,7 @@ local function LaunchAssistRoll(t, option, token)
         completeKind = "assistRolled",
         cancelKind = "assistCancel",
         onNotShown = function()
-            m_launchedAssistSeq = nil
+            m_launchedAssistKey = nil
         end,
     }
 end
@@ -1967,7 +1973,8 @@ function EncounterGauntlet.ClientTick(m, t)
     if a == nil or a.userid ~= dmhub.loginUserid or a.tier ~= nil then
         return
     end
-    if m_launchedAssistSeq == a.rollSeq then
+    local key = AssistLaunchKey(a)
+    if m_launchedAssistKey == key then
         return
     end
     local beat = EncounterMontage.CurrentBeat()
@@ -1977,7 +1984,7 @@ function EncounterGauntlet.ClientTick(m, t)
     if option == nil or option.roll == nil or token == nil or not token.valid then
         return
     end
-    m_launchedAssistSeq = a.rollSeq
+    m_launchedAssistKey = key
     LaunchAssistRoll(t, option, token)
 end
 

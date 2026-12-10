@@ -6275,6 +6275,100 @@ do
     end
 end
 
+--A monster the players control (one that joined a hero, so token.playerControlled)
+--feeds the enemy when it pays Malice: the cost is ADDED to the shared pool instead
+--of taken from it, and it may pay any amount whatever the pool holds. In a do
+--block: this file's main chunk is at the 200-local limit.
+do
+    --How much a player's monster can pay for one use, on top of the pool. Only a
+    --cap because most channeled Malice abilities have no channel limit, and the
+    --action bar shows one cost button per affordable step.
+    local PLAYER_MONSTER_MALICE_ALLOWANCE = 20
+
+    --Is this creature a Malice user the players control, in an EotW game or test?
+    --A summon that shares its summoner's heroic resource reports that resource
+    --instead, so it is left alone and its spends still go to the summoner.
+    local function IsPlayerMaliceMonster(props)
+        if mod.unloaded or props == nil
+            or not (EncounterOfTheWeekGame.IsEotwGame() or EncounterOfTheWeekGame.IsTestRunning()) then
+            return false
+        end
+        local result = false
+        pcall(function()
+            local token = dmhub.LookupToken(props)
+            result = token ~= nil and token.valid and token.playerControlled
+                and props:GetHeroicOrMaliceId() == CharacterResource.maliceResourceId
+        end)
+        return result
+    end
+
+    --Paying: every ability, trigger and roll-modifier payment reaches the pool
+    --through ConsumeResource with the "global" refresh type. Hand edits of the
+    --pool (the character panel) go through it too and are left as they are.
+    local baseConsumeResource = creature.ConsumeResource
+    function creature:ConsumeResource(key, refreshType, quantity, note)
+        quantity = quantity or 1
+        if key ~= CharacterResource.maliceResourceId
+            or refreshType ~= "global"
+            or quantity == 0
+            or GameSystem.IsHandEdit()
+            or not IsPlayerMaliceMonster(self) then
+            return baseConsumeResource(self, key, refreshType, quantity, note)
+        end
+
+        --Inverted: a spend (quantity > 0) raises the pool, and a refund (a
+        --cancelled cast passes a negative quantity) takes that back out.
+        CharacterResource.SetMalice(math.max(0, CharacterResource.GetMalice() + quantity), note)
+
+        --Still a Malice spend as far as triggers watching for one are concerned.
+        local resourceInfo = dmhub.GetTable(CharacterResource.tableName)[key]
+        if resourceInfo ~= nil and quantity > 0 then
+            self:DispatchEvent("useresource", {
+                resource = string.lower(resourceInfo.name),
+                quantity = quantity,
+                spenton = "", -- only surge spends fill this in
+            })
+        end
+    end
+
+    --Affording: abilities (ActivatedAbility:GetCost and the action bar) add this
+    --allowance to what the pool holds when they test a global resource.
+    local baseAllowResourceBelowZero = CharacterResource.AllowResourceBelowZero
+    function CharacterResource:AllowResourceBelowZero(caster)
+        local allowance = baseAllowResourceBelowZero(self, caster)
+        if self == dmhub.GetTable(CharacterResource.tableName)[CharacterResource.maliceResourceId]
+            and IsPlayerMaliceMonster(caster) then
+            allowance = allowance + PLAYER_MONSTER_MALICE_ALLOWANCE
+        end
+        return allowance
+    end
+
+    --...triggers and roll-dialog additions ask this...
+    local baseAvailableToSpend = creature.GetHeroicOrMaliceResourcesAvailableToSpend
+    function creature:GetHeroicOrMaliceResourcesAvailableToSpend()
+        local available = baseAvailableToSpend(self)
+        if IsPlayerMaliceMonster(self) then
+            available = available + PLAYER_MONSTER_MALICE_ALLOWANCE
+        end
+        return available
+    end
+
+    --...and power-roll modifiers paid with Malice ask this.
+    local baseModifierHasResources = CharacterModifier.HasResourcesAvailable
+    function CharacterModifier:HasResourcesAvailable(creatureProperties)
+        local costType = self:try_get("resourceCostType", "none")
+        if costType ~= "none" and costType ~= "surges" and costType ~= "epic"
+            and IsPlayerMaliceMonster(creatureProperties) then
+            local cost = tonumber(ExecuteGoblinScript(
+                self:try_get("resourceCostAmount", "1"),
+                creatureProperties:LookupSymbol(self:try_get("_tmp_symbols", {})),
+                0)) or 0
+            return cost <= creatureProperties:GetHeroicOrMaliceResources() + PLAYER_MONSTER_MALICE_ALLOWANCE
+        end
+        return baseModifierHasResources(self, creatureProperties)
+    end
+end
+
 --Everything on the map sorted into sides for the initiative roll: heroes
 --(IsHero) vs monsters. Returns nil while either side is empty -- the caller
 --retries on a later tick rather than burning its run-once. Bystanders the

@@ -10,9 +10,10 @@ local mod = dmhub.GetModLoading()
 --Prompts are qualified by the invoking stat block ("Wode Elf Warleader:Teleport"),
 --so other bands' abilities with the same prompt names are untouched.
 --
---Not handled here on purpose: Forest Network (its end-of-turn shift is not
---reliable in the rules data), and the Punishing Regrowth slide trigger (the
---recursive slide is unsupported), which is dismissed.
+--Not handled here on purpose: the Punishing Regrowth slide trigger (the
+--recursive slide is unsupported), which is dismissed. Forest Network is bought
+--when hiders are acting, and its end-of-turn shift waits for their hides (see
+--"Forest Network" in the Malice section).
 
 local movementPause = 0.6
 local stationaryPause = 0.35
@@ -918,6 +919,176 @@ MonsterAI:RegisterMaliceAbility{
         local area = BuildMapArea(token)
         local targets = TokensInArea(token, ability, area, {})
         ExecuteAreaAbility(ai, token, ability, area, targets)
+    end,
+}
+
+--Forest Network: each wode elf who ends this turn hidden can shift up to their
+--speed and stay hidden. The rules data puts an end-of-turn trigger on every
+--wode elf; the first one taken shifts every hidden elf and then ends the effect.
+--Only the scout, guerilla and warleader hide at the end of their turn by
+--themselves (Into the Green), so buy it when two or more of them are acting.
+local forestNetworkHiders = {
+    ["Wode Elf Scout"] = true,
+    ["Wode Elf Guerilla"] = true,
+    ["Wode Elf Warleader"] = true,
+}
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Wode Elf Malice: Forest Network",
+    monsterGroups = {"Wode Elf"},
+    abilities = {"Forest Network"},
+    description = "Spend 3 Malice when two or more acting wode elves will hide at the end of the turn.",
+    score = function(self, ai, token, ability, context)
+        if #(context.enemyTokens or {}) == 0 then
+            return nil, "no enemies"
+        end
+        local hiders = 0
+        for _,tok in ipairs(context.actingTokens or {}) do
+            if IsWodeElf(tok) and forestNetworkHiders[MonsterType(tok)] then
+                hiders = hiders + 1
+            end
+        end
+        if hiders < 2 then
+            return nil, "fewer than two acting wode elves hide at the end of the turn"
+        end
+        return {score = math.min(0.8, 0.66 + (hiders - 2)*0.05), hiders = hiders}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local area = BuildMapArea(token)
+        local targets = TokensInArea(token, ability, area, {})
+        ExecuteAreaAbility(ai, token, ability, area, targets)
+    end,
+}
+
+--Whether the creature stays hidden on loc: no enemy next to it, and
+--concealment or cover from every enemy (the hiding rules).
+local function StaysHiddenAt(ai, token, loc, enemies)
+    for _,enemy in ipairs(enemies) do
+        local distance = ai:TargetDistanceFromLoc(token, enemy, loc)
+        if distance ~= nil and distance <= 1 then
+            return false
+        end
+    end
+    local c = token.properties
+    local cachedCover = c:try_get("_tmp_coverFromEnemies")
+    local result = false
+    ai:ExecuteWithTheoreticalMovementLoc(token, loc, function()
+        pcall(function()
+            result = c:IsConcealed() or c:CalculateCoverFromEnemies(true).all
+        end)
+    end)
+    c._tmp_coverFromEnemies = cachedCover
+    return result == true
+end
+
+--A square within the elf's speed where it stays hidden and stands better (the
+--band's PositionScore), or nil to stay put.
+local function ForestNetworkSquare(ai, token)
+    local enemies = LiveEnemiesOf(token)
+    if #enemies == 0 then
+        return nil
+    end
+    local speed = 5
+    pcall(function() speed = token.properties:CurrentMovementSpeed() end)
+    local here = PositionScore(ai, token, token.loc, enemies)
+    local hereKey = LocKey(token.loc)
+    local candidates = {}
+    for _,info in pairs(token:CalculatePathfindingArea(speed*10, {"shift"}) or {}) do
+        if LocKey(info.loc) ~= hereKey and SquareIsEmptyFor(token, info.loc) then
+            candidates[#candidates+1] = {loc = info.loc, cheap = DistanceScoreAt(ai, token, info.loc, enemies)}
+        end
+    end
+    table.sort(candidates, function(a, b) return a.cheap > b.cheap end)
+    for i=1,math.min(#candidates, 25) do
+        local candidate = candidates[i]
+        local score = candidate.cheap + CoverScoreAt(ai, token, candidate.loc)
+        if score >= here + 0.4 and StaysHiddenAt(ai, token, candidate.loc, enemies) then
+            return candidate.loc
+        end
+    end
+    return nil
+end
+
+--Wode elves with Forest Network that are still waiting on their own
+--end-of-turn hide (Into the Green, Fairness is a Human Concept).
+local function PendingWodeHide(elves)
+    for _,elf in ipairs(elves) do
+        for _,trigger in pairs(elf.properties:GetAvailableTriggers() or {}) do
+            if not trigger.triggered and not trigger.dismissed
+                and (trigger.abilityName == "Into the Green" or trigger.abilityName == "Hide at End of Turn") then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--When each Forest Network card was first deferred, by trigger id, so a hide
+--that never resolves cannot hold the card forever.
+local g_forestNetworkWaitSince = {}
+local forestNetworkMaxWait = 8
+
+MonsterAI:RegisterTrigger{
+    id = "Wode Elf: Forest Network",
+    monsters = wodeElfMonsters,
+    abilities = {"Forest Network"},
+    description = "Wait for the band's end-of-turn hides, then shift each hidden wode elf to a better hiding square.",
+    handler = function(ai, token, triggerInfo)
+        if not LiveCreature(token) then
+            return {dismiss = true}
+        end
+        local elves = {token}
+        for _,ally in ipairs(LiveAlliesOf(token)) do
+            if IsWodeElf(ally) then
+                elves[#elves+1] = ally
+            end
+        end
+
+        --The shift only moves elves hidden when the card resolves.
+        local key = tostring(triggerInfo:try_get("id"))
+        if PendingWodeHide(elves) then
+            local since = g_forestNetworkWaitSince[key]
+            if since == nil then
+                g_forestNetworkWaitSince[key] = dmhub.Time()
+                return nil
+            elseif dmhub.Time() - since < forestNetworkMaxWait then
+                return nil
+            end
+        end
+        g_forestNetworkWaitSince[key] = nil
+
+        local moving = 0
+        local plans = {}
+        for _,elf in ipairs(elves) do
+            if MonsterAI.ActorIsHidden(elf) and not elf.playerControlled then
+                --Plan every hidden elf, its own square when nothing is better:
+                --the band's shift prompt then answers with no move.
+                local loc = ForestNetworkSquare(ai, elf)
+                plans[elf.charid] = loc or elf.loc
+                if loc ~= nil then
+                    moving = moving + 1
+                end
+            end
+        end
+        if moving == 0 then
+            return {dismiss = true}
+        end
+        for charid,loc in pairs(plans) do
+            MonsterAI.plannedShiftDestinations[charid] = loc
+        end
+        --A plan whose shift never came up (the elf stopped being hidden) must
+        --not answer some later shift.
+        dmhub.Schedule(15, function()
+            if mod.unloaded then
+                return
+            end
+            for charid,loc in pairs(plans) do
+                if MonsterAI.plannedShiftDestinations[charid] == loc then
+                    MonsterAI.plannedShiftDestinations[charid] = nil
+                end
+            end
+        end)
+        return {activate = true}
     end,
 }
 

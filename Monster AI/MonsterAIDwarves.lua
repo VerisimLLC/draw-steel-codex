@@ -1069,6 +1069,121 @@ MonsterAI:RegisterMaliceAbility{
     end,
 }
 
+--Breaching Charge: a dwarf breaks an adjacent wall square or object and each
+--enemy next to it takes the object's Stamina. The content damages one enemy who
+--is next to a wall or an object, by the mode picked (Wood 3, Stone 6, Metal 9),
+--and breaks nothing. The AI keeps to the book: a dwarf acting this turn must be
+--next to the same object, or next to a wall within 2 squares of the enemy.
+local breachingChargeDamage = {3, 6, 9}
+local breachingChargeStone = 2
+
+--Map walls carry no material, so a wall counts as stone (the usual dungeon
+--wall). An object's keywords decide its material; wood when it has none.
+local function ObjectHasKeyword(object, keyword)
+    local result = false
+    pcall(function()
+        result = GoblinScriptTrue(ExecuteGoblinScript(string.format('Keywords has "%s"', keyword),
+            object.properties:LookupSymbol({}), 0, "Breaching Charge material"))
+    end)
+    return result
+end
+
+local function ObjectMaterialMode(object)
+    if ObjectHasKeyword(object, "metal") then
+        return 3
+    elseif ObjectHasKeyword(object, "stone") then
+        return 2
+    end
+    return 1
+end
+
+local function LiveAttackableObjects()
+    local result = {}
+    for _,object in ipairs(dmhub.allObjectTokens or {}) do
+        if object.valid and object.isAttackableObject and object.properties ~= nil then
+            local alive = false
+            pcall(function() alive = object.properties:CurrentHitpoints() > 0 end)
+            if alive then
+                result[#result+1] = object
+            end
+        end
+    end
+    return result
+end
+
+local function TokenAdjacentToWall(token)
+    local result = false
+    pcall(function() result = token:IsAdjacentToWall() == true end)
+    return result
+end
+
+--The enemy to breach on and the material mode, or nil when no acting dwarf
+--shares a wall or object with an enemy.
+local function BreachingChargePlan(token, ability, context)
+    local objects = LiveAttackableObjects()
+    local best = nil
+    for _,enemy in ipairs(context.enemyTokens or {}) do
+        if LiveCreature(enemy) and ability:TargetPassesFilter(token, enemy, {}) then
+            local mode = nil
+            for _,dwarf in ipairs(context.groupTokens or {}) do
+                if LiveCreature(dwarf) then
+                    for _,object in ipairs(objects) do
+                        if dwarf:Distance(object) <= 1 and enemy:Distance(object) <= 1 then
+                            local objectMode = ObjectMaterialMode(object)
+                            if mode == nil or objectMode > mode then
+                                mode = objectMode
+                            end
+                        end
+                    end
+                    if (mode == nil or mode < breachingChargeStone)
+                        and MonsterAI.TargetDistance(dwarf, enemy) <= 2
+                        and TokenAdjacentToWall(dwarf) and TokenAdjacentToWall(enemy) then
+                        mode = breachingChargeStone
+                    end
+                end
+            end
+            if mode ~= nil then
+                local damage = breachingChargeDamage[mode]
+                local drops = enemy.properties:CurrentHitpoints() <= damage
+                local value = damage + cond(drops, 3, 0)
+                if best == nil or value > best.value then
+                    best = {enemy = enemy, mode = mode, damage = damage, drops = drops, value = value}
+                end
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Dwarf Malice: Breaching Charge",
+    monsterGroups = {"Dwarf"},
+    abilities = {"Breaching Charge"},
+    description = "Spend 3 Malice to break a wall or object an acting dwarf shares with an enemy, when it deals at least stone damage (6) or drops the enemy.",
+    score = function(self, ai, token, ability, context)
+        local plan = BreachingChargePlan(token, ability, context)
+        if plan == nil then
+            return nil, "no acting dwarf shares a wall or object with an enemy"
+        end
+        --3 damage for 3 Malice scores below the threshold unless it drops the enemy.
+        return {
+            score = math.min(0.85, 0.5 + plan.damage*0.03 + cond(plan.drops, 0.08, 0)),
+            mode = plan.mode,
+            damage = plan.damage,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local plan = BreachingChargePlan(token, ability, context)
+        if plan == nil then
+            return
+        end
+        ai:ExecuteAbility(token, ability, {{token = plan.enemy}}, {
+            sleep = abilityPause,
+            symbols = {mode = plan.mode},
+        })
+    end,
+}
+
 --------------------------------------------------------------------------------
 -- Marauder lord villain actions.
 --------------------------------------------------------------------------------
@@ -1179,6 +1294,122 @@ MonsterAI:RegisterVillainAction{
                 ExecuteStrikePlan(ai, token, plan, grantedAxes)
             end
         end
+    end,
+}
+
+--Test Your Metal!: three size 2 metal objects that Magnetomancy can then slide.
+--Each goes on open ground 2 squares from an enemy, so it hems them in and is
+--close enough to be slid into them. The object's exact 2 x 2 footprint around
+--the chosen square is not known here, so the whole 3 x 3 around it must be
+--open and empty, and no two blocks overlap.
+local function SquareKey(x, y)
+    return string.format("%d,%d", x, y)
+end
+
+--Squares an enemy could walk to within 3 if no creature were in the way: on
+--the map, outside walls and movement-blocking objects.
+local function OpenGroundNear(enemies)
+    local open = {}
+    for _,enemy in ipairs(enemies) do
+        pcall(function()
+            for _,entry in pairs(enemy:CalculatePathfindingArea(30, {"IgnoreOtherCreatures"}) or {}) do
+                open[SquareKey(entry.loc.x, entry.loc.y)] = entry.loc
+            end
+        end)
+    end
+    return open
+end
+
+local function MetalBlockIsClear(loc, open)
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            local square = loc:dir(dx, dy)
+            if open[SquareKey(square.x, square.y)] == nil then
+                return false
+            end
+            for _,other in ipairs(dmhub.GetTokensAtLoc(square) or {}) do
+                if other.valid then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+
+local function FindMetalSquares(ai, token, ability)
+    local count = ability:GetNumTargets(token)
+    local range = ability:GetRange(token.properties)
+    local enemies = {}
+    for _,enemy in ipairs(ai.enemyTokens or {}) do
+        if LiveCreature(enemy) then
+            enemies[#enemies+1] = enemy
+        end
+    end
+
+    local open = OpenGroundNear(enemies)
+    local candidates = {}
+    for _,loc in pairs(open) do
+        if token:Distance(loc) <= range and MetalBlockIsClear(loc, open) then
+            local nearest = 999
+            local within = 0
+            for _,enemy in ipairs(enemies) do
+                local distance = enemy:Distance(loc)
+                nearest = math.min(nearest, distance)
+                if distance <= 3 then
+                    within = within + 1
+                end
+            end
+            candidates[#candidates+1] = {
+                loc = loc,
+                value = within - math.abs(nearest - 2)*0.5,
+            }
+        end
+    end
+    table.sort(candidates, function(a, b)
+        if a.value ~= b.value then
+            return a.value > b.value
+        end
+        return a.loc.x*10000 + a.loc.y < b.loc.x*10000 + b.loc.y
+    end)
+
+    local chosen = {}
+    for _,candidate in ipairs(candidates) do
+        if #chosen >= count then
+            break
+        end
+        local overlaps = false
+        for _,other in ipairs(chosen) do
+            if math.max(math.abs(candidate.loc.x - other.loc.x), math.abs(candidate.loc.y - other.loc.y)) < 3 then
+                overlaps = true
+                break
+            end
+        end
+        if not overlaps then
+            chosen[#chosen+1] = {loc = candidate.loc}
+        end
+    end
+    return chosen
+end
+
+MonsterAI:RegisterVillainAction{
+    id = "Dwarf Marauder Lord: Test Your Metal!",
+    monsters = {"Dwarf Marauder Lord"},
+    abilities = {"Test Your Metal!"},
+    description = "Raise three metal objects on open ground beside enemies, for Magnetomancy to slide into them.",
+    score = function(self, ai, token, ability, context)
+        local squares = FindMetalSquares(ai, token, ability)
+        if #squares == 0 then
+            return nil, "no open 3 x 3 ground near an enemy within distance"
+        end
+        return {score = math.min(0.9, 0.55 + #squares*0.1), objects = #squares}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local squares = FindMetalSquares(ai, token, ability)
+        if #squares == 0 then
+            return
+        end
+        ai:ExecuteAbility(token, ability, squares, {sleep = abilityPause})
     end,
 }
 
@@ -1311,6 +1542,46 @@ MonsterAI:RegisterTrigger{
     end,
 }
 
+--Intercepting Shield: the shieldwall becomes the target of a strike against an
+--adjacent ally and halves its damage. Worth it while the shieldwall has Stamina
+--to spare; a minion ally dies to any hit, so cover it for longer.
+local interceptingShieldReserve = 0.35
+local interceptingShieldMinionReserve = 0.15
+
+MonsterAI:RegisterTrigger{
+    id = "Dwarf Shieldwall: Intercepting Shield",
+    monsters = {"Dwarf Shieldwall"},
+    abilities = {"Intercepting Shield"},
+    triggers = {"Intercepting Shield"},
+    description = "Take a strike aimed at an adjacent ally while above 35% Stamina (15% when the ally is a minion).",
+    handler = function(ai, token, triggerInfo)
+        local cost = tonumber(triggerInfo:try_get("heroicResourceCost")) or 0
+        if cost > 0 and not CanSpendMalice(cost) then
+            return {dismiss = true}
+        end
+        local allyStruck = false
+        local minionStruck = false
+        for _,charid in ipairs(triggerInfo:try_get("strikeTargets") or triggerInfo:try_get("targets") or {}) do
+            local ally = FindTokenByCharid(charid)
+            if ally ~= nil and ally.charid ~= token.charid and LiveCreature(ally) and ally:IsFriend(token) then
+                allyStruck = true
+                if ally.properties.minion then
+                    minionStruck = true
+                end
+            end
+        end
+        if not allyStruck then
+            return {dismiss = true}
+        end
+        local fraction = token.properties:CurrentHitpoints() / math.max(1, token.properties:MaxHitpoints())
+        if fraction >= interceptingShieldReserve
+            or (minionStruck and fraction >= interceptingShieldMinionReserve) then
+            return {activate = true, retargetid = token.charid}
+        end
+        return {dismiss = true}
+    end,
+}
+
 --------------------------------------------------------------------------------
 -- Secondary prompts.
 --------------------------------------------------------------------------------
@@ -1432,5 +1703,41 @@ MonsterAI:RegisterPrompt{
             end
             return {targets = cond(target ~= nil, {{token = target}}, {})}
         end
+    end,
+}
+
+--Magnetomancy's extra slide of a Test Your Metal! object: pick the metal object
+--within distance that can be slid into an enemy (nearest enemy first), or skip.
+--The slide itself is then answered by the Vertical Slide handler above.
+local metalObjectSlideDistance = 5
+
+MonsterAI:RegisterPrompt{
+    prompts = {"Dwarf Marauder Lord:Magnetomancy - Metal Object"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local range = abilityClone:GetRange(casterToken.properties)
+        local enemies = {}
+        for _,enemy in ipairs(dmhub.allTokens) do
+            if LiveCreature(enemy) and not enemy:IsFriend(casterToken) then
+                enemies[#enemies+1] = enemy
+            end
+        end
+        local best = nil
+        for _,object in ipairs(dmhub.allObjectTokens or {}) do
+            if object.valid and MonsterAI.TargetDistance(casterToken, object) <= range
+                and abilityClone:TargetPassesFilter(casterToken, object, symbols or {})
+                and MonsterAI.FindObjectMissileHit(casterToken, enemies, object, metalObjectSlideDistance) ~= nil then
+                local nearest = 999
+                for _,enemy in ipairs(enemies) do
+                    nearest = math.min(nearest, enemy:Distance(object.loc))
+                end
+                if best == nil or nearest < best.nearest then
+                    best = {object = object, nearest = nearest}
+                end
+            end
+        end
+        if best == nil then
+            return {decline = true, reason = "no metal object can be slid into an enemy"}
+        end
+        return {targets = {{token = best.object}}}
     end,
 }

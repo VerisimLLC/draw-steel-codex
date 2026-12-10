@@ -415,7 +415,6 @@ MonsterAI:RegisterPrompt{
     prompts = {"Free Strike", "Invoked Ability"},
     handler = HandleFreeStrikePrompt,
 }
-
 --A free strike a monster must aim at one creature (To the Death!'s target
 --striking the hero, SASGFH6V). The invoke writes that creature into each
 --synthesized strike's target filter, which the planner honors. With no strike
@@ -1533,6 +1532,41 @@ ActivatedAbilityPurgeEffectsBehavior.aiChooser = function(behavior, targetDataLi
         return false
     end
     return true, selections
+end
+
+--Answers the "Save Ends To End Of Turn" picker (Otherworldly Grace / Blessing)
+--for an AI-driven caster, which otherwise stalls on the modal: the worst effect
+--on a friend (all of them that hurt, when any number may be chosen), nothing on
+--an enemy. Severity is PurgeItemValue's.
+ActivatedAbilitySaveEndsToEotBehavior.aiChooser = function(behavior, ability, casterToken, targetToken, items, allowMultiple)
+    if not AIChoosesFor(casterToken) then
+        return nil
+    end
+    local ranked = {}
+    for _,item in ipairs(items) do
+        local value = MonsterAI.PurgeItemValue({
+            type = item.type == "condition" and "condition" or "effect",
+            conditionId = item.id,
+            effectId = item.id,
+        }, targetToken, casterToken)
+        if value > 0 then
+            ranked[#ranked+1] = {item = item, value = value}
+        end
+    end
+    table.sort(ranked, function(a, b) return a.value > b.value end)
+    if not allowMultiple then
+        table.resize_array(ranked, 1)
+    end
+    local chosen = {}
+    local names = {}
+    for _,entry in ipairs(ranked) do
+        chosen[#chosen+1] = entry.item
+        names[#names+1] = tostring(entry.item.name)
+    end
+    print(string.format("AI:: SAVE ENDS CHOSEN | ability=%q | caster=%q | target=%q | chosen=%q",
+        tostring(ability ~= nil and ability.name or "?"), MonsterAI.TokenLogName(casterToken),
+        MonsterAI.TokenLogName(targetToken), #names > 0 and table.concat(names, ", ") or "nothing"))
+    return chosen
 end
 
 --The purge behind an End Effect trigger and its Stamina cost, or nil when the

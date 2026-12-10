@@ -12,7 +12,7 @@ This module provides an automated combat AI for monsters in DMHub. When active, 
 | `MonsterAITactics.lua` | Registered **tactics** -- passive scoring modifiers that bias target/position selection (flanking, aid attack, high ground) |
 | `MonsterAIPanel.lua` | DM-only dockable panel UI and AI thread: start/stop AI, dispatch registered triggered abilities, view analysis of available moves per monster type, enable/disable individual moves |
 | `shadow-elves.lua` | Shadow Elf band AI, including darkness-aware positioning and Eclipse villain actions |
-| `MonsterAI<BandName>.lua` | Preferred home for a band's moves, prompts, triggers, villain actions, and monster-filtered tactics |
+| `MonsterAI<BandName>.lua` | Preferred home for a band's moves, prompts, triggers, villain actions, and monster-filtered tactics. Echelon 1 bands added 2026-12-10: Orcs, Ogres, Bugbears, HighElves, Lightbenders, Hags, Kobolds, Radenwights, Lizardfolk, Basilisks, Griffons, TimeRaiders, Elementals, FossilCryptic, Rivals, ThornDragon, Bredbeddle, Werewolves, Animals |
 
 ## CodeMod Registration and Load Order
 
@@ -316,8 +316,8 @@ it waits it answers the AI-run creatures' own trigger prompts
 (`AnswerAITriggersDuringWait`, the minion-death wait's helper widened to every
 non-player creature), because the panel's trigger poll cannot run then and a
 monster's Before Start of Turn prompt holds its `BeginTurn` open until answered.
-A prompt with no AI handler is still left to the Director, so it costs the 30s
-cap. `BeginTurn` reports back once its triggers have started, not finished,
+A prompt neither a handler nor the monster fallback (see "Generic answers for
+monsters") answers is still left to the Director, so it costs the 30s cap. `BeginTurn` reports back once its triggers have started, not finished,
 so it then waits (within the same 30s cap) for every cast on this machine whose
 `options.symbols.aiActivityId` is the turn-start ID: an AI hero's start-of-turn
 resource cast (a Conduit's prayer choice, roll and Piety) once ran on while the
@@ -445,8 +445,9 @@ control installed, so a dying Abyssal Hyena's Death Snap free strike on a
 hero's turn used to go to the Director. When the invoker has no AI prompt
 callback, `ExecuteInvoke` (`DMHub Game Rules/AbilityInvokeAbility.lua`) asks
 `MonsterAI.PromptCallbackForCreature(token)`, which returns a handler running
-`HandlePrompt` whenever `RollsForCreature` holds. A prompt with no registered
-handler still falls through to the Director, except when nobody plays the
+`HandlePrompt` whenever `RollsForCreature` holds. A monster's prompt with no
+registered handler gets the monster fallback (see "Generic answers for
+monsters"); one that is left still falls through to the Director, except when nobody plays the
 Director (`dmhub.directorlessPlay`): there the Director prompt would go to the
 host, a player, so `HandlePrompt` logs `PROMPT SKIPPED` and returns `"skip"`,
 and `ExecuteInvoke` ends the invoke unused, as a declined prompt does
@@ -804,7 +805,7 @@ The handler receives `(ai, token, triggerInfo)` and returns one of:
 - `{dismiss = true}` -- dismiss the trigger.
 - `nil` -- leave the trigger for the Director.
 
-One triggered action a round: a card with `free == false` spends it. The rules close such a card once its cost can no longer be paid, but a card raised by an AI cast's damage only casts after that cast ends, so several could be accepted before any paid. `HandleAvailableTriggerClaimed` records the round each creature's triggered action was committed in (`MonsterAI.triggeredActionCommitted`, keyed by charid, `MonsterAI.TriggeredActionRoundKey()`) and turns any later `activate` that round into a dismiss (`TRIGGER DECLINED` in the log). Hostile cards are exempt. A handler that sees several open cards competing for the action should pick the best one itself (Hero AI's My Life For Yours does). With no handler at all, a directorless game dismisses the trigger instead (see "Rolls of the monsters the AI plays").
+One triggered action a round: a card with `free == false` spends it. The rules close such a card once its cost can no longer be paid, but a card raised by an AI cast's damage only casts after that cast ends, so several could be accepted before any paid. `HandleAvailableTriggerClaimed` records the round each creature's triggered action was committed in (`MonsterAI.triggeredActionCommitted`, keyed by charid, `MonsterAI.TriggeredActionRoundKey()`) and turns any later `activate` that round into a dismiss (`TRIGGER DECLINED` in the log). Hostile cards are exempt. A handler that sees several open cards competing for the action should pick the best one itself (Hero AI's My Life For Yours does). With no handler at all, a monster's trigger gets the generic trigger policy (see "Generic answers for monsters"); anything else (an object's trigger) is dismissed in a directorless game (see "Rolls of the monsters the AI plays").
 
 It can also return `expectedPrompt = {targets = ..., casterid = ..., sleep = ..., abilityName = ...}` to pre-seed one nested targeting prompt (see "Planned answers" under Prompts). Registered prompt handlers remain available while the out-of-turn triggered cast resolves.
 
@@ -832,6 +833,61 @@ behavior consults before opening its selection dialog for an AI-driven caster:
 the worst harm on friends, the best buff on enemies, within the purge's limits.
 A band-specific `End Effect` registration would override all of this. Run
 `../dependencies/lua/bin/lua.exe tests/ai_end_effect_test.lua` from the codex root.
+
+`ActivatedAbilitySaveEndsToEotBehavior.aiChooser` (also in `MonsterAIPrompts.lua`)
+answers the "Save Ends To End Of Turn" picker the same way (Otherworldly Grace /
+Blessing with two or more save-ends effects): the worst effect on a friend, or every
+harmful one when any number may be chosen. Without it an AI caster stalled on the modal.
+
+#### Generic answers for monsters (prompt and trigger fallbacks)
+
+Added 2026-12-10 so every echelon 1 monster's kit is played without a band
+handler for each prompt and trigger. Both are in `MonsterAI.lua` and apply only
+to a creature the AI plays as a monster (`MonsterAI.UsesMonsterPromptFallback`:
+not player-controlled, not an object). A registered handler always wins.
+
+**Prompt fallback** (`MonsterAI:MonsterPromptFallback`, "Monster prompt
+fallback" section; switch `MonsterAI.monsterPromptFallback`). `HandlePrompt`
+tries it after registered handlers and the caster burst, where an AI hero gets
+`HeroPromptFallback`:
+
+- `targetType = "self"`: accepted, with the caster as the target. "inherit"
+  alone kept an earlier answer's square on the cast (Shadow Cloak's shift),
+  and the effect then had no creature.
+- `targetType = "target"`: an ability with a Heal behavior goes to the most hurt
+  ally in range (declined when nobody is hurt); one whose name says ally/allies/
+  friend goes to allies next to an enemy; anything else to enemies in range that
+  pass its filter, most worn down first. `GetNumTargets` sets how many.
+- `emptyspace`/`anyspace` with a Relocate Creature behavior (the caster moves
+  itself): `MonsterAI:BestRelocationSquare` picks a square it can strike from
+  (melee: next to an enemy; ranged: within 5, not adjacent), never its own, and
+  declines when nothing beats staying put.
+- Ability choosers (Augmented Ability) and every other shape: no answer.
+- Logs `PROMPT RESOLVED ... result=automatic (monster fallback)` or `PROMPT DECLINED`.
+
+`SynthesizedAbilityPromptsAreHandled` counts these prompts as handled
+(`fallbackAnswers = "monster"`, `MonsterAI.MonsterFallbackAnswers`), so the
+generic AI now plans abilities whose only gap was such a prompt.
+
+**Order prompts.** An Invoke Ability or Power Table Effect with "Prompt When
+Resolving" asks which target resolves next through the action bar's
+`chooseTarget` event, not through `HandlePrompt`. `chooseTarget`
+(`DrawSteelActionBar.lua`) first asks `MonsterAI.AnswerTargetChoiceForAI`, which
+answers for a fallback monster or an AI hero while the AI runs here: the first
+candidate still on the map, in the order listed (`AI:: TARGET ORDER`). The
+monster path of `SynthesizedAbilityPromptsAreHandled` no longer rejects these.
+
+**Trigger fallback** (`MonsterAI:MonsterTriggerFallback`, "Monster trigger
+fallback" section; switch `MonsterAI.monsterTriggerFallback`).
+`HandleAvailableTrigger` uses it for an optional trigger with no registered
+handler: taken when it costs no Malice, dismissed (`TRIGGER DECLINED`) when it
+does. The cost is the card's `heroicResourceCost` plus Malice its ability spends
+through a Replenish "expend" behavior. The one-triggered-action-a-round rule
+still applies. Register a band trigger only when the decision should depend on
+the situation, or when a Malice-costing trigger is worth paying for.
+`AssessSupport` reports such triggers as generic.
+
+Test: `../dependencies/lua/bin/lua.exe tests/ai_monster_fallback_test.lua`.
 
 #### 6. Villain actions (`MonsterAI:RegisterVillainAction{}`)
 

@@ -4518,6 +4518,16 @@ function MonsterAI.ApplyPromptAnswer(options, answer)
         end
         g_aiPromptAreas[options] = nil
     end
+    --A creature target also carries its square, as the action bar's targets
+    --do: a swap (Maniple Tactics, Elemental Swap) reads the square, not the
+    --token, and a handler that answered with the token alone broke the cast.
+    if type(answer.targets) == "table" then
+        for _,target in ipairs(answer.targets) do
+            if type(target) == "table" and target.loc == nil and target.token ~= nil and target.token.valid then
+                target.loc = target.token.loc
+            end
+        end
+    end
     for k,v in pairs(answer) do
         options[k] = v
     end
@@ -4739,6 +4749,12 @@ function MonsterAI:HandlePrompt(invokerToken, casterToken, abilityClone, symbols
     --An AI-run hero has no player to ask: Hero AI answers what no handler did.
     if MonsterAI.IsAIHero(casterToken) then
         local answer = self:HeroPromptFallback(invokerToken, casterToken, abilityClone, symbols, options)
+        if answer ~= nil then
+            return answer
+        end
+    elseif MonsterAI.UsesMonsterPromptFallback(casterToken) then
+        --likewise a monster's prompt no band handler answered.
+        local answer = self:MonsterPromptFallback(invokerToken, casterToken, abilityClone, symbols, options)
         if answer ~= nil then
             return answer
         end
@@ -4967,6 +4983,71 @@ function MonsterAI:HeroTriggerFallback(token, triggerInfo)
     return nil
 end
 
+--Monster trigger fallback ---------------------------------------------------------
+--A monster's optional triggered ability with no registered handler (a free strike
+--when an enemy moves away, a grab, halving damage, an escape) was left to the
+--Director, or dismissed with none. Monsters' triggers are written to help their
+--side, so the AI now takes one whenever it costs no Malice; one that costs Malice
+--is turned down, as the generic AI never spends Malice on its own. A registered
+--handler still decides first, and the one-triggered-action-a-round rule still
+--applies (HandleAvailableTriggerClaimed). Set false to leave them to the Director.
+MonsterAI.monsterTriggerFallback = true
+
+--- Malice a card would cost: its trigger cost, or what its ability spends through a
+--- Replenish "expend" behavior.
+--- @param token CharacterToken
+--- @param triggerInfo table ActiveTrigger
+--- @return number
+local function TriggerMaliceCost(token, triggerInfo)
+    local cost = tonumber(triggerInfo:try_get("heroicResourceCost", 0)) or 0
+    local guid = triggerInfo:try_get("abilityGuid", false)
+    local name = triggerInfo:try_get("abilityName", false)
+    pcall(function()
+        for _,entry in ipairs(token.properties:GetActiveModifiers() or {}) do
+            local ability = entry.mod:try_get("triggeredAbility")
+            if ability ~= nil and ((guid ~= false and ability:try_get("guid") == guid)
+                or (guid == false and name ~= false and ability.name == name)) then
+                for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+                    if behavior.typeName == "ActivatedAbilityReplenishBehavior"
+                        and behavior:try_get("mode") == "expend"
+                        and behavior:try_get("resourceid") == CharacterResource.maliceResourceId then
+                        cost = cost + (tonumber(behavior:try_get("quantity", "0")) or 1)
+                    end
+                end
+                break
+            end
+        end
+    end)
+    return cost
+end
+
+local g_monsterTriggerFallback = {
+    id = "Monster AI Default",
+    handler = function(ai, token, triggerInfo)
+        local cost = TriggerMaliceCost(token, triggerInfo)
+        if cost > 0 then
+            ai:LogDecision("TRIGGER DECLINED", {
+                category = "Triggered Action",
+                ability = triggerInfo.abilityName,
+                reason = string.format("costs %s Malice (the generic trigger policy spends none)", tostring(cost)),
+            })
+            return {dismiss = true}
+        end
+        return {activate = true}
+    end,
+}
+
+--- The generic decision for an AI-run monster's trigger card no handler covers, or nil.
+--- @param token CharacterToken
+--- @param triggerInfo table ActiveTrigger
+--- @return table|nil
+function MonsterAI:MonsterTriggerFallback(token, triggerInfo)
+    if MonsterAI.monsterTriggerFallback ~= true or not MonsterAI.UsesMonsterPromptFallback(token) then
+        return nil
+    end
+    return g_monsterTriggerFallback
+end
+
 function MonsterAI:HandleAvailableTrigger(token, triggerInfo)
     if triggerInfo == nil or triggerInfo.triggered or triggerInfo.dismissed then
         return false
@@ -4982,6 +5063,8 @@ function MonsterAI:HandleAvailableTrigger(token, triggerInfo)
     local mandatoryTrigger = triggerInfo.hostile == true
     if registeredTrigger == nil and not mandatoryTrigger and MonsterAI.IsAIHero(token) then
         registeredTrigger = self:HeroTriggerFallback(token, triggerInfo)
+    elseif registeredTrigger == nil and not mandatoryTrigger then
+        registeredTrigger = self:MonsterTriggerFallback(token, triggerInfo)
     end
     if registeredTrigger == nil and not mandatoryTrigger then
         return false
@@ -8356,8 +8439,11 @@ local function SynthesizedHarmConfidence(ability, visited)
     return bestConfidence, bestReason
 end
 
---- fallbackAnswers: a fallback answers any targeting prompt with no registered
---- handler (MonsterAI:HeroPromptFallback, for heroes the AI plays).
+--- fallbackAnswers: true when a fallback answers any targeting prompt with no
+--- registered handler (MonsterAI:HeroPromptFallback, for heroes the AI plays);
+--- "monster" when the monster fallback answers the prompts it can
+--- (MonsterAI.MonsterFallbackAnswers).
+--- @param fallbackAnswers boolean|"monster"|nil
 function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbackAnswers)
     visited = visited or {}
     if visited[ability] then
@@ -8371,7 +8457,9 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbac
 
     for _,behavior in ipairs(ability:try_get("behaviors", {})) do
         if behavior.typeName == "ActivatedAbilityInvokeAbilityBehavior" then
-            if behavior:try_get("promptWhenResolving", false) then
+            --the monster fallback resolves the targets in the order listed
+            --(MonsterAI.AnswerTargetChoiceForAI).
+            if behavior:try_get("promptWhenResolving", false) and fallbackAnswers ~= "monster" then
                 return false, "requires choosing invocation order"
             end
             --An AI hero's fallback answers a delegated choice that comes back to
@@ -8395,7 +8483,10 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbac
             if targeting == "prompt" or targeting == "prompt_inherit" then
                 local prompt = self.prompts[invokedAbility.name]
                 --HandlePrompt answers a caster burst (`all`) itself: everyone it reaches.
-                if prompt == nil and invokedAbility.targetType ~= "all" and not fallbackAnswers then
+                --The monster fallback answers only the shapes it knows.
+                local answered = fallbackAnswers == true
+                    or (fallbackAnswers == "monster" and MonsterAI.MonsterFallbackAnswers(invokedAbility))
+                if prompt == nil and invokedAbility.targetType ~= "all" and not answered then
                     return false, string.format("has no AI prompt handler for %s", invokedAbility.name)
                 end
             end
@@ -8410,7 +8501,7 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbac
             --An ability chooser ("make a signature strike") asks which ability to
             --use; an AI hero's fallback answers with the ability and its target,
             --so the chooser's own prompt never comes up.
-            if not resolvedByPrompt and fallbackAnswers then
+            if not resolvedByPrompt and fallbackAnswers == true then
                 for _,invokedBehavior in ipairs(invokedAbility:try_get("behaviors", {})) do
                     if invokedBehavior.typeName == "ActivatedAbilityAugmentedAbilityBehavior" then
                         resolvedByPrompt = true
@@ -8426,6 +8517,308 @@ function MonsterAI:SynthesizedAbilityPromptsAreHandled(ability, visited, fallbac
         end
     end
 
+    return true
+end
+
+
+--Monster prompt fallback -----------------------------------------------------------
+--A monster's ability can raise a prompt no band registered a handler for: the grab
+--after a strike, "an ally regains Stamina", the square a teleport lands on. With no
+--Director such a prompt was skipped, and with one it waited for them. Instead the AI
+--answers it with a plain policy: healing goes to the most hurt ally, help (a free
+--strike, a shift) to allies next to an enemy, anything else at enemies, and the
+--caster's own relocation to a square it can strike from. Registered handlers still
+--come first. Set MonsterAI.monsterPromptFallback = false to turn it off.
+MonsterAI.monsterPromptFallback = true
+
+--- True when the fallback answers this creature's prompts: a creature the AI plays
+--- as a monster (not a hero, not an object). Heroes the AI plays have their own
+--- fallback (HeroPromptFallback).
+--- @param token CharacterToken|nil
+--- @return boolean
+function MonsterAI.UsesMonsterPromptFallback(token)
+    if MonsterAI.monsterPromptFallback ~= true or token == nil or token.properties == nil
+        or token.playerControlled == true or token.isObject == true then
+        return false
+    end
+    --A hero the Director holds (pregens on a party of their own are not
+    --playerControlled) is still the Director's to decide for, not a monster's.
+    return not token.properties:IsHero()
+end
+
+--Does the ability restore Stamina? Then it goes to the ally most in need of it.
+local function PromptAbilityHeals(ability)
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityHealBehavior" then
+            return true
+        end
+    end
+    return false
+end
+
+--Abilities that help allies say so in their names ("Ally Shift", "2 Allies Free
+--Strike vs Targets"); the data has no other mark for "this goes to a friend".
+local function PromptAbilityNamesAllies(ability)
+    local name = string.lower(ability.name or "")
+    return string.find(name, "all[yi]") ~= nil or string.find(name, "friend") ~= nil
+end
+
+--The relocation behavior of an ability that puts its caster on a chosen square.
+local function PromptSelfRelocation(ability)
+    if ability.targetType ~= "emptyspace" and ability.targetType ~= "anyspace" then
+        return nil
+    end
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityRelocateCreatureBehavior" then
+            return behavior
+        end
+    end
+    return nil
+end
+
+--Share of its Stamina a creature has lost (0 healthy .. 1 at 0 or below).
+local function StaminaLost(token)
+    local props = token.properties
+    local current, maximum = 0, 1
+    pcall(function()
+        current = props:CurrentHitpoints()
+        maximum = math.max(1, props:MaxHitpoints())
+    end)
+    return math.max(0, math.min(1, 1 - current/maximum))
+end
+
+--- The square a creature should take when one of its abilities moves it to a
+--- square of its choice (a teleport, a shift inside an ability): one it can strike
+--- from. A melee creature wants to end next to an enemy, a ranged one within 5
+--- squares of an enemy and next to none. Never its own square; nil when no other
+--- square suits it better than where it stands.
+--- @param casterToken CharacterToken
+--- @param ability ActivatedAbility the relocation being cast
+--- @param relocation ActivatedAbilityRelocateCreatureBehavior
+--- @param symbols table|nil
+--- @return Loc|nil
+function MonsterAI:BestRelocationSquare(casterToken, ability, relocation, symbols)
+    local range = tonumber(ability:GetRange(casterToken.properties, symbols)) or 1
+    if range <= 0 then
+        return nil
+    end
+    local movementType = relocation:try_get("movementType", "teleport")
+    local candidates = {}
+    if movementType == "teleport" or movementType == "relocate" then
+        candidates = casterToken:GetLocsWithinRadius(math.min(range, 20)) or {}
+    else
+        local flags = movementType == "shift" and {"shift"} or nil
+        for _,info in pairs(casterToken:CalculatePathfindingArea(range*10, flags) or {}) do
+            candidates[#candidates+1] = info.loc
+        end
+    end
+
+    local enemies = {}
+    for _,token in ipairs(dmhub.allTokens) do
+        if MonsterAI.TokenIsLiveCombatant(token) and not token:IsFriend(casterToken) then
+            enemies[#enemies+1] = token
+        end
+    end
+    if #enemies == 0 then
+        return nil
+    end
+
+    local reach = MonsterAI.SignatureReach(casterToken)
+    local ranged = reach == "ranged"
+    local predicate = ability:TargetLocPassesFilterPredicate(casterToken, symbols or {}) or function(_) return true end
+    local here = casterToken.loc
+
+    --How well a square suits the caster's next strike: higher is better.
+    local function SquareScore(loc)
+        local nearest = nil
+        local adjacent = 0
+        for _,enemy in ipairs(enemies) do
+            local distance = self:TargetDistanceFromLoc(casterToken, enemy, loc)
+            if distance ~= nil then
+                if nearest == nil or distance < nearest then
+                    nearest = distance
+                end
+                if distance <= 1 then
+                    adjacent = adjacent + 1
+                end
+            end
+        end
+        if nearest == nil then
+            return nil
+        end
+        local score
+        if ranged then
+            score = (nearest <= 5 and 1 or -nearest*0.1) - adjacent*0.5
+        else
+            score = nearest <= 1 and 1 or -nearest*0.1
+        end
+        --a fall of 2 squares or more is a step to avoid.
+        if here.altitude - loc.altitude >= 2 then
+            score = score - MonsterAI.shiftDropPenalty
+        end
+        return score
+    end
+
+    local stay = SquareScore(here) or -999
+    local hereKey = here.xyfloorOnly.str
+    local best, bestScore = nil, stay
+    for _,loc in ipairs(candidates) do
+        if loc.xyfloorOnly.str ~= hereKey and predicate(loc)
+            and not self:MovementLocOverlapsCreature(casterToken, loc) then
+            local score = SquareScore(loc)
+            if score ~= nil then
+                --prefer the shorter move between equal squares.
+                score = score - here:DistanceInTiles(loc)*0.001
+                if score > bestScore + 0.0001 then
+                    best, bestScore = loc, score
+                end
+            end
+        end
+    end
+    return best
+end
+
+--- True when MonsterPromptFallback can answer a prompt for this invoked ability:
+--- a self ability, a creature target, or the caster's own relocation.
+--- @param ability ActivatedAbility
+--- @return boolean
+function MonsterAI.MonsterFallbackAnswers(ability)
+    if MonsterAI.monsterPromptFallback ~= true then
+        return false
+    end
+    --an ability chooser ("make a free strike or a signature strike") needs its own handler.
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityAugmentedAbilityBehavior" then
+            return false
+        end
+    end
+    local targetType = ability.targetType
+    return targetType == "self" or targetType == "target" or PromptSelfRelocation(ability) ~= nil
+end
+
+--- Answer a monster's prompt that no registered handler answered (see "Monster
+--- prompt fallback" above). Returns "inherit" with the answer put on options,
+--- "skip" to turn the offer down, or nil to leave it to the Director.
+--- @return string|nil
+function MonsterAI:MonsterPromptFallback(invokerToken, casterToken, abilityClone, symbols, options)
+    local function Resolved(prompt, targets)
+        self:LogDecision("PROMPT RESOLVED", {
+            ability = abilityClone.name,
+            prompt = prompt,
+            targets = targets ~= nil and self.TargetsLogName(targets) or nil,
+            result = "automatic (monster fallback)",
+        })
+        return "inherit"
+    end
+    local function Declined(prompt, reason)
+        self:LogDecision("PROMPT DECLINED", {ability = abilityClone.name, prompt = prompt, reason = reason})
+        return "skip"
+    end
+
+    if not MonsterAI.MonsterFallbackAnswers(abilityClone) then
+        return nil
+    end
+    local targetType = abilityClone.targetType
+    if targetType == "self" then
+        --Name the caster: "inherit" alone keeps an earlier answer's targets on the
+        --cast (Shadow Cloak's shift square), and the effect then has no creature.
+        local targets = {{token = casterToken}}
+        MonsterAI.ApplyPromptAnswer(options, {targets = targets})
+        return Resolved("monster self", targets)
+    end
+
+    --the caster moves itself to a square of its choice.
+    local relocation = PromptSelfRelocation(abilityClone)
+    if relocation ~= nil then
+        local loc = self:BestRelocationSquare(casterToken, abilityClone, relocation, symbols)
+        if loc == nil then
+            return Declined("monster relocation", "no square suits it better than where it stands")
+        end
+        MonsterAI.ApplyPromptAnswer(options, {targets = {{loc = loc}}})
+        self:LogDecision("PROMPT RESOLVED", {
+            ability = abilityClone.name,
+            prompt = "monster relocation",
+            loc = MonsterAI.LocLogName(loc),
+            result = "automatic (monster fallback)",
+        })
+        return "inherit"
+    end
+
+    local heals = PromptAbilityHeals(abilityClone)
+    local helps = heals or PromptAbilityNamesAllies(abilityClone)
+    local range = tonumber(abilityClone:GetRange(casterToken.properties, symbols)) or 1
+    local source = abilityClone:GetRangeSource(casterToken)
+    local picks = {}
+    for _,token in ipairs(dmhub.allTokens) do
+        if MonsterAI.TokenIsLiveCombatant(token)
+            and MonsterAI.TargetDistance(source, token) <= range
+            and abilityClone:TargetPassesFilter(casterToken, token, symbols) then
+            local friend = token.charid == casterToken.charid or token:IsFriend(casterToken)
+            if friend == helps then
+                local value
+                if heals then
+                    value = StaminaLost(token)
+                elseif helps then
+                    --an ally next to an enemy can use the free strike or shift it gets.
+                    local nearEnemy = 0
+                    for _,other in ipairs(dmhub.allTokens) do
+                        if MonsterAI.TokenIsLiveCombatant(other) and not other:IsFriend(casterToken)
+                            and MonsterAI.TargetDistance(token, other) <= 1 then
+                            nearEnemy = 1
+                            break
+                        end
+                    end
+                    value = nearEnemy + StaminaLost(token)*0.1
+                else
+                    --enemies: the most worn down first, then the nearest.
+                    value = StaminaLost(token) - MonsterAI.TargetDistance(source, token)*0.01
+                end
+                picks[#picks+1] = {token = token, value = value}
+            end
+        end
+    end
+    if heals then
+        --a heal that would restore nothing is turned down.
+        picks = table.filter(picks, function(pick) return pick.value > 0 end)
+    end
+    if #picks == 0 then
+        return Declined("monster fallback",
+            helps and "no ally in range needs it" or "no enemy in range passes its filter")
+    end
+    table.sort(picks, function(a, b) return a.value > b.value end)
+
+    local count = math.max(1, tonumber(abilityClone:GetNumTargets(casterToken, symbols)) or 1)
+    local targets = {}
+    for i=1,math.min(count, #picks) do
+        targets[#targets+1] = {token = picks[i].token}
+    end
+    MonsterAI.ApplyPromptAnswer(options, {targets = targets})
+    return Resolved(heals and "monster heal" or helps and "monster ally help" or "monster target", targets)
+end
+
+--- Answer a "choose the next target" prompt for a cast whose caster the AI plays
+--- (an Invoke Ability or Power Table Effect with "Prompt When Resolving", the
+--- action bar's chooseTargetToken): resolve the candidates in the order listed.
+--- Returns true when it answered.
+--- @param options {sourceToken: CharacterToken|nil, targets: CharacterToken[]|nil, prompt: string|nil, choose: fun(token: CharacterToken), cancel: fun()|nil}
+--- @return boolean
+function MonsterAI.AnswerTargetChoiceForAI(options)
+    local caster = options.sourceToken
+    if caster == nil or not AIRunningHere()
+        or not (MonsterAI.UsesMonsterPromptFallback(caster) or MonsterAI.IsAIHero(caster)) then
+        return false
+    end
+    for _,token in ipairs(options.targets or {}) do
+        if token ~= nil and token.valid and not token.despawned then
+            printf("AI:: TARGET ORDER caster=%s next=%s prompt=%s", tostring(caster.name),
+                tostring(token.name), tostring(options.prompt))
+            options.choose(token)
+            return true
+        end
+    end
+    if options.cancel ~= nil then
+        options.cancel()
+    end
     return true
 end
 
@@ -8493,6 +8886,11 @@ local function BuildModeView(token, source, mode)
         view = DeepCopy(source)
     end
     view._tmp_temporaryClone = true
+    --a variation is rated by its parent ability (the editor rates the whole
+    --ability), so one with no rating of its own takes the parent's.
+    if view:try_get("implementation") == nil and source:try_get("implementation") ~= nil then
+        view.implementation = source.implementation
+    end
     view.multipleModes = false
     view.modeList = nil
     --only the behaviors the cast runs in this mode (ActivatedAbilityBehavior:SkippedInMode).
@@ -8650,8 +9048,13 @@ function MonsterAI:GetSynthesizedAbilityProfile(token, ability, options)
         return nil, "uses the villain-action resource"
     end
 
-    local promptsHandled, promptReason = self:SynthesizedAbilityPromptsAreHandled(ability, nil,
-        token ~= nil and MonsterAI.IsAIHero(token))
+    local fallbackAnswers = nil
+    if token ~= nil and MonsterAI.IsAIHero(token) then
+        fallbackAnswers = true
+    elseif MonsterAI.UsesMonsterPromptFallback(token) then
+        fallbackAnswers = "monster"
+    end
+    local promptsHandled, promptReason = self:SynthesizedAbilityPromptsAreHandled(ability, nil, fallbackAnswers)
     if not promptsHandled then
         return nil, promptReason
     end

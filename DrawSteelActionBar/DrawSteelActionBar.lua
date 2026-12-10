@@ -14380,6 +14380,13 @@ CreateAbilityController = function()
         end,
 
         chooseTarget = function(element, options)
+            --A cast the Monster AI plays answers its own "choose the next target"
+            --prompt (MonsterAI.AnswerTargetChoiceForAI), so nobody is asked.
+            local monsterAI = rawget(_G, "MonsterAI")
+            if options ~= nil and monsterAI ~= nil and monsterAI.AnswerTargetChoiceForAI ~= nil
+                and monsterAI.AnswerTargetChoiceForAI(options) then
+                return
+            end
             if g_actionBar == nil then
                 --No action bar means nobody will ever answer this prompt.
                 --Cancel it so the ability doesn't hang waiting.

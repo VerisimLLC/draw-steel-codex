@@ -659,3 +659,271 @@ MonsterAI:RegisterTrigger{
         return {activate = true}
     end,
 }
+
+--------------------------------------------------------------------------------
+-- Retaliatory Strike for the Gorer and Sunderer: the same charge at the
+-- creature who hurt them, ending in their own signature strike. The Gorer's
+-- trigger casts Charge directly; the Sunderer's offers it through a chooser
+-- shaped like the Minotaur's, which that handler already answers.
+--------------------------------------------------------------------------------
+
+local retaliationStrikeByMonster = {
+    ["Minotaur Gorer"] = "Gore",
+    ["Minotaur Sunderer"] = "Spiked Maul",
+}
+
+MonsterAI:RegisterTrigger{
+    id = "Minotaur Gorer and Sunderer: Retaliatory Strike",
+    monsters = {"Minotaur Gorer", "Minotaur Sunderer"},
+    abilities = {"Retaliatory Strike"},
+    description = "Charge an enemy who damaged the gorer or sunderer whenever a straight-line charge reaches them.",
+    handler = function(ai, token, triggerInfo)
+        SetRetaliationTarget(token, nil)
+        for _,charid in ipairs(triggerInfo.targets or {}) do
+            local attacker = dmhub.GetTokenById(charid)
+            if attacker ~= nil and LiveCreature(attacker) and IsHostile(token, attacker) then
+                local probe, check = RetaliationCharge(ai, token, attacker)
+                ai:LogDecision("RETALIATION CHECK", check)
+                if probe ~= nil then
+                    SetRetaliationTarget(token, attacker)
+                    return {activate = true}
+                end
+            end
+        end
+        return {dismiss = true}
+    end,
+}
+
+local minotaurChargeChooser = MonsterAI.prompts["Minotaur:Invoked Ability"]
+
+MonsterAI:RegisterPrompt{
+    id = "Minotaur Sunderer: Retaliatory Charge",
+    prompts = {"Minotaur Sunderer:Sunderer Retaliatory Strike"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        if minotaurChargeChooser ~= nil then
+            return minotaurChargeChooser.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        end
+    end,
+}
+
+--The Gorer's Charge: land where Gore reaches the attacker. As for the Minotaur,
+--a charge that no longer reaches charges zero squares, and the strike prompt
+--then skips the strike if the attacker is out of reach.
+MonsterAI:RegisterPrompt{
+    id = "Minotaur Gorer: Retaliatory Charge",
+    prompts = {"Minotaur Gorer:Charge"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local targetid = RetaliationTargetId(casterToken)
+        if targetid == nil then
+            return nil
+        end
+        local target = dmhub.GetTokenById(targetid)
+        local probe = nil
+        if LiveCreature(target) then
+            local check
+            probe, check = RetaliationCharge(ai, casterToken, target)
+            if probe == nil then
+                ai:LogDecision("RETALIATION CHECK", check)
+            end
+        end
+        if probe == nil then
+            probe = {dest = ai:GetMovementToken(casterToken).loc, chargeDist = 0}
+        end
+        return {targets = {{loc = probe.dest}}}
+    end,
+}
+
+--The strike at the end of the retaliatory charge: the monster's signature
+--against the attacker only, else a melee free strike.
+MonsterAI:RegisterPrompt{
+    id = "Minotaur Gorer and Sunderer: Retaliatory Attack",
+    prompts = {"Minotaur Gorer:Attack when Charging", "Minotaur Sunderer:Attack when Charging"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local targetid = RetaliationTargetId(casterToken)
+        if targetid == nil then
+            return nil
+        end
+        SetRetaliationTarget(casterToken, nil)
+
+        local target = dmhub.GetTokenById(targetid)
+        if not LiveCreature(target) then
+            return {targets = {}}
+        end
+
+        local byName = {}
+        for _,synth in ipairs(abilityClone:SynthesizeAbilities(casterToken.properties) or {}) do
+            byName[synth.name] = synth
+        end
+        local strikeName = retaliationStrikeByMonster[MonsterAI.AIMonsterType(casterToken.properties)] or ""
+        local chosen = byName[strikeName] or byName["Melee Free Strike"]
+        if chosen == nil then
+            return {targets = {}}
+        end
+        if MonsterAI.TargetDistance(chosen:GetRangeSource(casterToken), target) > chosen:GetRange(casterToken.properties)
+            or not chosen:TargetPassesFilter(casterToken, target, symbols or {}) then
+            return {targets = {}}
+        end
+        return {abilityOverride = chosen, targets = {{token = target}}}
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Bullseye (7 Malice): every minotaur teleports each enemy within 5 of it up to
+-- 5 squares, then the enemy makes an Intuition test (line of effect only within
+-- 3, frightened at tier 1). The AI pays when it catches two or more enemies not
+-- already limited, and drops each one away from their allies, next to a
+-- minotaur where possible.
+--------------------------------------------------------------------------------
+
+local bullseyeReach = 5
+local lineOfEffectLimitEffectId = "ee6a7c75-a7c4-4528-974a-39cc69902eb0"
+
+local minotaurTypes = {
+    "Minotaur", "Minotaur Gorer", "Minotaur Sunderer",
+    "Minotaur Bully", "Minotaur Lackey", "Minotaur Stampede",
+}
+
+local function FriendlyMinotaurs(token)
+    local result = {}
+    for _,other in ipairs(dmhub.allTokens) do
+        if IsMinotaur(other) and not IsHostile(token, other) then
+            result[#result+1] = other
+        end
+    end
+    return result
+end
+
+local function BullseyeVictims(token, minotaurs)
+    local result = {}
+    for _,enemy in ipairs(HostileCreatures(token)) do
+        if not HasOngoingEffect(enemy, lineOfEffectLimitEffectId) then
+            for _,minotaur in ipairs(minotaurs) do
+                if MonsterAI.TargetDistance(minotaur, enemy) <= bullseyeReach then
+                    result[#result+1] = enemy
+                    break
+                end
+            end
+        end
+    end
+    return result
+end
+
+--Holds AI control of the other minotaurs too, so the prompts their part of the
+--cast raises (teleport squares) come to the AI rather than the Director.
+local function RunWithControlOfAll(ai, tokens, fn)
+    local controls = {}
+    for _,tok in ipairs(tokens) do
+        if LiveCreature(tok) then
+            controls[#controls+1] = {token = tok, info = ai:BeginTokenControl(tok)}
+        end
+    end
+    local ok, err = ai:RunYieldingFunction(fn)
+    for _,control in ipairs(controls) do
+        pcall(function()
+            ai:EndTokenControl(control.token, control.info)
+        end)
+    end
+    return ok, err
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Minotaur Malice: Bullseye",
+    monsterGroups = minotaurGroup,
+    abilities = {"Bullseye"},
+    description = "Spend 7 Malice when two or more enemies not already limited are within 5 squares of a minotaur.",
+    score = function(self, ai, token, ability, context)
+        local victims = BullseyeVictims(token, FriendlyMinotaurs(token))
+        if #victims < 2 then
+            return nil, "fewer than two enemies within 5 squares of a minotaur"
+        end
+        return {score = math.min(0.9, 0.72 + (#victims - 2)*0.05), enemies = #victims}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local minotaurs = {}
+        local others = {}
+        for _,minotaur in ipairs(FriendlyMinotaurs(token)) do
+            if ability:TargetPassesFilter(token, minotaur, {}) then
+                minotaurs[#minotaurs+1] = {token = minotaur}
+                if minotaur.charid ~= token.charid then
+                    others[#others+1] = minotaur
+                end
+            end
+        end
+        if #minotaurs == 0 then
+            return
+        end
+        --A target list is cut to the ability's target count (1), so raise it on a copy.
+        local bullseye = ability:MakeTemporaryClone()
+        bullseye.numTargets = tostring(#minotaurs)
+        local ok, err = RunWithControlOfAll(ai, others, function()
+            ai:ExecuteAbility(token, bullseye, minotaurs, {sleep = abilityPause})
+        end)
+        if not ok then
+            print(string.format("AI:: Minotaur Bullseye failed: %s", tostring(err)))
+        end
+    end,
+}
+
+--Where a Bullseye teleport drops an enemy (the enemy casts the teleport; the
+--minotaur chooses): far from the enemy's allies, and next to a minotaur.
+local function BullseyeLanding(invokerToken, heroToken, abilityClone, symbols)
+    local range = abilityClone:GetRange(heroToken.properties)
+    ---@type fun(loc: Loc): boolean
+    local predicate = abilityClone:TargetLocPassesFilterPredicate(heroToken, symbols or {})
+        or function(_) return true end
+    local minotaurs = FriendlyMinotaurs(invokerToken)
+    ---@type CharacterToken[]
+    local heroAllies = {}
+    for _,other in ipairs(dmhub.allTokens) do
+        if LiveCreature(other) and other.charid ~= heroToken.charid
+            and not IsHostile(heroToken, other) then
+            heroAllies[#heroAllies+1] = other
+        end
+    end
+
+    local shape = dmhub.CalculateShape{
+        shape = "RadiusFromCreature",
+        token = heroToken,
+        radius = range,
+        checklos = true,
+    }
+    local best = nil
+    for _,loc in ipairs(shape.locations or {}) do
+        if loc.str ~= heroToken.loc.str and LandingIsFree(heroToken, loc) and predicate(loc) then
+            local allyDistance = 8
+            for _,ally in ipairs(heroAllies) do
+                allyDistance = math.min(allyDistance, ally:Distance(loc))
+            end
+            local minotaurDistance = 99
+            for _,minotaur in ipairs(minotaurs) do
+                minotaurDistance = math.min(minotaurDistance, minotaur:Distance(loc))
+            end
+            local value = allyDistance*0.4
+                + cond(minotaurDistance <= 1, 2, -minotaurDistance*0.25)
+            if best == nil or value > best.value then
+                best = {loc = loc, value = value}
+            end
+        end
+    end
+    return best
+end
+
+local bullseyeTeleportPrompts = {}
+for _,monsterType in ipairs(minotaurTypes) do
+    bullseyeTeleportPrompts[#bullseyeTeleportPrompts+1] = monsterType .. ":Teleported and Roll Intuition"
+end
+
+MonsterAI:RegisterPrompt{
+    id = "Minotaur: Bullseye Teleport",
+    prompts = bullseyeTeleportPrompts,
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        if not LiveCreature(casterToken) then
+            return nil
+        end
+        local best = BullseyeLanding(invokerToken, casterToken, abilityClone, symbols)
+        if best == nil then
+            return nil
+        end
+        return {targets = {{loc = best.loc}}}
+    end,
+}

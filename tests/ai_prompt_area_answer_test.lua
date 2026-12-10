@@ -75,6 +75,10 @@ local monsterAI = {
     AIMonsterTypes = function(props) return {props:try_get("monster_type", "")} end,
     TokenIsLiveCombatant = function(t) return t ~= nil and t.valid and t.properties ~= nil and not t.dead end,
     TargetDistance = function(a, b) return math.abs(a.loc.x - b.loc.x) end,
+    IsHumanPlayed = function(t) return t ~= nil and t.playerControlled == true end,
+    IsAIHero = function() return false end,
+    --the generic monster answers are tested in ai_monster_fallback_test.lua.
+    UsesMonsterPromptFallback = function() return false end,
 }
 stub("MonsterAI", monsterAI)
 assert(load(section("local function TokenLeftMap", "---@class MonsterAI: GameType")
@@ -277,5 +281,17 @@ check(volant.activate and volant.expectedPrompt.targets[1].loc.x == 3 and volant
 local ramsShift = registered.triggers["Chimera: Ram's Defiance"].handler(chimeraAI, bigChimera, {targets = {}})
 check(ramsShift.expectedPrompt.targets[1].loc.x == 3 and ramsShift.expectedPrompt.abilityName == "Ram's Defiance Shift",
     "Ram's Defiance shifts next to the hero, not onto them")
+
+--A creature answer also names its square, as the action bar's targets do:
+--a swap (Maniple Tactics) reads the square (band test 2026-12-10).
+local partner = token("partner", 4, "monsters")
+local swapOptions = {}
+MonsterAI.ApplyPromptAnswer(swapOptions, {targets = {{token = partner}}})
+check(swapOptions.targets[1].token == partner and swapOptions.targets[1].loc == partner.loc,
+    "a creature answer carries the creature's square")
+local squareOptions = {}
+MonsterAI.ApplyPromptAnswer(squareOptions, {targets = {{loc = loc(7)}}})
+check(squareOptions.targets[1].token == nil and squareOptions.targets[1].loc.x == 7,
+    "a square answer is left as it is")
 
 print(string.format("ai_prompt_area_answer_test: %d checks passed", checks))

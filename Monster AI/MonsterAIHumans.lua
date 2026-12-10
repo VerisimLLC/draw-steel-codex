@@ -1170,3 +1170,431 @@ MonsterAI:RegisterTrigger{
         return {activate = true}
     end,
 }
+
+--------------------------------------------------------------------------------
+-- Human Bandit Chief villain actions. Shoot! and Form Up! hand each ally a
+-- free strike or a shift; Lead From the Front is a 10-square shift split
+-- around up to four Whip and Magic Longsword strikes. Their prompts are
+-- answered from plans held while the action is cast.
+--------------------------------------------------------------------------------
+
+local banditChiefMonster = {"Human Bandit Chief"}
+local whipName = "Whip and Magic Longsword"
+local leadFromTheFrontShift = 10
+local leadFromTheFrontStrikes = 4
+
+--Bandit chief charid -> plan, held only while that villain action is cast.
+local leadPlans = {}
+local formUpPlans = {}
+
+local function LiveFriendsOf(token)
+    local result = {}
+    for _,other in ipairs(dmhub.allTokens) do
+        if LiveCreature(other) and other.charid ~= token.charid and not IsHostile(token, other) then
+            result[#result+1] = other
+        end
+    end
+    return result
+end
+
+--A ranged free strike ally can make right now (Shoot!).
+local function HasRangedFreeStrike(ai, ally)
+    local pierceWalls = ally.properties:GetPierceWalls()
+    for _,strike in ipairs(GrantedFreeStrikes(ally)) do
+        if strike:HasKeyword("Ranged") then
+            local range = strike:GetRange(ally.properties)
+            for _,enemy in ipairs(EnemiesOf(ai, ally)) do
+                if LiveCreature(enemy) and IsHostile(ally, enemy)
+                    and MonsterAI.TargetDistance(strike:GetRangeSource(ally), enemy) <= range
+                    and ally:GetLineOfSight(enemy, pierceWalls) > 0 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+MonsterAI:RegisterVillainAction{
+    id = "Human Bandit Chief: Shoot!",
+    monsters = banditChiefMonster,
+    abilities = {"Shoot!"},
+    description = "Every artillery ally within 10 makes a ranged free strike; better the more of them have a target.",
+    score = function(self, ai, token, ability, context)
+        local range = ability:GetRange(token.properties)
+        local shooters = 0
+        for _,ally in ipairs(LiveFriendsOf(token)) do
+            if MonsterAI.TargetDistance(token, ally) <= range and ability:TargetPassesFilter(token, ally, {})
+                and not ally.playerControlled and HasRangedFreeStrike(ai, ally) then
+                shooters = shooters + cond(IsMinion(ally), 0.5, 1)
+            end
+        end
+        if shooters == 0 then
+            return nil, "no artillery ally within 10 has a target"
+        end
+        return {score = math.min(0.95, 0.4 + shooters*0.15), shooters = shooters}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        ai:ExecuteAbility(token, ability, nil, {sleep = abilityPause})
+    end,
+}
+
+--Shoot!'s "Make Ranged Free Strike" offers the ally's ranged free strikes;
+--the shared Free Strike handler picks the strike and target.
+MonsterAI:RegisterPrompt{
+    id = "Human Bandit Chief: Shoot! Free Strike",
+    prompts = {"Human Bandit Chief:Make Ranged Free Strike"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local generic = MonsterAI.prompts["Free Strike"]
+        local result = nil
+        if generic ~= nil then
+            result = generic.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        end
+        if result == nil or result.abilityOverride == nil then
+            return {decline = true, reason = "no target for a ranged free strike"}
+        end
+        return result
+    end,
+}
+
+MonsterAI:RegisterVillainAction{
+    id = "Human Bandit Chief: Form Up!",
+    monsters = banditChiefMonster,
+    abilities = {"Form Up!"},
+    description = "Allies within 10 shift into strike positions next to each other (damage immunity 2 beside a target).",
+    score = function(self, ai, token, ability, context)
+        local range = ability:GetRange(token.properties)
+        local weight = 0
+        for _,ally in ipairs(LiveFriendsOf(token)) do
+            if MonsterAI.TargetDistance(token, ally) <= range and ability:TargetPassesFilter(token, ally, {}) then
+                weight = weight + cond(IsMinion(ally), 0.5, 1)
+            end
+        end
+        if weight == 0 then
+            return nil, "no ally within 10"
+        end
+        return {score = math.min(0.9, 0.35 + weight*0.1), allies = weight}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        formUpPlans[token.charid] = {reserved = {}}
+        local ok, err = ai:RunYieldingFunction(function()
+            ai:ExecuteAbility(token, ability, nil, {sleep = abilityPause})
+        end)
+        formUpPlans[token.charid] = nil
+        if not ok then
+            error(err, 0)
+        end
+    end,
+}
+
+--Form Up!: each ally shifts to a square it can strike from (melee next to an
+--enemy, ranged within 5 and not adjacent), next to as many friends as it can:
+--a Form Up target guards friends beside it.
+local function FormUpShift(ai, casterToken, abilityClone, symbols, plan)
+    local range = abilityClone:GetRange(casterToken.properties, symbols)
+    local enemies = EnemiesOf(ai, casterToken)
+    local friends = LiveFriendsOf(casterToken)
+    local ranged = MonsterAI.SignatureReach(casterToken) == "ranged"
+    local here = casterToken.loc
+
+    local function SquareScore(loc)
+        local nearest = nil
+        local adjacentEnemies = 0
+        for _,enemy in ipairs(enemies) do
+            if LiveCreature(enemy) and IsHostile(casterToken, enemy) then
+                local d = ai:TargetDistanceFromLoc(casterToken, enemy, loc)
+                if d ~= nil then
+                    if nearest == nil or d < nearest then
+                        nearest = d
+                    end
+                    if d <= 1 then
+                        adjacentEnemies = adjacentEnemies + 1
+                    end
+                end
+            end
+        end
+        if nearest == nil then
+            return nil
+        end
+        local score
+        if ranged then
+            score = (nearest <= 5 and 1 or -nearest*0.1) - adjacentEnemies*0.5
+        else
+            score = nearest <= 1 and 1 or -nearest*0.1
+        end
+        local besideFriends = 0
+        for _,friend in ipairs(friends) do
+            local d = ai:TargetDistanceFromLoc(casterToken, friend, loc)
+            if d ~= nil and d <= 1 then
+                besideFriends = besideFriends + 1
+            end
+        end
+        return score + math.min(3, besideFriends)*0.25
+    end
+
+    local stay = SquareScore(here)
+    if stay == nil then
+        return {decline = true, reason = "no enemy to form up against"}
+    end
+    local best, bestScore = nil, stay
+    for _,info in pairs(casterToken:CalculatePathfindingArea(range*10, {"shift"}) or {}) do
+        local key = info.loc.xyfloorOnly.str
+        if key ~= here.xyfloorOnly.str and not plan.reserved[key] then
+            local score = SquareScore(info.loc)
+            if score ~= nil then
+                score = score - (info.cost or 0)*0.0001
+                if score > bestScore + 0.0001 then
+                    best, bestScore = info.loc, score
+                end
+            end
+        end
+    end
+    if best == nil then
+        return {decline = true, reason = "no better square in reach"}
+    end
+    plan.reserved[best.xyfloorOnly.str] = true
+    casterToken:MarkMovementArrow(best, {straightline = false, ignorecreatures = false})
+    MonsterAI.Sleep(movementPause)
+    casterToken:ClearMovementArrow()
+    return {targets = {{loc = best}}}
+end
+
+--An AI-run friend of the chief next to target, who can take the free strike
+--the longsword grants.
+local function HasStrikingFriendBeside(chief, target)
+    for _,friend in ipairs(LiveFriendsOf(chief)) do
+        if not friend.playerControlled and MonsterAI.TargetDistance(friend, target) <= 1 then
+            return true
+        end
+    end
+    return false
+end
+
+--How much the chief wants to whip target next: a friend beside it adds the
+--granted free strike.
+local function LeadTargetValue(chief, target)
+    return DefaultTargetScore(target) + cond(HasStrikingFriendBeside(chief, target), 0.5, 0)
+        - cond(IsMinion(target), 0.5, 0)
+end
+
+local function WhipReach(chief)
+    local whip = FindAbility(chief, whipName)
+    return whip ~= nil and whip:GetRange(chief.properties) or 2
+end
+
+--Lead From the Front: before each strike, shift (from the shared 10-square
+--budget) to the square whose reach holds the best enemy not yet struck. With
+--no such enemy in reach it closes in; after the last strike it stays.
+local function LeadShift(ai, casterToken, abilityClone, symbols, plan)
+    if plan.strikes >= leadFromTheFrontStrikes then
+        return {decline = true, reason = "all four strikes are done"}
+    end
+    local range = abilityClone:GetRange(casterToken.properties, symbols)
+    local reach = WhipReach(casterToken)
+    local targets = {}
+    for _,enemy in ipairs(EnemiesOf(ai, casterToken)) do
+        if LiveCreature(enemy) and IsHostile(casterToken, enemy) and not plan.struck[enemy.charid] then
+            targets[#targets+1] = enemy
+        end
+    end
+    if #targets == 0 then
+        return {decline = true, reason = "no enemy left to strike"}
+    end
+
+    local function SquareScore(loc)
+        local best = nil
+        local inReach = 0
+        local nearest = nil
+        for _,enemy in ipairs(targets) do
+            local d = ai:TargetDistanceFromLoc(casterToken, enemy, loc)
+            if d ~= nil then
+                if nearest == nil or d < nearest then
+                    nearest = d
+                end
+                if d <= reach then
+                    inReach = inReach + 1
+                    local value = LeadTargetValue(casterToken, enemy)
+                    if best == nil or value > best then
+                        best = value
+                    end
+                end
+            end
+        end
+        if best == nil then
+            return nearest ~= nil and -nearest*0.05 or nil
+        end
+        --more enemies still in reach let later strikes save the shift budget.
+        return best + (inReach - 1)*0.1
+    end
+
+    local here = casterToken.loc
+    local stay = SquareScore(here) or -999
+    local best, bestScore = nil, stay
+    if range ~= nil and range > 0 then
+        for _,info in pairs(casterToken:CalculatePathfindingArea(range*10, {"shift"}) or {}) do
+            if info.loc.xyfloorOnly.str ~= here.xyfloorOnly.str then
+                local score = SquareScore(info.loc)
+                if score ~= nil then
+                    --spend as little of the shared budget as the gain allows.
+                    score = score - (info.cost or 0)*0.002
+                    if score > bestScore + 0.0001 then
+                        best, bestScore = info.loc, score
+                    end
+                end
+            end
+        end
+    end
+    if best == nil then
+        return {decline = true, reason = "staying where it stands"}
+    end
+    casterToken:MarkMovementArrow(best, {straightline = false, ignorecreatures = false})
+    MonsterAI.Sleep(movementPause)
+    casterToken:ClearMovementArrow()
+    return {targets = {{loc = best}}}
+end
+
+MonsterAI:RegisterPrompt{
+    id = "Human Bandit Chief: Villain Action Shift",
+    prompts = {"Human Bandit Chief:Shift"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local lead = leadPlans[invokerToken.charid]
+        if lead ~= nil and casterToken.charid == invokerToken.charid then
+            return LeadShift(ai, casterToken, abilityClone, symbols, lead)
+        end
+        local formUp = formUpPlans[invokerToken.charid]
+        if formUp ~= nil then
+            return FormUpShift(ai, casterToken, abilityClone, symbols, formUp)
+        end
+        --not one of the chief's villain actions: the generic Shift handler answers.
+        return nil
+    end,
+}
+
+--Each Whip and Magic Longsword of Lead From the Front: the best enemy in reach
+--not yet struck by this action (the engine does not stop repeats).
+MonsterAI:RegisterPrompt{
+    id = "Human Bandit Chief: Lead From the Front Strike",
+    prompts = {"Human Bandit Chief:" .. whipName},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local plan = leadPlans[invokerToken.charid]
+        if plan == nil then
+            return nil
+        end
+        plan.strikes = plan.strikes + 1
+        local range = abilityClone:GetRange(casterToken.properties, symbols)
+        local origin = abilityClone:GetRangeSource(casterToken)
+        local pierceWalls = casterToken.properties:GetPierceWalls()
+        local best = nil
+        for _,enemy in ipairs(EnemiesOf(ai, casterToken)) do
+            if LiveCreature(enemy) and IsHostile(casterToken, enemy) and not plan.struck[enemy.charid]
+                and MonsterAI.TargetDistance(origin, enemy) <= range
+                and casterToken:GetLineOfSight(enemy, pierceWalls) > 0
+                and abilityClone:TargetPassesFilter(casterToken, enemy, symbols or {}) then
+                local value = LeadTargetValue(casterToken, enemy)
+                if best == nil or value > best.value then
+                    best = {token = enemy, value = value}
+                end
+            end
+        end
+        if best == nil then
+            return {decline = true, reason = "no enemy in reach that this action has not struck"}
+        end
+        plan.struck[best.token.charid] = true
+        return {targets = {{token = best.token}}}
+    end,
+}
+
+MonsterAI:RegisterVillainAction{
+    id = "Human Bandit Chief: Lead From the Front",
+    monsters = banditChiefMonster,
+    abilities = {"Lead From the Front"},
+    description = "Shift up to 10 between up to four longsword strikes on different enemies; better the more enemies are within reach of the shift.",
+    score = function(self, ai, token, ability, context)
+        local reach = WhipReach(token)
+        local inReach = 0
+        for _,enemy in ipairs(EnemiesOf(ai, token)) do
+            if LiveCreature(enemy) and IsHostile(token, enemy)
+                and MonsterAI.TargetDistance(token, enemy) <= leadFromTheFrontShift + reach then
+                inReach = inReach + 1
+            end
+        end
+        if inReach == 0 then
+            return nil, "no enemy within reach of the shift"
+        end
+        return {score = math.min(0.95, 0.35 + math.min(leadFromTheFrontStrikes, inReach)*0.15), enemies = inReach}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        leadPlans[token.charid] = {struck = {}, strikes = 0}
+        local ok, err = ai:RunYieldingFunction(function()
+            ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = abilityPause})
+        end)
+        leadPlans[token.charid] = nil
+        if not ok then
+            error(err, 0)
+        end
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Giant Hawk: Dive (1 Malice maneuver: move up to speed). Used to close in
+-- when the hawk's remaining movement alone leaves every enemy out of Talons'
+-- reach but a Dive first brings one within it.
+--------------------------------------------------------------------------------
+
+local giantHawkMonster = {"Giant Hawk"}
+
+MonsterAI:RegisterMove{
+    id = "Giant Hawk: Dive",
+    category = "Maneuvers",
+    monsters = giantHawkMonster,
+    abilities = {"Dive"},
+    description = "Spend 1 Malice to dive toward an enemy the hawk could not otherwise reach this turn.",
+    score = function(self, ai, token, ability)
+        local enemies = {}
+        for _,enemy in ipairs(EnemiesOf(ai, token)) do
+            if LiveCreature(enemy) and IsHostile(token, enemy) then
+                enemies[#enemies+1] = enemy
+            end
+        end
+        if #enemies == 0 then
+            return nil, "no enemy"
+        end
+        local remaining = 0
+        for _,info in pairs(ai.paths or {}) do
+            for _,enemy in ipairs(enemies) do
+                local d = ai:TargetDistanceFromLoc(token, enemy, info.loc)
+                if d ~= nil and d <= 1 then
+                    return nil, "an enemy is already in reach"
+                end
+            end
+            remaining = math.max(remaining, (info.cost or 0)/10)
+        end
+        local speed = token.properties:CurrentMovementSpeed() or 0
+        local best = nil
+        for _,info in pairs(ai:CalculateMovementPaths(token, speed*10)) do
+            local nearest = nil
+            for _,enemy in ipairs(enemies) do
+                local d = ai:TargetDistanceFromLoc(token, enemy, info.loc)
+                if d ~= nil and (nearest == nil or d < nearest) then
+                    nearest = d
+                end
+            end
+            if nearest ~= nil and nearest <= remaining + 1 and (best == nil or nearest < best.nearest) then
+                best = {loc = info.loc, nearest = nearest}
+            end
+        end
+        if best == nil then
+            return nil, "a dive does not bring an enemy within reach"
+        end
+        return {score = 0.55, loc = best.loc}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        ai:SetTargetsForExpectedPrompt{
+            casterid = token.charid,
+            targets = {{loc = scoringInfo.loc}},
+            sleep = movementPause,
+            abilityName = "Move Speed",
+        }
+        ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = abilityPause})
+    end,
+}

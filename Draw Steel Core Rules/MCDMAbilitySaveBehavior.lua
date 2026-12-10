@@ -960,6 +960,12 @@ ActivatedAbilitySaveEndsToEotBehavior = RegisterGameType("ActivatedAbilitySaveEn
 ActivatedAbilitySaveEndsToEotBehavior.summary = 'Save Ends To End Of Turn'
 --When true the player may pick several effects at once (Ordinator's Otherworldly Blessing).
 ActivatedAbilitySaveEndsToEotBehavior.allowMultiple = false
+--Hook for an automated caster (the Monster AI): consulted before the picker opens.
+--Called as aiChooser(behavior, ability, casterToken, targetToken, items, allowMultiple)
+--and returns the items to convert ({} for none), or nil when the caster is not
+--automated, so the picker opens as usual. false when nothing is installed.
+--- @type false|fun(behavior: ActivatedAbilitySaveEndsToEotBehavior, ability: ActivatedAbility, casterToken: CharacterToken, targetToken: CharacterToken, items: table[], allowMultiple: boolean): table[]|nil
+ActivatedAbilitySaveEndsToEotBehavior.aiChooser = false
 
 ActivatedAbility.RegisterType
 {
@@ -1134,7 +1140,14 @@ function ActivatedAbilitySaveEndsToEotBehavior:Cast(ability, casterToken, target
 
             local chosen = items
             if #items > 1 then
-                local picked = ChooseSaveEndsItems(ability.name, targetToken, items, self.allowMultiple)
+                local picked = nil
+                local aiChooser = ActivatedAbilitySaveEndsToEotBehavior.aiChooser
+                if aiChooser then
+                    picked = aiChooser(self, ability, casterToken, targetToken, items, self.allowMultiple)
+                end
+                if picked == nil then
+                    picked = ChooseSaveEndsItems(ability.name, targetToken, items, self.allowMultiple)
+                end
                 if picked == nil then
                     --Declining the menu cancels the whole cast, so nothing is spent.
                     options.abort = true

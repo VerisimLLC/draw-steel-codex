@@ -54,6 +54,8 @@ MonsterAI = {
 }
 function MonsterAI:RegisterTrigger(args) registeredTriggers[args.id] = args end
 ActivatedAbilityPurgeEffectsBehavior = {}
+--rawset, so LuaLS does not retype the real global codex-wide.
+rawset(_G, "ActivatedAbilitySaveEndsToEotBehavior", {})
 
 local chunk = section("Monster AI/MonsterAIPrompts.lua", "-- Ending effects:")
 assert(load(chunk, "ending effects section"))()
@@ -146,5 +148,23 @@ check(decide(demon, {abilityGuid = "x", abilityName = "End Effect"}) == nil,
 
 check(registeredTriggers["End Effect"] ~= nil and registeredTriggers["End Effect"].monsters == nil,
     "End Effect is registered for every monster")
+
+--The Save Ends To End Of Turn picker (Otherworldly Grace / Blessing).
+local saveChooser = rawget(_G, "ActivatedAbilitySaveEndsToEotBehavior").aiChooser --[[@as function]]
+local saveItems = {
+    {type = "condition", id = "slowed", name = "Slowed"},
+    {type = "condition", id = "dazed", name = "Dazed"},
+    {type = "ongoingEffect", id = "blessing", name = "Blessing"},
+}
+aiControlled.elf = nil
+local elf = Token("elf", "monsters", 30, 30)
+check(saveChooser({}, nil, elf, elf, saveItems, false) == nil, "an undriven caster gets the picker")
+aiControlled.elf = true
+local picked = saveChooser({}, nil, elf, elf, saveItems, false) or {}
+check(#picked == 1 and picked[1].id == "dazed", "one choice: the worst effect (dazed)")
+picked = saveChooser({}, nil, elf, elf, saveItems, true) or {}
+check(#picked == 2 and picked[1].id == "dazed" and picked[2].id == "slowed", "any number: every harmful one, never a buff")
+check(#(saveChooser({}, nil, elf, hero, {{type = "condition", id = "dazed", name = "Dazed"}}, false) or {}) == 0,
+    "an enemy's effect is never shortened")
 
 print(string.format("ai_end_effect_test: %d checks passed", checks))

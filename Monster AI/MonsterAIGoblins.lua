@@ -994,3 +994,693 @@ MonsterAI:RegisterMove{
         })
     end,
 }
+
+--------------------------------------------------------------------------------
+-- Goblin Monarch villain actions and Meat Shield, Get in Here!, War Spider's
+-- Trample and Worg's Sprint. Kept in one block so its locals do not count
+-- toward the file's local limit.
+--------------------------------------------------------------------------------
+
+do
+    local monarchPause = 0.6
+    local monarchMovementPause = 0.5
+
+    local function InCombat(token)
+        local queue = dmhub.initiativeQueue
+        if queue == nil or queue.hidden then
+            return true
+        end
+        local initiativeid = InitiativeQueue.GetInitiativeId(token)
+        return initiativeid ~= nil and queue.entries[initiativeid] ~= nil
+    end
+
+    -- Live creatures hostile to this one, read from the map so it also works out of turn.
+    local function Hostiles(token)
+        local result = {}
+        for _,other in ipairs(dmhub.allTokens) do
+            if LiveCreature(other) and not other:IsFriend(token) and InCombat(other) then
+                result[#result+1] = other
+            end
+        end
+        return result
+    end
+
+    local function CanSeeTarget(token, target)
+        return token:GetLineOfSight(target, token.properties:GetPierceWalls()) > 0
+    end
+
+    local function TargetValue(target)
+        return 1 + MonsterAI.TargetStaminaBias(target)
+    end
+
+    local function LocKey(loc)
+        return loc.xyfloorOnly.str
+    end
+
+    local function LandingIsFree(token, loc, reserved)
+        if loc == nil or not loc.valid then
+            return false
+        end
+        for _,occupied in ipairs(token:LocsOccupyingWhenAt(loc)) do
+            if reserved ~= nil and reserved[LocKey(occupied)] then
+                return false
+            end
+            for _,other in ipairs(dmhub.GetTokensAtLoc(occupied) or {}) do
+                if other.valid and other.charid ~= token.charid and not other.isObject then
+                    return false
+                end
+            end
+        end
+        return true
+    end
+
+    -- A size 1 square no creature stands on.
+    local function SquareIsFree(loc, reserved)
+        if loc == nil or not loc.valid or not loc.isOnMap then
+            return false
+        end
+        if reserved ~= nil and reserved[LocKey(loc)] then
+            return false
+        end
+        for _,other in ipairs(dmhub.GetTokensAtLoc(loc) or {}) do
+            if other.valid and not other.isObject then
+                return false
+            end
+        end
+        return true
+    end
+
+    -- The squares touching a creature's footprint.
+    local function SquaresAround(token)
+        local result = {}
+        local seen = {}
+        for _,loc in ipairs(token.locsOccupying) do
+            seen[LocKey(loc)] = true
+        end
+        for _,loc in ipairs(token.locsOccupying) do
+            for dx=-1,1 do
+                for dy=-1,1 do
+                    local candidate = OffsetLoc(loc, dx, dy)
+                    if candidate.valid and not seen[LocKey(candidate)] then
+                        seen[LocKey(candidate)] = true
+                        result[#result+1] = candidate
+                    end
+                end
+            end
+        end
+        return result
+    end
+
+    -- Runs fn while the AI also answers prompts for each of these creatures.
+    local function WithControlOf(ai, tokens, fn)
+        local controls = {}
+        for _,tok in ipairs(tokens) do
+            if LiveCreature(tok) then
+                controls[#controls+1] = {token = tok, info = ai:BeginTokenControl(tok)}
+            end
+        end
+        local ok, err = ai:RunYieldingFunction(fn)
+        for _,control in ipairs(controls) do
+            pcall(function()
+                ai:EndTokenControl(control.token, control.info)
+            end)
+        end
+        if not ok then
+            error(err)
+        end
+    end
+
+    -- Chains a prompt handler in front of whatever is registered under name,
+    -- once. The handler returns nil to pass the prompt on.
+    local function InstallChainedPrompt(name, marker, handler)
+        local existing = MonsterAI.prompts[name]
+        if existing ~= nil and existing[marker] then
+            return
+        end
+        local args = {
+            id = existing ~= nil and existing.id or marker,
+            prompts = {name},
+            handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+                local result = handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
+                if result == nil and existing ~= nil then
+                    return existing.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
+                end
+                return result
+            end,
+        }
+        args[marker] = true
+        MonsterAI:RegisterPrompt(args)
+    end
+
+    -- The prompts a villain action raises for its allies may name the monarch,
+    -- the ally or the target as invoker, so the handler goes under every one
+    -- of those names and the plain name too.
+    local function InstallOrderPrompts(promptName, marker, handler, tokens)
+        InstallChainedPrompt(promptName, marker, handler)
+        for _,tok in ipairs(tokens) do
+            if tok ~= nil and tok.properties ~= nil then
+                for _,monsterType in ipairs(MonsterAI.AIMonsterTypes(tok.properties)) do
+                    if monsterType ~= "" then
+                        InstallChainedPrompt(monsterType .. ":" .. promptName, marker, handler)
+                    end
+                end
+            end
+        end
+    end
+
+    -- The monarch's order in progress: {kind = "waiting" | "focus",
+    -- participants = {charid = true}, target = token}.
+    local g_monarchOrder = nil
+
+    -- Allies within the villain action's burst who are run by the AI.
+    local function MonarchAllies(token, ability)
+        local range = ability:GetRange(token.properties)
+        local result = {}
+        for _,ally in ipairs(dmhub.allTokens) do
+            if LiveCreature(ally) and ally.charid ~= token.charid and ally:IsFriend(token)
+                and not ally.playerControlled and InCombat(ally)
+                and MonsterAI.TargetDistance(token, ally) <= range
+                and ability:TargetPassesFilter(token, ally, {}) then
+                result[#result+1] = ally
+            end
+        end
+        return result
+    end
+
+    local function FreeStrikeReach(token)
+        local reach = 0
+        for _,ability in ipairs(token.properties:GetActivatedAbilities()) do
+            if ability.name == "Melee Free Strike" or ability.name == "Ranged Free Strike" then
+                reach = math.max(reach, ability:GetRange(token.properties))
+            end
+        end
+        return math.max(1, reach)
+    end
+
+    ----------------------------------------------------------------------------
+    -- What Are You Waiting For?: each ally within 10 moves up to its speed or
+    -- makes a free strike. An ally with an enemy in reach strikes; the rest move
+    -- to where they can strike next turn (the generic relocation choice).
+    ----------------------------------------------------------------------------
+
+    local function WaitingChooserPrompt(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local order = g_monarchOrder
+        if order == nil or order.kind ~= "waiting" or not order.participants[casterToken.charid] then
+            return nil
+        end
+        local synthesized = abilityClone:SynthesizeAbilities(casterToken.properties) or {}
+        local enemies = Hostiles(casterToken)
+        local best = nil
+        local moveSpeed = nil
+        for _,ability in ipairs(synthesized) do
+            if ability.name == "Move Speed" then
+                moveSpeed = ability
+            elseif ability.targetType == "target" then
+                local range = ability:GetRange(casterToken.properties)
+                for _,enemy in ipairs(enemies) do
+                    if MonsterAI.TargetDistance(ability:GetRangeSource(casterToken), enemy) <= range
+                        and CanSeeTarget(casterToken, enemy)
+                        and ability:TargetPassesFilter(casterToken, enemy, symbols or {}) then
+                        local value = TargetValue(enemy)
+                        if best == nil or value > best.value then
+                            best = {ability = ability, enemy = enemy, value = value}
+                        end
+                    end
+                end
+            end
+        end
+        if best ~= nil then
+            return {abilityOverride = best.ability, targets = {{token = best.enemy}}}
+        end
+        if moveSpeed ~= nil then
+            for _,behavior in ipairs(moveSpeed:try_get("behaviors", {})) do
+                if behavior.typeName == "ActivatedAbilityRelocateCreatureBehavior" then
+                    local loc = ai:BestRelocationSquare(casterToken, moveSpeed, behavior, symbols)
+                    if loc ~= nil then
+                        return {abilityOverride = moveSpeed, targets = {{loc = loc}}}
+                    end
+                    break
+                end
+            end
+        end
+        return {decline = true, reason = "no enemy in reach and nowhere better to move"}
+    end
+
+    -- How many allies would use the order: a free strike now, or a move that
+    -- brings an enemy within free strike reach.
+    local function WaitingValue(token, ability)
+        local allies = MonarchAllies(token, ability)
+        local strikers, movers = 0, 0
+        for _,ally in ipairs(allies) do
+            local reach = FreeStrikeReach(ally)
+            local speed = ally.properties:CurrentMovementSpeed() or 0
+            local nearest = nil
+            for _,enemy in ipairs(Hostiles(ally)) do
+                local distance = MonsterAI.TargetDistance(ally, enemy)
+                if nearest == nil or distance < nearest then
+                    nearest = distance
+                end
+            end
+            if nearest ~= nil and nearest <= reach then
+                strikers = strikers + 1
+            elseif nearest ~= nil and nearest <= speed + reach then
+                movers = movers + 1
+            end
+        end
+        return allies, strikers + movers*0.5
+    end
+
+    MonsterAI:RegisterVillainAction{
+        id = "Goblin Monarch: What Are You Waiting For?",
+        monsters = {"Goblin Monarch"},
+        abilities = {"What Are You Waiting For?"},
+        description = "Allies within 10 free strike an enemy in reach or move toward one; better the more of them strike.",
+        score = function(self, ai, token, ability, context)
+            local _, value = WaitingValue(token, ability)
+            if value < 1.5 then
+                return nil, "too few allies would strike or close in"
+            end
+            return {score = math.min(0.95, 0.5 + value*0.1)}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability, context)
+            local allies = MonarchAllies(token, ability)
+            local participants = {}
+            local targets = {}
+            local tokens = {token}
+            for _,ally in ipairs(allies) do
+                participants[ally.charid] = true
+                targets[#targets+1] = {token = ally}
+                tokens[#tokens+1] = ally
+            end
+            InstallOrderPrompts("Move Speed or Make Free Strike", "goblinMonarchOrder", WaitingChooserPrompt, tokens)
+            g_monarchOrder = {kind = "waiting", participants = participants}
+            local ok, err = pcall(WithControlOf, ai, allies, function()
+                ai:ExecuteAbility(token, ability, targets, {sleep = monarchPause})
+                ai:WaitForAbilityIdle(90)
+            end)
+            g_monarchOrder = nil
+            if not ok then
+                error(err)
+            end
+        end,
+    }
+
+    ----------------------------------------------------------------------------
+    -- Focus Fire: each ally within 10 of one enemy moves up to its speed toward
+    -- it. The enemy picked is the one the most allies can then reach.
+    ----------------------------------------------------------------------------
+
+    local focusFireRadius = 10
+
+    local function FocusFireMovePrompt(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local order = g_monarchOrder
+        if order == nil or order.kind ~= "focus" or not order.participants[casterToken.charid]
+            or not LiveCreature(order.target) then
+            return nil
+        end
+        local target = order.target
+        local ranged = MonsterAI.SignatureReach(casterToken) == "ranged"
+        local current = MonsterAI.TargetDistance(casterToken, target)
+        if current <= 1 or (ranged and current <= 5) then
+            return {decline = true, reason = "already in reach of the focus target"}
+        end
+        local range = abilityClone:GetRange(casterToken.properties, symbols)
+        local reserved = order.reserved
+        local best = nil
+        for _,info in pairs(casterToken:CalculatePathfindingArea(range*10, {}) or {}) do
+            local loc = info.loc
+            if loc ~= nil and LandingIsFree(casterToken, loc, reserved) then
+                local distance = ai:TargetDistanceFromLoc(casterToken, target, loc)
+                if distance ~= nil and distance < current then
+                    local value = -distance
+                    if ranged and distance >= 2 and distance <= 5 then
+                        value = 10
+                    elseif ranged and distance < 2 then
+                        value = 5 - distance
+                    end
+                    value = value - (info.cost or 0)*0.002
+                    if best == nil or value > best.value then
+                        best = {loc = loc, value = value}
+                    end
+                end
+            end
+        end
+        if best == nil then
+            return {decline = true, reason = "no square closer to the focus target"}
+        end
+        for _,occupied in ipairs(casterToken:LocsOccupyingWhenAt(best.loc)) do
+            reserved[LocKey(occupied)] = true
+        end
+        return {targets = {{loc = best.loc}}}
+    end
+
+    -- The enemy within 10 whom the most allies within 10 of it could reach.
+    local function FocusFirePlan(token, ability)
+        local range = ability:GetRange(token.properties)
+        local best = nil
+        for _,enemy in ipairs(Hostiles(token)) do
+            if MonsterAI.TargetDistance(token, enemy) <= range and CanSeeTarget(token, enemy) then
+                local reaching = 0
+                local allies = {}
+                for _,ally in ipairs(dmhub.allTokens) do
+                    if LiveCreature(ally) and ally.charid ~= token.charid and ally:IsFriend(token)
+                        and not ally.playerControlled and InCombat(ally)
+                        and MonsterAI.TargetDistance(enemy, ally) <= focusFireRadius then
+                        allies[#allies+1] = ally
+                        local speed = ally.properties:CurrentMovementSpeed() or 0
+                        local distance = MonsterAI.TargetDistance(ally, enemy)
+                        if distance > 1 and distance <= speed + 1 then
+                            reaching = reaching + 1
+                        end
+                    end
+                end
+                local value = reaching + TargetValue(enemy)*0.1
+                if best == nil or value > best.value then
+                    best = {enemy = enemy, allies = allies, reaching = reaching, value = value}
+                end
+            end
+        end
+        return best
+    end
+
+    MonsterAI:RegisterVillainAction{
+        id = "Goblin Monarch: Focus Fire",
+        monsters = {"Goblin Monarch"},
+        abilities = {"Focus Fire"},
+        description = "Send allies within 10 of an enemy toward it, choosing the enemy two or more of them can then reach.",
+        score = function(self, ai, token, ability, context)
+            local plan = FocusFirePlan(token, ability)
+            if plan == nil or plan.reaching < 2 then
+                return nil, "fewer than two allies would reach the same enemy"
+            end
+            return {score = math.min(0.95, 0.5 + plan.reaching*0.1)}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability, context)
+            local plan = FocusFirePlan(token, ability)
+            if plan == nil then
+                return
+            end
+            local participants = {}
+            local tokens = {token, plan.enemy}
+            for _,ally in ipairs(plan.allies) do
+                participants[ally.charid] = true
+                tokens[#tokens+1] = ally
+            end
+            InstallOrderPrompts("Move Speed", "goblinMonarchOrder", FocusFireMovePrompt, tokens)
+            g_monarchOrder = {kind = "focus", participants = participants, target = plan.enemy, reserved = {}}
+            local ok, err = pcall(WithControlOf, ai, plan.allies, function()
+                ai:ExecuteAbility(token, ability, {{token = plan.enemy}}, {sleep = monarchPause})
+                ai:WaitForAbilityIdle(90)
+            end)
+            g_monarchOrder = nil
+            if not ok then
+                error(err)
+            end
+        end,
+    }
+
+    ----------------------------------------------------------------------------
+    -- Kill!: each enemy takes 2 damage per goblin next to it.
+    ----------------------------------------------------------------------------
+
+    local function KillPlan(token)
+        local goblins = {}
+        for _,ally in ipairs(dmhub.allTokens) do
+            if LiveCreature(ally) and ally:IsFriend(token) and HasGoblinKeyword(ally) then
+                goblins[#goblins+1] = ally
+            end
+        end
+        local targets = {}
+        local adjacent = 0
+        for _,enemy in ipairs(Hostiles(token)) do
+            local count = 0
+            for _,goblin in ipairs(goblins) do
+                if MonsterAI.TargetDistance(goblin, enemy) <= 1 then
+                    count = count + 1
+                end
+            end
+            if count > 0 then
+                targets[#targets+1] = enemy
+                adjacent = adjacent + count
+            end
+        end
+        return targets, adjacent
+    end
+
+    MonsterAI:RegisterVillainAction{
+        id = "Goblin Monarch: Kill!",
+        monsters = {"Goblin Monarch"},
+        abilities = {"Kill!"},
+        description = "2 damage to each enemy per goblin next to it; worth it from two goblins in contact.",
+        score = function(self, ai, token, ability, context)
+            local _, adjacent = KillPlan(token)
+            if adjacent < 2 then
+                return nil, "fewer than two goblins next to enemies"
+            end
+            return {score = math.min(1, 0.35 + adjacent*0.1), goblins = adjacent}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability, context)
+            local targets = KillPlan(token)
+            ExecuteMapAbility(ai, token, ability, targets)
+        end,
+    }
+
+    ----------------------------------------------------------------------------
+    -- Meat Shield: a strike on the monarch goes to an adjacent ally instead,
+    -- a minion first.
+    ----------------------------------------------------------------------------
+
+    MonsterAI:RegisterTrigger{
+        id = "Goblin Monarch: Meat Shield",
+        monsters = {"Goblin Monarch"},
+        abilities = {"Meat Shield"},
+        triggers = {"Meat Shield"},
+        description = "Hand a strike on the monarch to an adjacent ally, a minion first, then the least healthy.",
+        handler = function(ai, token, triggerInfo)
+            local struck = {}
+            for _,charid in ipairs(triggerInfo:try_get("strikeTargets") or triggerInfo.targets or {}) do
+                struck[charid] = true
+            end
+            if next(struck) ~= nil and not struck[token.charid] then
+                return {dismiss = true}
+            end
+            local best = nil
+            for _,ally in ipairs(dmhub.allTokens) do
+                if LiveCreature(ally) and ally.charid ~= token.charid and ally:IsFriend(token)
+                    and not ally.playerControlled and not struck[ally.charid]
+                    and MonsterAI.TargetDistance(token, ally) <= 1 then
+                    local value = (ally.properties:try_get("minion", false) and 10 or 0)
+                        - ally.properties:CurrentHitpoints()*0.01
+                    if best == nil or value > best.value then
+                        best = {token = ally, value = value}
+                    end
+                end
+            end
+            if best == nil then
+                return {dismiss = true}
+            end
+            return {activate = true, retargetid = best.token.charid}
+        end,
+    }
+
+    ----------------------------------------------------------------------------
+    -- Get in Here! (1 Malice): two goblin runners appear in free squares next
+    -- to enemies within 20, spread around the enemies.
+    ----------------------------------------------------------------------------
+
+    local function RunnerSquares(token, ability)
+        local range = ability:GetRange(token.properties)
+        local count = ability:GetNumTargets(token)
+        local pierceWalls = token.properties:GetPierceWalls()
+        local enemies = Hostiles(token)
+        table.sort(enemies, function(a, b) return TargetValue(a) > TargetValue(b) end)
+        local rings, cursors = {}, {}
+        for _,enemy in ipairs(enemies) do
+            rings[#rings+1] = SquaresAround(enemy)
+            cursors[#cursors+1] = 1
+        end
+        local reserved = {}
+        local result = {}
+        local progress = true
+        while #result < count and progress do
+            progress = false
+            for i,ring in ipairs(rings) do
+                while cursors[i] <= #ring do
+                    local loc = ring[cursors[i]]
+                    cursors[i] = cursors[i] + 1
+                    if SquareIsFree(loc, reserved) and token:Distance(loc) <= range
+                        and token:GetLineOfSight(loc, pierceWalls) > 0 then
+                        reserved[LocKey(loc)] = true
+                        result[#result+1] = {loc = loc}
+                        progress = true
+                        break
+                    end
+                end
+                if #result >= count then
+                    break
+                end
+            end
+        end
+        return result
+    end
+
+    MonsterAI:RegisterMove{
+        id = "Goblin Monarch: Get in Here!",
+        category = "Maneuvers",
+        monsters = {"Goblin Monarch"},
+        abilities = {"Get in Here!"},
+        description = "Maneuver: spend 1 Malice to call two goblin runners into free squares next to enemies within 20.",
+        score = function(self, ai, token, ability)
+            local squares = RunnerSquares(token, ability)
+            if #squares == 0 then
+                return nil, "no free square next to an enemy within 20"
+            end
+            return {score = 0.8, squares = #squares}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            local squares = RunnerSquares(token, ability)
+            if #squares == 0 then
+                return
+            end
+            ai:ExecuteAbility(token, ability, squares, {sleep = monarchPause})
+        end,
+    }
+
+    ----------------------------------------------------------------------------
+    -- War Spider: Trample (5 Malice). Shift up to speed and Leg Blade every
+    -- creature that comes adjacent on the way, allies too. The route is the
+    -- engine's preview path to each reachable square.
+    ----------------------------------------------------------------------------
+
+    local trampleMinimumEnemies = 2
+    local trampleAllyPenalty = 1.5
+    local trampleCandidateLimit = 60
+
+    local function TramplePlan(ai, token, ability)
+        local range = ability:GetRange(token.properties)
+        local creatures = {}
+        for _,other in ipairs(dmhub.allTokens) do
+            -- A rider shares the spider's space and goes along with it.
+            if LiveCreature(other) and other.charid ~= token.charid and InCombat(other)
+                and MonsterAI.TargetDistance(token, other) > 0 then
+                creatures[#creatures+1] = other
+            end
+        end
+        local candidates = {}
+        for _,info in pairs(token:CalculatePathfindingArea(range*10, {"shift"}) or {}) do
+            if info.loc ~= nil and LocKey(info.loc) ~= LocKey(token.loc) and LandingIsFree(token, info.loc, nil) then
+                candidates[#candidates+1] = info
+            end
+        end
+        -- Longer routes pass more creatures; check those first.
+        table.sort(candidates, function(a, b) return (a.cost or 0) > (b.cost or 0) end)
+        local cache = dmhub.CreateChargeRouteCache()
+        local best = nil
+        for i=1,math.min(trampleCandidateLimit, #candidates) do
+            local loc = candidates[i].loc
+            local path = nil
+            pcall(function()
+                path = token:FindPreviewPath(loc, cache)
+            end)
+            if path ~= nil then
+                local touched = {}
+                local enemies, allies = 0, 0
+                for _,step in ipairs(path.steps) do
+                    for _,other in ipairs(creatures) do
+                        if not touched[other.charid] then
+                            local distance = ai:TargetDistanceFromLoc(token, other, step)
+                            if distance ~= nil and distance <= 1 then
+                                touched[other.charid] = true
+                                if other:IsFriend(token) then
+                                    allies = allies + 1
+                                else
+                                    enemies = enemies + 1
+                                end
+                            end
+                        end
+                    end
+                end
+                local value = enemies - allies*trampleAllyPenalty - (candidates[i].cost or 0)*0.001
+                if enemies >= trampleMinimumEnemies and (best == nil or value > best.value) then
+                    best = {loc = loc, value = value, enemies = enemies, allies = allies}
+                end
+            end
+        end
+        return best
+    end
+
+    MonsterAI:RegisterMove{
+        id = "War Spider: Trample",
+        monsters = {"War Spider"},
+        abilities = {"Trample"},
+        description = "Spend 5 Malice to shift along a route that brings two or more enemies (and no more allies than enemies) next to the spider, Leg Blading each.",
+        score = function(self, ai, token, ability)
+            local plan = TramplePlan(ai, token, ability)
+            if plan == nil or plan.value <= trampleMinimumEnemies - 1 then
+                return nil, "no route passes two or more enemies without allies in the way"
+            end
+            return {score = math.min(1.4, 1.05 + (plan.enemies - trampleMinimumEnemies)*0.15), loc = plan.loc, enemies = plan.enemies}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            ai:ExecuteAbility(token, ability, {{loc = scoringInfo.loc}}, {sleep = monarchPause})
+        end,
+    }
+
+    ----------------------------------------------------------------------------
+    -- Worg: Sprint (1 Malice). A second move when no enemy is within one move
+    -- and a strike, but one would be within two.
+    ----------------------------------------------------------------------------
+
+    MonsterAI:RegisterMove{
+        id = "Worg: Sprint",
+        category = "Maneuvers",
+        monsters = {"Worg"},
+        abilities = {"Sprint"},
+        description = "Maneuver: spend 1 Malice to move up to speed toward the nearest enemy when it is out of reach this turn but within two moves.",
+        score = function(self, ai, token, ability)
+            local strikes = StrikeOptions(ai, token)
+            if #strikes == 0 then
+                return nil, "no strike left this turn"
+            end
+            local reach = 1
+            for _,strike in ipairs(strikes) do
+                reach = math.max(reach, strike.range)
+            end
+            local speed = token.properties:CurrentMovementSpeed() or 0
+            local range = ability:GetRange(token.properties)
+            local nearest = nil
+            for _,enemy in ipairs(Hostiles(token)) do
+                local distance = MonsterAI.TargetDistance(token, enemy)
+                if nearest == nil or distance < nearest.distance then
+                    nearest = {token = enemy, distance = distance}
+                end
+            end
+            if nearest == nil then
+                return nil, "no enemy"
+            end
+            if nearest.distance <= speed + reach then
+                return nil, "an enemy is already within one move and a strike"
+            end
+            if nearest.distance > speed + range + reach then
+                return nil, "no enemy within two moves"
+            end
+            local best = nil
+            for _,info in pairs(token:CalculatePathfindingArea(range*10, {}) or {}) do
+                local loc = info.loc
+                if loc ~= nil and LandingIsFree(token, loc, nil) then
+                    local distance = ai:TargetDistanceFromLoc(token, nearest.token, loc)
+                    if distance ~= nil and (best == nil or distance < best.distance) then
+                        best = {loc = loc, distance = distance}
+                    end
+                end
+            end
+            if best == nil or best.distance >= nearest.distance then
+                return nil, "the sprint gets no closer"
+            end
+            return {score = 0.7, loc = best.loc}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            ai:ExecuteAbility(token, ability, {{loc = scoringInfo.loc}}, {sleep = monarchMovementPause})
+        end,
+    }
+end

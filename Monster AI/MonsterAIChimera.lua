@@ -374,6 +374,52 @@ MonsterAI:RegisterMaliceAbility{
     end,
 }
 
+--Ashen Clouds (7 Malice): until the chimera's next turn each enemy who fails an
+--Intuition potency (1, plus 1 per earlier use this encounter) has line of effect
+--only within 3 squares. The chimera fights up close, so the payoff is enemies
+--more than 3 squares away who then cannot target it. The map-wide concealment
+--is manual in the content and not counted.
+local ashenCloudsUsesEffectId = "d3a990d6-78c7-4a3e-9d85-11584ebe92df"
+local lineOfEffectLimitEffectId = "ee6a7c75-a7c4-4528-974a-39cc69902eb0"
+local ashenCloudsSightLimit = 3
+
+local function AshenCloudsUses(token)
+    local uses = 0
+    for _,effect in ipairs(token.properties:ActiveOngoingEffects()) do
+        if effect.ongoingEffectid == ashenCloudsUsesEffectId then
+            uses = uses + (effect.stacks or 1)
+        end
+    end
+    return uses
+end
+
+local function FailsIntuitionPotency(target, potency)
+    local attrid = GameSystem.AttributeByFirstLetter["i"]
+    return (target.properties:AttributeForPotencyResistance(attrid) or 0) < potency
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Chimera Malice: Ashen Clouds",
+    monsterGroups = chimeraGroup,
+    abilities = {"Ashen Clouds"},
+    description = "Spend 7 Malice when two or more enemies more than 3 squares away fail the Intuition potency and are not already limited.",
+    score = function(self, ai, token, ability, context)
+        local potency = 1 + AshenCloudsUses(token)
+        local far = 0
+        for _,enemy in ipairs(EnemyTokens(token)) do
+            if token:Distance(enemy) > ashenCloudsSightLimit
+                and not HasOngoingEffect(enemy, lineOfEffectLimitEffectId)
+                and FailsIntuitionPotency(enemy, potency) then
+                far = far + 1
+            end
+        end
+        if far < 2 then
+            return nil, "fewer than two distant enemies would lose line of effect"
+        end
+        return {score = math.min(0.84, 0.7 + (far - 2)*0.05), enemies = far, potency = potency}
+    end,
+}
+
 --------------------------------------------------------------------------------
 -- Unstable Terrain: three size 2 stones. Each is placed by aiming a 4 cube: the
 -- stone fills the cube's middle 2 x 2, and each creature in the rest of the cube

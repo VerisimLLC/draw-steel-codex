@@ -374,4 +374,16 @@ bash.unavailableModes = { [2] = true }
 local expanded = MonsterAI.ExpandModes(fakeToken, { bash, Ability{ name = "Plain" } }) --[[@as table]]
 check(#expanded == 2 and expanded[1]._tmp_aiMode == 1 and expanded[2].name == "Plain", "only usable modes are offered; others pass through")
 
+--a variation with no rating of its own is rated by its parent; one with its own keeps it.
+local unrated = { name = "Trap", try_get = try_get, behaviors = {} }
+local rated = { name = "Trap", try_get = try_get, behaviors = {}, implementation = 3 }
+local trap = ModeAbility{
+    name = "Trap", categorization = "Main Action", multipleModes = "variations", implementation = 4,
+    modeList = { { text = "Spring", hasAbility = true, variation = unrated },
+        { text = "Place", hasAbility = true, variation = rated } },
+}
+local trapViews = MonsterAI.ModeViews(fakeToken, trap) --[[@as table]]
+check(trapViews[1].implementation == 4, "an unrated variation takes its parent's rating")
+check(trapViews[2].implementation == 3, "a variation's own rating is kept")
+
 print(string.format("ai_support_assessment_test: %d checks passed", checks))

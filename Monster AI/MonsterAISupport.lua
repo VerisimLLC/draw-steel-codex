@@ -700,6 +700,11 @@ function MonsterAI.AssessSupport(props)
             entry.usable = true
             entry.weight = 0
             entry.reason = "Fires by itself; no decision is needed."
+        elseif ai.monsterTriggerFallback == true then
+            --MonsterAI:MonsterTriggerFallback takes it unless it costs Malice.
+            entry.status = status.generic
+            entry.usable = true
+            entry.reason = "Generic AI takes it whenever it costs no Malice."
         else
             entry.status = status.unused
             entry.usable = false

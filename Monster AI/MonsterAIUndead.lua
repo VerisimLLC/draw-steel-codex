@@ -1848,3 +1848,225 @@ MonsterAI:RegisterPrompt{
         return {targets = {{loc = best}}}
     end,
 }
+
+--------------------------------------------------------------------------------
+-- Unquiet Spirit (a retainer): Spirit Meld. The spirit hides inside its mentor
+-- when badly hurt with an enemy close, and comes back out beside the mentor
+-- once it has the Stamina to fight. Both directions cost the main action. A
+-- spirit with no mentor (the usual enemy spirit) never uses it.
+--------------------------------------------------------------------------------
+
+local unquietSpiritMonsters = {"Unquiet Spirit"}
+local spiritMeldEffectId = "3fdfb157-027a-43e4-955b-264c82ba68d0"
+local spiritMeldHurtFraction = 0.4
+local spiritMeldThreatRange = 5
+local chillOfDeathRange = 10
+
+local function HasSpiritMeld(token)
+    for _,effect in ipairs(token.properties:ActiveOngoingEffects()) do
+        if effect.ongoingEffectid == spiritMeldEffectId then
+            return true
+        end
+    end
+    return false
+end
+
+local function MentorToken(token)
+    local mentor = nil
+    pcall(function() mentor = token.properties:GetMentor() end)
+    if mentor == nil then
+        return nil
+    end
+    local mentorToken = dmhub.LookupToken(mentor)
+    if not LiveCreature(mentorToken) then
+        return nil
+    end
+    return mentorToken
+end
+
+local function StaminaFraction(token)
+    return token.properties:CurrentHitpoints() / math.max(1, token.properties:MaxHitpoints())
+end
+
+MonsterAI:RegisterMove{
+    id = "Unquiet Spirit: Spirit Meld (Enter)",
+    category = "Main Actions",
+    monsters = unquietSpiritMonsters,
+    abilities = {"Spirit Meld"},
+    description = "Below 40% Stamina with an enemy within 5, move next to the mentor and meld into their space.",
+    score = function(self, ai, token, ability)
+        if HasSpiritMeld(token) then
+            return nil, "already melded"
+        end
+        local mentor = MentorToken(token)
+        if mentor == nil then
+            return nil, "no mentor on the map"
+        end
+        if StaminaFraction(token) > spiritMeldHurtFraction then
+            return nil, "not hurt enough to hide"
+        end
+        if NearestEnemyWithin(token.loc, HostileCreatures(token), spiritMeldThreatRange) == nil then
+            return nil, "no enemy close"
+        end
+        local best = nil
+        for _,info in pairs(ai.paths or {}) do
+            if mentor:Distance(info.loc) <= 1 then
+                local cost = info.cost or 0
+                if best == nil or cost < best.cost then
+                    best = {loc = info.loc, cost = cost}
+                end
+            end
+        end
+        if best == nil then
+            return nil, "cannot reach the mentor this turn"
+        end
+        return {score = 1.1, loc = best.loc, mentorid = mentor.charid}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        if not ai:MovementTokenIsAtLoc(token, scoringInfo.loc) then
+            ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
+            ai.Sleep(movementPause)
+        end
+        local mentor = dmhub.GetTokenById(scoringInfo.mentorid)
+        if mentor == nil or not LiveCreature(mentor) or mentor:Distance(token.loc) > 1 then
+            return
+        end
+        ai:SetTargetsForExpectedPrompt{
+            casterid = token.charid,
+            abilityName = "Spirit Meld",
+            targets = {{token = mentor}},
+        }
+        ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = abilityPause})
+    end,
+}
+
+--A free square beside the mentor to come out on: one with an enemy in Chill of
+--Death's range, and as few enemies adjacent as possible.
+local function SpiritMeldExit(token, mentor)
+    local enemies = HostileCreatures(token)
+    local shape = dmhub.CalculateShape{
+        shape = "RadiusFromCreature",
+        token = mentor,
+        radius = 1,
+        checklos = false,
+    }
+    local best = nil
+    for _,loc in ipairs(shape.locations or {}) do
+        if LandingIsFree(token, loc, {}) and mentor:Distance(loc) <= 1 then
+            local adjacent = 0
+            local nearest = 999
+            for _,enemy in ipairs(enemies) do
+                local distance = enemy:Distance(loc)
+                nearest = math.min(nearest, distance)
+                if distance <= 1 then
+                    adjacent = adjacent + 1
+                end
+            end
+            local value = cond(nearest <= chillOfDeathRange, 2, 0) - adjacent - nearest*0.01
+            if best == nil or value > best.value then
+                best = {loc = loc, value = value}
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Unquiet Spirit: Spirit Meld (Leave)",
+    category = "Main Actions",
+    monsters = unquietSpiritMonsters,
+    abilities = {"Spirit Meld"},
+    description = "While melded and above 40% Stamina, appear beside the mentor where Chill of Death reaches an enemy.",
+    score = function(self, ai, token, ability)
+        if not HasSpiritMeld(token) then
+            return nil, "not melded"
+        end
+        if StaminaFraction(token) <= spiritMeldHurtFraction then
+            return nil, "still too hurt to come out"
+        end
+        local mentor = MentorToken(token)
+        if mentor == nil then
+            return nil, "no mentor on the map"
+        end
+        local exit = SpiritMeldExit(token, mentor)
+        if exit == nil then
+            return nil, "no free square beside the mentor"
+        end
+        return {score = 1.2, exit = exit.loc}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        ai:SetTargetsForExpectedPrompt{
+            casterid = token.charid,
+            abilityName = "Spirit Meld",
+            targets = {{loc = scoringInfo.exit}},
+        }
+        ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Umbral Stalker: Shadow Jump (free maneuver, 1 Malice) teleports up to 10 to an
+-- unoccupied square in concealment. Used when Chilling Grasp reaches no enemy by
+-- walking but does from a concealed square; the strike then follows as its own
+-- move from there.
+--------------------------------------------------------------------------------
+
+local umbralStalkerMonsters = {"Umbral Stalker"}
+
+local function ShadowJumpSquares(token, ability)
+    local result = {}
+    ---@type fun(loc: Loc): boolean
+    local predicate = ability:TargetLocPassesFilterPredicate(token, {}) or function(_) return true end
+    local shape = dmhub.CalculateShape{
+        shape = "RadiusFromCreature",
+        token = token,
+        radius = ability:GetRange(token.properties),
+        checklos = true,
+    }
+    for _,loc in ipairs(shape.locations or {}) do
+        if loc.str ~= token.loc.str and LandingIsFree(token, loc, {}) and predicate(loc) then
+            result[#result+1] = loc
+        end
+    end
+    return result
+end
+
+local function ShadowJumpPlan(ai, token, jump, grasp)
+    local best = nil
+    for _,loc in ipairs(ShadowJumpSquares(token, jump)) do
+        local targets = ai:FindValidTargetsOfStrike(token, grasp, loc)
+        if #targets > 0 then
+            local value = 0
+            for _,targetInfo in ipairs(targets) do
+                value = math.max(value, 1 + (targetInfo.edges or 0)*0.1
+                    + MonsterAI.TargetStaminaBias(targetInfo.token))
+            end
+            value = value - token.loc:DistanceInTiles(loc)*0.001
+            if best == nil or value > best.value then
+                best = {loc = loc, value = value}
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Umbral Stalker: Shadow Jump to Strike",
+    category = "Maneuvers",
+    monsters = umbralStalkerMonsters,
+    abilities = {"Shadow Jump", "Chilling Grasp"},
+    description = "When Chilling Grasp reaches no enemy by walking, teleport to a concealed square it reaches one from.",
+    score = function(self, ai, token, jump, grasp)
+        if ai:FindBestMoveToUseStrike(token, grasp) ~= nil then
+            return nil, "Chilling Grasp already reaches an enemy by walking"
+        end
+        local plan = ShadowJumpPlan(ai, token, jump, grasp)
+        if plan == nil then
+            return nil, "no concealed square within 10 reaches an enemy"
+        end
+        return {score = 0.9, loc = plan.loc}
+    end,
+    execute = function(self, ai, token, scoringInfo, jump, grasp)
+        ai:ExecuteAbility(token, jump, {{loc = scoringInfo.loc}}, {sleep = movementPause})
+    end,
+}

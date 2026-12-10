@@ -80,6 +80,16 @@ MonsterAI.BeatPreviewsOn = function() return false end
 MonsterAI.CameraFixesOn = function() return false end
 --No fixture minion is Dazed, so moving never costs its main action.
 MonsterAI.MovingCostsMainAction = function() return false end
+--No fixture creature ignores line of effect; set through rawset so LuaLS does
+--not take this stub for another definition of the real global.
+rawset(_G, "RuleUtils", {IgnoresLineOfEffectTo = function() return false end})
+--Casual and Deadly Mode (tests/ai_casual_spare_test.lua) are off here.
+MonsterAI.CasualSparesHeroes = function() return false end
+MonsterAI.DeadlySeeksKills = function() return false end
+--No move is expected to fail in these fixtures; surface the real error if one does.
+MonsterAI.HandleMoveExecutionFailure = function(_, moveid, _, err)
+    error(string.format("move %s failed: %s", tostring(moveid), tostring(err)), 0)
+end
 local prefix = 'local g_moveResultExecuted="executed"; local g_moveResultNone="none"; local g_moveResultUnsafe="unsafe";\n'
 assert(load(section("function MonsterAI.TargetDistance", "-- Use the real token volume")))()
 assert(load(section("function MonsterAI:FindSquadActionToken()", "function MonsterAI:PlayTurnCoroutine")))()

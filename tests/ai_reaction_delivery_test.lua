@@ -68,6 +68,12 @@ local function source(path, first, last)
     local start=assert(s:find(first,1,true)); local finish=assert(s:find(last,start+#first,true))
     return s:sub(start,finish-1)
 end
+--QueueAIReactionEvent unwraps creature-naming functions through the real
+--Utils.ResolveGoblinScriptObject; without it every info field is dropped.
+--Set through rawset so LuaLS does not take this stub for the real Utils.
+rawset(_G, "Utils", {})
+assert(load(source("draw-steel-codex/DMHub Utils/Utils.lua",
+    "Utils.ResolveGoblinScriptObject = function(obj)", "function string.replace_insensitive")))()
 local rules="draw-steel-codex/DMHub Game Rules/Creature.lua"
 assert(load(source(rules,"local g_aiActivityReactionExpirySeconds =", "function creature:TriggeredAbilityEnabled")))()
 assert(load("local g_aiActivityReactionExpirySeconds = 600\nlocal g_aiReactionDeliverySeconds = 15\n" ..
@@ -242,6 +248,10 @@ check(modalMessage==MonsterAI.reactionFailure,"failure visible without open AI p
 assert(load(source(aiSource,"function MonsterAI:MoveToken", "function MonsterAI:ExecuteWithTheoreticalMovementLoc")))()
 function MonsterAI:GetMovementToken(t) return t end
 function MonsterAI:MovementLocOverlapsCreature() return false end
+--No enemy threatens an opportunity attack, so the walk keeps its plain options.
+function MonsterAI:OpportunityAttackThreat() return nil end
+--The mover is not yet at its destination, so MoveToken really moves it.
+function MonsterAI:MovementTokenIsAtLoc(t, loc) return t.loc == loc end
 MonsterAI.LocLogName=tostring; MonsterAI.TokenLogName=function(t) return t.name end
 local mover={valid=true,name="Trapper",charid="trapper",loc="origin",properties=setmetatable({}, {__index=creature})}
 function mover:Move()
@@ -278,6 +288,12 @@ MonsterAI.SetupCombatants=function(self) self.allyTokens={}; self.enemyTokens={}
 MonsterAI.CalculateRemainingMovementPaths=function() return {} end
 MonsterAI.WaitForAbilityIdle=function() return true end
 MonsterAI.FindAndExecuteMove=function(self) return self:MoveToken(mover,"destination",{}) end
+--The mover is a monster, not a hero the Hero AI plays, is not Hidden, and has
+--no Encounter Script asking it to retreat.
+MonsterAI.IsAIHero=function() return false end
+mover.properties.HasNamedCondition=function() return false end
+MonsterAI.WantsToRetreat=function() return false end
+dmhub.initiativeQueue.IsEntryPlayer=function() return false end
 ai.log={}; MonsterAI.active=true
 local actorFailure
 MonsterAI.LogDecision=function(_,event,fields) if event=="ACTOR ERROR" then actorFailure=fields.reason end end

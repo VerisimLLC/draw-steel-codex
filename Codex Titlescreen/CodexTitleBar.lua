@@ -940,6 +940,10 @@ if dmhub.whiteLabel == "crows" then
     g_appMenuName = "Crows"
 end
 
+--A white label's wordmark shown in place of the app menu's icon and name, set by its mod
+--with CodexTitleBar.SetAppWordmark: {image = bgimage, width = px, height = px}, or nil.
+local g_appWordmark = nil
+
 --Crows's devtest menu: show the Codex cursors instead of the Crows ones, to compare them.
 --MouseCursorController.cs reads this id.
 local g_devtestCodexCursorSetting = setting{
@@ -953,6 +957,11 @@ local function CreateCodexMenuItem(args)
 
     local m_mainmenu = args.mainmenu
     args.mainmenu = nil
+
+    --appMenu = true marks the app's own menu, which can show a wordmark instead of its
+    --icon and name (see g_appWordmark).
+    local isAppMenu = args.appMenu
+    args.appMenu = nil
 
     local name = args.name
     args.name = nil
@@ -1021,6 +1030,63 @@ local function CreateCodexMenuItem(args)
         visibilityClass = "ingameOnly"
     end
 
+    local nameLabel = gui.Label{
+        classes = {"menuLabel"},
+        text = name,
+        setname = function(element, newname)
+            name = newname
+            element.text = newname
+        end,
+        interactable = false,
+
+        --the narrow-bar fit pass tightens the strip by trimming each
+        --label's side margins (see BarFitApply stage 3). Written
+        --unconditionally: the pass only fires this when the value
+        --changed, and hmargin comes from {menuLabel} so it cannot be
+        --read back to compare against.
+        barFitMenuMargin = function(element, margin)
+            element.selfStyle.hmargin = margin
+        end,
+
+        --floating marker dot pinned to the label's top-right corner.
+        alertPanel,
+    }
+
+    local wordmarkPanel = nil
+    if isAppMenu then
+        wordmarkPanel = gui.Panel{
+            classes = {"collapsed"},
+            bgcolor = "white",
+            valign = "center",
+            hmargin = 4,
+            width = 1,
+            height = 1,
+            interactable = false,
+        }
+    end
+
+    --shows the wordmark (or, with nil, the icon and name again). appliedWordmark lets the
+    --bar's visibility tick catch up with a wordmark set after this item was built.
+    local appliedWordmark = nil
+    local function ApplyAppWordmark(wordmark)
+        if wordmarkPanel == nil then
+            return
+        end
+        appliedWordmark = wordmark
+        local on = wordmark ~= nil
+        if on then
+            wordmarkPanel.bgimage = wordmark.image
+            wordmarkPanel.selfStyle.width = wordmark.width
+            wordmarkPanel.selfStyle.height = wordmark.height
+        end
+        wordmarkPanel:SetClass("collapsed", not on)
+        if iconPanel ~= nil then
+            iconPanel:SetClass("collapsed", on)
+        end
+        nameLabel:SetClass("collapsed", on)
+    end
+    ApplyAppWordmark(g_appWordmark)
+
 	local resultPanel = {
 
         classes = {"menuItem", visibilityClass},
@@ -1032,27 +1098,13 @@ local function CreateCodexMenuItem(args)
 
         iconPanel,
 
-        gui.Label{
-            classes = {"menuLabel"},
-            text = name,
-            setname = function(element, newname)
-                name = newname
-                element.text = newname
-            end,
-            interactable = false,
+        nameLabel,
 
-            --the narrow-bar fit pass tightens the strip by trimming each
-            --label's side margins (see BarFitApply stage 3). Written
-            --unconditionally: the pass only fires this when the value
-            --changed, and hmargin comes from {menuLabel} so it cannot be
-            --read back to compare against.
-            barFitMenuMargin = function(element, margin)
-                element.selfStyle.hmargin = margin
-            end,
+        wordmarkPanel,
 
-            --floating marker dot pinned to the label's top-right corner.
-            alertPanel,
-        },
+        setAppWordmark = function(element, wordmark)
+            ApplyAppWordmark(wordmark)
+        end,
 
         collectMenuItems = function(element, result)
             CollectMenuItems(menuItems(), result)
@@ -1123,6 +1175,9 @@ local function CreateCodexMenuItem(args)
     --charge whenever no custom interface is active.
     local baseCalculateVisibility = resultPanel.calculateVisibility
     resultPanel.calculateVisibility = function(element)
+        if isAppMenu and appliedWordmark ~= g_appWordmark then
+            ApplyAppWordmark(g_appWordmark)
+        end
         local ok, suppressed = pcall(TitlebarItemSuppressed, name)
         suppressed = ok and suppressed
         if baseCalculateVisibility ~= nil then
@@ -1988,6 +2043,16 @@ local g_initiativeStatusContainer = nil
 --`X = X or {}` idiom cannot be used here.
 if rawget(_G, "CodexTitleBar") == nil then
     CodexTitleBar = {}
+end
+
+--For a white label's mod: show its wordmark (an image) in place of the app menu's icon
+--and name. wordmark = {image = bgimage, width = px, height = px}; nil goes back to the
+--icon and name. Applies to the bar now and to any bar built later.
+function CodexTitleBar.SetAppWordmark(wordmark)
+    g_appWordmark = wordmark
+    if g_menuBarPanel ~= nil and g_menuBarPanel.valid then
+        g_menuBarPanel:FireEventTree("setAppWordmark", wordmark)
+    end
 end
 
 local PLAYERS_TOAST_STYLES = {
@@ -8455,6 +8520,7 @@ local function CreateTopBar()
         CreateCodexMenuItem{
             name = g_appMenuName,
             icon = "ui-icons/codex-logo.png",
+            appMenu = true,
             mainmenu = true,
             menuItems = function()
                 local items = {
@@ -8496,6 +8562,7 @@ local function CreateTopBar()
         CreateCodexMenuItem{
             name = g_appMenuName,
             icon = "ui-icons/codex-logo.png",
+            appMenu = true,
             menuItems = function()
 			    local items = WindowMenuItems("codex")
                 local storeItems = GetStoreMenuItems()

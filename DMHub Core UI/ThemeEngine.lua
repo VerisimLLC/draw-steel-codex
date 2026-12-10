@@ -60,6 +60,11 @@ local _themes = {}               -- themeId -> stored theme spec
 
 local _activeSchemeId = nil
 
+-- The theme the whole app is drawn with when nothing asks for another. Nil means
+-- the default theme. Not a user choice: a white label's mod sets it (the Crows
+-- mod, for its look) with ThemeEngine.SetActiveTheme.
+local _activeThemeId = nil
+
 -- Persistent storage for the user's active color scheme selection. No
 -- section/editor/description, so it doesn't appear in the settings UI.
 -- storage = "preference" -- per-user, persists across games on this machine.
@@ -405,7 +410,7 @@ end
 --- @return string schemeId
 local function _resolveEffectivePair(themeIdArg, schemeIdArg)
 
-    local themeId = themeIdArg or DEFAULT_THEME_ID
+    local themeId = themeIdArg or _activeThemeId or DEFAULT_THEME_ID
     local schemeId
 
     if themeIdArg ~= nil then
@@ -605,12 +610,23 @@ function ThemeEngine.SetActiveColorScheme(schemeId)
     _fireThemeChanged()
 end
 
---- Returns the active theme id. Always the default theme: the theme is not a
---- user choice, so there is nothing to select. Kept as an accessor so callers
---- that pair it with GetActiveColorScheme() don't hardcode the id.
+--- Set the theme the whole app is drawn with (nil = the default theme). For a
+--- white label with its own look, not a user choice; registered themes inherit
+--- from default, so only what they define changes. Fires OnThemeChanged if the
+--- value changed.
+--- @param themeId string|nil
+function ThemeEngine.SetActiveTheme(themeId)
+    if _activeThemeId == themeId then return end
+    _activeThemeId = themeId
+    _fireThemeChanged()
+end
+
+--- Returns the active theme id: the default theme unless a white label set its
+--- own with SetActiveTheme. Kept as an accessor so callers that pair it with
+--- GetActiveColorScheme() don't hardcode the id.
 --- @return string
 function ThemeEngine.GetActiveTheme()
-    return DEFAULT_THEME_ID
+    return _normalizeThemeId(_activeThemeId)
 end
 
 --- Returns the active color scheme id, guaranteed to be a registered id.

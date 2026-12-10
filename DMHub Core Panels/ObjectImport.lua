@@ -5,6 +5,32 @@ local g_modalDialog = nil
 
 local g_addingObject = nil
 
+--Object images render at 128 source pixels per map square. Art drawn at another
+--density (e.g. Foundry's 100 or 200 px grids) is imported with a Core scale of
+--128 / pixels-per-square so it comes in at the right size. Remembered per user.
+local g_sourcePixelsPerSquare = 128
+local g_minPixelsPerSquare = 32
+local g_maxPixelsPerSquare = 1024
+
+setting{
+	id = "objectimport:pixelspersquare",
+	description = "Pixels per map square in imported object art",
+	default = g_sourcePixelsPerSquare,
+	storage = "preference",
+}
+
+--The saved pixels-per-square preference as a whole number in the allowed range.
+local function ImportPixelsPerSquare()
+	local value = tonumber(dmhub.GetSettingValue("objectimport:pixelspersquare")) or g_sourcePixelsPerSquare
+	value = math.floor(value + 0.5)
+	return math.max(g_minPixelsPerSquare, math.min(g_maxPixelsPerSquare, value))
+end
+
+--The Core scale new imported objects get.
+local function ImportScale()
+	return g_sourcePixelsPerSquare / ImportPixelsPerSquare()
+end
+
 local function ObjectFoldersPanel()
 
 	local resultPanel
@@ -337,6 +363,7 @@ local function ImportObjectsDialog(filePaths, progressPanel)
 					artist = artist,
 					imageDescriptions = imageDescriptions,
 					folder = parentFolder,
+					scale = ImportScale(),
 					progress = function(percent, desc)
 						operation.progress = percent
 						operation:Update()
@@ -481,7 +508,45 @@ local function ImportObjectsWizard()
 				dmhub.SetSettingValue("objectimport:breakup", element.value)
 			end,
 
-		}
+		},
+
+		gui.Panel{
+			flow = "horizontal",
+			width = "auto",
+			height = "auto",
+			halign = "center",
+			tmargin = 6,
+
+			gui.Label{
+				classes = {"sizeM"},
+				text = "Pixels per square:",
+				width = "auto",
+				height = "auto",
+				valign = "center",
+				rmargin = 8,
+			},
+
+			gui.Input{
+				fontSize = 18,
+				width = 80,
+				height = 24,
+				valign = "center",
+				characterLimit = 4,
+				text = tostring(ImportPixelsPerSquare()),
+				change = function(element)
+					local value = tonumber(element.text)
+					if value ~= nil then
+						--store the clamped whole number, then show what was stored.
+						value = math.max(g_minPixelsPerSquare, math.min(g_maxPixelsPerSquare, math.floor(value + 0.5)))
+						dmhub.SetSettingValue("objectimport:pixelspersquare", value)
+					end
+					local shown = tostring(ImportPixelsPerSquare())
+					if element.text ~= shown then
+						element.text = shown
+					end
+				end,
+			},
+		},
 
 	}
 
@@ -576,6 +641,7 @@ dmhub.ObjectDirectImport = function(path, point)
         local _ = importer.sizeInfo
 
         importer:Upload{
+            scale = ImportScale(),
             progress = function(percent, desc)
                 if operation ~= nil then
                     operation.progress = percent - 0.01

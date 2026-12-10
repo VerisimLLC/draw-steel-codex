@@ -2584,9 +2584,11 @@ end
 
 --The key for machine-local state kept per profile (the inn's reveal, the
 --Forge's cached status): the userid for profile 1, "<userid>~N" otherwise,
---as the city names its profiles.
-function EotwRoster.ProfileKey()
-    local profile = EotwRoster.Profile()
+--as the city names its profiles. profile: default the one being played.
+---@param profile number|nil
+---@return string
+function EotwRoster.ProfileKey(profile)
+    profile = profile or EotwRoster.Profile()
     if profile <= 1 then
         return dmhub.loginUserid
     end
@@ -2595,7 +2597,7 @@ end
 
 --The last list-profiles answer: { active, max, profiles = { {profile, name,
 --living, fallen, heroes = { {name, level, className, ...} } } } }, or nil.
---Lists only the companies the account has (profile 1 always).
+--Lists only the companies the account has (always the one being played).
 function EotwRoster.Profiles()
     return m_profiles
 end
@@ -2631,6 +2633,11 @@ function EotwRoster.CanAddCompany()
     end
     local max = tonumber(m_profiles.max) or EotwRoster.PROFILE_COUNT
     return #(m_profiles.profiles or {}) < max
+end
+
+--Whether a company may be deleted: the account has another one.
+function EotwRoster.CanDeleteCompany()
+    return m_profiles ~= nil and #(m_profiles.profiles or {}) > 1
 end
 
 --A random company name, unlike the account's other companies.
@@ -2828,6 +2835,30 @@ end
 ---@param onDone nil|fun(ok: boolean, message: string|nil)
 function EotwRoster.AddCompany(name, onDone)
     RequestProfileSwitch("add-profile", { name = name }, nil, onDone)
+end
+
+--Delete company `profile` and everything in it, for good. The city refuses
+--the account's last company; deleting the one being played plays another.
+--onDone(ok, message) optional.
+---@param profile number
+---@param onDone nil|fun(ok: boolean, message: string|nil)
+function EotwRoster.DeleteCompany(profile, onDone)
+    local key = EotwRoster.ProfileKey(profile)
+    RequestProfileSwitch("delete-profile", { profile = profile }, nil, function(ok, message)
+        if ok then
+            --a later new company may reuse the number: it must find the inn
+            --the way a new player does, not as the deleted one left it.
+            local all = ReadJsonSetting("eotw:innState")
+            if all[key] ~= nil then
+                all[key] = nil
+                dmhub.SetSettingValue("eotw:innState", cond(next(all) == nil, "", dmhub.ToJson(all)))
+            end
+            m_namingProfile[profile] = nil
+        end
+        if onDone ~= nil then
+            onDone(ok, message)
+        end
+    end)
 end
 
 --How long the game server keeps a match replay: the bucket's replays/ rule
@@ -3050,7 +3081,9 @@ end
 --  confirm = function(name, onDone) that does the recruiting,
 --  title, placeholder, confirmLabel = text instead of the recruit's (optional),
 --  characterLimit = the longest name (optional, default 60),
---  icon = an image shown in gold above the title (optional) }.
+--  icon = an image shown in gold above the title (optional),
+--  deleteLabel, delete = a third button and what it does once the dialog
+--  has closed (optional: the rename dialog's Delete) }.
 local function ShowRecruitNamePrompt(host, recruit, onDone)
     local nameInput = nil
     local dlg
@@ -3061,6 +3094,16 @@ local function ShowRecruitNamePrompt(host, recruit, onDone)
         end
         recruit.confirm(name, onDone)
         dlg:DestroySelf()
+    end
+    local buttons = {
+        Button(recruit.confirmLabel or T("guild.name_prompt.recruit_button"), Confirm, 160),
+        Button(T("guild.name_prompt.cancel_button"), function() dlg:DestroySelf() end, 160),
+    }
+    if recruit.delete ~= nil then
+        buttons[#buttons+1] = Button(recruit.deleteLabel or "", function()
+            dlg:DestroySelf()
+            recruit.delete()
+        end, 160)
     end
     dlg = ModalFrame{
         width = 560,
@@ -3151,8 +3194,7 @@ local function ShowRecruitNamePrompt(host, recruit, onDone)
                 valign = "bottom",
                 bmargin = 18,
                 flow = "horizontal",
-                Button(recruit.confirmLabel or T("guild.name_prompt.recruit_button"), Confirm, 160),
-                Button(T("guild.name_prompt.cancel_button"), function() dlg:DestroySelf() end, 160),
+                children = buttons,
             },
         },
     }
@@ -3887,11 +3929,80 @@ local function CompanyHeroesText(entry)
     return table.concat(names, ", ")
 end
 
---The rename dialog for company `profile`.
+--Asks before deleting company `profile`; Delete deletes it for good.
+---@param host Panel
+---@param profile number
+local function ShowDeleteCompany(host, profile)
+    local dlg
+    dlg = ModalFrame{
+        width = 560,
+        height = 290,
+        children = {
+            gui.Panel{
+                width = 56,
+                height = 56,
+                halign = "center",
+                tmargin = 20,
+                bgimage = "phosphor/trash.png",
+                bgcolor = "#d9b56a",
+            },
+            gui.Label{
+                text = T("guild.company.delete.title", { name = EotwRoster.CompanyName(profile) or T("guild.roster_heading") }),
+                fontSize = 30,
+                bold = true,
+                color = TEXT,
+                width = "90%",
+                height = "auto",
+                halign = "center",
+                textAlignment = "center",
+                tmargin = 6,
+            },
+            gui.Label{
+                text = T("guild.company.delete.prompt"),
+                fontSize = 17,
+                color = DIM,
+                width = "90%",
+                height = "auto",
+                halign = "center",
+                textAlignment = "center",
+                vmargin = 8,
+            },
+            gui.Panel{
+                width = "auto",
+                height = "auto",
+                halign = "center",
+                valign = "bottom",
+                bmargin = 18,
+                flow = "horizontal",
+                Button(T("guild.company.delete.confirm"), function()
+                    dlg:DestroySelf()
+                    EotwRoster.DeleteCompany(profile, function(ok, message)
+                        if not ok then
+                            Fail(message)
+                        end
+                    end)
+                end, 160),
+                Button(T("guild.name_prompt.cancel_button"), function() dlg:DestroySelf() end, 160),
+            },
+        },
+    }
+    host:AddChild(dlg)
+end
+
+--The rename dialog for company `profile`, with Delete while the account
+--has another company.
 ---@param host Panel
 ---@param profile number
 local function ShowRenameCompany(host, profile)
+    local delete = nil
+    if EotwRoster.CanDeleteCompany() then
+        delete = function()
+            ShowDeleteCompany(host, profile)
+        end
+    end
     ShowRecruitNamePrompt(host, {
+        deleteLabel = T("guild.company.delete_button"),
+        delete = delete,
         icon = "phosphor/flag-banner-fill.png",
         title = T("guild.company.rename.title"),
         prompt = T("guild.company.rename.prompt"),

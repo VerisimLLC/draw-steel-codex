@@ -907,6 +907,12 @@ text("guild.company.rename.confirm", [[Save]])
 text("guild.company.new.title", [[Found a new company]])
 text("guild.company.new.prompt", [[A new company starts with an empty roster. Your other companies keep their heroes.]])
 text("guild.company.new.confirm", [[Found]])
+--The button in the rename dialog that deletes the company (only when the player has another).
+text("guild.company.delete_button", [[Delete]])
+--The dialog that asks before deleting a company.
+text("guild.company.delete.title", [[Delete {name}?]])
+text("guild.company.delete.prompt", [[Its heroes, fallen heroes and progress are lost for good.]])
+text("guild.company.delete.confirm", [[Delete]])
 --Why the company cannot change right now.
 text("guild.company.blocked_party", [[Your heroes are in a party.]])
 text("guild.company.blocked_busy", [[Your heroes' last results are still saving.]])

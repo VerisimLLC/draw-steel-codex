@@ -2092,7 +2092,7 @@ in the **Hero's Guild**.
 profile is a **Company** (of heroes) with a **name**. The Guild's first line
 is the company's name (it replaced "Your Roster"), with a pencil to rename
 it and a down arrow that opens a dropdown to switch companies, whose last
-entry is **New Company** (up to four; no separate button, David). An account starts with one company; existing players' first company
+entry is **New Company** (up to four; no separate button, David). The rename dialog can also delete the company, never the last one (2026-12-08). An account starts with one company; existing players' first company
 is given a random name. Names come from David's generator,
 `Codex Titlescreen/EotwCompanyNames.lua` (`EotwCompanyNames.Generate`: nine
 weighted templates, four tones, alliteration nudge, repeated-root filter;
@@ -2129,7 +2129,8 @@ take any name (1..48 characters) or roll a random one.
   (refused for a company that does not exist, and while any of the
   account's heroes is in a party); `add-profile {name}` (the lowest free
   number, named, and played at once; refused at four and in a party);
-  `rename-profile {profile, name}`. Names live in `city_profile_names`
+  `rename-profile {profile, name}`; `delete-profile {profile}` (2026-12-08,
+  see "Deleting a company" below). Names live in `city_profile_names`
   (cleared by the playtest reset) and are cleaned by `cleanProfileName`
   (whitespace collapsed, control characters dropped, 1..48). The client
   makes names up; the server only stores them. All three writes share the
@@ -2203,7 +2204,37 @@ match, hover tooltips list each profile's heroes, no Lua errors. (A style
 error, `interactable` is not a style property, was fixed by setting it on
 the number label instead.)
 
+**Deleting a company (David, 2026-12-08; code done, UNTESTED, server NOT
+deployed).** The rename dialog (pencil) has a third button, **Delete**, shown
+only while the account has another company; it opens a confirm dialog
+("Delete {name}?"), whose Delete sends `delete-profile` for the company
+being played. Server (`applyDeleteProfile`): refused for the last company,
+for one that does not exist, and while the account has a hero in a party;
+deletes everything `dev-reset-account` deletes for that one profile id
+(heroes living and fallen, graves, outcomes, completions, offers, Downtime,
+leads, carouses, hero/player projects, Forge) but keeps Player Tags
+(`deleteAccountData`'s new `includeTags` false), votes and Hall entries
+(identity), and community-project points; forgets its name; if it was being
+played, plays the lowest-numbered company left. Any company can be deleted,
+profile 1 included: the existence rule became "the one being played, or
+named, or holding a hero" (`profileExists`, and the same rule in
+`applyListProfiles`), so a deleted profile 1 no longer lists, and
+`add-profile` now takes the lowest free number from 1. Client:
+`EotwRoster.CanDeleteCompany`, `DeleteCompany` (a profile switch through
+`RequestProfileSwitch`, so the same client-side blockers apply; also clears
+the deleted profile's `eotw:innState` entry, since a later company may reuse
+the number); `ShowRecruitNamePrompt` gained optional `deleteLabel`/`delete`;
+`ShowDeleteCompany` is the confirm dialog; strings
+`guild.company.delete_button`, `guild.company.delete.*` (drafts). Unit tests:
+two new in "save profiles"; 622 pass. Known small gap: the Forge's
+in-memory status cache is keyed by profile key, so a company founded in the
+same session on a just-deleted number may show the deleted company's Forge
+status until its next fetch (up to the status refresh interval).
+
 **To do / to test.**
+- Deploy the server with `delete-profile` before shipping a codex that shows
+  Delete (an older city refuses the unknown action; the button would show
+  an error, nothing worse).
 - Tested in the app: founding a fourth company removes New Company from
   the dropdown. Not tested: the name label's ellipsis on a very long name.
 - Live, still untested: play an encounter on profile 2 and confirm
@@ -2212,7 +2243,7 @@ the number label instead.)
   buttons hide on release.
 - Deploy the server to release BEFORE shipping a codex that relies on it
   (the client hides the buttons on an older city, so shipping first is safe).
-- Not done: deleting a company; showing the company name to other players
+- Not done: showing the company name to other players
   (it is only seen in your own Guild); a company picker anywhere but the
   Guild;
   offered outcomes for a profile not being played only show after switching

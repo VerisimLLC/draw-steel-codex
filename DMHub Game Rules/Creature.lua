@@ -13793,6 +13793,42 @@ function creature:TurnClaimResolving()
     return nil
 end
 
+--Which ability started this creature's turn this round, when one did (Hesitation
+--Is Weakness and other "Manipulate Combat Order: Begin Turn" casts). Lets a turn
+--claim refuse a turn that the same ability started. Set by RecordTurnClaim.
+--- @type false|{combat: string|nil, round: number, ability: string}
+creature.turnClaim = false
+
+--Records that `abilityName` started this creature's current turn. Call inside
+--ModifyProperties.
+--- @param abilityName string
+function creature:RecordTurnClaim(abilityName)
+    local q = dmhub.initiativeQueue
+    if q == nil or q.hidden then
+        return
+    end
+    self.turnClaim = {
+        combat = q:try_get("guid"),
+        round = q.round,
+        ability = string.lower(abilityName),
+    }
+end
+
+--The lower-cased name of the ability that started this creature's turn in the
+--current round of the current combat, or nil.
+--- @return string|nil
+function creature:TurnClaimedBy()
+    local claim = self.turnClaim
+    local q = dmhub.initiativeQueue
+    if not claim or q == nil or q.hidden then
+        return nil
+    end
+    if claim.combat ~= q:try_get("guid") or claim.round ~= q.round then
+        return nil
+    end
+    return claim.ability
+end
+
 --How long a trigger prompt stays available before it ages out. This is a
 --garbage-collection backstop, not a gameplay timer: in combat the sustain
 --coroutine in TriggeredAbility.lua ends a prompt as turns go by

@@ -1665,6 +1665,19 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
                 return
             end
         end
+
+        --A turn claim can't follow a turn the same ability started: one Shadow's
+        --Hesitation Is Weakness turn can't be followed by another's.
+        if self:ClaimsTurnAtTurnEnd() and subjectToken.properties:TurnClaimedBy() == string.lower(self.name) then
+            if argOptions.debugLog then
+                argOptions.debugLog[#argOptions.debugLog+1] = {
+                    name = self.name,
+                    success = false,
+                    reason = "Subject's turn was started by this ability",
+                }
+            end
+            return
+        end
     end
 
 

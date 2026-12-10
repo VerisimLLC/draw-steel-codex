@@ -34,6 +34,14 @@ function ActivatedAbilityInitiativeBehavior:Cast(ability, casterToken, targets, 
                     local tokens = GameHud.GetTokensForInitiativeId(GameHud.instance, GameHud.instance.initiativeInterface, initiativeid)
                     for i,tok in ipairs(tokens) do
                         if tok.properties ~= nil then
+                            --Remembered so this ability can't start the next turn off
+                            --this one (Hesitation Is Weakness).
+                            tok:ModifyProperties{
+                                description = "Turn claimed",
+                                execute = function()
+                                    tok.properties:RecordTurnClaim(ability.name)
+                                end,
+                            }
                             tok.properties:BeginTurn()
                         end
                     end

@@ -397,6 +397,7 @@ end
 --- @field stolenAbility? ActivatedAbility Ability granted while the effect lasts (Steal Ability behavior).
 --- @field disguiseKey? string Key of the look this effect shows, stored on the token by CharacterToken:AddDisguise (Disguise behavior).
 --- @field disguiseTraits? table<string, string> Body traits (footprints, blood) of the creature that look was copied from.
+--- @field disguiseLegacy? boolean Set by the Disguise behavior on app builds without stored looks: the creature counts as disguised while this effect lasts.
 CharacterOngoingEffectInstance = RegisterGameType("CharacterOngoingEffectInstance")
 
 CharacterOngoingEffectInstance.timestamp = 0

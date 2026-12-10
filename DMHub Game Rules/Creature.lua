@@ -6598,6 +6598,11 @@ local function BuildActiveModifiers(self)
     local disguiseTraits = nil
     local newestSeq = nil
     for _,cond in ipairs(self:ActiveOngoingEffects(true)) do
+        --A Disguise effect cast on an app build without stored looks turns on the old single
+        --disguise slot, even when the effect itself has no Disguised modifier.
+        if cond:try_get("disguiseLegacy") and self._tmp_disguised <= 0 then
+            self._tmp_disguised = 1
+        end
         local key = cond:try_get("disguiseKey")
         if key ~= nil and (newestSeq == nil or cond.seq > newestSeq) then
             newestSeq = cond.seq
@@ -9007,6 +9012,9 @@ function creature:ApplyOngoingEffect(ongoingEffectid, duration, casterInfo, opti
 		result.disguiseKey = options.disguiseKey
 		result.disguiseTraits = options.disguiseTraits
 	end
+	if options.disguiseLegacy then
+		result.disguiseLegacy = true
+	end
 
 	if options.temporary_hitpoints ~= nil and options.temporary_hitpoints > 0 then
 		--TODO: Work out what happens if they already have temporary stamina
@@ -9130,7 +9138,7 @@ function creature:GetFormBodyTrait(field)
 	end
 
 	local traits = self:try_get("disguiseTraits")
-	if traits ~= nil and self:CalculateAttribute("disguised", 0) > 0 then
+	if traits ~= nil and (rawget(self, "_tmp_disguised") or 0) > 0 then
 		return true, traits[field]
 	end
 

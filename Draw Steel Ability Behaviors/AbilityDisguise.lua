@@ -22,25 +22,16 @@ ActivatedAbility.RegisterType
 	end
 }
 
---First app build with CharacterToken:AddDisguise (one stored look per Disguise effect).
---Older builds fall back to the single DisguiseAs slot. Once 0.0.901 is the oldest
---supported build, remove this gate and the fallback in Cast.
-local KEYED_DISGUISE_MIN_VERSION = {0, 0, 901}
-
---- True if this app build has CharacterToken:AddDisguise.
+--- True if this app build has CharacterToken:AddDisguise (one stored look per Disguise effect).
+--- Older builds fall back to the single DisguiseAs slot. Once every supported build has
+--- it, remove this check and the fallback in Cast.
+--- @param tok CharacterToken
 --- @return boolean
-local function EngineHasKeyedDisguises()
-    local have = {}
-    for versionPart in string.gmatch(tostring(dmhub.version or ""), "%d+") do
-        have[#have+1] = tonumber(versionPart)
-    end
-    for i, want in ipairs(KEYED_DISGUISE_MIN_VERSION) do
-        local part = have[i] or 0
-        if part ~= want then
-            return part > want
-        end
-    end
-    return true
+local function HasKeyedDisguises(tok)
+    local found = false
+    --pcall: reading a method an older engine does not have raises.
+    pcall(function() found = tok.AddDisguise ~= nil end)
+    return found
 end
 
 --The disguise only copies the source's token art, so also record the body traits
@@ -78,8 +69,12 @@ end
 --- @param ability ActivatedAbility
 --- @param casterToken CharacterToken
 --- @param tok CharacterToken the creature taking the disguise
---- @param effectOptions table passed to creature:ApplyOngoingEffect (disguiseKey, disguiseTraits)
+--- @param effectOptions table passed to creature:ApplyOngoingEffect (disguiseKey, disguiseTraits, disguiseLegacy)
 function ActivatedAbilityDisguiseBehavior:ApplyDisguiseEffect(ability, casterToken, tok, effectOptions)
+    if tok.properties == nil then
+        return
+    end
+
     local casterInfo = {
         tokenid = casterToken.charid,
     }
@@ -128,11 +123,10 @@ function ActivatedAbilityDisguiseBehavior:Cast(ability, casterToken, targets, op
 
     local appearanceName = self:try_get("appearanceName", nil)
     local hasEffect = self:try_get("ongoingEffect") ~= nil
-    local keyed = hasEffect and EngineHasKeyedDisguises()
 
     for _,entry in ipairs(disguises) do
         local tok = entry.tok
-        if keyed and tok.properties ~= nil and entry.sourceProps ~= nil then
+        if hasEffect and tok.properties ~= nil and entry.sourceProps ~= nil and HasKeyedDisguises(tok) then
             --The look is stored on the token under a new key and the effect carries the key,
             --so the look lasts exactly as long as the effect. Looks of ended effects are
             --dropped here: liveKeys lists the ones still in use.
@@ -155,9 +149,10 @@ function ActivatedAbilityDisguiseBehavior:Cast(ability, casterToken, targets, op
             tok:DisguiseAs(entry.source, appearanceName)
             RecordDisguiseTraits(tok, entry.sourceProps)
             if hasEffect then
-                --No stored look for this effect (older app build or no creature data): the
-                --effect's Disguised modifier is what makes the disguise show.
-                self:ApplyDisguiseEffect(ability, casterToken, tok, {})
+                --No stored look for this effect (older app build or no creature data), so the
+                --single disguise slot shows while the effect lasts, even if the chosen effect
+                --has no Disguised modifier of its own.
+                self:ApplyDisguiseEffect(ability, casterToken, tok, {disguiseLegacy = true})
             end
         end
     end

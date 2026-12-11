@@ -444,15 +444,15 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
         return
     end
 
-    --A teleport leaves a creature that can't be teleported where it is. A swap also moves
-    --whoever stands in the target square, so either creature can stop it.
-    if self.movementType == "teleport" or self.swapCreatures then
-        if creature.RefuseTeleport(casterToken) then
+    --A creature that can't be repositioned stays where it is, however it would move. A swap
+    --also moves whoever stands in the target square, so either creature can stop it.
+    if #targets > 0 then
+        if creature.RefuseReposition(casterToken) then
             return
         end
-        if self.swapCreatures and targets[1] ~= nil and targets[1].loc ~= nil then
+        if self.swapCreatures and targets[1].loc ~= nil then
             local swapPartner = (game.GetTokensAtLoc(targets[1].loc) or {})[1]
-            if swapPartner ~= nil and creature.RefuseTeleport(swapPartner) then
+            if swapPartner ~= nil and creature.RefuseReposition(swapPartner) then
                 return
             end
         end
@@ -587,8 +587,8 @@ function ActivatedAbilityRelocateCreatureBehavior:Cast(ability, casterToken, tar
                 local g_grabbedid = "70504ebe-3899-41d3-9f60-74b52ce35e39"
                 grabbedToBring = {}
                 casterToken.properties:VisitConditionCasterSource(function(condid, grabbedTok)
-                    --A grabbed creature that can't be teleported stays behind, as one with no free square next to the caster does.
-                    if condid == g_grabbedid and grabbedTok ~= nil and grabbedTok.valid and not grabbedTok.properties:CannotBeTeleported() then
+                    --A grabbed creature that can't be repositioned stays behind, as one with no free square next to the caster does.
+                    if condid == g_grabbedid and grabbedTok ~= nil and grabbedTok.valid and not grabbedTok.properties:CannotBeRepositioned() then
                         grabbedToBring[#grabbedToBring+1] = grabbedTok
                     end
                 end)

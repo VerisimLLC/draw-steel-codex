@@ -1188,8 +1188,8 @@ local g_rulePatterns = {
     {
         pattern = "^(you )?swap places with the target",
         execute = function(behavior, ability, casterToken, targetToken, options, match)
-            --A swap moves both creatures the way a teleport does, so either one can refuse it.
-            if creature.RefuseTeleport(casterToken) or creature.RefuseTeleport(targetToken) then
+            --A swap moves both creatures, so either one that can't be repositioned stops it.
+            if creature.RefuseReposition(casterToken) or creature.RefuseReposition(targetToken) then
                 return true --this tells it to stop processing more rules.
             end
             ability:CommitToPaying(casterToken, options)
@@ -1372,9 +1372,9 @@ local g_rulePatterns = {
     {
         pattern = "^teleport to opposite side",
         execute = function(behavior, ability, casterToken, targetToken, options, match)
-            --A target that can't be teleported also ignores the push that follows, as the
-            --Null's Phase Inversion Strike says.
-            if creature.RefuseTeleport(targetToken) then
+            --A target that can't be repositioned also ignores the push that follows, as the
+            --Null's Phase Inversion Strike says of one that can't be teleported.
+            if creature.RefuseReposition(targetToken) then
                 return true --this tells it to stop processing more rules.
             end
             ability:CommitToPaying(casterToken, options)

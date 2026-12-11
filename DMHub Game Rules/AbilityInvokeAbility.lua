@@ -1484,11 +1484,11 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
                             goto skip_invoked_ability
                         end
 
-                        --When this ability makes the target teleport itself and it can't be teleported, skip
+                        --When this ability makes the target move itself and it can't be repositioned, skip
                         --it, so nobody is asked to pick a square it will never reach.
                         if (not self.invokeOnCaster) and target.token ~= nil
-                            and abilityClone:GetMovementType(target.token, symbols) == "teleport"
-                            and creature.RefuseTeleport(target.token) then
+                            and abilityClone:GetMovementType(target.token, symbols) ~= nil
+                            and creature.RefuseReposition(target.token) then
                             goto skip_invoked_ability
                         end
 

@@ -2374,6 +2374,79 @@ local function CreateVoiceBalloon(charid)
     }
 end
 
+--When the card's creature says something (in-character chat, a speech
+--ability), the same speech bubble as over its token appears beside the
+--card's left edge, level with the top of the portrait. The card tracks the
+--lines it has shown itself: the token's bubble takes each line from the
+--creature only once, leaving none for the card.
+local function CreateSpeechBubble(charid)
+    return gui.Panel{
+        floating = true,
+        halign = "left",
+        valign = "top",
+        width = 1,
+        height = 1,
+        x = -1,
+        y = 12,
+        interactable = false,
+        --seenLines: guid -> true; nil until the first think.
+        data = { seenLines = nil, lastSpeechTime = nil },
+        thinkTime = 0.2,
+        think = function(element)
+            local tok = dmhub.GetCharacterById(charid)
+            if tok == nil or not tok.valid or tok.properties == nil then
+                return
+            end
+            --lines said before the card was built are not replayed.
+            local firstLook = element.data.seenLines == nil
+            element.data.seenLines = element.data.seenLines or {}
+            local speech = tok.properties:try_get("speech")
+            if speech == nil then
+                return
+            end
+            for _, entry in ipairs(speech) do
+                if not element.data.seenLines[entry.guid] then
+                    element.data.seenLines[entry.guid] = true
+                    if not firstLook and TimestampAgeInSeconds(entry.timestamp) < 10 then
+                        element:FireEvent("speech", entry)
+                    end
+                end
+            end
+        end,
+        speech = function(element, entry)
+            local tok = dmhub.GetCharacterById(charid)
+            if tok == nil or not tok.valid then
+                return
+            end
+            --a hidden creature must not give away that it is talking.
+            if (tok.invisibleToPlayers and not dmhub.isDM) or tok.hiddenFromLocalViewer then
+                return
+            end
+            --one bubble per three seconds, as over the token; later lines wait their turn.
+            local lastSpeechTime = element.data.lastSpeechTime
+            if lastSpeechTime ~= nil and dmhub.Time() - lastSpeechTime < 3 then
+                element:ScheduleEvent("speech", 3 - (dmhub.Time() - lastSpeechTime), entry)
+                return
+            end
+            element.data.lastSpeechTime = dmhub.Time()
+            element:AddChild(TokenUI.CreateSpeechBalloon{
+                text = entry.text,
+                fontFace = TokenUI.SpeechFontFace(tok, entry.langid),
+                --its right edge on the card's left edge; the padding and border
+                --hang outside its laid-out box, so it is pushed 12 further left.
+                halign = "right",
+                valign = "top",
+                fromY = 8,
+                toX = -12,
+                toY = 0,
+                --no wider than the card, so a card near the screen's edge keeps it on screen.
+                maxWidth = CARD_WIDTH,
+                fontSize = 16,
+            })
+        end,
+    }
+end
+
 --MONTAGE ONLY (opts.showStats). The five characteristics down the card's
 --right edge, one chip each, initial + score ("M +2") so the whole set fits
 --in the artwork's margin. Ordered by the attribute's own `order` (Might,
@@ -3001,6 +3074,7 @@ local function CreateHeroCard(entry, opts)
     cardArgs[#cardArgs+1] = healFlash
     --after the washes too, so a hurt flash does not tint the balloon.
     cardArgs[#cardArgs+1] = CreateVoiceBalloon(charid)
+    cardArgs[#cardArgs+1] = CreateSpeechBubble(charid)
     --opts.dismiss = {tooltip=, click=}: an X in the top-right corner that
     --shows only while the card is hovered. A direct child of the card so
     --"parent:hover" reaches it; after the washes so it sits on top.

@@ -2774,6 +2774,13 @@ function ActivatedAbilitySummonBehavior:CastSummons(ability, casterToken, target
         local summonerEntries = {}
         local summonedMonsterids = {}
 
+        --Kill any minions sacrificed to lower this cast's cost now, so they free room under
+        --the minion and squad limits counted below. Waits until here so that cancelling a
+        --dialog above (creature choice, number of summons) still kills nobody.
+        if args.resolveCostReducers ~= nil then
+            args.resolveCostReducers()
+        end
+
         local summonerMaxMinions = casterToken.properties:CalculateNamedCustomAttribute("MaximumMinions")
         local summonerMaxSquads = casterToken.properties:CalculateNamedCustomAttribute("MaxMinionSquads")
         --With no summoner, a Summoner hero must not be asked to pick squads for these summons.

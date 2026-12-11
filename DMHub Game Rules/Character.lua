@@ -57,10 +57,15 @@ character.override_hitpoints = false
 character.override_hitpoints_note = ""
 character.max_hitpoints = 10 --this is only used for overrides
 
-local g_defaultCharTypeId = "139fe6fa-c9e7-4d69-9c93-60833b1bdeaf"
+--The Hero character type, the only one in the Draw Steel data.
+local g_defaultCharTypeId = "be5f5f52-b2cc-4033-ae16-6a4d25e10c2e"
+
+--The old default, "Character". No row has this id, so a hero carrying it gets no
+--character type features; OnDeserialize moves it to the Hero type.
+local g_legacyCharTypeId = "139fe6fa-c9e7-4d69-9c93-60833b1bdeaf"
 
 --- Creates a new character with default fields.
---- @param chartypeid nil|string UUID of the CharacterType to assign. Defaults to the built-in Character type.
+--- @param chartypeid nil|string UUID of the CharacterType to assign. Defaults to the Hero type.
 --- @return character
 function character.CreateNew(chartypeid)
 	local result = character.new{
@@ -104,8 +109,11 @@ function character.CreateNew(chartypeid)
 end
 
 function character.OnDeserialize(self)
-	if self:try_get("chartypeid") == "" then
-		self.chartypeid = g_defaultCharTypeId -- hard-code of "Character" guid. Used to repair bugs where no chartypeid was assigned.
+	--Repairs heroes saved without a usable character type: "" from callers that gave
+	--game.CreateCharacter no type id, and the old default from importers.
+	local chartypeid = self:try_get("chartypeid")
+	if chartypeid == "" or chartypeid == g_legacyCharTypeId then
+		self.chartypeid = g_defaultCharTypeId
 	end
 
 	for k,v in pairs(self:try_get("attributes", {})) do

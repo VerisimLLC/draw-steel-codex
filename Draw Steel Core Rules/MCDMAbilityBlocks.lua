@@ -703,7 +703,7 @@ local function TierProblems(list, inTier)
         if inTier and i < #list and HoldsNote(instance) then
             afterNote = afterNote + 1
         end
-        if instance.block == "tier.condition" and values.duration == "none" and (values.rider == nil or values.rider == "none")
+        if (instance.block == "tier.condition" or instance.block == "ability.condition") and values.duration == "none" and (values.rider == nil or values.rider == "none")
             and Block.TierConditionNeedsDuration(values.condition) then
             bare = bare + 1
         end
@@ -2808,7 +2808,7 @@ local ABILITY_HOST = {
     shelfCommon = {
         "ability.powerroll", "tier.potency",
         "ability.damage",
-        "ability.rule", "tier.condition", "tier.forced",
+        "ability.condition", "ability.forced",
         "ability.newability",
         "ability.applyeffect", "ability.durationeffect",
         "ability.onlyif", "ability.choose",

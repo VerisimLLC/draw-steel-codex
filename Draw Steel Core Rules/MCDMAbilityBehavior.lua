@@ -4411,6 +4411,16 @@ Block.RegisterBehaviorBlock{
     fits = { "step" },
     order = 70,
     claims = { "ActivatedAbilityDrawSteelCommandBehavior" },
+    --a rule of one result that has its own step block ("push 2") opens as that block.
+    accept = function(behavior)
+        local parts = Block.TierInstances(rawget(behavior, "rule") or "")
+        if #parts ~= 1 or parts[1].bodies ~= nil then
+            return true
+        end
+        local decl = Block.GetBlock(parts[1].block)
+        local root = decl ~= nil and decl.variantOf ~= nil and Block.GetBlock(decl.variantOf) or nil
+        return root == nil or not table.contains(root.claims or {}, "ActivatedAbilityDrawSteelCommandBehavior")
+    end,
     fields = { who = Block.WhoField() },
     readBodies = function(behavior)
         return { results = Block.TierInstances(rawget(behavior, "rule") or "") }

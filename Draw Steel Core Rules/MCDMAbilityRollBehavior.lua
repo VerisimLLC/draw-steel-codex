@@ -5344,6 +5344,8 @@ Block.RegisterBlock{
     family = "step",
     group = "movement",
     label = "Forced movement",
+    --the shelf shows only the "Forced movement" step; dropped into a power roll tier, it turns into this block.
+    variantOf = "ability.forced",
     desc = "Push, pull or slide the target.",
     sentence = { { slot = "movement" }, " ", { slot = "distance" } },
     slots = {
@@ -5412,6 +5414,8 @@ Block.RegisterBlock{
     family = "step",
     group = "conditions",
     label = "Apply condition",
+    --the shelf shows only the "Apply condition" step; dropped into a power roll tier, it turns into this block.
+    variantOf = "ability.condition",
     desc = "Give the target a condition, such as slowed or prone, until it saves or for a set time.",
     sentence = { { slot = "condition" }, " ", { slot = "rider" }, " ", { slot = "duration" } },
     slots = {
@@ -5511,12 +5515,115 @@ Block.RegisterBlock{
     family = "step",
     group = "help",
     label = "Gain surges",
+    --the shelf shows only the "Gain surges" step; dropped into a power roll tier, it turns into this block.
+    variantOf = "ability.surges",
     desc = "The target gains surges.",
     sentence = { "the target gains ", { slot = "count" }, " surges" },
     slots = { count = { kind = "number", default = 1 } },
     fits = { "tier" },
     order = 215,
     tier = { kinds = { "surges" } },
+}
+
+--Steps that apply one power roll result with no roll ("push 2"). They save the
+--same kind of step "Apply a result" saves, holding just that one result.
+local RULE_TYPE = "ActivatedAbilityDrawSteelCommandBehavior"
+
+--- Registers the step version of a tier block, as "Deal damage" is for damage.
+--- The step's slots are the tier block's, plus who it applies to.
+--- @param spec {id: string, tierId: string, sentence: table}
+local function RegisterRuleStep(spec)
+    local tierId = spec.tierId
+    local tierDecl = Block.GetBlock(tierId)
+    if tierDecl == nil then
+        dmhub.Error(string.format("RegisterRuleStep: no tier block '%s' for '%s'", tostring(tierId), tostring(spec.id)))
+        return
+    end
+
+    --- The rule's one result, when the rule is only this tier block.
+    --- @param behavior table
+    --- @return BlockInstance|nil
+    local function OnePart(behavior)
+        local parts = Block.TierInstances(rawget(behavior, "rule") or "")
+        if #parts == 1 and parts[1].block == tierId and parts[1].bodies == nil then
+            return parts[1]
+        end
+        return nil
+    end
+
+    local slots = { who = Block.WhoSlot() }
+    for slotId, slot in pairs(tierDecl.slots or {}) do
+        slots[slotId] = slot
+    end
+
+    Block.RegisterBlock{
+        id = spec.id,
+        family = "step",
+        group = tierDecl.group,
+        label = tierDecl.label,
+        desc = tierDecl.desc,
+        sentence = spec.sentence,
+        slots = slots,
+        fits = { "step" },
+        order = tierDecl.order,
+        claims = { RULE_TYPE },
+        read = function(behavior)
+            local part = OnePart(behavior)
+            if part == nil then
+                return nil
+            end
+            local values = DeepCopy(part.values)
+            values.who = Block.FieldValue(behavior, "applyto") or "targets"
+            return values, nil
+        end,
+        --the rule is written from all of the step's values at once, so no change undoes
+        --another; values the author left alone keep their saved words.
+        write = function(values, saved)
+            local behavior = saved or ActivatedAbilityDrawSteelCommandBehavior.new{}
+            --- @cast behavior ActivatedAbilityDrawSteelCommandBehavior
+            local who = values.who or "targets"
+            --a new step saves who it applies to even at the default: the game reads it.
+            if saved == nil or Block.FieldValue(behavior, "applyto") ~= who then
+                behavior.applyto = who
+            end
+            local part = OnePart(behavior) or Block.Instantiate(tierId) --[[@as BlockInstance]]
+            for slotId, slot in pairs(tierDecl.slots or {}) do
+                local value = values[slotId]
+                local current = part.values[slotId]
+                --a formula retyped with the same meaning ("Might*2", "Might * 2") is not a change.
+                local same
+                if slot.kind == "formula" and type(value) == "string" and type(current) == "string" then
+                    same = Block.SameFormula(value, current)
+                else
+                    same = Block.SameValue(value, current)
+                end
+                if not same then
+                    part.values[slotId] = value
+                end
+            end
+            local text = Block.TierText({ part })
+            if (rawget(behavior, "rule") or "") ~= text then
+                behavior.rule = text
+            end
+            return behavior
+        end,
+    }
+end
+
+RegisterRuleStep{
+    id = "ability.condition",
+    tierId = "tier.condition",
+    sentence = { "Apply ", { slot = "condition" }, " ", { slot = "rider" }, " ", { slot = "duration" }, " to ", { slot = "who" } },
+}
+RegisterRuleStep{
+    id = "ability.forced",
+    tierId = "tier.forced",
+    sentence = { { slot = "movement" }, " ", { slot = "who" }, " ", { slot = "distance" } },
+}
+RegisterRuleStep{
+    id = "ability.surges",
+    tierId = "tier.surges",
+    sentence = { { slot = "who" }, " gain ", { slot = "count" }, " surges" },
 }
 
 Block.RegisterBlock{

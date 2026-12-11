@@ -783,10 +783,11 @@ local g_speechBubbleMaxChars = 120
 local function SpeechBubbleText(text)
     text = text:gsub("</?%a[^<>]*>", "")
     text = text:gsub("%[([^%]]*)%]%([^%)]*%)", "%1")
-    text = text:gsub("%*+", ""):gsub("~~", ""):gsub("`+", ""):gsub("__", "")
+    text = text:gsub("%*%*(.-)%*%*", "%1"):gsub("%*([^%*%s][^%*]-)%*", "%1")
+    text = text:gsub("~~", ""):gsub("`+", ""):gsub("__", "")
     --_italic_ markers, but not the underscore inside a word like snake_case
     text = (" " .. text .. " "):gsub("([%s%p])_([^_]+)_([%s%p])", "%1%2%3")
-    text = text:gsub("\n#+%s*", "\n"):gsub("^%s*#+%s*", "")
+    text = text:gsub("\n#+%s+", "\n"):gsub("^%s*#+%s+", "")
     text = string.trim((text:gsub("%s+", " ")))
 
     local length = utf8.len(text)
@@ -1803,10 +1804,9 @@ CreateChatPanel = function()
                             }
                         )
 
-                        --Also say it aloud over the token. Players who don't know the
-                        --language see the bubble in its unreadable font, as in chat.
-                        --Only a token you control can carry the bubble; others get the chat line alone.
-                        --A creature hidden from players gets none: its bubble would pop up when it is revealed.
+                        --Also show the message in a speech bubble over the token. As in chat, players
+                        --who don't know the language can't read it. No bubble if you don't control the
+                        --token, or if it is hidden from players: the bubble would give it away on reveal.
                         local hiddenFromPlayers = speaker.invisibleToPlayers
                             or speaker.properties:try_get("_tmp_hiddenFromPlayers") == true
                         if speaker.canControl and not hiddenFromPlayers then

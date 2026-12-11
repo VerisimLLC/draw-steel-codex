@@ -1720,10 +1720,10 @@ local function ScaleStyleSizes(styles, scale)
 end
 
 --Cost reducers: a way for a class feature to lower the heroic resource cost of an
---ability while it is being cast, at a price paid when the ability resolves (the
---Summoner's Sacrifice Minions is the first). The ability card shows a pill for each
---reducer that applies; pressing it runs a map targeting step with the reducer's own
---ability, then reopens the cast with the cost lowered. The action bar drives the flow
+--ability while it is being cast, at a price paid when the ability resolves, or earlier
+--for a summon that needs the room (the Summoner's Sacrifice Minions is the first).
+--The ability card shows a pill for each reducer that applies; pressing it runs a map
+--targeting step with the reducer's own ability, then reopens the cast with the cost lowered. The action bar drives the flow
 --(DrawSteelActionBar._costReducers); a reducer only answers the questions below.
 --- @class CostReducer
 --- @field id string unique id.
@@ -1734,7 +1734,9 @@ end
 --- @field ChooserAbility fun(state: table): nil|ActivatedAbility A temporary ability whose targeting step makes the choices.
 --- @field Preset fun(state: table): AbilityTarget[] Targets the step starts with (the current choices).
 --- @field SetChoices fun(state: table, targets: AbilityTarget[]) Records the targets picked in the step.
---- @field Resolve fun(state: table) Pays the price, once the ability has resolved and paid its cost.
+--- @field Resolve fun(state: table) Pays the price, once the ability has resolved and paid its cost. A summon pays it earlier, before it counts minions (the cast's resolveCostReducers option).
+--- @field MinionsRemoved nil|fun(state: table): number How many of the caster's minions the price removes, so minion-limit warnings can leave them out.
+--- @field Resolved nil|fun(state: table): boolean True once the price has taken effect (e.g. the sacrificed minions are gone). A summon that pays early waits for this before counting minions.
 --- @field needsText string|nil Shown on an ability card the caster can only afford with this reducer.
 
 --- The reducer states for one cast, as CostReducerOffers returns them.

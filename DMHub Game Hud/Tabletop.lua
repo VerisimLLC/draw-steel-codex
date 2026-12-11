@@ -12593,9 +12593,9 @@ g_sharing.DefineDirectorLayout = function()
                 any = true
             end
         end
-        --what this Director placed and has since closed is no longer theirs to place.
-        --After the first pass, only what this window had open: a second window on the same
-        --account (on another map) keeps its own entries, which this one would otherwise delete.
+        --what this Director placed and has since closed is no longer theirs to place. After
+        --the first pass, only entries in `last` (what this window published on its previous
+        --pass): a second window on the same account, on another map, keeps its own entries.
         for key, there in pairs(layout) do
             if mine[key] == nil and type(there) == "table" and there.by == dmhub.userid and (first or last[key] ~= nil) then
                 writes[key] = false

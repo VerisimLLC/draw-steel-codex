@@ -771,6 +771,43 @@ local function SetCurrentLanguage(token, langid)
     }
 end
 
+--Longer in-character messages are cut short in the speech bubble; chat keeps the whole message.
+local g_speechBubbleMaxChars = 120
+
+--- Turns an in-character chat message into the text of the speech bubble over the token.
+--- The bubble draws no markdown and types its text out letter by letter, so markdown
+--- symbols and rich text tags such as <b> would show as raw characters: they are removed.
+--- A message longer than g_speechBubbleMaxChars is cut short and ends in "...".
+--- @param text string The message as typed into chat.
+--- @return string
+local function SpeechBubbleText(text)
+    text = text:gsub("</?%a[^<>]*>", "")
+    text = text:gsub("%[([^%]]*)%]%([^%)]*%)", "%1")
+    text = text:gsub("%*%*(.-)%*%*", "%1"):gsub("%*([^%*%s][^%*]-)%*", "%1")
+    text = text:gsub("~~", ""):gsub("`+", ""):gsub("__", "")
+    --_italic_ markers, but not the underscore inside a word like snake_case
+    text = (" " .. text .. " "):gsub("([%s%p])_([^_]+)_([%s%p])", "%1%2%3")
+    text = text:gsub("\n#+%s+", "\n"):gsub("^%s*#+%s+", "")
+    text = string.trim((text:gsub("%s+", " ")))
+
+    local length = utf8.len(text)
+    if (length or #text) > g_speechBubbleMaxChars then
+        --cut between characters, never inside a multi-byte letter
+        local cutAt = g_speechBubbleMaxChars - 2
+        if length ~= nil then
+            cutAt = utf8.offset(text, cutAt)
+        end
+        local shortened = text:sub(1, cutAt - 1)
+        --end on a whole word when one ends near the cut
+        local lastSpace = shortened:match(".*()%s")
+        if lastSpace ~= nil and lastSpace > #shortened - 20 then
+            shortened = shortened:sub(1, lastSpace - 1)
+        end
+        text = string.trim(shortened) .. "..."
+    end
+    return text
+end
+
 local g_settingChatOOC = setting{
     id = "chatspeaker",
     default = true,
@@ -1754,16 +1791,41 @@ CreateChatPanel = function()
                     end
 
                     if tokenid ~= nil then
-                        local languagesKnown = tokens[1].properties:LanguagesKnown()
+                        local speaker = tokens[1]
+                        local languagesKnown = speaker.properties:LanguagesKnown()
+                        local langid = creature.CurrentlySpokenLanguage(m_speakingCreature, languagesKnown)
                         chat.SendCustom(
                             InCharacterChatMessage.new{
                                 channel = "chat",
-                                charname = creature.GetTokenDescription(tokens[1]),
+                                charname = creature.GetTokenDescription(speaker),
                                 text = text,
                                 tokenid = tokenid,
-                                langid = creature.CurrentlySpokenLanguage(m_speakingCreature, languagesKnown),
+                                langid = langid,
                             }
                         )
+
+                        --Also show the message in a speech bubble over the token. As in chat, players
+                        --who don't know the language can't read it. No bubble if you don't control the
+                        --token, or if it is hidden from players: the bubble would give it away on reveal.
+                        local hiddenFromPlayers = speaker.invisibleToPlayers
+                            or speaker.properties:try_get("_tmp_hiddenFromPlayers") == true
+                        if speaker.canControl and not hiddenFromPlayers then
+                            --a creature with no language makes noise, not words
+                            local bubbleText = "..."
+                            if langid ~= nil then
+                                bubbleText = SpeechBubbleText(text)
+                            end
+                            speaker:ModifyProperties{
+                                description = "Speech",
+                                undoable = false,
+                                execute = function()
+                                    speaker.properties:CharacterSpeech{
+                                        text = bubbleText,
+                                        langid = langid,
+                                    }
+                                end,
+                            }
+                        end
                     else
                         chat.Send(text)
                     end

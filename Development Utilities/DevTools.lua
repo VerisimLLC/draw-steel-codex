@@ -2369,9 +2369,9 @@ function TestHarness.Fixture.Character(callback, options)
 
     local heroType = nil
     local characterTypes = dmhub.GetTable(CharacterType.tableName)
-    for _, entry in pairs(characterTypes) do
+    for k, entry in pairs(characterTypes) do
         if (not rawget(entry, "hidden")) and entry.name == "Hero" then
-            heroType = entry
+            heroType = k
             break
         end
     end

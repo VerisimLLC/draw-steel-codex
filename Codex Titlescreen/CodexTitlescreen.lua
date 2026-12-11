@@ -1457,7 +1457,7 @@ local function CreateHero(element, onCreated)
     local characterTypes = dmhub.GetTable(CharacterType.tableName)
     for k, v in pairs(characterTypes) do
         if (not (rawget(v, "hidden"))) and v.name == "Hero" then
-            heroType = v
+            heroType = k
             break
         end
     end

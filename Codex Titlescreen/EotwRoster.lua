@@ -2105,9 +2105,9 @@ function EotwRoster.CreateHero(host, onDone)
         return
     end
     local heroType = nil
-    for _,v in pairs(dmhub.GetTable(CharacterType.tableName) or {}) do
+    for k,v in pairs(dmhub.GetTable(CharacterType.tableName) or {}) do
         if not rawget(v, "hidden") and v.name == "Hero" then
-            heroType = v
+            heroType = k
             break
         end
     end

@@ -1876,7 +1876,7 @@ Commands.RegisterMacro{
     local characterTypes = dmhub.GetTable(CharacterType.tableName)
     for k, v in pairs(characterTypes) do
         if (not (rawget(v, "hidden"))) and v.name == "Hero" then
-            heroType = v
+            heroType = k
             break
         end
     end
@@ -2603,9 +2603,9 @@ do
             end
 
             local heroType = nil
-            for _, ct in pairs(dmhub.GetTable(CharacterType.tableName)) do
+            for k, ct in pairs(dmhub.GetTable(CharacterType.tableName)) do
                 if (not rawget(ct, "hidden")) and ct.name == "Hero" then
-                    heroType = ct
+                    heroType = k
                     break
                 end
             end

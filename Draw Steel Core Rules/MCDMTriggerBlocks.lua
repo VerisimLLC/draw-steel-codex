@@ -1001,7 +1001,7 @@ Block.RegisterBlock{
     desc = "Surges the roller can spend on the roll.",
     sentence = { "The roll gains ", { slot = "amount" }, " surges" },
     slots = { amount = { kind = "formula", style = "formula", default = "1", options = {} } },
-    fits = { "rollchange" }, order = 50,
+    fits = { "rollchange" }, order = 65,
 }
 Block.RegisterBlock{
     id = "trigger.roll.target", family = "rollchange", group = "rolls", label = "Change the target",
@@ -2825,7 +2825,8 @@ Block.RegisterHost{
     shelfCommon = AbilityBlocks.Host.shelfCommon,
     --the ability's shelf, with the roll changes as their own category.
     shelfCategories = (function()
-        local result = { { title = "Change the roll", group = "rolls", blocks = { "trigger.roll.damage", "trigger.roll.mod", "trigger.roll.adddamage", "trigger.roll.potency", "trigger.roll.target", "trigger.roll.surges" } } }
+        --claimedOnly: the rest of the rolls group stays under "Power roll".
+        local result = { { title = "Change the roll", group = "rolls", claimedOnly = true, blocks = { "trigger.roll.damage", "trigger.roll.mod", "trigger.roll.adddamage", "trigger.roll.potency", "trigger.roll.target", "trigger.roll.surges" } } }
         for _, category in ipairs(AbilityBlocks.Host.shelfCategories or {}) do
             result[#result + 1] = category
         end

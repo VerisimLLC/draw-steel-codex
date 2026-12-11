@@ -92,7 +92,7 @@ Block.RegisterBehaviorBlock{
         who = Block.WhoSlot(),
     },
     fits = { "step" },
-    order = 230,
+    order = 175,
     claims = { "ActivatedAbilityFloatTextBehavior" },
     fields = {
         text = { field = "text", default = "" },

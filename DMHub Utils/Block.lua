@@ -144,7 +144,7 @@ local mod = dmhub.GetModLoading()
 --- @field shelfSections? {title: string, fits: string, folded?: boolean}[] the shelf's sections when it has no categories: each lists the blocks that fit one kind of list; folded ones start closed
 --- @field shelfCommon? string[] block ids shown first on the shelf, most-used first by category ("Common")
 --- @field listNames? table<string, string> what a kind of list is called, by kind ("tier" -> "a power roll"), for the shelf's "Only inside ..." toggle
---- @field shelfCategories? {title: string, group: string, blocks: string[]}[] every block by category, in order: each category's blocks in order (most used first); a block not listed joins the category of its colour group
+--- @field shelfCategories? {title: string, group: string, blocks?: string[], claimedOnly?: boolean}[] the shelf's categories, in order. Each holds the blocks registered with its group, sorted by their order; blocks puts other groups' blocks in it instead; claimedOnly holds only those, leaving its group to the next category with it
 --- @field addTexts? table<string, string> the "+ add" row's words at the end of each inner list, by the kind of list ("step" -> "add step"); "add" when absent
 --- @field templates? BlockTemplates "Quick start" above the page while the record is blank
 --- @field preview? fun(saved: table, options: table, model: table): Panel|nil the game's own card for the saved copy, drawn in the side panel; the ability tooltip when absent

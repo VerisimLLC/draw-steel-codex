@@ -5342,7 +5342,7 @@ local FORCED_KINDS_OF_DISTANCE = {
 Block.RegisterBlock{
     id = "tier.forced",
     family = "step",
-    group = "conditions",
+    group = "movement",
     label = "Forced movement",
     desc = "Push, pull or slide the target.",
     sentence = { { slot = "movement" }, " ", { slot = "distance" } },
@@ -5465,7 +5465,7 @@ Block.RegisterBlock{
         duration = { kind = "choice", default = "save ends", options = { TIER_DURATIONS[2], TIER_DURATIONS[3], TIER_DURATIONS[4] } },
     },
     fits = { "tier" },
-    order = 140,
+    order = 62,
     tier = { kinds = { "effect" } },
 }
 
@@ -5515,7 +5515,7 @@ Block.RegisterBlock{
     sentence = { "the target gains ", { slot = "count" }, " surges" },
     slots = { count = { kind = "number", default = 1 } },
     fits = { "tier" },
-    order = 160,
+    order = 215,
     tier = { kinds = { "surges" } },
 }
 

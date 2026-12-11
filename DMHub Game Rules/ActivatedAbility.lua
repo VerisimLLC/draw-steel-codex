@@ -7838,7 +7838,7 @@ Block.RegisterBehaviorBlock{
         who = Block.WhoSlot(),
     },
     fits = { "step" },
-    order = 61,
+    order = 66,
     claims = { "ActivatedAbilityRemoveOngoingEffectBehavior" },
     --one that asks for a saving throw first opens as an Advanced block.
     accept = function(behavior)

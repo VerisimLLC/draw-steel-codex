@@ -28,7 +28,7 @@ Block.RegisterSource{
     end,
 }
 
---The shared blocks and groups avoid Draw Steel terms; these put them back.
+--General and shared blocks avoid Draw Steel terms. Change to DS working here
 local DS_WHO = DSBlockWords.formulaWho
 --- How a requirement checked per target reads its names, shown beside its formula.
 local TARGET_TEST_WHO = "Checked once for each target: a plain name (Winded, Size) is that target's, Caster.Might is yours."
@@ -1346,7 +1346,7 @@ Block.RegisterBlock{
     },
     bodies = { { id = "steps", fits = "step" } },
     fits = { "step" },
-    order = 72,
+    order = 68,
 }
 
 Block.RegisterWrapper{
@@ -1394,7 +1394,7 @@ Block.RegisterBlock{
     },
     bodies = { { id = "steps", fits = "step" } },
     fits = { "step" },
-    order = 74,
+    order = 66,
 }
 
 Block.RegisterWrapper{
@@ -1425,7 +1425,7 @@ Block.RegisterBlock{
     slots = { test = { kind = "testFormula", style = "formula", who = TARGET_TEST_WHO, default = "Target.Winded", empty = "+ requirement" } },
     bodies = { { id = "steps", fits = "step" } },
     fits = { "step" },
-    order = 76,
+    order = 64,
 }
 
 --How each Only if test was spelled, by its plain form, for one list being opened
@@ -2847,18 +2847,20 @@ local ABILITY_HOST = {
     },
     --names the shelf uses for the blocks that only go in one kind of list.
     listNames = { tier = "a power roll", option = "Choose one when used", optiontargets = "an option", requirement = "Only usable if" },
+    --a block's own group picks its category, and its order its place there.
     shelfCategories = {
-        { title = "Power roll", group = "rolls", blocks = { "ability.powerroll", "tier.potency" } },
-        { title = "Harm", group = "harm", blocks = { "ability.damage", "tier.damage", "tier.addeddamage", "ability.destroy" } },
-        { title = "Hinder", group = "conditions", blocks = { "ability.rule", "tier.condition", "tier.forced", "ability.riders" } },
-        { title = "Abilities", group = "abilities", blocks = { "ability.newability", "ability.invokenamed", "ability.invokestandard", "ability.customtrigger" } },
-        { title = "Effects", group = "effects", blocks = { "ability.applyeffect", "tier.effect", "ability.durationeffect", "ability.removeeffect" } },
-        { title = "Logic", group = "logic", blocks = { "ability.onlyif", "ability.ontier", "ability.strained", "ability.choose", "ability.option", "ability.optiontargets", "ability.requirement", "ability.delay", "ability.addtargets", "ability.remember" } },
-        { title = "Help", group = "help", blocks = { "ability.endeffects", "ability.heal", "ability.tempstamina", "tier.surges" } },
-        { title = "Create", group = "areas", blocks = { "ability.aura", "ability.summon" } },
-        { title = "Resources", group = "resources", blocks = { "ability.resource" } },
-        { title = "Move", group = "movement", blocks = { "ability.relocate" } },
-        { title = "Display", group = "display", blocks = { "ability.floattext", "tier.note" } },
+        --Potency keeps its own colour but sits beside the power roll.
+        { title = "Power roll", group = "rolls", blocks = { "tier.potency" } },
+        { title = "Harm", group = "harm" },
+        { title = "Hinder", group = "conditions" },
+        { title = "Abilities", group = "abilities" },
+        { title = "Effects", group = "effects" },
+        { title = "Logic", group = "logic" },
+        { title = "Help", group = "help" },
+        { title = "Create", group = "areas" },
+        { title = "Resources", group = "resources" },
+        { title = "Move", group = "movement" },
+        { title = "Display", group = "display" },
     },
     card = function(model, record)
         local values = model.values or {}

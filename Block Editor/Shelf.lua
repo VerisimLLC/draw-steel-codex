@@ -118,33 +118,30 @@ end
 -- then every category as a row that opens in place.
 ----------------------------------------------------------------------------
 
---- The host's categories with their blocks found. A shelf block the host does
---- not list joins the category of its colour group, else a last "Other".
+--- The host's categories with their blocks found. A block goes in the category
+--- of its own group, unless a category's `blocks` claims it; a block with
+--- neither goes in a last "Other". Each category lists its blocks by their order.
 --- @param host BlockHost
 --- @return {title: string, group: string, decls: BlockDecl[]}[]
 local function Categories(host)
     local result = {}
-    local listed = {}
+    --- @type table<string, table> block id -> the category that claims it
+    local claimed = {}
     local byGroup = {}
     for _, category in ipairs(host.shelfCategories or {}) do
         local entry = { title = category.title, group = category.group, decls = {} }
         for _, blockId in ipairs(category.blocks or {}) do
-            local decl = Block.GetBlock(blockId)
-            if decl ~= nil and decl.shelf ~= false and not decl.stub and decl.variantOf == nil and not listed[blockId] then
-                entry.decls[#entry.decls + 1] = decl
-                listed[blockId] = true
-            end
+            claimed[blockId] = claimed[blockId] or entry
         end
         result[#result + 1] = entry
-        byGroup[category.group] = byGroup[category.group] or entry
+        if not category.claimedOnly then
+            byGroup[category.group] = byGroup[category.group] or entry
+        end
     end
     local other = { title = T("blockeditor.shelf.other"), group = "advanced", decls = {} }
     for _, decl in ipairs(BlocksFor(nil, host)) do
-        if not listed[decl.id] then
-            listed[decl.id] = true
-            local entry = byGroup[decl.group] or other
-            entry.decls[#entry.decls + 1] = decl
-        end
+        local entry = claimed[decl.id] or byGroup[decl.group] or other
+        entry.decls[#entry.decls + 1] = decl
     end
     if #other.decls > 0 then
         result[#result + 1] = other

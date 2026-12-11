@@ -51,7 +51,7 @@ Block.RegisterBehaviorBlock{
     sentence = { "Destroy ", { slot = "who" } },
     slots = { who = Block.WhoSlot() },
     fits = { "step" },
-    order = 70,
+    order = 116,
     claims = { "ActivatedAbilityDestroyBehavior" },
     fields = { who = Block.WhoField() },
 }

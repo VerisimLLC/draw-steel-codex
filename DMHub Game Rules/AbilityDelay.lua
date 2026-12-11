@@ -111,7 +111,7 @@ Block.RegisterBehaviorBlock{
     sentence = { "Wait ", { slot = "delay" }, " seconds" },
     slots = { delay = { kind = "formula", style = "formula", default = "1", options = {} } },
     fits = { "step" },
-    order = 90,
+    order = 82,
     claims = { "ActivatedAbilityDelayBehavior" },
     --a wait until something happens is not just seconds.
     accept = function(behavior)

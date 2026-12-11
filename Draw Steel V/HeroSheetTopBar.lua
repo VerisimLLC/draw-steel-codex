@@ -149,7 +149,7 @@ function HeroSheetTopBar.Entries()
         end
         for _, charid in ipairs(members) do
             local tok = dmhub.GetCharacterById(charid)
-            if not seen[charid] and tok ~= nil and HeroSheet.Routes(tok) then
+            if not seen[charid] and tok ~= nil and HeroSheet.Routes(tok) and not HeroSheet.Unlisted(tok) then
                 seen[charid] = true
                 local access = CharacterPanel.TokenAccessLevel(tok)
                 if access ~= "none" then

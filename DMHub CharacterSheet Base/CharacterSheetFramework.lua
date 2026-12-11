@@ -1093,6 +1093,29 @@ end
 
 local g_charSheet = nil
 
+--- True when the local user may not open this token's sheet here: they do
+--- not control it and Party Member Controls gives them no edit access. This
+--- sheet has no read-only mode, so "View" is refused as well as "None".
+--- A token with no usable data cannot be asked who controls it, so it is
+--- never turned away.
+--- @param token nil|CharacterToken
+--- @return boolean
+local function SheetRefused(token)
+	return token ~= nil and token.valid and not CharacterPanel.CanEditToken(token)
+end
+
+--- Hides the sheet and tells the engine it closed, for a token that is not
+--- shown here, so the next open (c, the radial, search...) starts afresh.
+--- @param element Panel the sheet's root panel
+local function HideAndClose(element)
+	element:SetClass("collapsed", true)
+	dmhub.Schedule(0.01, function()
+		if not mod.unloaded and dmhub.inCharacterSheet then
+			dmhub.CloseCharacterSheet()
+		end
+	end)
+end
+
 function CharSheet.CreateCharacterSheet(params)
 	local selectedTab = CharSheet.defaultSheet
 
@@ -1473,18 +1496,11 @@ function CharSheet.CreateCharacterSheet(params)
 
 		show = function(element, info, tabid)
 			--a game mode's own interface may show its own view of this
-			--character instead (Encounter of the Week's hero sheet). The
-			--sheet then stays hidden and tells the engine it closed, so the
-			--next open (c, the radial, search...) starts afresh.
+			--character instead (Encounter of the Week's hero sheet).
 			local token = info ~= nil and info.token or nil
 			if token ~= nil and GameHud ~= nil and GameHud.CustomInterfaceOpenSheet ~= nil
 					and GameHud.CustomInterfaceOpenSheet(token, tabid) then
-				element:SetClass("collapsed", true)
-				dmhub.Schedule(0.01, function()
-					if not mod.unloaded and dmhub.inCharacterSheet then
-						dmhub.CloseCharacterSheet()
-					end
-				end)
+				HideAndClose(element)
 				return
 			end
 			--Heroes open the Hero sheet window on the table instead (HeroSheet.lua,
@@ -1492,6 +1508,17 @@ function CharSheet.CreateCharacterSheet(params)
 			local heroSheet = rawget(_G, "HeroSheet")
 			if token ~= nil and heroSheet ~= nil and heroSheet.OpenFromHarness(token, tabid) then
 				element:SetClass("collapsed", true)
+				return
+			end
+			--every route to this sheet lands here, so this is the one place that
+			--turns away a player who may not edit the token. Checked last: the
+			--two sheets above have a read-only mode, this one does not.
+			if SheetRefused(token) then
+				HideAndClose(element)
+				local toast = rawget(_G, "ViewsToast")
+				if toast ~= nil then
+					toast("You can't open this sheet.")
+				end
 				return
 			end
 			if element.data.refreshDeferred then

@@ -365,6 +365,21 @@ local function IsTownHero(tok)
     return result
 end
 
+--- True for a lobby character that is the town's, not the title screen's: a
+--- town hero's working copy (eotwHero) or the town builder's unfinished hero
+--- (eotwDraft). The lobby's own hero lists leave these out, since the town
+--- edits them under its own rules.
+--- @param tok CharacterToken
+--- @return boolean
+function EotwRoster.IsTownCharacter(tok)
+    if IsTownHero(tok) then
+        return true
+    end
+    local draft = false
+    pcall(function() draft = rawget(tok.properties, "eotwDraft") == true end)
+    return draft
+end
+
 --- connection + sync --------------------------------------------------------
 
 --The town screen hands its city connection here when it opens.

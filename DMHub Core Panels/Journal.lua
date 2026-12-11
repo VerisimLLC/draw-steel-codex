@@ -591,6 +591,8 @@ local function CreateCharacterRow(charid)
                 },
                 {
                     text = "Character Sheet...",
+                    --left out for a player the sheet would only turn away.
+                    hidden = not CharacterPanel.CanOpenSheet(token),
                     click = function()
                         element.popup = nil
                         if token ~= nil then

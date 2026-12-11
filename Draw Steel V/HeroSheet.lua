@@ -109,6 +109,19 @@ function HeroSheet.Routes(token)
     return true
 end
 
+--- True for a Hero the sheet's own lists (the switcher, the Windows menu)
+--- leave out: in the lobby, an Encounter of the Week town hero. Listed, it
+--- opened here with every edit the town does not allow. Lobby only: the
+--- town's marks (eotwHero, eotwDraft) can travel with an imported Hero, who
+--- must still show in a real game.
+--- @param token CharacterToken
+--- @return boolean
+function HeroSheet.Unlisted(token)
+    --the roster belongs to the title screen mod, hence rawget.
+    local roster = rawget(_G, "EotwRoster")
+    return dmhub.isLobbyGame and roster ~= nil and roster.IsTownCharacter(token)
+end
+
 --- True while the window shows this Hero (any Hero when charid is nil),
 --- minimized or not.
 --- @param charid nil|string
@@ -1612,7 +1625,7 @@ if tabletop ~= nil and tabletop.RegisterWindowsMenuSource ~= nil then
         for _, partyid in ipairs(GetAllParties()) do
             for _, charid in ipairs(dmhub.GetCharacterIdsInParty(partyid) or {}) do
                 local hero = dmhub.GetCharacterById(charid)
-                if not seen[charid] and hero ~= nil and hero.canControl and HeroSheet.Routes(hero) then
+                if not seen[charid] and hero ~= nil and hero.canControl and HeroSheet.Routes(hero) and not HeroSheet.Unlisted(hero) then
                     seen[charid] = true
                     heroes[#heroes+1] = {
                         text = hero.name or "Hero",

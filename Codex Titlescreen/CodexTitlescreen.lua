@@ -1284,7 +1284,7 @@ local function LobbyHeroes()
         --are working copies of heroes stored in the Blackbottom city; they
         --live in the lobby game too but are never titlescreen heroes.
         --An unfinished EotW hero (eotwDraft) is the town builder's, too.
-        local townHero = props ~= nil and (rawget(props, "eotwHero") == true or rawget(props, "eotwDraft") == true)
+        local townHero = EotwRoster.IsTownCharacter(c)
         local ctime = props ~= nil and rawget(props, "ctime") or nil
         if type(ctime) ~= "number" then
             --Absent on module content; a non-number errors the comparator mid-sort.

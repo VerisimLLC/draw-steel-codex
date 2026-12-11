@@ -10572,8 +10572,8 @@ function CreateTitlescreen(dialog, options)
     --no Discord account is linked the button opens the Discord link offer.
     --Gated on the hidden "discordsocial" preference while the feature is in development.
     local discordFriends = rawget(_G, "DiscordFriends")
+    local discordLayer = nil
     if discordFriends ~= nil and dmhub.GetSettingValue("discordsocial") == true then
-        local discordLayer
         discordLayer = gui.Panel{
             classes = {"hideOnStartingScreen"},
             floating = true,
@@ -10628,6 +10628,13 @@ function CreateTitlescreen(dialog, options)
     --A key press still moves on as usual; Continue() is what a click there does.
     CodexFrontPage.UseCustomStartingScreen = function(on)
         titlescreen:SetClassTree("customStartingScreen", on)
+    end
+    --For a white label that doesn't offer Discord friends (yet): ShowDiscordButton(false)
+    --hides the Discord button in the top-right corner, and its panel with it.
+    CodexFrontPage.ShowDiscordButton = function(on)
+        if discordLayer ~= nil and discordLayer.valid then
+            discordLayer:SetClass("collapsed", not on)
+        end
     end
     CodexFrontPage.Continue = function()
         titlescreen:FireEventTree("titlescreenClick")

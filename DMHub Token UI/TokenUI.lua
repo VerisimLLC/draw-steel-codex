@@ -406,6 +406,116 @@ end
 --Director's multi-monster overview footer. Read-only; returns a fresh list.
 TokenUI.CalculateStatusIcons = CalculateStatusIcons
 
+--- The font a creature's words are drawn in for the local viewer: nil (the normal
+--- font) when they can read the language, else that language's unreadable font.
+--- The Director and the creature's controller can always read it.
+--- @param token CharacterToken The creature speaking.
+--- @param langid nil|string The language spoken; nil when it has none.
+--- @return nil|string
+function TokenUI.SpeechFontFace(token, langid)
+    if dmhub.isDM or token.canControl or langid == nil or creature.g_languagesKnownLocally[langid] then
+        return nil
+    end
+    return Language.UnreadableFontForId(langid)
+end
+
+--- A speech bubble that types its text out letter by letter, stays a few
+--- seconds (longer for longer text), then fades and removes itself. Shown over
+--- a creature's token when it talks, and beside its hero card (EotwHeroCard).
+--- It rises from (0, fromY) to (toX, toY) as it appears. Every argument but
+--- text is optional; the defaults are the token's: fromY -10, toX 30, toY -50,
+--- maxWidth 180, fontSize 20, halign "center".
+--- @param args {text: string, fontFace: nil|string, halign: nil|string, valign: nil|string, fromY: nil|number, toX: nil|number, toY: nil|number, maxWidth: nil|number, fontSize: nil|number}
+--- @return Panel
+function TokenUI.CreateSpeechBalloon(args)
+    local text = args.text
+    local nchars = 0
+    local ndelay = 0
+
+    local speechBalloon = gui.Label{
+        interactable = false,
+        styles = {
+            {
+                opacity = 0,
+                y = args.fromY or -10,
+                scale = 0.5,
+                color = "#ffffff00",
+            },
+
+            {
+                selectors = {"fade"},
+                transitionTime = 0.2,
+                opacity = 0,
+                color = "#ffffff00",
+            },
+            {
+                selectors = {"fadein"},
+                transitionTime = 0.4,
+                opacity = 1,
+                y = args.toY or -50,
+                x = args.toX or 30,
+                scale = 1,
+                color = "#ffffffff",
+            },
+        },
+        beveledcorners = true,
+        bgimage = true,
+        borderWidth = 4,
+        borderColor = "black",
+        cornerRadius = {x1 = 14, y1 = 8, x2 = 14, y2 = 8},
+        bgcolor = "#000000cc",
+        floating = true,
+        text = string.format("<alpha=#00>%s", text),
+        fontFace = args.fontFace,
+        width = "auto",
+        height = "auto",
+        maxWidth = args.maxWidth or 180,
+        fontSize = args.fontSize or 20,
+        halign = args.halign or "center",
+        valign = args.valign,
+        pad = 8,
+        create = function(element)
+            element:SetClass("fadein", true)
+            element:ScheduleEvent("beginAnimating", 0.3)
+        end,
+        beginAnimating = function(element)
+            element.thinkTime = 0.03
+        end,
+        think = function(element)
+            if ndelay > 0 then
+                ndelay = ndelay - 1
+                return
+            end
+
+            if nchars < #text then
+                local c = string.sub(text, nchars, nchars)
+                nchars = nchars + 1
+                local prefix = string.sub(text, 1, nchars)
+                local suffix = string.sub(text, nchars+1)
+                element.text = string.format("%s<alpha=#00>%s", prefix, suffix)
+
+                if c == '.' or c == '!' or c == '?' then
+                    ndelay = 4
+                elseif c == ',' then
+                    ndelay = 2
+                end
+            else
+                element.thinkTime = nil
+            end
+        end,
+        fade = function(element)
+            element:SetClass("fade", true)
+            element:ScheduleEvent("die", 0.5)
+        end,
+        die = function(element)
+            element:DestroySelf()
+        end,
+    }
+
+    speechBalloon:ScheduleEvent("fade", 3 + #text * 0.03)
+    return speechBalloon
+end
+
 
 local g_animationStyles = {
 
@@ -2205,98 +2315,11 @@ function CreateTokenHud(token)
                 end
                 element.data.lastSpeechTime = dmhub.Time()
 
-                local fontFace = nil
                 print("Language: Speaking in", entry.langid, "known locally =", creature.g_languagesKnownLocally)
-                if (not dmhub.isDM) and (not token.canControl) and entry.langid ~= nil and (not creature.g_languagesKnownLocally[entry.langid]) then
-                    fontFace = Language.UnreadableFontForId(entry.langid)
-                end
-
-                local text = entry.text
-                local nchars = 0
-                local ndelay = 0
-
-                local speechBalloon = gui.Label{
-                    interactable = false,
-                    styles = {
-                        {
-                            opacity = 0,
-                            y = -10,
-                            scale = 0.5,
-                            color = "#ffffff00",
-                        },
-
-                        {
-                            selectors = {"fade"},
-                            transitionTime = 0.2,
-                            opacity = 0,
-                            color = "#ffffff00",
-                        },
-                        {
-                            selectors = {"fadein"},
-                            transitionTime = 0.4,
-                            opacity = 1,
-                            y = -50,
-                            x = 30,
-                            scale = 1,
-                            color = "#ffffffff",
-                        },
-                    },
-                    beveledcorners = true,
-                    bgimage = true,
-                    borderWidth = 4,
-                    borderColor = "black",
-                    cornerRadius = {x1 = 14, y1 = 8, x2 = 14, y2 = 8},
-                    bgcolor = "#000000cc",
-                    floating = true,
-                    text = string.format("<alpha=#00>%s", text),
-                    fontFace = fontFace,
-                    width = "auto",
-                    height = "auto",
-                    maxWidth = 180,
-                    fontSize = 20,
-                    halign = "center",
-                    pad = 8,
-                    create = function(element)
-                        element:SetClass("fadein", true)
-                        element:ScheduleEvent("beginAnimating", 0.3)
-                    end,
-                    beginAnimating = function(element)
-                        element.thinkTime = 0.03
-                    end,
-                    think = function(element)
-                        if ndelay > 0 then
-                            ndelay = ndelay - 1
-                            return
-                        end
-                            
-                        if nchars < #text then
-                            local c = string.sub(text, nchars, nchars)
-                            nchars = nchars + 1
-                            local prefix = string.sub(text, 1, nchars)
-                            local suffix = string.sub(text, nchars+1)
-                            element.text = string.format("%s<alpha=#00>%s", prefix, suffix)
-
-                            if c == '.' or c == '!' or c == '?' then
-                                ndelay = 4
-                            elseif c == ',' then
-                                ndelay = 2
-                            end
-                        else
-                            element.thinkTime = nil
-                        end
-                    end,
-                    fade = function(element)
-                        element:SetClass("fade", true)
-                        element:ScheduleEvent("die", 0.5)
-                    end,
-                    die = function(element)
-                        element:DestroySelf()
-                    end,
-                }
-
-                speechBalloon:ScheduleEvent("fade", 3 + #text * 0.03)
-
-                element:AddChild(speechBalloon)
+                element:AddChild(TokenUI.CreateSpeechBalloon{
+                    text = entry.text,
+                    fontFace = TokenUI.SpeechFontFace(token, entry.langid),
+                })
             end,
 
 			refresh = function(element)

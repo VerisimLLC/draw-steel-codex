@@ -2374,6 +2374,91 @@ local function CreateVoiceBalloon(charid)
     }
 end
 
+--When the card's creature says something (in-character chat, a speech
+--ability), the same speech bubble as over its token rises above the card,
+--or with onLeft appears beside the card's left edge. The card tracks the
+--lines it has shown itself: the token's bubble takes each line from the
+--creature only once, leaving none for the card.
+local function CreateSpeechBubble(charid, onLeft)
+    --anchor: where on the card the bubble hangs from. balloon: how it sits
+    --against that spot. Its padding and border draw outside the box it is
+    --placed by, so it is pushed a further 10 up, or 12 left.
+    local anchor, balloon
+    if onLeft then
+        --a point on the card's left edge, level with the top of the portrait.
+        anchor = { halign = "left", width = 1, x = -1, y = 12 }
+        balloon = { halign = "right", valign = "top", fromY = 8, toX = -12, toY = 0 }
+    else
+        --a strip along the card's top edge.
+        anchor = { halign = "center", width = "100%", x = 0, y = -1 }
+        balloon = { halign = "center", valign = "bottom", fromY = 0, toX = 0, toY = -10 }
+    end
+
+    return gui.Panel{
+        floating = true,
+        halign = anchor.halign,
+        valign = "top",
+        width = anchor.width,
+        height = 1,
+        x = anchor.x,
+        y = anchor.y,
+        interactable = false,
+        --seenLines: guid -> true; nil until the first think.
+        data = { seenLines = nil, lastSpeechTime = nil },
+        thinkTime = 0.2,
+        think = function(element)
+            local tok = dmhub.GetCharacterById(charid)
+            if tok == nil or not tok.valid or tok.properties == nil then
+                return
+            end
+            --lines said before the card was built are not replayed.
+            local firstLook = element.data.seenLines == nil
+            element.data.seenLines = element.data.seenLines or {}
+            local speech = tok.properties:try_get("speech")
+            if speech == nil then
+                return
+            end
+            for _, entry in ipairs(speech) do
+                if not element.data.seenLines[entry.guid] then
+                    element.data.seenLines[entry.guid] = true
+                    if not firstLook and TimestampAgeInSeconds(entry.timestamp) < 10 then
+                        element:FireEvent("speech", entry)
+                    end
+                end
+            end
+        end,
+        speech = function(element, entry)
+            local tok = dmhub.GetCharacterById(charid)
+            if tok == nil or not tok.valid then
+                return
+            end
+            --a hidden creature must not give away that it is talking.
+            if (tok.invisibleToPlayers and not dmhub.isDM) or tok.hiddenFromLocalViewer then
+                return
+            end
+            --one bubble per three seconds, as over the token; later lines wait their turn.
+            local lastSpeechTime = element.data.lastSpeechTime
+            if lastSpeechTime ~= nil and dmhub.Time() - lastSpeechTime < 3 then
+                element:ScheduleEvent("speech", 3 - (dmhub.Time() - lastSpeechTime), entry)
+                return
+            end
+            element.data.lastSpeechTime = dmhub.Time()
+            element:AddChild(TokenUI.CreateSpeechBalloon{
+                text = entry.text,
+                fontFace = TokenUI.SpeechFontFace(tok, entry.langid),
+                halign = balloon.halign,
+                valign = balloon.valign,
+                fromY = balloon.fromY,
+                toX = balloon.toX,
+                toY = balloon.toY,
+                --no wider than the card, so a card near the screen's edge keeps it on screen.
+                maxWidth = CARD_WIDTH,
+                fontSize = 16,
+            })
+        end,
+    }
+end
+
 --MONTAGE ONLY (opts.showStats). The five characteristics down the card's
 --right edge, one chip each, initial + score ("M +2") so the whole set fits
 --in the artwork's margin. Ordered by the attribute's own `order` (Might,
@@ -2650,6 +2735,9 @@ end
 --  passPress   the card does not swallow presses, so a draggable panel
 --              around it can be dragged by the card (the tabletop view's
 --              NPC cards); the host must swallow them instead
+--  speechOnLeft   the creature's speech bubble shows beside the card's left
+--              edge instead of above it (the EotW roster column, where the
+--              cards stack with no room above them)
 local function CreateHeroCard(entry, opts)
     opts = opts or {}
     local showSkills = opts.showSkills
@@ -3001,6 +3089,7 @@ local function CreateHeroCard(entry, opts)
     cardArgs[#cardArgs+1] = healFlash
     --after the washes too, so a hurt flash does not tint the balloon.
     cardArgs[#cardArgs+1] = CreateVoiceBalloon(charid)
+    cardArgs[#cardArgs+1] = CreateSpeechBubble(charid, opts.speechOnLeft == true)
     --opts.dismiss = {tooltip=, click=}: an X in the top-right corner that
     --shows only while the card is hovered. A direct child of the card so
     --"parent:hover" reaches it; after the washes so it sits on top.

@@ -4758,8 +4758,9 @@ function gui.SearchInput(options)
 	--re-firing then would make list-rebuilding handlers destroy the
 	--tile the user just pressed on before mouse-up reaches it (the
 	--"first click only defocuses the search" bug), so only fire on a
-	--real change.
-	local lastSearch = nil
+	--real change. Seeded from the starting text so the very first defocus
+	--(empty box, nothing typed) does not count as a change either.
+	local lastSearch = ParseString(options.text or "")
 	local FireSearch = function(element)
 		local str = ParseString(element.text)
 		if str == lastSearch then

@@ -8089,24 +8089,21 @@ end
 --and reads its progress from the token, since the triggers may run on another machine.
 --These two say what to wait for and how far it has got; see creature:BeginEventWaitFire.
 
---The TriggerEvent passes that will run this creature's triggers for the event, keyed as
---creature:RecordEventWaitPass records them. Local-only triggers run in a pass on this
---machine, the rest wherever the creature's prompts are answered (creature:DispatchEvent).
+--The passes the event will run on this creature (creature:EventTriggerPasses), keyed as
+--creature:RecordEventWaitPass records them when each pass is done.
 --- @param self creature
 --- @param eventName string
 --- @param info table the event info
 --- @param waitid string
 --- @return table<string, boolean>
 local function ExpectedEventWaitPasses(self, eventName, info, waitid)
-    local targetsOther = info.subject ~= nil
+    local hasLocal, hasMain = self:EventTriggerPasses(eventName, info)
     local passKeys = {}
-    for _, entry in ipairs(self:GetActiveModifiers()) do
-        if entry.mod:HasTriggeredEvent(self, eventName, targetsOther, "localOnly") then
-            passKeys[waitid .. ":local"] = true
-        end
-        if entry.mod:HasTriggeredEvent(self, eventName, targetsOther, "skipLocal") then
-            passKeys[waitid .. ":main"] = true
-        end
+    if hasLocal then
+        passKeys[waitid .. ":local"] = true
+    end
+    if hasMain then
+        passKeys[waitid .. ":main"] = true
     end
     return passKeys
 end

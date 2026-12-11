@@ -12479,10 +12479,9 @@ end
 
 creature.debugTriggerHandler = false
 
---A wait on an event (DispatchEventAndWait or a Relentless death, MCDMCreature.lua) may
---wait on another machine, so it reads its progress from the token: each trigger that
---fires registers, then is acknowledged when it resolves. Only this creature's own
---triggers count, never another's reaction.
+--An event's triggers may run on another machine (the one answering this creature's
+--prompts), so a wait on the event (MCDMCreature.lua) follows them on the token: each of
+--this creature's own triggers registers when it fires and is acknowledged when it resolves.
 
 --The wait id, if `context` (event info or trigger symbols) belongs to a wait on this
 --creature's token. Returns the wait id and the token, or nil.
@@ -13225,6 +13224,31 @@ function creature:GetAIReactionDeliveryStatus(activityId)
     return pending, description, failure
 end
 
+--Which TriggerEvent passes an event runs on this creature: local-only triggers fire on this
+--machine, the rest ("main") wherever its prompts are answered. Shared with the waits on an
+--event (MCDMCreature.lua), so a wait expects exactly the passes DispatchEvent runs.
+--- @param eventName string
+--- @param info nil|table the event info
+--- @return boolean hasLocal
+--- @return boolean hasMain
+--- @return string[] mainNames names of the main-pass triggers, for the relay log
+function creature:EventTriggerPasses(eventName, info)
+	local targetsOther = info ~= nil and info.subject ~= nil
+	local hasLocal = false
+	local hasMain = false
+	local mainNames = {}
+	for _,entry in ipairs(self:GetActiveModifiers()) do
+		if entry.mod:HasTriggeredEvent(self, eventName, targetsOther, "localOnly") then
+			hasLocal = true
+		end
+		if entry.mod:HasTriggeredEvent(self, eventName, targetsOther, "skipLocal") then
+			hasMain = true
+			mainNames[#mainNames+1] = entry.mod.triggeredAbility.name
+		end
+	end
+	return hasLocal, hasMain, mainNames
+end
+
 function creature:DispatchEvent(eventName, info)
     StampEventCause(info)
 
@@ -13243,29 +13267,11 @@ function creature:DispatchEvent(eventName, info)
 
 	local mods = self:GetActiveModifiers()
 	local targetsOther = info ~= nil and info.subject ~= nil
+	local hasLocalOnlyTrigger, hasTrigger, abilityNames = self:EventTriggerPasses(eventName, info)
 
-	-- Check for local-only triggers that must fire on this machine regardless of controller.
-	local hasLocalOnlyTrigger = false
-	for i,mod in ipairs(mods) do
-		if mod.mod:HasTriggeredEvent(self, eventName, targetsOther, "localOnly") then
-			hasLocalOnlyTrigger = true
-			break
-		end
-	end
-
-	-- Fire local-only triggers immediately on this machine.
+	-- Fire local-only triggers immediately on this machine, whoever controls the creature.
 	if hasLocalOnlyTrigger then
 		self:TriggerEvent(eventName, info, triggeredOnOthers, "localOnly")
-	end
-
-	-- Check for non-local triggers that need normal dispatch.
-	local hasTrigger = false
-	local abilityNames = {}
-	for i,mod in ipairs(mods) do
-		if mod.mod:HasTriggeredEvent(self, eventName, targetsOther, "skipLocal") then
-			hasTrigger = true
-			abilityNames[#abilityNames+1] = mod.mod.triggeredAbility.name
-		end
 	end
 
 	if hasTrigger == false then

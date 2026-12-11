@@ -98,3 +98,8 @@ function dice.SetRollSlotDice(assetid) end
 --- @param modelD6 string|nil  The cloud dice id for d6- and d3-shaped dice. nil/'' = use model.
 --- @return nil
 function dice.SetRollLoadout(model, model2, modelD6) end
+
+--- Sets the dice set used when a player has no valid dice of their own: no dice chosen, 'Default' (the built-in set), or a choice naming a set that does not exist. Wherever such a player's dice would fall back to the built-in default set (previews, rolls, and other players' rolls replayed on this client), this cloud set is used instead. Players who chose a real set keep it. For a white label whose default dice differ from the Codex's: Crows calls it when its mod loads. Each client resolves its own fallback, so a client without one shows such rolls with the built-in set. Pass nil or an empty string to go back to the built-in default.
+--- @param assetid string|nil  The cloud dice id (guid), or nil/'' to clear.
+--- @return nil
+function dice.SetFallbackDiceSet(assetid) end

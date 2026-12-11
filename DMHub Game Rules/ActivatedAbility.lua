@@ -4113,6 +4113,8 @@ function ActivatedAbility.FlushCastCompleteActions()
                     if info.options ~= nil then
                         info.options.abort = true
                         info.options.stopProcessing = true
+                        --Not a player's cancel: an invoked pick must not offer its list again.
+                        info.options.forceClosed = true
                     end
                 end
             end
@@ -7704,6 +7706,9 @@ function ActivatedAbility.CancelAllCasts(reason)
         if coroutine.status(co) ~= "dead" and info.options ~= nil then
             info.options.abort = true
             info.options.stopProcessing = true
+            --Not a player's cancel: an ability picked from an invoke's list (a free
+            --strike) must not offer the list again (AbilityInvokeAbility's finishHandler).
+            info.options.forceClosed = true
             cancelled = cancelled + 1
         end
     end

@@ -1623,6 +1623,8 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
 
                         --Pay for the parent ability once the player confirms this prompt.
                         --OnFinishCast is a fallback for a cast that never ran OnBeginCast.
+                        --A pick that began and was then cancelled has already paid for the
+                        --parent: Skip on the list it goes back to does not refund it.
                         if deferCommit then
                             promptOffered = true
                             local commitOnce = function()
@@ -1884,20 +1886,25 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
             tostring(abilityClone.name), tostring(rolling), barName,
             tostring(ActivatedAbility.HasCoroutinesNotInSnapshot(snapshot)), now))
     end
-    while (gamehud.rollDialog.valid and gamehud.rollDialog.data.IsShown()) or (gamehud.actionBarPanel.valid and gamehud.actionBarPanel.data.IsCastingSpell()) or ActivatedAbility.HasCoroutinesNotInSnapshot(snapshot) do
-        LogPreContinueWait()
-        coroutine.safe_sleep_while(function()
-            if not gamehud.actionBarPanel.valid then
-                return false
-            end
+    --Also run before the list shows again after a cancelled pick: casts that pick set off
+    --may be starting just then, and showing the list would drop their target prompts.
+    local function WaitForOtherCasts()
+        while (gamehud.rollDialog.valid and gamehud.rollDialog.data.IsShown()) or (gamehud.actionBarPanel.valid and gamehud.actionBarPanel.data.IsCastingSpell()) or ActivatedAbility.HasCoroutinesNotInSnapshot(snapshot) do
             LogPreContinueWait()
-            return gamehud.actionBarPanel.data.IsCastingSpell() or ActivatedAbility.HasCoroutinesNotInSnapshot(snapshot)
-        end)
+            coroutine.safe_sleep_while(function()
+                if not gamehud.actionBarPanel.valid then
+                    return false
+                end
+                LogPreContinueWait()
+                return gamehud.actionBarPanel.data.IsCastingSpell() or ActivatedAbility.HasCoroutinesNotInSnapshot(snapshot)
+            end)
 
-        --give a chance for other casts to continue.
-        coroutine.yield()
-        coroutine.yield()
+            --give a chance for other casts to continue.
+            coroutine.yield()
+            coroutine.yield()
+        end
     end
+    WaitForOtherCasts()
 
         print("INVOKE:: CONTINUE FOR", abilityClone.name, "active casts = ", ActivatedAbility.CountActiveCasts(), "coroutine:", coroutine.running())
 
@@ -1930,12 +1937,40 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
 
     local finishedCasting = false
 
+    --True while the cast in progress is one the player picked from this invoke's list of
+    --abilities (a free strike's strikes, an ally's "use a heroic ability"). Set by oncast below.
+    local pickedFromList = false
+    --The finish options of the pick last sent back to the list. FinishCast runs
+    --finishHandler twice (its handler list, then OnFinishCast), so the second call is ignored.
+    local returnedToList = nil
+
+    --True when this finish sends the player back to the list: a pick cancelled before it
+    --paid (Cancel on its roll card) was never used, so the grant is not spent. A forced
+    --close (Revert Turn, a stalled cast) still ends the invoke.
+    local function ReturnsToList(finishOptions)
+        if finishOptions == nil then
+            return false
+        end
+        if finishOptions == returnedToList then
+            return true
+        end
+        return pickedFromList and finishOptions.abort and not finishOptions.pay and not finishOptions.forceClosed
+    end
+
     --The finish-side signaling must live on options.OnFinishCastHandlers rather than
     --ability.OnFinishCast: the engine's cast-time serialization strips function-valued
     --fields from the ability during long casts (e.g. a power roll dialog). Handlers
     --on the options table are not touched by that pass.
     local finishHandler = function(ability, _, finishOptions)
-        if finishedCasting then return end
+        if finishedCasting or (finishOptions ~= nil and finishOptions == returnedToList) then return end
+        --Leave finishedCasting false so the loop below shows the list again. (A refused cast
+        --or a cancelled target pick never gets here: castCount brings the list back for those.)
+        if ReturnsToList(finishOptions) then
+            returnedToList = finishOptions
+            pickedFromList = false
+            casting = false
+            return
+        end
         if OnFinishCast then
             OnFinishCast(ability, finishOptions)
         end
@@ -1986,7 +2021,9 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
         --somehow runs through a Cast that skips OnBeginCast. finishHandler is
         --idempotent via finishedCasting.
         castAbility.OnFinishCast = function(finishedAbility, finishOptions)
-            if priorFinishCast then
+            --Back to the list: the invoke is not over, so the caller's own finish hook (the
+            --Monster AI's wait, a deferred payment) waits for the pick that does end it.
+            if priorFinishCast and not ReturnsToList(finishOptions) then
                 priorFinishCast(finishedAbility, finishOptions)
             end
             finishHandler(finishedAbility, casterToken, finishOptions)
@@ -2011,10 +2048,16 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
         end
 
         local castCount = 0
+        --Set below when this prompt shows a list of abilities to pick from.
+        local offersList = false
+        pickedFromList = false
 
         local invokerCallback = {
             oncast = function()
                 castCount = castCount + 1
+                --The first cast is the list itself. A later one is usually the player's pick,
+                --but an ability started from the action bar while the list is up counts too.
+                pickedFromList = offersList and castCount >= 2
             end,
             oncancel = function()
                 canceled = true
@@ -2169,6 +2212,7 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
 
         if targeting == "prompt" or targeting == "prompt_inherit" then
             print("INVOKE:: PROMPT CAST FOR", abilityClone.name, coroutine.running())
+            offersList = offered ~= nil and #offered > 0
             abilityClone.countsAsCast = true
             abilityClone.skippable = true
 
@@ -2247,6 +2291,7 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
                     --while preserving any callbacks the synth came with.
                     installCastCallbacks(abilityClone)
                 end
+                offersList = synth ~= nil and #synth > 1
             end
 
             if (not aiResolvedTargeting) and (abilityClone:RequiresPromptWhenCast(options) or abilityClone:try_get("promptOverride") ~= nil) then
@@ -2335,7 +2380,12 @@ function ActivatedAbilityInvokeAbilityBehavior.ExecuteInvoke(invokerToken, abili
 
         if castCount <= 1 then
             --this looks like a direct cancel out of casting so we just break out.
+            --(A pick cancelled before it paid gets here with castCount 2: the list shows again.)
             break
+        end
+
+        if not finishedCasting then
+            WaitForOtherCasts()
         end
     end
 

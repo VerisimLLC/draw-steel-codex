@@ -29,6 +29,7 @@ local mod = dmhub.GetModLoading()
 --- @field style? string how its word looks: "formula" draws it in the mono font
 --- @field typed? {text: string, start: string, accept: fun(text: string): any} a "choice" slot that also takes a typed value: the menu entry's words ("Number..."), what the box starts with, and accept, which returns the value to keep or nil when the text is not one
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
+--- @field long? boolean a "text" slot that holds sentences (card text): it is typed in a wide box that wraps, whatever its length
 --- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
 --- @field help? string one line in the amount picker on what this box is for
 --- @field who? string the picker's "Who:" line: whose numbers a plain name in this box reads ("your stats are yours")
@@ -76,6 +77,7 @@ local mod = dmhub.GetModLoading()
 --- @field split? BlockSplit a block whose options hold steps and save as record fields
 --- @field initial? fun(instance: BlockInstance) fills a new block's bodies (a choice starts with two options)
 --- @field changed? fun(instance: BlockInstance, slotId: string, previous: any) called when the author changes a slot, to adjust other slots or bodies in the same undo step
+--- @field convert? fun(instance: BlockInstance): BlockInstance[]|nil the blocks this one's words can be read as (typed tier text); nil when reading them gains nothing. Offered on the block's menu as "Turn into blocks"
 
 --- A list of blocks inside a block. A power roll has one per tier; a wrapper has one.
 --- @class BlockBody

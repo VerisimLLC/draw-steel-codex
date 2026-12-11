@@ -95,9 +95,15 @@ local function MoveTargets(model, hostDecl, uid, fits, current)
                     local list = (other.bodies or {})[body.id] or {}
                     local full = body.max ~= nil and #list >= body.max
                     if otherDecl ~= nil and Fits(body.fits) and list ~= current and not full and other.uid ~= nil then
+                        --the author's own name for the block ("Option: Fire"), so two of a kind can be told apart.
+                        local name = other.values ~= nil and other.values.name or nil
+                        local blockName = otherDecl.label
+                        if type(name) == "string" and trim(name) ~= "" then
+                            blockName = T("blockeditor.menu.named_block", { block = otherDecl.label, name = trim(name) })
+                        end
                         local label = body.label ~= nil
-                            and T("blockeditor.menu.move_part", { block = otherDecl.label, part = body.label })
-                            or T("blockeditor.menu.move_inside", { block = otherDecl.label })
+                            and T("blockeditor.menu.move_part", { block = blockName, part = body.label })
+                            or T("blockeditor.menu.move_inside", { block = blockName })
                         result[#result + 1] = { label = label, ref = { field = field, owner = other.uid, body = body.id }, kind = body.fits }
                     end
                     Walk(list, field)
@@ -108,6 +114,19 @@ local function MoveTargets(model, hostDecl, uid, fits, current)
     Walk(model.blocks, "blocks")
     for _, field in ipairs(model.lists or {}) do
         Walk(model[field], field)
+    end
+    --two places that still read the same (two unnamed Options) are numbered in page order.
+    local counts = {}
+    for _, target in ipairs(result) do
+        counts[target.label] = (counts[target.label] or 0) + 1
+    end
+    local seen = {}
+    for _, target in ipairs(result) do
+        if counts[target.label] > 1 then
+            local label = target.label
+            seen[label] = (seen[label] or 0) + 1
+            target.label = T("blockeditor.menu.numbered", { label = label, number = seen[label] })
+        end
     end
     return result
 end
@@ -266,6 +285,50 @@ local function OpenBlockMenu(element, uid, label)
                 end,
             })
             position = position + 1
+        end
+        --typed words the tier reader can turn into blocks ("5 damage; push 2").
+        if decl.convert ~= nil then
+            local ok, converted = pcall(decl.convert, instance)
+            if ok and converted ~= nil and #converted > 0 then
+                table.insert(entries, 1, {
+                    text = T("blockeditor.menu.convert"),
+                    click = function()
+                        Run(T("blockeditor.change.convert", { block = label }), function(changed)
+                            local _, foundList, foundIndex = BEState.FindInstance(changed, uid)
+                            if foundList == nil or foundIndex == nil then
+                                error("the block is gone")
+                            end
+                            table.remove(foundList, foundIndex)
+                            for offset, item in ipairs(converted) do
+                                table.insert(foundList, foundIndex + offset - 1, FreshCopy(item))
+                            end
+                        end)
+                    end,
+                })
+            end
+        end
+        --"Duplicate to" each of the same lists (full ones are already left out):
+        --a copy lands there and the block stays put.
+        if instance.block ~= advancedBlock and decl.split == nil then
+            for _, target in ipairs(MoveTargets(model, hostDecl, uid, moveFits, list)) do
+                entries[#entries + 1] = {
+                    text = T("blockeditor.menu.duplicate_to", { list = target.label }),
+                    group = "duplicateto",
+                    click = function()
+                        Run(T("blockeditor.change.duplicate", { block = label }), function(changed)
+                            local found = BEState.FindInstance(changed, uid)
+                            local copy = found ~= nil and Block.ConvertForKind(FreshCopy(found), target.kind) or nil
+                            if copy == nil then
+                                error("the block does not fit there")
+                            end
+                            local into = BEState.GetList(changed, target.ref)
+                            if not BEState.Insert(changed, target.ref, #(into or {}) + 1, copy) then
+                                error("the list to copy to is gone")
+                            end
+                        end)
+                    end,
+                }
+            end
         end
     end
 

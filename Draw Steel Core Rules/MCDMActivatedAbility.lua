@@ -2767,12 +2767,18 @@ function ActivatedAbility:Render(options, params)
 
     preDescription = string.trim(preDescription)
     description = string.trim(description)
+    --the author can relabel the effect paragraph ("Special:"); blank falls back to "Effect".
+    local effectLabel = string.trim(tostring(self:try_get("effectLabel", "Effect") or ""))
+    if effectLabel == "" then
+        effectLabel = "Effect"
+    end
+    local effectPrefix = "<b>" .. effectLabel .. ": </b>"
 
     local preDescriptionString
     if preDescription == "" then
         preDescriptionString = ""
     else
-        preDescriptionString = "<b>Effect: </b>" .. preDescription .. "\n"
+        preDescriptionString = effectPrefix .. preDescription .. "\n"
     end
 
     local descriptionString
@@ -2785,7 +2791,7 @@ function ActivatedAbility:Render(options, params)
         --A description that already opens with "Special:" is its own label, not an Effect.
         descriptionString = description
     else
-        descriptionString = "<b>Effect: </b>" .. description
+        descriptionString = effectPrefix .. description
     end
 
     if self:has_key("modifyDescriptions") then

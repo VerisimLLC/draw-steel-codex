@@ -259,6 +259,44 @@ function Block.WhoField()
 end
 
 ----------------------------------------------------------------------------
+-- The old ability editor's names for the behaviours a block reads, so the
+-- shelf search finds "Purge Ongoing Effects" as well as "End conditions".
+----------------------------------------------------------------------------
+
+--- @type table<string, string>|nil the old editor's name for each behaviour typeName
+local g_oldEditorNames = nil
+
+--- The old editor's names for the behaviours a block claims, in lower case.
+--- Built once, from the behaviour types the old editor lists.
+--- @param decl BlockDecl
+--- @return string[]
+function Block.OldEditorNames(decl)
+    if g_oldEditorNames == nil then
+        g_oldEditorNames = {}
+        for _, entry in ipairs(ActivatedAbility.Types or {}) do
+            if type(entry.createBehavior) == "function" and type(entry.text) == "string" then
+                local ok, behavior = pcall(entry.createBehavior)
+                local typeName = nil
+                if ok and behavior ~= nil then
+                    pcall(function() typeName = behavior.typeName end)
+                end
+                if type(typeName) == "string" and g_oldEditorNames[typeName] == nil then
+                    g_oldEditorNames[typeName] = string.lower(entry.text)
+                end
+            end
+        end
+    end
+    local result = {}
+    for _, typeName in ipairs(decl.claims or {}) do
+        local name = g_oldEditorNames[typeName]
+        if name ~= nil then
+            result[#result + 1] = name
+        end
+    end
+    return result
+end
+
+----------------------------------------------------------------------------
 -- Slot options read from data tables.
 ----------------------------------------------------------------------------
 

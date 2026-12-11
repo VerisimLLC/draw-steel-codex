@@ -180,7 +180,15 @@ local TARGETS = {
     { id = "creature", text = "creature" },
     { id = "enemy", text = "enemy" },
     { id = "ally", text = "ally" },
+    { id = "creatureorobject", text = "creature or object" },
+    { id = "object", text = "object" },
 }
+
+--a target choice's words by its id ("creature or object"), for the card.
+local TARGET_WORDS = {}
+for _, option in ipairs(TARGETS) do
+    TARGET_WORDS[option.id] = option.text
+end
 
 --- The header slots, shared by the rows and the card.
 local SLOTS = {
@@ -241,7 +249,27 @@ local SLOTS = {
             return result
         end,
     },
-    flavor = { kind = "text", default = "" },
+    flavor = { kind = "text", default = "", long = true },
+    --the bold word before the effect on the card: one of the book's labels, or the author's own.
+    effectLabel = {
+        kind = "choice",
+        default = "Effect",
+        options = {
+            { id = "Effect", text = "Effect" },
+            { id = "Special", text = "Special" },
+            { id = "Persistent", text = "Persistent" },
+            { id = "Trigger", text = "Trigger" },
+            { id = "Spend", text = "Spend" },
+        },
+        typed = {
+            text = "Other...",
+            start = "",
+            accept = function(text)
+                text = trim(string.gsub(tostring(text), ":%s*$", ""))
+                return text ~= "" and text or nil
+            end,
+        },
+    },
     distance = { kind = "choice", default = "self", options = DISTANCES },
     range = { kind = "formula", style = "formula", default = 1, options = {} },
     count = { kind = "formula", style = "formula", default = 1, options = {} },
@@ -297,6 +325,7 @@ local FIELDS = {
     --what does and doesn't work yet, shown with the card's automation level.
     automationNotes = PlainField("implementationDetails", ""),
     effect = PlainField("description", ""),
+    effectLabel = PlainField("effectLabel", "Effect"),
     --the card's own wording for distance and target, typed over on the card ("" uses the generated words).
     rangeText = PlainField("rangeTextOverride", ""),
     targetText = PlainField("targetTextOverride", ""),
@@ -399,11 +428,16 @@ local FIELDS = {
         end,
     },
     target = {
-        touches = { "targetAllegiance" },
+        --objects are saved the way the old editor saves them: objectTarget lets objects
+        --be targeted, and an allegiance of "none" leaves creatures out.
+        touches = { "targetAllegiance", "objectTarget" },
         read = function(record)
             local allegiance = Block.FieldValue(record, "targetAllegiance")
             if allegiance == "ally" or allegiance == "enemy" then
                 return allegiance
+            end
+            if Block.FieldValue(record, "objectTarget") == true then
+                return allegiance == "none" and "object" or "creatureorobject"
             end
             return "creature"
         end,
@@ -412,9 +446,15 @@ local FIELDS = {
                 return
             end
             local saved = Block.FieldValue(record, "targetAllegiance")
-            if value == "creature" then
+            local objects = value == "object" or value == "creatureorobject"
+            if objects or Block.FieldValue(record, "objectTarget") == true then
+                record.objectTarget = objects
+            end
+            if value == "object" then
+                record.targetAllegiance = "none"
+            elseif value == "creature" or value == "creatureorobject" then
                 --any creature: keep whatever "no side" form is saved (false, nil, ...).
-                if saved == "ally" or saved == "enemy" then
+                if saved == "ally" or saved == "enemy" or saved == "none" then
                     record.targetAllegiance = nil
                 end
             elseif saved ~= value then
@@ -547,7 +587,7 @@ local function Text(model, slotId)
 end
 
 local NUMBER_WORDS = { "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten" }
-local TARGET_PLURALS = { creature = "creatures", enemy = "enemies", ally = "allies" }
+local TARGET_PLURALS = { creature = "creatures", enemy = "enemies", ally = "allies", creatureorobject = "creatures or objects", object = "objects" }
 --the distances whose targets are everyone in an area ("Each enemy in the area").
 local AREA_DISTANCES = { burst = true, cube = true, line = true }
 
@@ -620,7 +660,8 @@ local function CardTarget(model, record)
         return saved
     end
     local values = model.values or {}
-    local target = tostring(values.target or "creature")
+    local targetId = tostring(values.target or "creature")
+    local target = TARGET_WORDS[targetId] or targetId
     if values.distance == "self" then
         return "Self"
     elseif AREA_DISTANCES[values.distance] then
@@ -629,10 +670,10 @@ local function CardTarget(model, record)
     local count = tonumber(values.count)
     if count == nil then
         --a formula count reads as written.
-        return string.format("%s %s", tostring(values.count), TARGET_PLURALS[target] or target)
+        return string.format("%s %s", tostring(values.count), TARGET_PLURALS[targetId] or target)
     end
     local word = NUMBER_WORDS[count] or tostring(count)
-    return string.format("%s %s", word, count == 1 and target or (TARGET_PLURALS[target] or target))
+    return string.format("%s %s", word, count == 1 and target or (TARGET_PLURALS[targetId] or target))
 end
 
 --- The first placed block of a kind in a list or anywhere inside it, or nil.
@@ -788,7 +829,8 @@ end
 --- "Effect:" on the first paragraph that has no label of its own.
 --- @param text string
 --- @return {label?: string, text: string}[]
-local function EffectParagraphs(text)
+--- @param effectLabel? string the label to give it ("Effect" when absent)
+local function EffectParagraphs(text, effectLabel)
     local result = {}
     for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
         line = trim(line)
@@ -807,7 +849,7 @@ local function EffectParagraphs(text)
         end
     end
     if result[1] ~= nil and result[1].label == nil then
-        result[1].label = "Effect:"
+        result[1].label = (effectLabel or "Effect") .. ":"
     end
     return result
 end
@@ -1263,7 +1305,7 @@ Block.RegisterBlock{
     slots = {
         name = { kind = "text", default = "", empty = "+ name" },
         cost = { kind = "choice", default = "0", options = EXTRA_COSTS },
-        rules = { kind = "text", default = "", empty = "+ card text" },
+        rules = { kind = "text", default = "", empty = "+ card text", long = true },
     },
     bodies = {
         { id = "targets", fits = "optiontargets", max = 1, label = "Targets", sublabel = "the ability's own when empty" },
@@ -2397,6 +2439,41 @@ local ACTION_WORDS = { "free triggered action", "triggered action", "free maneuv
 
 local COUNT_WORDS = { one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
 
+--Characters a PDF reader puts in copied text, and the plain text the reader below
+--expects in their place. Written as byte escapes: the codex source is ASCII only.
+local PDF_REPLACEMENTS = {
+    { "\239\172\128", "ff" }, { "\239\172\129", "fi" }, { "\239\172\130", "fl" },
+    { "\239\172\131", "ffi" }, { "\239\172\132", "ffl" },
+    { "\194\160", " " },          --no-break space
+    { "\226\128\137", " " },     --thin space
+    { "\226\128\175", " " },     --narrow no-break space
+    { "\194\173", "" },           --soft hyphen
+    { "\226\128\152", "'" }, { "\226\128\153", "'" },
+    { "\226\128\156", '"' }, { "\226\128\157", '"' },
+    { "\239\187\191", "" },      --byte order mark
+    { "\t", " " },
+}
+
+--- Text copied from a PDF, made plain: ligatures spelled out, odd spaces made
+--- spaces, curly quotes straight, words split by a hyphen at a line end joined,
+--- and the book's icon glyphs (private-use characters) at a line start dropped.
+--- @param text string
+--- @return string
+local function NormalizePastedText(text)
+    text = string.gsub(text, "\r\n?", "\n")
+    for _, pair in ipairs(PDF_REPLACEMENTS) do
+        text = string.gsub(text, pair[1], pair[2])
+    end
+    --"dam-\nage" is one word the page wrapped.
+    text = string.gsub(text, "(%l)%-\n%s*(%l)", "%1%2")
+    --private-use glyphs (U+E000 to U+F8FF) at the start of a line.
+    text = string.gsub(text, "\n[ ]*[\238][\128-\191][\128-\191][ ]*", "\n")
+    text = string.gsub(text, "\n[ ]*\239[\128-\163][\128-\191][ ]*", "\n")
+    text = string.gsub(text, "^[ ]*[\238][\128-\191][\128-\191][ ]*", "")
+    text = string.gsub(text, "^[ ]*\239[\128-\163][\128-\191][ ]*", "")
+    return text
+end
+
 --- Reads an ability's text (as printed in a book or statblock) into the model:
 --- the name and cost, flavor, keywords and action, distance and target, a power
 --- roll and its tiers, and the effect paragraphs for the card.
@@ -2405,7 +2482,8 @@ local COUNT_WORDS = { one = 1, two = 2, three = 3, four = 4, five = 5, six = 6 }
 --- @return string what was read, for the author
 local function PasteAbility(model, text)
     local lines = {}
-    for line in string.gmatch((text or "") .. "\n", "([^\n]*)\n") do
+    text = NormalizePastedText(text or "")
+    for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
         line = trim(string.gsub(line, "\r", ""))
         if line ~= "" then
             lines[#lines + 1] = line
@@ -2488,10 +2566,19 @@ local function PasteAbility(model, text)
         end
         if found then
             local count = string.match(lower, "(%a+) %a+s?%s*$")
+            if count == nil or COUNT_WORDS[count] == nil then
+                --"One creature or object": the count is before the first of the two.
+                count = string.match(lower, "(%a+) %a+s? or objects?%s*$")
+            end
             if count ~= nil and COUNT_WORDS[count] ~= nil then
                 values.count = COUNT_WORDS[count]
             end
-            if string.find(lower, "enem") ~= nil then
+            local object = string.find(lower, "object") ~= nil
+            if object and string.find(lower, "creature") ~= nil then
+                values.target = "creatureorobject"
+            elseif object then
+                values.target = "object"
+            elseif string.find(lower, "enem") ~= nil then
                 values.target = "enemy"
             elseif string.find(lower, "all[yi]") ~= nil then
                 values.target = "ally"
@@ -2508,6 +2595,8 @@ local function PasteAbility(model, text)
     local tiers = {}
     local paragraphs = {}
     local current = nil
+    --the tier the last line went to, so a tier the page wrapped onto two lines stays whole.
+    local lastTier = nil
     for i = index, #lines do
         local line = lines[i]
         local added = string.match(line, "^[Pp]ower [Rr]oll%s*%+%s*(.-)%s*:?$")
@@ -2525,13 +2614,21 @@ local function PasteAbility(model, text)
             end
         end
         local label, rest = string.match(line, "^(%u[%a ]-):%s*(.*)$")
+        --a wrapped tier goes on in lower case, or after a tier that broke off at a ";" or ",".
+        local continuesTier = lastTier ~= nil and tiers[lastTier] ~= nil and tierIndex == nil and added == nil
+            and (label == nil or #label > 24) and (string.find(line, "^%l") ~= nil or string.find(tiers[lastTier], "[;,%-]$") ~= nil)
         if added ~= nil then
             rollAdded = added
             current = nil
+            lastTier = nil
         elseif tierIndex ~= nil and rollAdded ~= nil then
             tiers[tierIndex] = tierText
             current = nil
+            lastTier = tierIndex
+        elseif continuesTier and lastTier ~= nil then
+            tiers[lastTier] = tiers[lastTier] .. " " .. line
         elseif label ~= nil and #label <= 24 then
+            lastTier = nil
             --"Effect:" is the card's first paragraph without a label; others keep theirs in bold.
             current = { label = string.lower(label) ~= "effect" and label or nil, text = rest }
             paragraphs[#paragraphs + 1] = current
@@ -2539,6 +2636,7 @@ local function PasteAbility(model, text)
             --a line wrapped by the book continues its paragraph.
             current.text = current.text .. " " .. line
         else
+            lastTier = nil
             current = { text = line }
             paragraphs[#paragraphs + 1] = current
         end
@@ -2576,6 +2674,7 @@ local function CardLines(saved)
     local name = tostring(Block.FieldValue(saved, "name") or "")
     local flavor = tostring(Block.FieldValue(saved, "flavor") or "")
     local description = trim(tostring(Block.FieldValue(saved, "description") or ""))
+    local effectLabel = tostring(Block.FieldValue(saved, "effectLabel") or "Effect")
     local keywords = {}
     for keyword, on in pairs(Block.FieldValue(saved, "keywords") or {}) do
         if on then
@@ -2709,7 +2808,7 @@ local function CardLines(saved)
         what = "effect text",
         empty = "+ effect text",
         multiline = true,
-        match = description ~= "" and { "<b>Effect: </b>" .. description, description } or nil,
+        match = description ~= "" and { "<b>" .. effectLabel .. ": </b>" .. description, description } or nil,
     }
     return lines
 end
@@ -2760,6 +2859,7 @@ local ABILITY_HOST = {
                     when = function(values) return values.resource == nil or values.resource == "none" end,
                 },
                 { id = "keywords", sentence = { "has the keywords ", { slot = "keywords" } }, slots = SLOTS },
+                { id = "effectLabel", sentence = { "and its card text is headed ", { slot = "effectLabel" } }, slots = SLOTS },
                 {
                     id = "nolimit",
                     sentence = { "and has ", { slot = "limit" } },
@@ -2779,7 +2879,19 @@ local ABILITY_HOST = {
             title = "Who it targets",
             rows = {
                 { id = "distance", sentence = { "Distance: ", { slot = "distance" }, " ", { slot = "range" } }, slots = SLOTS },
-                { id = "target", sentence = { "Target: ", { slot = "count" }, " ", { slot = "target" } }, slots = SLOTS },
+                --an area hits everyone in it who qualifies, so it has no count to set.
+                {
+                    id = "target",
+                    sentence = { "Target: ", { slot = "count" }, " ", { slot = "target" } },
+                    slots = SLOTS,
+                    when = function(values) return not AREA_DISTANCES[values.distance] end,
+                },
+                {
+                    id = "targetArea",
+                    sentence = { "Target: each ", { slot = "target" }, " in the area" },
+                    slots = SLOTS,
+                    when = function(values) return AREA_DISTANCES[values.distance] == true end,
+                },
                 {
                     id = "targetsAre",
                     sentence = { "Targets are ", { slot = "targetsAre" } },
@@ -2924,7 +3036,7 @@ local ABILITY_HOST = {
             end
         end
         if effect ~= "" then
-            card.paragraphs = EffectParagraphs(effect)
+            card.paragraphs = EffectParagraphs(effect, tostring((model.values or {}).effectLabel or "Effect"))
         end
         return card
     end,

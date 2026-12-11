@@ -83,7 +83,8 @@ local function BlockRow(decl)
     }
     return gui.Panel{
         classes = {"beShelfRow", BEStyles.GroupClass(decl.group)},
-        data = { block = decl.id, name = string.lower(decl.label) },
+        --the old ability editor's names find it too ("purge ongoing effects").
+        data = { block = decl.id, name = string.lower(decl.label) .. " " .. table.concat(Block.OldEditorNames(decl), " ") },
         children = children,
         draggable = true,
         --the row stays put; the ghost made in BeginDrag is what moves.
@@ -208,7 +209,7 @@ local function CategoryShelf(host)
                 for _, decl in ipairs(category.decls) do
                     if string.find(string.lower(decl.label), query, 1, true) ~= nil then
                         named[#named + 1] = decl
-                    elseif string.find(string.lower((decl.desc or "") .. " " .. (decl.search or "")), query, 1, true) ~= nil then
+                    elseif string.find(string.lower((decl.desc or "") .. " " .. (decl.search or "") .. " " .. table.concat(Block.OldEditorNames(decl), " ")), query, 1, true) ~= nil then
                         described[#described + 1] = decl
                     end
                 end

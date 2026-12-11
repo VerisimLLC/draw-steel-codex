@@ -114,7 +114,8 @@ local CHAR_WIDTH = 9
 --- @param value any the current value
 --- @param commit fun(value: any, source: Panel): boolean|nil source is the box, still inside the editor; return false when the text was not taken
 --- @param start? string what the box starts with, when not the value itself (kept even if not retyped)
-local function EditInPlace(word, value, commit, start)
+--- @param longText? boolean card text: always a wide box that wraps, even while the text is short or empty
+local function EditInPlace(word, value, commit, start, longText)
     local row = word.parent
     local slotId = word.data ~= nil and word.data.slot or nil
     if row == nil or slotId == nil then
@@ -181,16 +182,17 @@ local function EditInPlace(word, value, commit, start)
         oneLine = oneLine and child.positionInScreenSpace.y == hidden[1].positionInScreenSpace.y
         wordsWidth = wordsWidth + child.renderedWidth
     end
-    local long = #shown > LONG_TEXT and not oneLine
+    local long = longText == true or (#shown > LONG_TEXT and not oneLine)
     local width = long and "100%" or math.max(60, (#shown + 3) * CHAR_WIDTH)
-    if oneLine and wordsWidth > 0 and start == nil then
+    if oneLine and wordsWidth > 0 and start == nil and not long then
         width = math.max(60, wordsWidth + 12)
     end
     input = gui.Input{
         classes = {"beWordInput", formula and "beWordInputFormula" or nil},
         width = width,
         height = "auto",
-        minHeight = 24,
+        --card text gets room for a few lines up front, so it does not start as a sliver.
+        minHeight = longText == true and 64 or 24,
         lmargin = first > 1 and BEStyles.SIZES.WORD_GAP or 0,
         text = shown,
         selectAllOnFocus = true,
@@ -854,6 +856,17 @@ local function FormulaFoot(word, value, use)
                 local open = body:HasClass("collapsed")
                 body:SetClass("collapsed", not open)
                 element.text = (open and "- " or "+ ") .. T("blockeditor.formula.instead")
+                --the picker keeps its height: the list folds away while the formula box is
+                --open, so a picker that opened upward does not grow off the top of the window.
+                local picker = element.parent ~= nil and element.parent.parent or nil
+                for _, child in ipairs(picker ~= nil and picker.children or {}) do
+                    if child:HasClass("bePickList") then
+                        child:SetClass("collapsed", open)
+                    end
+                end
+                if open and input.valid then
+                    input.hasInputFocus = true
+                end
             end,
         },
         body,
@@ -977,6 +990,27 @@ local function Replaced(ast, path, replacement)
     replacement.parens = replacement.parens or (old ~= nil and old.parens or nil)
     parent[path[#path]] = replacement
     return copy
+end
+
+--- A copy of a formula tree with the part at path taken out: its "and" / "or"
+--- keeps the other side, and a "not" around it goes with it.
+--- @param ast BlockFormulaNode
+--- @param path string[]
+--- @return BlockFormulaNode|nil nil when nothing is left (the whole requirement was taken out)
+local function Removed(ast, path)
+    if #path == 0 then
+        return nil
+    end
+    local parentPath = { table.unpack(path, 1, #path - 1) }
+    local parent = NodeAt(ast, parentPath)
+    if parent == nil then
+        return ast
+    end
+    if parent.kind == "and" or parent.kind == "or" then
+        local keep = path[#path] == "left" and parent.right or parent.left
+        return Replaced(ast, parentPath, DeepCopy(keep))
+    end
+    return Removed(ast, parentPath)
 end
 
 --- The pieces an amount formula shows as on the block: each number, stat and
@@ -1207,7 +1241,8 @@ end
 --- @param typeInstead fun() types the part over in place
 --- @param who? string the slot's "Who:" line
 --- @param scope? BlockTestScope what the formula's names mean
-local function OpenTestPicker(word, current, put, typeInstead, who, scope)
+--- @param remove? fun() takes this part out; offered first when given
+local function OpenTestPicker(word, current, put, typeInstead, who, scope, remove)
     --- @type Panel
     local list
     --each test is drawn as a block of the tests group, its example under its name.
@@ -1225,6 +1260,9 @@ local function OpenTestPicker(word, current, put, typeInstead, who, scope)
             { T("blockeditor.test.any"), function() put({ kind = "or", left = current ~= nil and DeepCopy(current) or DefaultTest(scope), right = DefaultTest(scope) }) end },
             { T("blockeditor.test.not"), function() put({ kind = "not", operand = current ~= nil and DeepCopy(current) or DefaultTest(scope) }) end },
         }
+        if remove ~= nil and query == "" then
+            rows[#rows + 1] = Row(T("blockeditor.test.remove"), nil, remove)
+        end
         local combineShown = query == "" or string.find("combine all any not and or both either", query, 1, true) ~= nil
         if combineShown then
             rows[#rows + 1] = gui.Label{ classes = {"beTestGroup"}, text = T("blockeditor.test.combine"), interactable = false }
@@ -1333,7 +1371,9 @@ end
 --- @param ast BlockFormulaNode
 --- @param commit fun(node: BlockFormulaNode, source?: Panel)
 --- @param scope? BlockTestScope
-local function EditTestSlot(word, piece, ast, commit, scope)
+--- @param change fun() opens the test picker to swap this requirement for another
+--- @param remove fun() takes this requirement out
+local function EditTestSlot(word, piece, ast, commit, scope, change, remove)
     local test = piece.test --[[@as BlockTest]]
     local slot = (test.slots or {})[piece.slotId] or { kind = "text" }
     --- @return boolean taken false when the test could not take the value
@@ -1358,6 +1398,15 @@ local function EditTestSlot(word, piece, ast, commit, scope)
                 end
             end }
         end
+        --the value is not the only thing to change: the whole requirement can be swapped or taken out.
+        entries[#entries + 1] = { text = T("blockeditor.test.change"), group = "requirement", click = function()
+            word.popup = nil
+            change()
+        end }
+        entries[#entries + 1] = { text = T("blockeditor.test.remove"), group = "requirement", click = function()
+            word.popup = nil
+            remove()
+        end }
         BESlots.Menu(word, BESlots.MenuEntries(entries))
         return
     end
@@ -1546,15 +1595,23 @@ local function AddTestPieces(children, context)
     if testAst == nil or testPieces == nil then
         return false
     end
-    --- @param node BlockFormulaNode the whole new formula
+    --- @param node BlockFormulaNode|nil the whole new formula; nil clears the requirement
     --- @param source Panel
     local function CommitNode(node, source)
-        context.commit(Block.PrintFormula(node), source)
+        context.commit(node ~= nil and Block.PrintFormula(node) or "", source)
+    end
+    --- Takes one part out (the whole requirement, when it is the only part).
+    local function RemovePart(path, source)
+        CommitNode(Removed(testAst, path), source)
     end
     --- Types one part over in place; a part that does not parse is not
-    --- saved, and the words go back as they were.
+    --- saved, and the words go back as they were. Typing it empty takes it out.
     local function TypePart(element, path, text)
         EditInPlace(element, text, function(typed, source)
+            if trim(tostring(typed)) == "" then
+                RemovePart(path, source)
+                return true
+            end
             local parsed = Block.ParseFormula(tostring(typed))
             if parsed == nil then
                 dmhub.Log(T("blockeditor.test.bad_formula", { text = tostring(typed) }))
@@ -1577,20 +1634,51 @@ local function AddTestPieces(children, context)
             lmargin = (#children > 0 and (i > 1 or context.gap)) and BEStyles.SIZES.WORD_GAP or 0,
             pieceId = context.slotId .. "#" .. i,
             press = function(element)
-                if piece.edit == "test" then
-                    local current = NodeAt(testAst, piece.path)
+                local current = NodeAt(testAst, piece.path)
+                --the test picker for this part: swap it, take it out, or type it as a formula.
+                local function Change()
                     OpenTestPicker(element, current, function(node)
                         CommitNode(Replaced(testAst, piece.path, node), element)
                     end, function()
                         TypePart(element, piece.path, current ~= nil and Block.PrintFormula(current) or "")
-                    end, slot.who, scope)
-                elseif piece.edit == "slot" then
-                    EditTestSlot(element, piece, testAst, function(node, source) CommitNode(node, source or element) end, scope)
+                    end, slot.who, scope, function()
+                        RemovePart(piece.path, element)
+                    end)
+                end
+                if piece.edit == "slot" then
+                    EditTestSlot(element, piece, testAst, function(node, source) CommitNode(node, source or element) end, scope, Change, function()
+                        RemovePart(piece.path, element)
+                    end)
                 elseif piece.edit == "join" then
                     OpenJoinMenu(element, testAst, piece.path, function(node) CommitNode(node, element) end)
                 else
-                    TypePart(element, piece.path, piece.text)
+                    --a test's own words, or a typed part no test reads: both open the picker,
+                    --so a typed formula can go back to picked requirements.
+                    Change()
                 end
+            end,
+        }
+    end
+    --"+ add" after an "all of" / "any of" list adds one more requirement to it.
+    if testAst.kind == "and" or testAst.kind == "or" then
+        children[#children + 1] = PieceWord{
+            classes = {"beWord", "beWordEmpty"},
+            text = T("blockeditor.test.add"),
+            lmargin = BEStyles.SIZES.WORD_GAP,
+            pieceId = context.slotId .. "#add",
+            press = function(element)
+                OpenTestPicker(element, nil, function(node)
+                    CommitNode({ kind = testAst.kind, left = DeepCopy(testAst), right = node }, element)
+                end, function()
+                    EditInPlace(element, "", function(typed, source)
+                        local parsed = Block.ParseFormula(tostring(typed))
+                        if parsed == nil then
+                            return false
+                        end
+                        CommitNode({ kind = testAst.kind, left = DeepCopy(testAst), right = parsed }, source)
+                        return true
+                    end)
+                end, slot.who, scope)
             end,
         }
     end
@@ -1626,6 +1714,25 @@ local function AddAmountPieces(children, context)
     return true
 end
 
+--- Whether a choice slot that also takes a typed value ("Number...") holds a
+--- typed number rather than one of its listed options.
+--- @param slot BlockSlot
+--- @param value any
+--- @param values? table the row's other values
+--- @param empty boolean the slot reads as nothing
+--- @return boolean
+local function HoldsTypedNumber(slot, value, values, empty)
+    if slot.typed == nil or empty or tonumber(tostring(value)) == nil then
+        return false
+    end
+    for _, option in ipairs(Block.SlotOptions(slot, value, values)) do
+        if tostring(option.id) == tostring(value) then
+            return false
+        end
+    end
+    return true
+end
+
 --- What pressing one of a slot's own words opens: a box to type in, a picker
 --- of kinds of amount, a test picker, or the slot's options.
 --- @param element Panel the pressed word
@@ -1641,6 +1748,13 @@ local function PressSlotWord(element, context)
             OpenTestPicker(element, nil, function(node) Done(Block.PrintFormula(node), element) end, function()
                 EditInPlace(element, "", Done)
             end, slot.who, context.scope)
+        elseif Block.ParseFormula(tostring(value)) == nil then
+            --a formula that does not read can be typed over, swapped for a picked requirement, or cleared.
+            OpenTestPicker(element, nil, function(node) Done(Block.PrintFormula(node), element) end, function()
+                EditInPlace(element, value, Done)
+            end, slot.who, context.scope, function()
+                Done("", element)
+            end)
         else
             EditInPlace(element, value, Done)
         end
@@ -1653,8 +1767,20 @@ local function PressSlotWord(element, context)
     local filledKinds = slot.kinds ~= nil and not empty
     local typed = slot.kind == "text" or slot.kind == "number" or loneNumber or filledKinds
         or (slot.kind == "formula" and not slot.amount and slot.kinds == nil and #Block.SlotOptions(slot) == 0)
+    --a choice that already holds a typed number (potency's "Number...") is typed
+    --over straight away; its menu moves to the small "fx" beside it.
+    local typedValue = HoldsTypedNumber(slot, value, context.values, empty)
     if typed then
-        EditInPlace(element, empty and "" or value, Done)
+        EditInPlace(element, empty and "" or value, Done, nil, slot.long)
+    elseif typedValue then
+        local accept = slot.typed.accept
+        EditInPlace(element, value, function(text, source)
+            local accepted = accept(tostring(text))
+            if accepted == nil then
+                return false
+            end
+            return Done(accepted, source)
+        end)
     elseif slot.amount or slot.kinds ~= nil then
         OpenAmountPicker(element, slot, value, Done)
     elseif slot.search then
@@ -1776,6 +1902,27 @@ local function AddSlotWords(children, args)
             end,
             press = function(element)
                 OpenAmountPicker(element, slot, value, function(newValue, source) context.commit(newValue, source or element) end)
+            end,
+        }
+    elseif HoldsTypedNumber(slot, value, args.values, empty) then
+        --a typed number is typed over, so the slot's own choices open from the "fx".
+        children[#children + 1] = gui.Label{
+            classes = {"beWord", "beWordFx"},
+            text = "<i>fx</i>",
+            lmargin = 2,
+            hpad = 3,
+            data = { slot = slotId },
+            hover = function(element)
+                LightSlot(element.parent, slotId, element)
+            end,
+            dehover = function(element)
+                UnlightSlot(element)
+            end,
+            linger = function(element)
+                BlockEditor.Tooltip(T("blockeditor.choice.fx_tooltip"))(element)
+            end,
+            press = function(element)
+                OpenPicker(element, slot, value, function(newValue, source) context.commit(newValue, source or element) end, args.values)
             end,
         }
     end

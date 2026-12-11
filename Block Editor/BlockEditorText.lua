@@ -133,10 +133,19 @@ text("blockeditor.menu.move_to", [[Move to {list}]])
 text("blockeditor.menu.move_inside", [[inside {block}]])
 text("blockeditor.menu.move_part", [[{block}: {part}]])
 text("blockeditor.menu.duplicate", [[Duplicate]])
+--typed tier words the reader understands become real blocks; words it can't read stay as text.
+text("blockeditor.menu.convert", [[Turn into blocks]])
+--"Duplicate to" a list elsewhere: a copy goes there and the block stays where it is.
+text("blockeditor.menu.duplicate_to", [[Duplicate to {list}]])
+--a block with its author's name, so two of a kind read apart: Option "Fire".
+text("blockeditor.menu.named_block", [[{block} "{name}"]])
+--two places that read the same, numbered in page order: Option (2).
+text("blockeditor.menu.numbered", [[{label} ({number})]])
 text("blockeditor.advanced_button", [[Edit in the Advanced editor]])
 text("blockeditor.menu.wrap", [[Wrap in {block}]])
 text("blockeditor.menu.unwrap", [[Unwrap (keep the blocks inside)]])
 text("blockeditor.change.duplicate", [[Duplicate {block}]])
+text("blockeditor.change.convert", [[Turn {block} into blocks]])
 text("blockeditor.change.wrap", [[Wrap in {block}]])
 text("blockeditor.change.unwrap", [[Unwrap {block}]])
 --Menu entries on a word that opens a box to type in.
@@ -185,8 +194,13 @@ text("blockeditor.test.switch_or", [[Change to "or": any can be true]])
 text("blockeditor.test.drop_second", [[Take out the part after]])
 text("blockeditor.test.drop_first", [[Take out the part before]])
 text("blockeditor.test.drop_not", [[Take away "not"]])
+text("blockeditor.test.change", [[Change requirement...]])
+text("blockeditor.test.remove", [[Remove this requirement]])
+--after an "all of" / "any of" list of requirements: adds one more.
+text("blockeditor.test.add", [[+ add]])
 text("blockeditor.test.bad_formula", [[Block Editor: "{text}" is not a formula the game can read; the requirement was not changed.]])
 text("blockeditor.amount.fx_tooltip", [[Change what this amount is based on: a stat, more as you level, a requirement, a dice roll...]])
+text("blockeditor.choice.fx_tooltip", [[Pick one of the listed choices instead of a number.]])
 text("blockeditor.amount.now", [[<b>Now:</b> {value}]])
 --The amount picker's search box, when the game system gives no examples of its own.
 text("blockeditor.amount.search", [[What should it be based on? e.g. level]])

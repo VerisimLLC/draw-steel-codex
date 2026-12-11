@@ -2849,7 +2849,15 @@ function ActivatedAbilityPurgeEffectsBehavior:EditorItems(parentPanel)
 	return result
 end
 
---Block Editor block (DMHub Utils/BlockBehaviors.lua); which effects, stacks and prompts are kept as saved.
+--Which condition or ongoing effect the block ends: the menu follows the mode. "" is
+--any (every condition, or every effect the mode reaches).
+local g_endConditionOptions = Block.TableOptions(CharacterCondition.tableName, { id = "", text = "any condition" })
+local g_endEffectOptions = Block.TableOptions("characterOngoingEffects", { id = "", text = "choose an effect" }, {
+    { name = "Status effects", test = function(row) return rawget(row, "statusEffect") == true end },
+    { name = "Other effects" },
+})
+
+--Block Editor block (DMHub Utils/BlockBehaviors.lua); stacks and prompts are kept as saved.
 Block.RegisterBehaviorBlock{
     id = "ability.endeffects",
     family = "step",
@@ -2857,7 +2865,7 @@ Block.RegisterBehaviorBlock{
     label = "End conditions or effects",
     desc = "Remove conditions, effects, or both. To end one named ongoing effect, use End one ongoing effect.",
     search = "remove purge cleanse cure lose",
-    sentence = { "End ", { slot = "purgeType" }, " (", { slot = "mode" }, ") on ", { slot = "who" } },
+    sentence = { "End ", { slot = "purgeType" }, " (", { slot = "mode" }, ": ", { slot = "which" }, ") on ", { slot = "who" } },
     slots = {
         purgeType = {
             kind = "choice",
@@ -2878,14 +2886,61 @@ Block.RegisterBehaviorBlock{
                 effect = "a specific effect",
             }),
         },
+        which = {
+            kind = "choice",
+            default = "",
+            search = true,
+            options = function(value, values)
+                local mode = values ~= nil and values.mode or "conditions"
+                if mode == "effect" then
+                    return g_endEffectOptions()
+                elseif mode == "conditions" then
+                    return g_endConditionOptions()
+                end
+                --conditions and effects together are picked by how long they last, not by name.
+                return { { id = "", text = "any" } }
+            end,
+        },
         who = Block.WhoSlot(),
     },
     fits = { "step" },
     order = 90,
     claims = { "ActivatedAbilityPurgeEffectsBehavior" },
+    --a different mode lists different things, so the pick starts over.
+    changed = function(instance, slotId)
+        if slotId == "mode" then
+            instance.values.which = ""
+        end
+    end,
     fields = {
         purgeType = { field = "purgeType", default = "all" },
         mode = { field = "mode", default = "conditions" },
+        which = {
+            read = function(behavior)
+                local mode = Block.FieldValue(behavior, "mode") or "conditions"
+                if mode == "effect" then
+                    local effect = Block.FieldValue(behavior, "ongoingEffect")
+                    return (effect == nil or effect == "none") and "" or effect
+                end
+                local conditions = rawget(behavior, "conditions") or {}
+                return conditions[1] or ""
+            end,
+            --the ids say which list a pick came from, so this does not depend on the
+            --mode being written first.
+            write = function(behavior, value)
+                --- @cast behavior ActivatedAbilityPurgeEffectsBehavior
+                if value == nil or value == "" then
+                    behavior.conditions = {}
+                    if Block.FieldValue(behavior, "mode") == "effect" then
+                        behavior.ongoingEffect = "none"
+                    end
+                elseif (dmhub.GetTable(CharacterCondition.tableName) or {})[value] ~= nil then
+                    behavior.conditions = { value }
+                else
+                    behavior.ongoingEffect = value
+                end
+            end,
+        },
         who = Block.WhoField(),
     },
 }

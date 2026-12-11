@@ -2957,6 +2957,40 @@ function GameHud.CreateEmbeddedRollDialog()
         })
         chosenTargetPanel:SetClass("collapsed", true)
 
+        --Bleeding icon, top left like the "!" card's: spending this triggered action would bleed.
+        local bleedingBadge = gui.Panel {
+            classes = { "collapsed" },
+            floating = true,
+            width = 18,
+            height = 18,
+            halign = "left",
+            valign = "top",
+            hmargin = 2,
+            vmargin = 2,
+            bgimage = ActiveTrigger.BleedingIconId() or "panels/square.png",
+            bgcolor = "white",
+            data = { text = nil, tok = nil, costsTriggeredAction = false },
+            refreshBleeding = function(element, tok, costsTriggeredAction)
+                element.data.tok = tok
+                element.data.costsTriggeredAction = costsTriggeredAction
+                local text = nil
+                if costsTriggeredAction and tok ~= nil and tok.valid then
+                    text = ActiveTrigger.BleedingWarningText(tok.properties)
+                end
+                local iconid = ActiveTrigger.BleedingIconId()
+                element.data.text = text
+                element:SetClass("collapsed", text == nil or iconid == nil)
+                if text ~= nil and iconid ~= nil then
+                    element.bgimage = iconid
+                end
+            end,
+            hover = function(element)
+                if element.data.text ~= nil then
+                    gui.Tooltip(element.data.text)(element)
+                end
+            end,
+        }
+
         --The row a click on a shared tile acts on: the one already activated,
         --else the target the dialog is showing, else the first candidate.
         local GroupRowToActivate = function()
@@ -3141,6 +3175,12 @@ function GameHud.CreateEmbeddedRollDialog()
             bgimage = true,
             flow = "vertical",
 
+            --Re-checks Bleeding mid-roll; the badge can't, as a collapsed panel gets no think.
+            thinkTime = 0.5,
+            think = function(element)
+                bleedingBadge:FireEvent("refreshBleeding", bleedingBadge.data.tok, bleedingBadge.data.costsTriggeredAction)
+            end,
+
             hover = function(element)
                 if not resultPanel:HasClass("finishedRolling") then
                     gui.Tooltip(NotReadyTooltipText())(element)
@@ -3178,6 +3218,9 @@ function GameHud.CreateEmbeddedRollDialog()
                 element:SetClass("afterroll", info.modifier:try_get("forceReroll", false))
 
                 local tok = dmhub.GetTokenById(info.charid)
+
+                --only a "trigger" type spends the triggered action; free and passive ones don't.
+                bleedingBadge:FireEvent("refreshBleeding", tok, info.modifier.type == "trigger")
 
                 --selftrigger = this client activates the trigger with a click;
                 --othertrigger = a click pings whoever answers for that token.
@@ -3325,6 +3368,7 @@ function GameHud.CreateEmbeddedRollDialog()
             end,
             tokenPanel,
             chosenTargetPanel,
+            bleedingBadge,
             label,
             augmentationsPanel,
         }

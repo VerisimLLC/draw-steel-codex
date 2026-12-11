@@ -334,6 +334,15 @@ local function TriggerStrikeGrant(triggerInfo, creature)
     return freestrike, signature
 end
 
+--- True if accepting this prompt makes a strike; a strike bleeds even from a free trigger.
+--- @param triggerInfo ActiveTrigger
+--- @param creature creature|nil the creature the prompt belongs to
+--- @return boolean
+function ActiveTrigger.GrantsStrike(triggerInfo, creature)
+    local freestrike, signature = TriggerStrikeGrant(triggerInfo, creature)
+    return freestrike or signature
+end
+
 --Trigger shift warning: does accepting this prompt make its owner shift?
 --Structural only (no rules-text matching), so a trigger that shifts only in
 --prose is missed. That is accepted: the warning is display only.

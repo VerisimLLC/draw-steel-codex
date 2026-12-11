@@ -4801,7 +4801,8 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 					end
 					gamehud:ModalDialog{
 						title = "Add this ability?",
-						width = 560,
+						--three large buttons with their margins need about 575px inside the frame.
+						width = 640,
 						height = 240,
 						flow = "vertical",
 						buttonsHalign = "center",
@@ -4818,8 +4819,8 @@ function ActivatedAbility:ShowEditActivatedAbilityDialog(options)
 						},
 						children = {
 							gui.Label{
-								--fixed width: the dialog body sizes to its content.
-								width = 500,
+								--fixed width: the dialog body sizes to its content. Fits inside the 640 frame.
+								width = 560,
 								height = "auto",
 								halign = "center",
 								valign = "center",

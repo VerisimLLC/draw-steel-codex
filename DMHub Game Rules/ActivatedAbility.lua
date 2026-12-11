@@ -223,6 +223,8 @@ ActivatedAbilityModifiersBehavior = RegisterGameType("ActivatedAbilityModifiersB
 ActivatedAbilityApplyMomentaryEffectBehavior = RegisterGameType("ActivatedAbilityApplyMomentaryEffectBehavior", "ActivatedAbilityBehavior")
 
 ActivatedAbility.description = ""
+--the bold word before the description on the card ("Effect:", "Special:"), without the colon.
+ActivatedAbility.effectLabel = "Effect"
 ActivatedAbility.hasCustomIcon = false
 
 ActivatedAbility.flavor = ""

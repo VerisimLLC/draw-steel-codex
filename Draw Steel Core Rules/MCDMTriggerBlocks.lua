@@ -1325,14 +1325,20 @@ local SLOTS = {
     askFirst = {
         kind = "choice",
         default = "auto",
+        --the two per-machine settings are rare and read as clutter next to
+        --"happens automatically", so they show only on a trigger that already uses one.
         options = function(value)
-            return WithCurrent({
+            local options = {
                 { id = "ask", text = "asks the player first" },
                 { id = "auto", text = "happens automatically" },
-                { id = "local", text = "happens automatically, on this machine only" },
-                { id = "prompt_remote", text = "asks a player on another machine first, and happens automatically here" },
                 { id = "game:heroicresourcetriggers", text = "follows the Automated Heroic Resource Gains setting" },
-            }, value)
+            }
+            if value == "local" then
+                options[#options + 1] = { id = "local", text = "happens automatically, on this machine only" }
+            elseif value == "prompt_remote" then
+                options[#options + 1] = { id = "prompt_remote", text = "asks a player on another machine first, and happens automatically here" }
+            end
+            return WithCurrent(options, value)
         end,
     },
     affects = {
@@ -1955,6 +1961,27 @@ local function AllyTest()
     }
 end
 
+--- "The attacker is an enemy", one per creature the event names besides the
+--- triggering creature: not Friends(Self, Attacker). Only offered in the picker;
+--- once made, AllyTest reads it back as "the attacker is not your ally".
+--- @param role BlockTestRole
+--- @return BlockTest
+local function EnemyTest(role)
+    return {
+        id = "trigger.enemy." .. role.id,
+        label = string.upper_first(role.name) .. " is an enemy",
+        search = "enemy hostile foe opponent not ally",
+        make = function()
+            local notFriends = { kind = "not", operand = { kind = "call", path = { "Friends" }, args = { { kind = "id", path = { "Self" } }, { kind = "id", path = { role.write } } } } }
+            --damage with no attacker (a fall) has no side, so it must not count as an enemy's.
+            if role.id == "attacker" then
+                return { kind = "and", left = { kind = "id", path = { "HasAttacker" } }, right = notFriends }
+            end
+            return notFriends
+        end,
+    }
+end
+
 --- "the attacker's distance from you is at most 1": Distance(Attacker),
 --- Attacker.Distance(Self) or Self.Distance(Attacker), compared.
 --- @return BlockTest
@@ -2193,6 +2220,11 @@ local function TaScope(event)
     tests[#tests + 1] = IsYouTest()
     tests[#tests + 1] = DistanceTest()
     tests[#tests + 1] = AllyTest()
+    for _, role in ipairs(roles) do
+        if role.id ~= "you" and role.id ~= "subject" and not role.ability then
+            tests[#tests + 1] = EnemyTest(role)
+        end
+    end
     return { id = "trigger", roles = roles, tests = tests, testsTitle = "About this event",
         testsHelp = "What the event that set it off gives: the creatures in it, and its values.",
         --the usual tests are about the triggering creature here, so their labels say so.

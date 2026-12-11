@@ -388,6 +388,8 @@ local function CastBegan(ability, casterToken, targets, options)
             cause = symbols ~= nil and symbols.causecastid or nil,
             ability = {
                 name = ability.name,
+                --why it fired, in the author's words; the log shows it after the name.
+                reason = History.NonBlank(ability:try_get("logReason")),
                 free = ability:ActionResource() == CharacterResource.freeTriggeredActionResourceId or nil,
             },
             when = RollTiming(symbols ~= nil and symbols.causecastid or nil),

@@ -16,6 +16,7 @@ local mod = dmhub.GetModLoading()
 --- @field whenActive? string "always" (default) or "combat": when the trigger can fire; read with try_get.
 --- @field allowDuplicateTriggers? boolean If true, repeated prompts from this trigger are not deduplicated; read with try_get.
 --- @field abilityType? string Legacy ability type id from ActivatedAbility.StandardArgs ("none").
+--- @field logReason? string Short reason shown after the trigger's name in the action log ("Ended turn with 0 movement whilst wet"); read with try_get.
 TriggeredAbility = RegisterGameType("TriggeredAbility", "ActivatedAbility")
 
 TriggeredAbility.categorization = "Triggered Ability"

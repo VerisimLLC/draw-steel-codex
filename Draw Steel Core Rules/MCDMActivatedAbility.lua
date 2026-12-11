@@ -928,14 +928,33 @@ local function IsManeuverAbility(c)
         or c:try_get("baseActionResourceId") == CharacterResource.maneuverResourceId
 end
 
+--- True for the maneuver and free maneuver resources.
+--- @param resourceid string|nil
+--- @return boolean
+local function IsManeuverResource(resourceid)
+    return resourceid ~= nil and (resourceid == CharacterResource.maneuverResourceId
+        or resourceid == CharacterResource.freeManeuverResourceId)
+end
+
 --- True if a natural roll at or above the Critical Threshold on this ability is a Critical Hit.
---- Only main action abilities can crit, but they still can when used off-turn or as a
---- granted free strike that pays a different cost (e.g. Gunshot through Make Free Strike).
---- A free roll the caster makes as part of a main action can crit too (invokerCanCriticalHit).
+--- Only main actions crit. Nothing made as, or inside, one of the striker's own maneuvers
+--- can (Black Ash Dart, Psi Blade, Use Maneuver). A main-action strike used without
+--- spending one of the striker's own main actions still can: an ally's granted free strike,
+--- an opportunity attack, a triggered action's free strike, Gunshot through Make Free Strike.
+--- A free strike inside the striker's own main action crits only while that main action
+--- has made no power roll of its own (invokerCanCriticalHit): one action, one crit.
 --- @return boolean
 function ActivatedAbility:CanCriticalHit()
-    return IsMainActionAbility(self) or self:try_get("baseActionResourceId") == CharacterResource.actionResourceId
-        or self:try_get("invokerCanCriticalHit", false)
+    local partOf = self:try_get("partOfActionResourceId")
+    if IsManeuverResource(self:ActionResource()) or IsManeuverResource(partOf)
+        or IsManeuverResource(self:try_get("baseActionResourceId")) then
+        return false
+    end
+    if IsMainActionAbility(self) or self:try_get("invokerCanCriticalHit", false) then
+        return true
+    end
+    return self:try_get("baseActionResourceId") == CharacterResource.actionResourceId
+        and partOf ~= CharacterResource.actionResourceId
 end
 
 RegisterGoblinScriptSymbol(ActivatedAbility, {
@@ -962,7 +981,7 @@ RegisterGoblinScriptSymbol(ActivatedAbility, {
 RegisterGoblinScriptSymbol(ActivatedAbility, {
     name = "can critical hit",
     type = "boolean",
-    desc = "Returns true if this ability can score a Critical Hit. True for main action abilities.",
+    desc = "Returns true if this ability can score a Critical Hit: a main action, or a main action strike used without spending one of your own actions. Never for maneuvers.",
     seealso = { "main action" },
     calculate = function(ability)
         return ability:CanCriticalHit()
@@ -4706,9 +4725,94 @@ function ActivatedAbilityReplenishBehavior:Cast(ability, casterToken, targets, o
         end
         targets = widened
     end
+    local unspent = ActivatedAbility.UnspentCriticalHitRecipients(self, ability, targets)
     local result = g_replenishCast_base(self, ability, casterToken, targets, options)
+    for _,tok in ipairs(unspent) do
+        tok:ModifyProperties{
+            description = "Critical Hit: extra main action",
+            execute = function()
+                ActivatedAbility.GrantExtraTurnAction(tok.properties, CharacterResource.actionResourceId, ability.name)
+            end,
+        }
+    end
     ActivatedAbility.GrantImmediateActionForCriticalHit(self, ability, casterToken)
     return result
+end
+
+--A critical hit on a creature's own turn refills its main action. When that
+--main action is still unspent (a granted free strike that crits before it acts),
+--a refill gives nothing, so the creature's usage goes below 0 instead: -1 means
+--two main actions left this turn. The usage is stamped with this turn, so the
+--next turn starts from 0 again. Off turn, GrantImmediateActionForCriticalHit
+--gives the action instead.
+
+--- The Critical Hit! refill's recipients on their own turn whose main action is
+--- unspent (usage 0, or already below 0 from an earlier critical hit). Read
+--- before the refill runs, since afterwards a refilled action looks the same.
+--- @param behavior ActivatedAbilityReplenishBehavior
+--- @param ability ActivatedAbility
+--- @param targets table[] the replenish's targets ({token = CharacterToken})
+--- @return CharacterToken[]
+function ActivatedAbility.UnspentCriticalHitRecipients(behavior, ability, targets)
+    local result = {}
+    if behavior.applyto ~= "caster" or behavior:try_get("resourceid") ~= CharacterResource.actionResourceId
+        or behavior:try_get("chatonly", false) then
+        return result
+    end
+    if ability == nil or ability:try_get("guid") ~= ActivatedAbility.criticalHitTriggerGuid then
+        return result
+    end
+    local info = dmhub.GetTable(CharacterResource.tableName)[CharacterResource.actionResourceId]
+    if info == nil then
+        return result
+    end
+    for _,target in ipairs(targets) do
+        local tok = target.token
+        if tok ~= nil and tok.valid and tok.properties ~= nil and not tok.properties:IsDead()
+            and tok.properties:IsOurTurn()
+            and (tok.properties:GetResourceUsage(CharacterResource.actionResourceId, info.usageLimit) or 0) <= 0 then
+            result[#result+1] = tok
+        end
+    end
+    return result
+end
+
+--- Gives the creature one more use of a per-turn resource than it holds, by
+--- lowering its usage below 0 for the current refresh period. Must run inside
+--- ModifyProperties. Used for the Critical Hit! extra main action.
+--- @param props creature
+--- @param resourceid string
+--- @param note string|nil shown in the resource's history
+function ActivatedAbility.GrantExtraTurnAction(props, resourceid, note)
+    local info = dmhub.GetTable(CharacterResource.tableName)[resourceid]
+    if info == nil then
+        return
+    end
+    local refreshType = info.usageLimit
+    local resources = props:get_or_add("resources", {})
+    local entry = resources[resourceid]
+    if entry == nil then
+        entry = CharacterResource.new{refreshid = "", used = 0}
+        resources[resourceid] = entry
+    end
+    if not props:IsResourceUsageCurrent(refreshType, entry.refreshid) then
+        entry.refreshid = props:GetResourceRefreshId(refreshType)
+        entry.used = 0
+    end
+    entry.used = entry.used - 1
+
+    local anim = props:GetOrAddAnimation{
+        animType = "refreshResource",
+        resources = {},
+    }
+    anim.resources[resourceid] = (anim.resources[resourceid] or 0) + 1
+
+    local total = props:GetResources()[resourceid] or 0
+    props:GetStatHistory(resourceid):Append{
+        set = string.format("%d/%d", total - entry.used, total),
+        note = note or "Critical Hit!",
+        refreshid = entry.refreshid,
+    }
 end
 
 local function GetTargetsWithTokens(targets)

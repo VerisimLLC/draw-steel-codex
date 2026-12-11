@@ -106,6 +106,19 @@ function ActivatedAbilityAugmentedAbilityBehavior:SynthesizeAbilities(ability, c
 			--A main-action strike made this way (e.g. Gunshot as a free strike) can still crit.
 			synth.baseActionResourceId = synth:ActionResource()
 
+			--Which of the striker's own actions the rebuilt strike is made inside, for Critical
+			--Hit: the augmenter's own action (Black Ash Dart: a maneuver), else the action the
+			--augmenter itself is part of (Psi Blade -> Make Free Strike). "One action, one crit"
+			--carries over from an augmenter invoked inside a main action that has not rolled.
+			local augmenterAction = ability:try_get("actionResourceId")
+			if augmenterAction == nil or augmenterAction == "none" then
+				augmenterAction = ability:try_get("partOfActionResourceId")
+			end
+			synth.partOfActionResourceId = augmenterAction
+			if ability:try_get("invokerCanCriticalHit", false) then
+				synth.invokerCanCriticalHit = true
+			end
+
 			--we copy some casting time and resource usage aspects of the synthesizer into the synthesized
 			--ability. Note that we must take care to make sure that it's still a valid instance of
 			--the target type.

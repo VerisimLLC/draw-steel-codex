@@ -100,6 +100,7 @@ end
 --- @field invokerActionResourceId? string Action resource of the invoking ability, on an invoked clone.
 --- @field invokerCanCriticalHit? boolean If true, this free invoked clone's power roll can be its invoker's Critical Hit. Only Critical Hit reads it; the clone still is not a main action for other rules.
 --- @field baseActionResourceId? string The strike's own action resource, saved when an augment (e.g. Make Free Strike) replaces actionResourceId with its own cost.
+--- @field partOfActionResourceId? string The striker's own action this ability is made inside (a maneuver for Psi Blade's free strike), set on invoked clones the same creature casts and on augment-rebuilt abilities. Nil when it is no action of the striker's (an ally's granted free strike). Only Critical Hit reads it.
 --- @field rangeUsesInvoker? boolean If true, an invoked clone measures range from the invoker.
 --- @field disableSquadCoordination? boolean If true, an invoked clone does not coordinate with the minion squad.
 --- @field promptOverride? string Prompt text shown instead of the default when an invoked clone targets.

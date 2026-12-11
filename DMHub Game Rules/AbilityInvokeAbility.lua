@@ -1685,6 +1685,17 @@ function ActivatedAbilityInvokeAbilityBehavior:CastInvoke(ability, casterToken, 
                             abilityClone.actingFromInherited = true
                         end
 
+                        --Which of the striker's own actions this clone is made inside, for Critical
+                        --Hit: a free strike from Psi Blade is part of a maneuver and cannot crit. A
+                        --clone that pays its own action is that action, and one another creature casts
+                        --(an ally's granted free strike) is no action of the striker's at all.
+                        if invokerToken ~= nil and invokerToken.charid == casterToken.charid
+                            and (abilityClone:ActionResource() == nil or self:try_get("suppressInvokedActionCost", false)) then
+                            abilityClone.partOfActionResourceId = ability:try_get("partOfActionResourceId") or ability:ActionResource()
+                        else
+                            abilityClone.partOfActionResourceId = nil
+                        end
+
                         --The caster's own free follow-up (like A Squad Unto Myself's attack) is part
                         --of the action that invoked it, so its roll can be that action's Critical Hit.
                         --Not when the action already made its own power roll: one action, one crit.

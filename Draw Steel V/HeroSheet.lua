@@ -117,7 +117,9 @@ end
 --- @param token CharacterToken
 --- @return boolean
 function HeroSheet.Unlisted(token)
-    return dmhub.isLobbyGame and EotwRoster.IsTownCharacter(token)
+    --the roster belongs to the title screen mod, hence rawget.
+    local roster = rawget(_G, "EotwRoster")
+    return dmhub.isLobbyGame and roster ~= nil and roster.IsTownCharacter(token)
 end
 
 --- True while the window shows this Hero (any Hero when charid is nil),

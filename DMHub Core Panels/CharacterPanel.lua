@@ -84,6 +84,17 @@ function CharacterPanel.TokenIsReadOnly(token)
     return CharacterPanel.TokenAccessLevel(token) == "view"
 end
 
+--- True if the local player may open this token's sheet to edit: they
+--- control it, or Party Member Controls gives them edit access. Control is
+--- asked first because a game mode (Encounter of the Week) can report a
+--- player's own token as view only. False for a token with no usable data.
+--- @param token nil|CharacterToken
+--- @return boolean
+function CharacterPanel.CanEditToken(token)
+    return token ~= nil and token.valid
+        and (token.canControl or CharacterPanel.TokenAccessLevel(token) == "edit")
+end
+
 --- True if asking for this token's full sheet would open one for the local
 --- player, so a menu can leave "Character Sheet" out instead of offering a
 --- click that is only refused. It asks in the order the sheet itself does.
@@ -93,24 +104,21 @@ function CharacterPanel.CanOpenSheet(token)
     if token == nil then
         return false
     end
-    --the sheet still opens for a token with no usable data, and always for
-    --one the player controls, even where a game mode (Encounter of the
-    --Week) reports their own token as view only.
-    if not token.valid or token.canControl then
+    --the sheet still opens for a token with no usable data.
+    if not token.valid or CharacterPanel.CanEditToken(token) then
         return true
     end
     --a game mode's own sheet opens for anyone, whatever their access.
     if GameHud.CustomInterfaceOwnsSheet(token) then
         return true
     end
-    local access = CharacterPanel.TokenAccessLevel(token)
-    if access == "view" then
+    if CharacterPanel.TokenIsReadOnly(token) then
         --only the Hero sheet window has a read-only mode. HeroSheet.lua
         --(Draw Steel V) loads after this file, hence rawget.
         local heroSheet = rawget(_G, "HeroSheet")
         return heroSheet ~= nil and heroSheet.OwnsSheet(token)
     end
-    return access == "edit"
+    return false
 end
 
 --Remembers which party folders the local user has collapsed, on a per-user-per-game

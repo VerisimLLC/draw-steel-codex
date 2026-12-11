@@ -1101,8 +1101,7 @@ local g_charSheet = nil
 --- @param token nil|CharacterToken
 --- @return boolean
 local function SheetRefused(token)
-	return token ~= nil and token.valid and not token.canControl
-		and CharacterPanel.TokenAccessLevel(token) ~= "edit"
+	return token ~= nil and token.valid and not CharacterPanel.CanEditToken(token)
 end
 
 --- Hides the sheet and tells the engine it closed, for a token that is not

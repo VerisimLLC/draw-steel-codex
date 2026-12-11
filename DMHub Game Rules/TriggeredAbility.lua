@@ -1664,6 +1664,28 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
         end
     end
 
+    --A triggered action can't be taken off a creature the owner is barred from using as a
+    --trigger (a "Can Use As Trigger" filter, e.g. Flighty). The creature that set it off is
+    --the event's subject or attacker. Mandatory and hostile triggers are not actions taken.
+    if (not self:IsMandatory(casterToken)) and (not self:try_get("hostile", false)) and self:IsTriggeredAction() then
+        --pairs over fixed keys, not ipairs: a nil subject would stop ipairs before the attacker.
+        for _, source in pairs({subject = subject, attacker = symbols and symbols.attacker}) do
+            if type(source) == "function" then
+                source = source("self")
+            end
+            local sourceToken = source ~= nil and dmhub.LookupToken(source) or nil
+            if sourceToken ~= nil and not creature:CanUseAsTrigger(sourceToken.properties) then
+                if argOptions.debugLog then
+                    argOptions.debugLog[#argOptions.debugLog+1] = {
+                        name = self.name,
+                        success = false,
+                        reason = "Cannot use " .. tostring(sourceToken.name) .. " as a trigger",
+                    }
+                end
+                return
+            end
+        end
+    end
 
 	modContext = modContext or {}
 	--The event's own table, kept for a triggerAfterCasts rerun (see below).

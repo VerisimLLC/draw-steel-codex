@@ -134,6 +134,15 @@ local mod = dmhub.GetModLoading()
 --- @field severity string "success", "warning" or "danger"
 --- @field text string
 
+--- A card line's heading the author picks from a slot's choices ("Effect:" before the effect text).
+--- @class BlockCardHeading
+--- @field match string the heading as the card draws it ("<b>Effect: </b>")
+--- @field slotId string the header slot the pick is saved to
+--- @field slot BlockSlot that slot, for its choices and its typed entry
+--- @field value any the slot's current value, as the card shows it
+--- @field what string what the heading is called, for the undo step ("heading")
+--- @field tip? string what the hover tip calls it, when that needs more words than what
+
 --- An editor for one kind of record.
 --- @class BlockHost
 --- @field id string
@@ -151,7 +160,7 @@ local mod = dmhub.GetModLoading()
 --- @field templates? BlockTemplates "Quick start" above the page while the record is blank
 --- @field preview? fun(saved: table, options: table, model: table): Panel|nil the game's own card for the saved copy, drawn in the side panel; the ability tooltip when absent
 --- @field card? fun(model: table, record?: table): BlockCard the book-style card for the side panel; record is the one opened, when there is one
---- @field cardLines? fun(saved: table, model?: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
+--- @field cardLines? fun(saved: table, model?: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, heading?: BlockCardHeading}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
 --- @field checks? fun(model: table, record?: table): BlockCheck[] problems and notes about the record
 --- @field demo? table a ready-made model, used by the tests' sample host
 --- @field fields? table<string, BlockField> the record's own fields, by the header slot that shows them

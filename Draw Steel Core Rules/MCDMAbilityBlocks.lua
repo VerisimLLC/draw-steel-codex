@@ -2674,6 +2674,7 @@ local function CardLines(saved)
     local name = tostring(Block.FieldValue(saved, "name") or "")
     local flavor = tostring(Block.FieldValue(saved, "flavor") or "")
     local description = trim(tostring(Block.FieldValue(saved, "description") or ""))
+    local effectLabel = ActivatedAbility.CardEffectLabel(Block.FieldValue(saved, "effectLabel"))
     local keywords = {}
     for keyword, on in pairs(Block.FieldValue(saved, "keywords") or {}) do
         if on then
@@ -2808,6 +2809,15 @@ local function CardLines(saved)
         empty = "+ effect text",
         multiline = true,
         match = description ~= "" and { "<b>" .. effectLabel .. ": </b>" .. description, description } or nil,
+        --the bold word before the text is picked from the book's labels, or typed.
+        heading = {
+            match = "<b>" .. effectLabel .. ": </b>",
+            slotId = "effectLabel",
+            slot = SLOTS.effectLabel,
+            value = effectLabel,
+            what = "heading",
+            tip = "heading (Effect, Special, Trigger...)",
+        },
     }
     return lines
 end
@@ -2858,7 +2868,6 @@ local ABILITY_HOST = {
                     when = function(values) return values.resource == nil or values.resource == "none" end,
                 },
                 { id = "keywords", sentence = { "has the keywords ", { slot = "keywords" } }, slots = SLOTS },
-                { id = "effectLabel", sentence = { "and its card text is headed ", { slot = "effectLabel" } }, slots = SLOTS },
                 {
                     id = "nolimit",
                     sentence = { "and has ", { slot = "limit" } },

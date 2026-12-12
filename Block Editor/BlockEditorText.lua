@@ -63,6 +63,8 @@ text("blockeditor.search.placeholder", [[Search...]])
 text("blockeditor.shelf.common", [[Common]])
 text("blockeditor.paste.pill", [[Paste ability text...]])
 text("blockeditor.card.edit", [[Click to change the {what}.]])
+--the box for a card heading of the author's own, after "Other..." on the heading menu.
+text("blockeditor.card.heading_placeholder", [[Your own heading, e.g. Malice]])
 text("blockeditor.card.hint_edit", [[Click any text to override it]])
 text("blockeditor.paste.title", [[Paste ability text]])
 --The paste box's help line and the faint example in it, used only when the game

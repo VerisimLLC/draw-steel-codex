@@ -1430,6 +1430,8 @@ local function EditorChromeStyles()
         {
             selectors = {"bePickFormula"},
             width = "100%",
+            --the input's own padding stays inside the picker's edge.
+            borderBox = true,
             height = "auto",
             minHeight = 48,
             fontFace = "@mono",

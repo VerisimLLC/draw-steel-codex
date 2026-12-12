@@ -5641,25 +5641,6 @@ Block.RegisterBlock{
     tier = { kinds = { "both" } },
 }
 
---- The blocks a tier's typed words read as, for "Turn into blocks". Nil when the
---- reader finds nothing but words again, so the menu does not offer a change
---- that changes nothing. Words it cannot read stay as their own text block.
---- @param instance BlockInstance
---- @return BlockInstance[]|nil
-local function ConvertTierWords(instance)
-    local text = tostring((instance.values or {}).text or "")
-    if string.find(text, "%S") == nil then
-        return nil
-    end
-    local instances = Block.TierInstances(text)
-    for _, found in ipairs(instances) do
-        if found.block ~= Block.TIER_TEXT_BLOCK and found.block ~= "tier.note" then
-            return instances
-        end
-    end
-    return nil
-end
-
 Block.RegisterBlock{
     id = "tier.note",
     family = "step",
@@ -5670,7 +5651,7 @@ Block.RegisterBlock{
     slots = { text = { kind = "text", default = "", long = true } },
     tag = "Text",
     italic = true,
-    convert = ConvertTierWords,
+    convert = Block.TierWordsToBlocks,
     fits = { "tier" },
     order = 180,
     tier = { kinds = { "note" } },
@@ -5687,7 +5668,7 @@ Block.RegisterBlock{
     desc = "Tier words no block reads yet. They are kept as written.",
     sentence = { { slot = "text" } },
     slots = { text = { kind = "text", default = "", long = true } },
-    convert = ConvertTierWords,
+    convert = Block.TierWordsToBlocks,
     tag = "Words",
     italic = true,
     shelf = false,

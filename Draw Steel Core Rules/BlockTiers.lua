@@ -998,6 +998,34 @@ function Block.TierHasText(instances)
     return found == true
 end
 
+--- The blocks a tier's typed words read as, for "Turn into blocks". Nil when the
+--- reader finds nothing but words again, so the menu does not offer a change
+--- that changes nothing. Words it cannot read stay as their own text block.
+--- @param instance BlockInstance the text block being turned into blocks
+--- @return BlockInstance[]|nil
+function Block.TierWordsToBlocks(instance)
+    local text = tostring((instance.values or {}).text or "")
+    if string.find(text, "%S") == nil then
+        return nil
+    end
+    local instances = Block.TierInstances(text)
+    for _, found in ipairs(instances) do
+        if found.block ~= Block.TIER_TEXT_BLOCK and found.block ~= "tier.note" then
+            --the first new block stands where the text block stood, so it keeps that block's
+            --spacing. Clearing its saved wording makes the card rebuild it with that spacing;
+            --before, a tier with an earlier part read "(save ends);5 damage".
+            local first = instances[1].saved
+            if first ~= nil then
+                first.lead = instance.saved ~= nil and instance.saved.lead or nil
+                first.text = nil
+                first.openSignature = nil
+            end
+            return instances
+        end
+    end
+    return nil
+end
+
 --- The damage types as choice options for a block slot, led by an option for
 --- no type (shown as nothing). noneId is the value a record stores for that:
 --- "untyped", or "" for an older step that was saved that way.

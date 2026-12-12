@@ -1169,8 +1169,9 @@ end
 --- @param decl BlockDecl
 --- @param slotId string
 --- @param value any
+--- @param values? table<string, any> the row's other values. Some slots list different options depending on them, e.g. End conditions lists effects instead of conditions when its mode says so; without them the sentence shows an id.
 --- @return string
-function Block.SlotText(decl, slotId, value)
+function Block.SlotText(decl, slotId, value, values)
     local slot = decl.slots ~= nil and decl.slots[slotId] or nil
     if slot == nil then
         return tostring(value)
@@ -1178,12 +1179,12 @@ function Block.SlotText(decl, slotId, value)
     if slot.kind == "many" and type(value) == "table" then
         local texts = {}
         for i, item in ipairs(value) do
-            texts[i] = Block.SlotText(decl, slotId, item)
+            texts[i] = Block.SlotText(decl, slotId, item, values)
         end
         return table.concat(texts, ", ")
     end
     if slot.kind == "choice" or slot.kind == "many" or slot.kind == "formula" then
-        for _, option in ipairs(Block.SlotOptions(slot, value)) do
+        for _, option in ipairs(Block.SlotOptions(slot, value, values)) do
             if option.id == value then
                 return option.text
             end
@@ -1222,7 +1223,7 @@ function Block.Sentence(decl, values)
             if value == nil and slot ~= nil then
                 value = slot.default
             end
-            runs[#runs + 1] = { text = Block.SlotText(decl, slotId, value), slot = slotId, style = slot ~= nil and slot.style or nil }
+            runs[#runs + 1] = { text = Block.SlotText(decl, slotId, value, values), slot = slotId, style = slot ~= nil and slot.style or nil }
         elseif type(part) == "table" then
             runs[#runs + 1] = { text = tostring(part.text), bold = part.bold, style = part.style }
         else

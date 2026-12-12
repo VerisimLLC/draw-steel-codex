@@ -3470,8 +3470,9 @@ function GameHud.CreateRollDialog(self)
                 --The dice are being thrown. A roll that must stand once thrown
                 --(noCancelOnceThrown: Encounter of the Week's montage tests)
                 --loses Cancel, the close (X) and ESC now, so a landed result
-                --can only be accepted.
-                if m_options ~= nil and m_options.noCancelOnceThrown then
+                --can only be accepted. "Strictly Enforce Rolls" makes every
+                --roll stand once thrown (N79Z7Q5Y).
+                if (m_options ~= nil and m_options.noCancelOnceThrown) or StrictRollsEnforced() then
                     resultPanel.data.cancelWithdrawn = true
                     cancelButton:SetClass("collapsed", true)
                     if closeButton ~= nil and closeButton.valid then

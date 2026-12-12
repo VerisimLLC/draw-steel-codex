@@ -8676,8 +8676,11 @@ function GameHud.CreateEmbeddedRollDialog()
                 --result can only be accepted. A Monster AI roll always stands
                 --once thrown: cancelling it aborted the cast unpaid and the AI
                 --cast again with fresh dice, a free reroll (6JTC7RYJ).
+                --Under "Strictly Enforce Rolls" every roll stands once thrown:
+                --Turn History will not rewind past a dice roll, so a cancel
+                --threw the result away for good (N79Z7Q5Y lost a Ferocity roll).
                 local aiDriven = (creature ~= nil and creature:IsAIControlled()) or (m_options ~= nil and m_options.aiRoll == true)
-                if (m_options ~= nil and m_options.noCancelOnceThrown) or aiDriven then
+                if (m_options ~= nil and m_options.noCancelOnceThrown) or aiDriven or StrictRollsEnforced() then
                     resultPanel.data.cancelWithdrawn = true
                 end
 

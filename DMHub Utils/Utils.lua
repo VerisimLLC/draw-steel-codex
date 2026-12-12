@@ -134,7 +134,10 @@ end
 --- A roll shown with `noCancelOnceThrown` (Encounter of the Week's montage
 --- tests), and every roll the Monster AI drives, also withdraws it, for
 --- everyone, once its dice are thrown: the dialog sets data.cancelWithdrawn
---- on submit. A roll shown with `noCancel`
+--- on submit. "Strictly Enforce Rolls" does the same for every roll a bound
+--- player throws, cast or not: Turn History will not rewind past a dice roll,
+--- so a cancel after the throw would discard the result for good (N79Z7Q5Y).
+--- A roll shown with `noCancel`
 --- (a monster's roll request to a player under "Strictly Enforce Rolls")
 --- has it set from the start.
 --- Deliberately NOT applied to dialog.data.Cancel() itself: system teardown

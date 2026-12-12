@@ -4282,7 +4282,7 @@ function gui.AudioEditor(args)
 				search = function(element, text)
 					searchText = text
 					--dmhub.SearchSounds returns hidden (deleted) assets too,
-					--so filter them out — otherwise a just-deleted sound is
+					--so filter them out - otherwise a just-deleted sound is
 					--handed straight back by the refresh and never disappears.
 					local visibleSet = {}
 					local visible = {}

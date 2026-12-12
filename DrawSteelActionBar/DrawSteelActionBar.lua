@@ -1827,7 +1827,9 @@ function DrawSteelActionBar.MinionLimitWarning(ability, caster, symbols, charges
         return nil
     end
 
-    local limitInfo = caster:GetSummonerLimitInfo(0, summonCount)
+    --Minions picked to be sacrificed for this cast die before it summons, so they free room.
+    local leaving = DrawSteelActionBar._costReducers.MinionsLeaving(symbols)
+    local limitInfo = caster:GetSummonerLimitInfo(0, summonCount - leaving)
     if not limitInfo.exceededMinions then
         return nil
     end
@@ -10807,7 +10809,7 @@ end
 --pill for each reducer that applies to the cast. Pressing it puts the cast on hold for
 --a map targeting step with the reducer's own ability (pick, Confirm), then reopens the
 --ability with its heroic resource cost lowered. The reducer's price (e.g. minions
---dying) is paid only once the ability resolves and has paid its cost.
+--dying) is paid once the ability resolves and pays, or earlier when a summon needs the room.
 --Kept on a table, not in locals: this file's main chunk is at Lua's 200-local limit.
 --- @class ActionBarCostReducers
 --- @field choosing nil|{guid: string, state: table, states: CostReducerStates, confirmed: boolean} the targeting step in progress.
@@ -10978,6 +10980,24 @@ function DrawSteelActionBar._costReducers.Resume(states)
     end
 end
 
+--- How many of the caster's minions this cast's reducers will remove (e.g. minions
+--- picked to be sacrificed), or 0 when the cast has no reducers waiting on it.
+--- @param symbols nil|table the cast's symbols.
+--- @return number
+function DrawSteelActionBar._costReducers.MinionsLeaving(symbols)
+    local pending = DrawSteelActionBar._costReducers.pending
+    if pending == nil or symbols == nil or symbols.costreducerid ~= pending.id then
+        return 0
+    end
+    local count = 0
+    for _, state in ipairs(pending.states) do
+        if state.reducer.MinionsRemoved ~= nil then
+            count = count + state.reducer.MinionsRemoved(state)
+        end
+    end
+    return count
+end
+
 --- Under strict rules, a player who started an ability they could only afford with a
 --- reducer can't cast it until their choices bring the cost within reach.
 --- @param casterToken nil|CharacterToken
@@ -10999,38 +11019,78 @@ function DrawSteelActionBar._costReducers.BlocksCast(casterToken, cost, symbols)
     return false
 end
 
---- A finish handler for the action bar's Cast. When the cast is one reopened by
---- Resume, it resolves the reducers (e.g. kills the sacrificed minions) once the cast
---- has resolved; a cast that is cancelled before it pays resolves nothing. Any other
---- cast gets a handler that does nothing.
+--- Takes the reducers waiting on this cast (set by Resume), if this is that cast.
+--- Returns the two hooks the action bar's Cast passes along:
+---  resolveNow: pays the reducers' price straight away (e.g. kills the sacrificed
+---    minions). A summon calls it before counting minions, so the ones being
+---    sacrificed don't take up room under the minion limit. Runs once; nil when
+---    there is nothing to resolve.
+---  onFinish: a finish handler that pays the price once the cast has resolved and
+---    paid, unless resolveNow already did. When resolveNow has not run, a cast
+---    cancelled before it pays resolves nothing.
 --- @param ability nil|ActivatedAbility the ability being cast.
 --- @param symbols nil|table the cast's symbols.
---- @return fun(ability: ActivatedAbility, casterToken: CharacterToken, options: table)
-function DrawSteelActionBar._costReducers.FinishHandler(ability, symbols)
+--- @return {resolveNow: nil|fun(), onFinish: fun(ability: ActivatedAbility, casterToken: CharacterToken, options: table)}
+function DrawSteelActionBar._costReducers.TakePending(ability, symbols)
     local pending = DrawSteelActionBar._costReducers.pending
     if ability == nil or pending == nil or symbols == nil or symbols.costreducerid ~= pending.id then
-        return function() end
+        return { resolveNow = nil, onFinish = function() end }
     end
     DrawSteelActionBar._costReducers.pending = nil
-    return function(_, _, options)
+
+    local resolved = false
+    local function ResolveAll()
+        if resolved or mod.unloaded then
+            return
+        end
+        resolved = true
+        for _, state in ipairs(pending.states) do
+            local ok, err = pcall(state.reducer.Resolve, state)
+            if not ok then
+                print("CostReducer:: resolve failed:", state.reducer.id, err)
+            end
+        end
+    end
+
+    local function ResolveNow()
+        local MAX_WAIT_SECONDS = 2
+        local POLL_SECONDS = 0.05
+        ResolveAll()
+        --The price can take a moment to take effect, so inside a cast wait up to 2 seconds
+        --for each reducer to report it is done, before the summon counts minions.
+        if not dmhub.inCoroutine then
+            return
+        end
+        local waited = 0
+        while waited < MAX_WAIT_SECONDS do
+            local done = true
+            for _, state in ipairs(pending.states) do
+                if state.reducer.Resolved ~= nil and not state.reducer.Resolved(state) then
+                    done = false
+                end
+            end
+            if done then
+                return
+            end
+            coroutine.yield(POLL_SECONDS)
+            waited = waited + POLL_SECONDS
+        end
+    end
+
+    local function OnFinish(_, _, options)
+        if resolved then
+            return
+        end
         --Only a cast that went ahead and paid counts. Escaping early (e.g. cancelling
-        --Call Forth's placement before any minion appears) never pays.
+        --a targeting step before anything happens) never pays.
         if options == nil or options.abort or not (options.pay or options.alreadyPaid) then
             return
         end
         --Start after this cast's own cleanup has finished.
-        dmhub.Schedule(0.1, function()
-            if mod.unloaded then
-                return
-            end
-            for _, state in ipairs(pending.states) do
-                local ok, err = pcall(state.reducer.Resolve, state)
-                if not ok then
-                    print("CostReducer:: resolve failed:", state.reducer.id, err)
-                end
-            end
-        end)
+        dmhub.Schedule(0.1, ResolveAll)
     end
+
+    return { resolveNow = ResolveNow, onFinish = OnFinish }
 end
 
 
@@ -12865,17 +12925,19 @@ CreateAbilityController = function()
 
         RecordPartnerBurstRetargets(targets)
 
+        local reducerHooks = DrawSteelActionBar._costReducers.TakePending(g_currentAbility, g_currentSymbols)
         g_currentAbility:Cast(g_token, targets, {
             targetArea = g_pointTargeting.shape,
             costOverride = g_currentCostProposal,
             symbols = g_currentSymbols,
             markLineOfSight = m_targetLineOfSightRays,
+            resolveCostReducers = reducerHooks.resolveNow,
             OnFinishCastHandlers = {
                 function()
                     CharacterPanel.HideAbility(clearAbility)
                 end,
                 castControlsResolveHandler,
-                DrawSteelActionBar._costReducers.FinishHandler(g_currentAbility, g_currentSymbols),
+                reducerHooks.onFinish,
             }
         })
 
@@ -17134,11 +17196,13 @@ CalculateSpellTargeting = function(forceCast, initialSetup)
             --An object caster turned to face its target keeps that facing.
             DrawSteelActionBar._aim.Commit(g_token, targets)
 
+            local reducerHooks = DrawSteelActionBar._costReducers.TakePending(g_currentAbility, g_currentSymbols)
             g_currentAbility:Cast(g_token, targets, {
                 attachedTriggers = attachedTriggers,
                 costOverride = g_currentCostProposal,
                 symbols = g_currentSymbols,
                 markLineOfSight = m_targetLineOfSightRays,
+                resolveCostReducers = reducerHooks.resolveNow,
                 OnFinishCastHandlers = {
                     function()
                         CharacterPanel.HideAbility(clearAbility)
@@ -17149,7 +17213,7 @@ CalculateSpellTargeting = function(forceCast, initialSetup)
                         end
                     end,
                     castControlsResolveHandler,
-                    DrawSteelActionBar._costReducers.FinishHandler(g_currentAbility, g_currentSymbols),
+                    reducerHooks.onFinish,
                 },
             })
             m_targetLineOfSightRays = {}

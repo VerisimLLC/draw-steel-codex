@@ -4,7 +4,8 @@ local mod = dmhub.GetModLoading()
 --when a Summoner uses an ability that costs essence, they can sacrifice minions within
 --Summoner's Range to lower the cost by 1 (by 1 per minion from 10th level), to a minimum of 1.
 --Which minions qualify comes from the "Summoner Sacrifice Minions" standard ability's own
---range and target filters, and casting that ability is what kills them once the cost is paid.
+--range and target filters, and casting that ability is what kills them when the cost is paid,
+--or just before Call Forth counts minions.
 
 local STANDARD_ABILITY = "Summoner Sacrifice Minions"
 
@@ -181,6 +182,25 @@ ActivatedAbility.RegisterCostReducer{
             end
         end
         state.picked = picked
+    end,
+
+    MinionsRemoved = function(state)
+        return #ChosenTokens(state)
+    end,
+
+    --True once every chosen minion is gone or dying, so they no longer count toward the
+    --Summoner's minion limit.
+    Resolved = function(state)
+        for _, minion in ipairs(state.minions) do
+            local tok = minion.token
+            if state.picked[tok.charid] then
+                local live = dmhub.GetTokenById(tok.charid)
+                if live ~= nil and live.properties ~= nil and not live.properties:IsDeadOrDying() then
+                    return false
+                end
+            end
+        end
+        return true
     end,
 
     --Casting the standard ability on the chosen minions kills them. Minions that died

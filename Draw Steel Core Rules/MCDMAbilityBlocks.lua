@@ -2674,7 +2674,6 @@ local function CardLines(saved)
     local name = tostring(Block.FieldValue(saved, "name") or "")
     local flavor = tostring(Block.FieldValue(saved, "flavor") or "")
     local description = trim(tostring(Block.FieldValue(saved, "description") or ""))
-    local effectLabel = tostring(Block.FieldValue(saved, "effectLabel") or "Effect")
     local keywords = {}
     for keyword, on in pairs(Block.FieldValue(saved, "keywords") or {}) do
         if on then
@@ -3038,7 +3037,7 @@ local ABILITY_HOST = {
             end
         end
         if effect ~= "" then
-            card.paragraphs = EffectParagraphs(effect, tostring((model.values or {}).effectLabel or "Effect"))
+            card.paragraphs = EffectParagraphs(effect, ActivatedAbility.CardEffectLabel((model.values or {}).effectLabel))
         end
         return card
     end,

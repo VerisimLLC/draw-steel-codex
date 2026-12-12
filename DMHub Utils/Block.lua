@@ -29,6 +29,7 @@ local mod = dmhub.GetModLoading()
 --- @field style? string how its word looks: "formula" draws it in the mono font
 --- @field typed? {text: string, start: string, accept: fun(text: string): any} a "choice" slot that also takes a typed value: the menu entry's words ("Number..."), what the box starts with, and accept, which returns the value to keep or nil when the text is not one
 --- @field search? boolean a "choice" slot with too many options for a menu: it opens a picker with a search box
+--- @field long? boolean a "text" slot that holds sentences (card text): it is typed in a wide box that wraps, whatever its length
 --- @field title? string what the amount picker calls this box ("Damage"); "Amount" when absent
 --- @field help? string one line in the amount picker on what this box is for
 --- @field who? string the picker's "Who:" line: whose numbers a plain name in this box reads ("your stats are yours")
@@ -76,6 +77,7 @@ local mod = dmhub.GetModLoading()
 --- @field split? BlockSplit a block whose options hold steps and save as record fields
 --- @field initial? fun(instance: BlockInstance) fills a new block's bodies (a choice starts with two options)
 --- @field changed? fun(instance: BlockInstance, slotId: string, previous: any) called when the author changes a slot, to adjust other slots or bodies in the same undo step
+--- @field convert? fun(instance: BlockInstance): BlockInstance[]|nil the blocks this one's words can be read as (typed tier text); nil when reading them gains nothing. Offered on the block's menu as "Turn into blocks"
 
 --- A list of blocks inside a block. A power roll has one per tier; a wrapper has one.
 --- @class BlockBody
@@ -132,6 +134,15 @@ local mod = dmhub.GetModLoading()
 --- @field severity string "success", "warning" or "danger"
 --- @field text string
 
+--- A card line's heading the author picks from a slot's choices ("Effect:" before the effect text).
+--- @class BlockCardHeading
+--- @field match string the heading as the card draws it ("<b>Effect: </b>")
+--- @field slotId string the header slot the pick is saved to
+--- @field slot BlockSlot that slot, for its choices and its typed entry
+--- @field value any the slot's current value, as the card shows it
+--- @field what string what the heading is called, for the undo step ("heading")
+--- @field tip? string what the hover tip calls it, when that needs more words than what
+
 --- An editor for one kind of record.
 --- @class BlockHost
 --- @field id string
@@ -149,7 +160,7 @@ local mod = dmhub.GetModLoading()
 --- @field templates? BlockTemplates "Quick start" above the page while the record is blank
 --- @field preview? fun(saved: table, options: table, model: table): Panel|nil the game's own card for the saved copy, drawn in the side panel; the ability tooltip when absent
 --- @field card? fun(model: table, record?: table): BlockCard the book-style card for the side panel; record is the one opened, when there is one
---- @field cardLines? fun(saved: table, model?: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
+--- @field cardLines? fun(saved: table, model?: table): {slot?: string, apply?: fun(model: table, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, heading?: BlockCardHeading}[] the side panel tooltip's text lines the author types over in place: what each changes (a header slot, or apply), its value, how the tooltip draws it (match: exact label texts; prefix: how the label starts), and the "+ add" words when it is empty
 --- @field checks? fun(model: table, record?: table): BlockCheck[] problems and notes about the record
 --- @field demo? table a ready-made model, used by the tests' sample host
 --- @field fields? table<string, BlockField> the record's own fields, by the header slot that shows them
@@ -1167,8 +1178,9 @@ end
 --- @param decl BlockDecl
 --- @param slotId string
 --- @param value any
+--- @param values? table<string, any> the row's other values. Some slots list different options depending on them, e.g. End conditions lists effects instead of conditions when its mode says so; without them the sentence shows an id.
 --- @return string
-function Block.SlotText(decl, slotId, value)
+function Block.SlotText(decl, slotId, value, values)
     local slot = decl.slots ~= nil and decl.slots[slotId] or nil
     if slot == nil then
         return tostring(value)
@@ -1176,12 +1188,12 @@ function Block.SlotText(decl, slotId, value)
     if slot.kind == "many" and type(value) == "table" then
         local texts = {}
         for i, item in ipairs(value) do
-            texts[i] = Block.SlotText(decl, slotId, item)
+            texts[i] = Block.SlotText(decl, slotId, item, values)
         end
         return table.concat(texts, ", ")
     end
     if slot.kind == "choice" or slot.kind == "many" or slot.kind == "formula" then
-        for _, option in ipairs(Block.SlotOptions(slot, value)) do
+        for _, option in ipairs(Block.SlotOptions(slot, value, values)) do
             if option.id == value then
                 return option.text
             end
@@ -1220,7 +1232,7 @@ function Block.Sentence(decl, values)
             if value == nil and slot ~= nil then
                 value = slot.default
             end
-            runs[#runs + 1] = { text = Block.SlotText(decl, slotId, value), slot = slotId, style = slot ~= nil and slot.style or nil }
+            runs[#runs + 1] = { text = Block.SlotText(decl, slotId, value, values), slot = slotId, style = slot ~= nil and slot.style or nil }
         elseif type(part) == "table" then
             runs[#runs + 1] = { text = tostring(part.text), bold = part.bold, style = part.style }
         else

@@ -316,7 +316,7 @@ end
 --- Types over one line of the card where it sits: the line hides and a text
 --- box takes its place. A change saves as one undo step; Escape cancels.
 --- @param line Panel the card's label (or the "+ add" link)
---- @param entry {slot?: string, apply?: fun(model: BERecordModel, text: string), value: string, what: string, multiline?: boolean}
+--- @param entry {slot?: string, apply?: fun(model: BERecordModel, text: string), value: string, what: string, multiline?: boolean, placeholder?: string}
 local function EditCardLine(line, entry)
     local parent = line.parent
     if parent == nil then
@@ -365,6 +365,7 @@ local function EditCardLine(line, entry)
         --so the whole paragraph shows while it is typed over.
         classes = {"beCardInput", entry.multiline and "beCardInputLong" or nil},
         text = entry.value or "",
+        placeholderText = entry.placeholder,
         multiline = entry.multiline == true,
         lineType = entry.multiline and "MultiLineNewLine" or "MultiLineSubmit",
         selectAllOnFocus = false,
@@ -491,6 +492,54 @@ function BESidePanel.MarkChangedWords(text, generated, fill)
     return table.concat(parts)
 end
 
+--- Opens the choices for a card line's heading ("Effect:", "Special:") under it.
+--- Picking one saves it as one undo step; the slot's typed entry ("Other...")
+--- types a heading of the author's own in place of the line.
+--- @param label Panel the card's label
+--- @param heading BlockCardHeading
+local function PickCardHeading(label, heading)
+    local slot = heading.slot
+    local function Save(value)
+        BlockEditor.FireControllerEvent(label, "editorChange", T("blockeditor.change.set", { what = heading.what }), function(state)
+            --- @cast state BEState
+            local model = state:Model()
+            if model ~= nil then
+                model.values = model.values or {}
+                model.values[heading.slotId] = value
+            end
+        end)
+    end
+    local entries = {}
+    local listed = false
+    for _, option in ipairs(Block.SlotOptions(slot, heading.value)) do
+        listed = listed or option.id == heading.value
+        entries[#entries + 1] = { text = option.text, check = option.id == heading.value, click = function()
+            label.popup = nil
+            if option.id ~= heading.value then
+                Save(option.id)
+            end
+        end }
+    end
+    local typed = slot.typed
+    if typed ~= nil then
+        entries[#entries + 1] = { text = typed.text, group = "typed", check = not listed, click = function()
+            label.popup = nil
+            EditCardLine(label, {
+                value = listed and typed.start or tostring(heading.value or ""),
+                what = heading.what,
+                placeholder = T("blockeditor.card.heading_placeholder"),
+                apply = function(model, text)
+                    local accepted = typed.accept(text)
+                    if accepted ~= nil then
+                        model.values[heading.slotId] = accepted
+                    end
+                end,
+            })
+        end }
+    end
+    BESlots.Menu(label, BESlots.MenuEntries(entries))
+end
+
 --- Makes the card's text lines the host names editable where they are drawn:
 --- a click types over the line. Each entry finds its label by exact text
 --- (match) or by how it starts (prefix); a label is claimed once, in order, so
@@ -498,7 +547,7 @@ end
 --- "empty" words that the card does not show gets a "+ add" link under it. An
 --- entry with "generated" words is an override: what differs from them is highlighted.
 --- @param card Panel the drawn card
---- @param entries {slot?: string, apply?: fun(model: BERecordModel, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, generated?: string}[]
+--- @param entries {slot?: string, apply?: fun(model: BERecordModel, text: string), value: string, what: string, match?: string[], prefix?: string, empty?: string, multiline?: boolean, generated?: string, heading?: BlockCardHeading}[]
 --- @return Panel[] links to add under the card
 local function EditableCard(card, entries)
     local found = {}
@@ -519,6 +568,19 @@ local function EditableCard(card, entries)
                 label.text = string.sub(text, 1, at - 1) .. marked .. string.sub(text, at + #value)
             end
         end
+        --a heading the author can pick ("Effect:") becomes a link on its own words:
+        --pressing it opens the choices, pressing the rest still types over the text.
+        local heading = entry.heading
+        if heading ~= nil then
+            local text = label.text
+            local at = string.find(text, heading.match, 1, true)
+            if at ~= nil then
+                label.text = string.sub(text, 1, at - 1) .. "<link=heading>" .. heading.match .. "</link>" .. string.sub(text, at + #heading.match)
+                label.links = true
+            else
+                heading = nil
+            end
+        end
         --the card drew this label with its own handlers (a keyword's tooltip):
         --add ours beside them, calling theirs first, rather than replacing them.
         local events = label.events or {}
@@ -527,13 +589,21 @@ local function EditableCard(card, entries)
             if ownPress ~= nil then
                 ownPress(element, ...)
             end
-            EditCardLine(element, entry)
+            if heading ~= nil and element.linkHovered == "heading" then
+                PickCardHeading(element, heading)
+            else
+                EditCardLine(element, entry)
+            end
         end
         events.linger = function(element, ...)
             if ownLinger ~= nil then
                 ownLinger(element, ...)
             end
-            BlockEditor.Tooltip(T("blockeditor.card.edit", { what = entry.what }))(element)
+            local what = entry.what
+            if heading ~= nil and element.linkHovered == "heading" then
+                what = heading.tip or heading.what
+            end
+            BlockEditor.Tooltip(T("blockeditor.card.edit", { what = what }))(element)
         end
         label.events = events
     end

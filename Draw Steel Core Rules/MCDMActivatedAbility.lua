@@ -12,6 +12,21 @@ ActivatedAbility.warnOppositeSquareOccupied = false
 --kept as a default so old serialized data doesn't error on access.
 ActivatedAbility.effectImplemented = true
 
+--the bold word before the description on the card ("Effect:", "Special:"), without the colon.
+ActivatedAbility.effectLabel = "Effect"
+
+--- The bold word to show before an ability's effect, without the colon: the saved
+--- label trimmed, or "Effect" when there is none. Every card that draws the label uses this.
+--- @param value any the saved effectLabel
+--- @return string
+function ActivatedAbility.CardEffectLabel(value)
+    local label = type(value) == "string" and trim(value) or ""
+    if label == "" then
+        return "Effect"
+    end
+    return label
+end
+
 --hideSightlines: while this ability waits at its cast confirmation prompt, the
 --action bar draws red sight-line arrows from every enemy with a clear view of
 --the caster -- the same arrows the Hide maneuver's cover-or-concealment gate
@@ -2774,7 +2789,7 @@ function ActivatedAbility:Render(options, params)
         descriptionLabel = gui.Label {
             markdown = true,
             --A description that already opens with "Special:" is its own label, not an Effect.
-            text = cond(string.starts_with(string.lower(trim(description)), "special:"), description, string.format("<b>Effect: </b> %s", description)),
+            text = cond(string.starts_with(string.lower(trim(description)), "special:"), description, string.format("<b>%s: </b> %s", ActivatedAbility.CardEffectLabel(self:try_get("effectLabel")), description)),
         }
     end
 
@@ -3017,12 +3032,14 @@ function ActivatedAbility:Render(options, params)
 
     preDescription = string.trim(preDescription)
     description = string.trim(description)
+    --the author can relabel the effect paragraph ("Special:"); blank falls back to "Effect".
+    local effectPrefix = "<b>" .. ActivatedAbility.CardEffectLabel(self:try_get("effectLabel")) .. ": </b>"
 
     local preDescriptionString
     if preDescription == "" then
         preDescriptionString = ""
     else
-        preDescriptionString = "<b>Effect: </b>" .. preDescription .. "\n"
+        preDescriptionString = effectPrefix .. preDescription .. "\n"
     end
 
     local descriptionString
@@ -3035,7 +3052,7 @@ function ActivatedAbility:Render(options, params)
         --A description that already opens with "Special:" is its own label, not an Effect.
         descriptionString = description
     else
-        descriptionString = "<b>Effect: </b>" .. description
+        descriptionString = effectPrefix .. description
     end
 
     if self:has_key("modifyDescriptions") then

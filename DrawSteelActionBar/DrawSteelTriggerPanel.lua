@@ -1184,6 +1184,43 @@ mod.shared.CreateTriggerPanel = function()
 
 
 
+                            --Bleeding icon above the "!": shown when accepting would bleed, i.e. it spends a
+                            --triggered action or makes a strike (an opportunity attack is free but strikes).
+                            local function BleedingBadge()
+                                return gui.Panel{
+                                    classes = {"collapsed"},
+                                    floating = true,
+                                    width = 18,
+                                    height = 18,
+                                    halign = "left",
+                                    valign = "top",
+                                    x = 9,
+                                    y = 2,
+                                    bgimage = ActiveTrigger.BleedingIconId() or "panels/square.png",
+                                    bgcolor = "white",
+                                    data = { text = nil },
+                                    create = function(element)
+                                        element:FireEvent("refresh")
+                                    end,
+                                    refresh = function(element)
+                                        local live = availableTriggers ~= nil and availableTriggers[key] or trigger
+                                        local text = nil
+                                        if g_token ~= nil and g_token.valid and (not live.hostile)
+                                            and ((not live:IsFreeTriggeredAbility()) or ActiveTrigger.GrantsStrike(live, g_token.properties))
+                                            and ActiveTrigger.BleedingWarningText(g_token.properties) ~= nil then
+                                            text = "Bleeding: Using this triggered action will incur bleeding damage."
+                                        end
+                                        element.data.text = text
+                                        element:SetClass("collapsed", text == nil or ActiveTrigger.BleedingIconId() == nil)
+                                    end,
+                                    hover = function(element)
+                                        if element.data.text ~= nil then
+                                            gui.Tooltip(element.data.text)(element)
+                                        end
+                                    end,
+                                }
+                            end
+
 							local m_ping = trigger.ping
                             local isPassive = trigger.powerRollModifier and trigger.powerRollModifier.type == "passive"
                             local isHostile = trigger.hostile
@@ -1571,6 +1608,8 @@ mod.shared.CreateTriggerPanel = function()
 								end,
 
                                 expiryBar,
+
+                                BleedingBadge(),
 
                                 gui.Button{
                                     classes = {"closeButton", "sizeS", "triggerCloseButton"},

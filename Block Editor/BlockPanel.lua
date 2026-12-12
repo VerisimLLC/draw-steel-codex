@@ -159,9 +159,20 @@ local function GoesIn(decl, kind)
     return kind == nil or Block.FitsList(decl ~= nil and decl.fits or {}, kind)
 end
 
---- The "..." menu: move up and down (greyed at the ends), duplicate, wrap in
+--- Whether a placed block can be copied: a copy of a step no block reads, or of
+--- a block that holds options, cannot be saved.
+--- @param instance BlockInstance
+--- @param decl BlockDecl|nil
+--- @param advancedBlock string|nil the host's block for steps no block reads
+--- @return boolean
+local function CanCopy(instance, decl, advancedBlock)
+    return instance.block ~= advancedBlock and not (decl ~= nil and decl.split ~= nil)
+end
+
+--- The block's menu, from its "..." button or a right-click on its row: move
+--- up and down (greyed at the ends), move to, duplicate, duplicate to, wrap in
 --- a wrapper block from the shelf, unwrap, delete.
---- @param element Panel the gear
+--- @param element Panel the gear or the head row
 --- @param uid string
 --- @param label string the block's name, for the undo step
 local function OpenBlockMenu(element, uid, label)
@@ -198,6 +209,7 @@ local function OpenBlockMenu(element, uid, label)
         listKind, listMax = ListLimits(model, host ~= nil and host.decl or nil, list)
     end
     local listFull = listMax ~= nil and #list >= listMax
+    local canCopy = CanCopy(instance, decl, advancedBlock)
 
     local entries = {
         {
@@ -220,7 +232,7 @@ local function OpenBlockMenu(element, uid, label)
             group = "edit",
             --a copy of a step no block reads, or of a block that holds options, cannot be
             --saved; and a list that is full has no room for a copy.
-            disabled = instance.block == advancedBlock or (decl ~= nil and decl.split ~= nil) or listFull,
+            disabled = not canCopy or listFull,
             click = function()
                 Run(T("blockeditor.change.duplicate", { block = label }), function(changed)
                     local found, foundList, foundIndex = BEState.FindInstance(changed, uid)
@@ -240,7 +252,8 @@ local function OpenBlockMenu(element, uid, label)
         local position = 3
         local placed = BEState.FindInstance(model, uid)
         local moveFits = placed ~= nil and Block.MoveFits(placed) or (decl.fits or {})
-        for _, target in ipairs(MoveTargets(model, hostDecl, uid, moveFits, list)) do
+        local targets = MoveTargets(model, hostDecl, uid, moveFits, list)
+        for _, target in ipairs(targets) do
             table.insert(entries, position, {
                 text = T("blockeditor.menu.move_to", { list = target.label }),
                 group = "moveto",
@@ -266,6 +279,36 @@ local function OpenBlockMenu(element, uid, label)
                 end,
             })
             position = position + 1
+        end
+        --"Duplicate to" the same places, after Duplicate: the block stays put and a
+        --copy goes at the end of that list.
+        for _, target in ipairs(targets) do
+            entries[#entries + 1] = {
+                text = T("blockeditor.menu.duplicate_to", { list = target.label }),
+                group = "edit",
+                disabled = not canCopy,
+                click = function()
+                    --- @type BlockInstance|nil
+                    local copy = nil
+                    Run(T("blockeditor.change.duplicate", { block = label }), function(changed)
+                        local found = BEState.FindInstance(changed, uid)
+                        if found == nil then
+                            return
+                        end
+                        --a list only its variant fits gets that variant (a step's damage in a tier).
+                        copy = Block.ConvertForKind(FreshCopy(found), target.kind)
+                        local destination = BEState.GetList(changed, target.ref)
+                        --raising undoes the whole step, so no half-made copy is left.
+                        if copy == nil or destination == nil or not BEState.Insert(changed, target.ref, #destination + 1, copy) then
+                            error("the block cannot be copied there")
+                        end
+                    end)
+                    --Run gave the copy its editor id; ring it so the author sees where it went.
+                    if copy ~= nil and copy.uid ~= nil and controller ~= nil and controller.valid then
+                        controller:FireEventTree("flashBlock", copy.uid)
+                    end
+                end,
+            }
         end
     end
 
@@ -457,6 +500,10 @@ function BEBlockPanel.Create(instance, options)
     local head = gui.Panel{
         classes = {"beBlockHead"},
         children = headChildren,
+        --a right-click on the row opens the same menu as the "..." button.
+        rightClick = function(element)
+            OpenBlockMenu(element, uid, decl.label)
+        end,
         --a click on the block (not on a word) makes it the insertion cursor:
         --the shelf adds after it. A second click clears it.
         press = function(element)

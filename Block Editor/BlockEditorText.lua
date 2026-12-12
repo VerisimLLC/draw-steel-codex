@@ -133,6 +133,8 @@ text("blockeditor.menu.move_to", [[Move to {list}]])
 text("blockeditor.menu.move_inside", [[inside {block}]])
 text("blockeditor.menu.move_part", [[{block}: {part}]])
 text("blockeditor.menu.duplicate", [[Duplicate]])
+--A copy at the end of another list, leaving the block where it is (the same places as "Move to").
+text("blockeditor.menu.duplicate_to", [[Duplicate to {list}]])
 text("blockeditor.advanced_button", [[Edit in the Advanced editor]])
 text("blockeditor.menu.wrap", [[Wrap in {block}]])
 text("blockeditor.menu.unwrap", [[Unwrap (keep the blocks inside)]])

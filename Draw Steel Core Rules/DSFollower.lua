@@ -236,6 +236,10 @@ CreateFollowerMonster = function(followerInfo, followerType, mentorToken, option
             end
             newCharId = newFollower.charid
 
+            --The spawn copies the bestiary entry exactly, so a retainer saved from a
+            --captain's token would still show inside that squad's folder in the party list.
+            newFollower.properties.minionSquad = nil
+
             SetFollowerPartyInfo(newFollower, followerInfo, mentorToken)
             
             newFollower:UploadToken()

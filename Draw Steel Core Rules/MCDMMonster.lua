@@ -2533,6 +2533,10 @@ function monster:ConvertToCustomRetainer()
     self.customRetainer = true
     self.availableRolls = 0
 
+    --A captain's token saved to the bestiary keeps its squad's name, and the
+    --party list would show the retainer inside that squad's folder.
+    self.minionSquad = nil
+
     --Retainers cap at level 10, so clamp before the stamina math. Any monster
     --level adjustment is dropped: the retainer's stat block is now authored at
     --its current level, which is also the starting level the level-gained

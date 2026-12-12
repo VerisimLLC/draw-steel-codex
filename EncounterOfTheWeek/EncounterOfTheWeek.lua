@@ -193,7 +193,8 @@ setting{
 
 --- Is the current game an Encounter of the Week game? ----------------------
 
---Cached once true: a game cannot stop being an EotW game mid-session.
+--The gameid last confirmed as EotW: a yes must not carry over to the next game.
+---@type string|false
 local m_isEotwGame = false
 
 --A "no" is re-checked at most once a second, per game: the panel rail asks
@@ -217,7 +218,7 @@ end
 --doc at setup (covers a client whose slot has since moved on). The authoring
 --game has neither, so it always presents normally.
 function EncounterOfTheWeekGame.IsEotwGame()
-    if m_isEotwGame then
+    if m_isEotwGame == dmhub.gameid then
         return true
     end
 
@@ -226,13 +227,13 @@ function EncounterOfTheWeekGame.IsEotwGame()
     if check.gameid ~= dmhub.gameid or now >= check.untilTime then
         local okSlot, slotid = pcall(check.ReadSlotGameid)
         if okSlot and slotid ~= nil and slotid == dmhub.gameid then
-            m_isEotwGame = true
+            m_isEotwGame = dmhub.gameid
             return true
         end
 
         local okMarked, marked = pcall(check.ReadStateMarked)
         if okMarked and marked then
-            m_isEotwGame = true
+            m_isEotwGame = dmhub.gameid
             return true
         end
 
@@ -360,7 +361,7 @@ local function RecordExpectedUsers(members)
         m_myExpectedUsers = members
     end
     doc:CompleteChange("Encounter of the Week: expected players", {undoable = false})
-    m_isEotwGame = true
+    m_isEotwGame = dmhub.gameid
 end
 
 --Host only, at setup: record which encounter this game plays (its encounter

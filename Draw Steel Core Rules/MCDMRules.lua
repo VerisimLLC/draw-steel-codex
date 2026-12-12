@@ -10,8 +10,8 @@ GameSystem.ClearRules()
 --- @field formulaWho string a formula box's "Who:" line
 --- @field forcedDistanceWho string the same, for a forced movement distance (it reads the target's Stability)
 DSBlockWords = {
-	formulaWho = "Worked out for you, the creature using the ability: Might is yours, Target.Stamina is the target's.",
-	forcedDistanceWho = "Worked out for you, the creature using the ability: Might is yours, Target.Stability is the target's.",
+	formulaWho = "Subject is the creature casting the ability: Might is the casters might, Target.Stamina is the target's.",
+	forcedDistanceWho = "Subject is the creature casting the ability: Might is the casters might, Target.Stability is the target's.",
 }
 
 --what this game system calls things.

@@ -191,8 +191,7 @@ local function EditInPlace(word, value, commit, start, longText)
         classes = {"beWordInput", formula and "beWordInputFormula" or nil},
         width = width,
         height = "auto",
-        --card text gets room for a few lines up front, so it does not start as a sliver.
-        minHeight = longText == true and 64 or 24,
+        minHeight = 24,
         lmargin = first > 1 and BEStyles.SIZES.WORD_GAP or 0,
         text = shown,
         selectAllOnFocus = true,
@@ -1153,7 +1152,7 @@ local function TestPieces(text, scope)
             local pseudo = { id = test.id, family = "test", group = "", label = "", sentence = {}, slots = test.slots or {} }
             for _, word in ipairs(test.words(values, scope)) do
                 if type(word) == "table" and word.slot ~= nil then
-                    pieces[#pieces + 1] = { text = Block.SlotText(pseudo --[[@as BlockDecl]], word.slot, values[word.slot]), edit = "slot", path = path, test = test, values = values, slotId = word.slot }
+                    pieces[#pieces + 1] = { text = Block.SlotText(pseudo --[[@as BlockDecl]], word.slot, values[word.slot], values), edit = "slot", path = path, test = test, values = values, slotId = word.slot }
                 else
                     pieces[#pieces + 1] = { text = tostring(word), edit = "test", path = path, test = test, values = values }
                 end
@@ -1390,7 +1389,7 @@ local function EditTestSlot(word, piece, ast, commit, scope, change, remove)
     end
     if slot.kind == "choice" then
         local entries = {}
-        for _, option in ipairs(Block.SlotOptions(slot)) do
+        for _, option in ipairs(Block.SlotOptions(slot, piece.values[piece.slotId], piece.values)) do
             entries[#entries + 1] = { text = option.text, check = option.id == piece.values[piece.slotId], click = function()
                 word.popup = nil
                 if option.id ~= piece.values[piece.slotId] then
@@ -1480,10 +1479,11 @@ end
 --- @param value any
 --- @param onChange fun(slotId: string, value: any, description: string, source: Panel)
 --- @param gap boolean
-local function Chips(row, decl, slotId, slot, value, onChange, gap)
+--- @param values? table<string, any> the row's other values, for options that depend on them
+local function Chips(row, decl, slotId, slot, value, onChange, gap, values)
     local chosen = type(value) == "table" and value or {}
     for i, item in ipairs(chosen) do
-        local text = Block.SlotText(decl --[[@as BlockDecl]], slotId, item)
+        local text = Block.SlotText(decl --[[@as BlockDecl]], slotId, item, values)
         local removeText = T("blockeditor.change.remove_chip", { what = text })
         row[#row + 1] = gui.Label{
             classes = {"beWord"},
@@ -1529,7 +1529,7 @@ local function Chips(row, decl, slotId, slot, value, onChange, gap)
         end,
         press = function(element)
             local entries = {}
-            for _, option in ipairs(Block.SlotOptions(slot)) do
+            for _, option in ipairs(Block.SlotOptions(slot, nil, values)) do
                 if not table.contains(chosen, option.id) then
                     entries[#entries + 1] = {
                         text = option.text,
@@ -1840,7 +1840,7 @@ local function AddSlotWords(children, args)
             if type(value) == "number" and tonumber(newValue) ~= nil then
                 newValue = tonumber(newValue)
             end
-            local shown = Block.SlotText(args.decl --[[@as BlockDecl]], slotId, newValue)
+            local shown = Block.SlotText(args.decl --[[@as BlockDecl]], slotId, newValue, args.values)
             args.onChange(slotId, newValue, T("blockeditor.change.set", { what = shown }), source)
         end,
     }
@@ -1978,7 +1978,7 @@ function BESlots.SentenceRow(args)
                     })
                 end
             elseif slot.kind == "many" then
-                Chips(children, decl, slotId, slot, value, onChange, gap)
+                Chips(children, decl, slotId, slot, value, onChange, gap, values)
             else
                 AddSlotWords(children, {
                     decl = decl,

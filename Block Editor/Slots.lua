@@ -1882,49 +1882,41 @@ local function AddSlotWords(children, args)
             }
         end
     end
+    --- The small "fx" beside a typed value: it opens the slot's other ways to set it.
+    --- @param tooltipKey string the text key for its hover tip
+    --- @param open fun(element: Panel, commit: fun(newValue: any, source?: Panel)) opens the picker
+    local function AddFx(tooltipKey, open)
+        children[#children + 1] = gui.Label{
+            classes = {"beWord", "beWordFx"},
+            text = "<i>fx</i>",
+            lmargin = 2,
+            hpad = 3,
+            data = { slot = slotId },
+            hover = function(element)
+                LightSlot(element.parent, slotId, element)
+            end,
+            dehover = function(element)
+                UnlightSlot(element)
+            end,
+            linger = function(element)
+                BlockEditor.Tooltip(T(tooltipKey))(element)
+            end,
+            press = function(element)
+                open(element, function(newValue, source) context.commit(newValue, source or element) end)
+            end,
+        }
+    end
     --an amount with a value is typed over, so the kinds of amount open
     --from a small "fx" beside it.
     if (slot.amount or slot.kinds ~= nil) and not empty then
-        children[#children + 1] = gui.Label{
-            classes = {"beWord", "beWordFx"},
-            text = "<i>fx</i>",
-            lmargin = 2,
-            hpad = 3,
-            data = { slot = slotId },
-            hover = function(element)
-                LightSlot(element.parent, slotId, element)
-            end,
-            dehover = function(element)
-                UnlightSlot(element)
-            end,
-            linger = function(element)
-                BlockEditor.Tooltip(T("blockeditor.amount.fx_tooltip"))(element)
-            end,
-            press = function(element)
-                OpenAmountPicker(element, slot, value, function(newValue, source) context.commit(newValue, source or element) end)
-            end,
-        }
+        AddFx("blockeditor.amount.fx_tooltip", function(element, commit)
+            OpenAmountPicker(element, slot, value, commit)
+        end)
     elseif HoldsTypedNumber(slot, value, args.values, empty) then
         --a typed number is typed over, so the slot's own choices open from the "fx".
-        children[#children + 1] = gui.Label{
-            classes = {"beWord", "beWordFx"},
-            text = "<i>fx</i>",
-            lmargin = 2,
-            hpad = 3,
-            data = { slot = slotId },
-            hover = function(element)
-                LightSlot(element.parent, slotId, element)
-            end,
-            dehover = function(element)
-                UnlightSlot(element)
-            end,
-            linger = function(element)
-                BlockEditor.Tooltip(T("blockeditor.choice.fx_tooltip"))(element)
-            end,
-            press = function(element)
-                OpenPicker(element, slot, value, function(newValue, source) context.commit(newValue, source or element) end, args.values)
-            end,
-        }
+        AddFx("blockeditor.choice.fx_tooltip", function(element, commit)
+            OpenPicker(element, slot, value, commit, args.values)
+        end)
     end
 end
 

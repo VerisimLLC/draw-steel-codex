@@ -95,24 +95,27 @@ local function WriteField(behavior, codec, value, always)
     end
 end
 
---- @type table<string, fun(): table>|nil each behaviour type name -> the creator registered for it
-local g_creators = nil
---how many types were registered when g_creators was gathered.
-local g_creatorsCount = -1
+--- One behaviour type as the old editor lists it.
+--- @class BlockBehaviorType
+--- @field create fun(): table makes a new behaviour of the type
+--- @field text? string its name in the old editor's list
 
---- A new behaviour of a type, with the defaults the Advanced editor gives one.
---- A bare Type.new{} leaves out fields the game reads when the ability is
---- used (a float text's colour), and reading a field that was never set raises.
---- @param typeName string
---- @return table
-local function NewBehavior(typeName)
+--- @type table<string, BlockBehaviorType>|nil each behaviour type name -> the old editor's entry for it
+local g_behaviorTypes = nil
+--how many types were registered when g_behaviorTypes was gathered.
+local g_behaviorTypesCount = -1
+
+--- The old editor's entry for each behaviour type name: its creator and its name in
+--- the editor's list. Rebuilt only when more types have been registered since it was
+--- last built (a mod that loads later). Building makes one sample of every type, so it
+--- is not redone on every call.
+--- @return table<string, BlockBehaviorType>
+local function BehaviorTypes()
     local abilityType = rawget(_G, "ActivatedAbility")
-    --gathered again only when types were registered since (a mod that loads later): gathering
-    --makes one sample of every type, so a type with no creator must not redo it each time.
     local registered = abilityType ~= nil and #(abilityType.Types or {}) or 0
-    if abilityType ~= nil and (g_creators == nil or g_creatorsCount ~= registered) then
-        g_creators = {}
-        g_creatorsCount = registered
+    if abilityType ~= nil and (g_behaviorTypes == nil or g_behaviorTypesCount ~= registered) then
+        g_behaviorTypes = {}
+        g_behaviorTypesCount = registered
         for _, entry in ipairs(abilityType.Types or {}) do
             if entry.createBehavior ~= nil then
                 local ok, sample = pcall(entry.createBehavior)
@@ -121,15 +124,24 @@ local function NewBehavior(typeName)
                     pcall(function() name = sample.typeName end)
                 end
                 --the first type registered for a game type wins: later ones are variants of it.
-                if type(name) == "string" and g_creators[name] == nil then
-                    g_creators[name] = entry.createBehavior
+                if type(name) == "string" and g_behaviorTypes[name] == nil then
+                    g_behaviorTypes[name] = { create = entry.createBehavior, text = type(entry.text) == "string" and entry.text or nil }
                 end
             end
         end
     end
-    local creator = g_creators ~= nil and g_creators[typeName] or nil
-    if creator ~= nil then
-        return creator()
+    return g_behaviorTypes or {}
+end
+
+--- A new behaviour of a type, with the defaults the Advanced editor gives one.
+--- A bare Type.new{} leaves out fields the game reads when the ability is
+--- used (a float text's colour), and reading a field that was never set raises.
+--- @param typeName string
+--- @return table
+local function NewBehavior(typeName)
+    local known = BehaviorTypes()[typeName]
+    if known ~= nil then
+        return known.create()
     end
     return rawget(_G, typeName).new{}
 end
@@ -263,34 +275,16 @@ end
 -- shelf search finds "Purge Ongoing Effects" as well as "End conditions".
 ----------------------------------------------------------------------------
 
---- @type table<string, string>|nil the old editor's name for each behaviour typeName
-local g_oldEditorNames = nil
-
 --- The old editor's names for the behaviours a block claims, in lower case.
---- Built once, from the behaviour types the old editor lists.
 --- @param decl BlockDecl
 --- @return string[]
 function Block.OldEditorNames(decl)
-    if g_oldEditorNames == nil then
-        g_oldEditorNames = {}
-        for _, entry in ipairs(ActivatedAbility.Types or {}) do
-            if type(entry.createBehavior) == "function" and type(entry.text) == "string" then
-                local ok, behavior = pcall(entry.createBehavior)
-                local typeName = nil
-                if ok and behavior ~= nil then
-                    pcall(function() typeName = behavior.typeName end)
-                end
-                if type(typeName) == "string" and g_oldEditorNames[typeName] == nil then
-                    g_oldEditorNames[typeName] = string.lower(entry.text)
-                end
-            end
-        end
-    end
+    local types = BehaviorTypes()
     local result = {}
     for _, typeName in ipairs(decl.claims or {}) do
-        local name = g_oldEditorNames[typeName]
-        if name ~= nil then
-            result[#result + 1] = name
+        local known = types[typeName]
+        if known ~= nil and known.text ~= nil then
+            result[#result + 1] = string.lower(known.text)
         end
     end
     return result

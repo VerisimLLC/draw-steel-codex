@@ -2879,6 +2879,21 @@ local g_endEffectOptions = Block.TableOptions("characterOngoingEffects", { id = 
     { name = "Other effects" },
 })
 
+--- The old editor can limit a purge to several conditions. The "which" slot holds
+--- them as one value, their ids joined by commas; this option names them all, so
+--- the sentence shows every one instead of only the first.
+--- @param value string the joined condition ids
+--- @return {id: string, text: string}
+local function SeveralConditionsOption(value)
+    local conditionsTable = dmhub.GetTable(CharacterCondition.tableName) or {}
+    local names = {}
+    for _, id in ipairs(string.split(value, ",")) do
+        local row = conditionsTable[id]
+        names[#names + 1] = row ~= nil and row.name or id
+    end
+    return { id = value, text = table.concat(names, ", ") }
+end
+
 --Block Editor block (DMHub Utils/BlockBehaviors.lua); stacks and prompts are kept as saved.
 Block.RegisterBehaviorBlock{
     id = "ability.endeffects",
@@ -2916,11 +2931,14 @@ Block.RegisterBehaviorBlock{
                 local mode = values ~= nil and values.mode or "conditions"
                 if mode == "effect" then
                     return g_endEffectOptions()
-                elseif mode == "conditions" then
-                    return g_endConditionOptions()
                 end
-                --conditions and effects together are picked by how long they last, not by name.
-                return { { id = "", text = "any" } }
+                --both condition modes limit which conditions end; effects in the
+                --combined mode are picked by how long they last.
+                local options = g_endConditionOptions()
+                if type(value) == "string" and string.find(value, ",", 1, true) ~= nil then
+                    options = { SeveralConditionsOption(value), table.unpack(options) }
+                end
+                return options
             end,
         },
         who = Block.WhoSlot(),
@@ -2928,9 +2946,10 @@ Block.RegisterBehaviorBlock{
     fits = { "step" },
     order = 90,
     claims = { "ActivatedAbilityPurgeEffectsBehavior" },
-    --a different mode lists different things, so the pick starts over.
-    changed = function(instance, slotId)
-        if slotId == "mode" then
+    --conditions and effects list different things, so the pick starts over
+    --when the mode switches to or from "a specific effect".
+    changed = function(instance, slotId, previous)
+        if slotId == "mode" and (previous == "effect") ~= (instance.values.mode == "effect") then
             instance.values.which = ""
         end
     end,
@@ -2944,8 +2963,8 @@ Block.RegisterBehaviorBlock{
                     local effect = Block.FieldValue(behavior, "ongoingEffect")
                     return (effect == nil or effect == "none") and "" or effect
                 end
-                local conditions = rawget(behavior, "conditions") or {}
-                return conditions[1] or ""
+                --- @cast behavior ActivatedAbilityPurgeEffectsBehavior
+                return table.concat(behavior:GetConditions(), ",")
             end,
             --the ids say which list a pick came from, so this does not depend on the
             --mode being written first.
@@ -2956,6 +2975,8 @@ Block.RegisterBehaviorBlock{
                     if Block.FieldValue(behavior, "mode") == "effect" then
                         behavior.ongoingEffect = "none"
                     end
+                elseif string.find(value, ",", 1, true) ~= nil then
+                    behavior.conditions = string.split(value, ",")
                 elseif (dmhub.GetTable(CharacterCondition.tableName) or {})[value] ~= nil then
                     behavior.conditions = { value }
                 else

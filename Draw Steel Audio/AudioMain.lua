@@ -1074,6 +1074,35 @@ audio.SoundEvent{
 
 
 
+
+
+--Duality Magma
+audio.SoundEvent{
+    name = "Dice.Numglow_Duality_Magma",
+    mixgroup = "dice",
+    sounds = {"dice/duality/Dice_Numglow_Duality_Magma_01.wav","dice/duality/Dice_Numglow_Duality_Magma_02.wav","dice/duality/Dice_Numglow_Duality_Magma_03.wav","dice/duality/Dice_Numglow_Duality_Magma_04.wav","dice/duality/Dice_Numglow_Duality_Magma_05.wav"},
+    volume = 0.13,
+    pitchRand = 0.01,
+    ignoreDuplicates = 0.01,
+    delay = 0.0,
+}
+
+
+--Duality Ice
+audio.SoundEvent{
+    name = "Dice.Numglow_Duality_Ice",
+    mixgroup = "dice",
+    sounds = {"dice/duality/Dice_NumGlow_Duality_Ice_01.wav","dice/duality/Dice_Numglow_Duality_Ice_02.wav","dice/duality/Dice_Numglow_Duality_Ice_03.wav","dice/duality/Dice_Numglow_Duality_Ice_04.wav","dice/duality/Dice_Numglow_Duality_Ice_05.wav"},
+    volume = 0.1,
+    pitchRand = 0.01,
+    ignoreDuplicates = 0.01,
+    delay = 0.0,
+}
+
+
+
+
+
 --Wode version of numglow
 audio.SoundEvent{
     name = "Dice.Numglow_Wode",
@@ -1165,7 +1194,7 @@ audio.SoundEvent{
     name = "Dice.Numglow_CircleOfSpring",
     mixgroup = "dice",
     sounds = {"dice/cust/circleofSpring/Dice_NumGlow_circleofSpring_01.wav","dice/cust/circleofSpring/Dice_NumGlow_circleofSpring_02.wav","dice/cust/circleofSpring/Dice_NumGlow_circleofSpring_03.wav","dice/cust/circleofSpring/Dice_NumGlow_circleofSpring_04.wav","dice/cust/circleofSpring/Dice_NumGlow_circleofSpring_05.wav"},
-    volume = 0.1,
+    volume = 0.07,
     pitchRand = 0.1,
     ignoreDuplicates = 0.01,
 }
@@ -1191,7 +1220,7 @@ audio.SoundEvent{
     name = "Dice.Numglow_Lightbending",
     mixgroup = "dice",
     sounds = {"dice/cust/lightbending/Dice_NumGlow_lightbending_01.wav","dice/cust/lightbending/Dice_NumGlow_lightbending_02.wav","dice/cust/lightbending/Dice_NumGlow_lightbending_03.wav","dice/cust/lightbending/Dice_NumGlow_lightbending_04.wav","dice/cust/lightbending/Dice_NumGlow_lightbending_05.wav"},
-    volume = 0.1,
+    volume = 0.07,
     pitchRand = 0.0,
     ignoreDuplicates = 0.1,
 

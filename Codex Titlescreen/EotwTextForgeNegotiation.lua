@@ -5,9 +5,6 @@ local mod = dmhub.GetModLoading()
 --to use it, his negotiation for a crafting station, and the workshop where
 --heroes craft treasures. Code: EotwForge.lua.
 --
---Lines marked DRAFT were written by Claude as a first pass, for you to
---rewrite as you like. Lines not marked are David's.
---
 --HOW TO EDIT THIS FILE (for writers)
 --
 --  Each entry is:   text("an.id", [[the words]])
@@ -46,16 +43,14 @@ text("forge.talk.defender.line1_npc", [[Well, if it isn't one of our town's hero
 text("forge.talk.defender.line2_hero", [[I was hoping to make use of the Forge, yes.]])
 text("forge.talk.defender.line3_npc", [[It's possible, it's possible. It's just that after the attack by the Demons, only some of our stations are back online. It will take a while. A while I say. So you might have to wait your turn.]])
 text("forge.talk.defender.push_hero", [[Oh come now, after defending the Forge and the Town surely I can get access to one of the stations...]])
---DRAFT: the defender's way out, and Giddlebrick's answer.
-text("forge.talk.defender.leave_hero", [[Fair enough. I'll come back once things have settled down.]])
-text("forge.talk.defender.leave_npc", [[Do, do! You'll always have a friend at this Forge, you will. Mind the loose step on your way out.]])
+text("forge.talk.defender.leave_hero", [[Very well then. I shall return later.]])
+text("forge.talk.defender.leave_npc", [[Off you go then. Just remember you will always have me as a friend at the forge.]])
 
 --The builder.
 text("forge.talk.builder.line1_npc", [[One of the Builders! Your name is written right here on this plaque now, isn't it? What can I do for you then?]])
 text("forge.talk.builder.line2_hero", [[I was hoping to use the Forge to craft some items now that it's built.]])
 text("forge.talk.builder.line3_npc", [[Hoping to use it? Why of course, of course, you didn't help build it just out of the goodness of your heart now did you? But did you hear what happened my friend? Demons attacked it! We are still recovering. I don't have all my crafting stations online yet. So you might just have to wait a bit...]])
 text("forge.talk.builder.push_hero", [[Come now, I helped to build it, I'm sure you can find a station for me.]])
---DRAFT: the builder's way out, and Giddlebrick's answer.
 text("forge.talk.builder.leave_hero", [[All right, I can wait. I'll come back another time.]])
 text("forge.talk.builder.leave_npc", [[Good, good! Patience, my friend. Your name is on that plaque for good, and the Forge isn't going anywhere either.]])
 
@@ -65,8 +60,7 @@ text("forge.talk.stranger.line2_hero", [[I was just looking around, but now you 
 text("forge.talk.stranger.line3_npc", [[See, the unfortunate thing my friend is that the Forge was attacked. Attacked by Demons! Many of them. Some of your friends participated in defending it, but let's see, I don't have your name on the list. So I think you will have to wait your turn while we reorganize the Forge. Not all our crafting stations are online you see...]])
 text("forge.talk.stranger.push_hero", [[Surely I can convince you?]])
 text("forge.talk.stranger.leave_hero", [[I understand, thank you.]])
---DRAFT: Giddlebrick's answer when the stranger leaves.
-text("forge.talk.stranger.leave_npc", [[Come back any time, friend, any time. Who knows? A station may open up sooner than you think.]])
+text("forge.talk.stranger.leave_npc", [[Please do return. We shall try to open a station for you when we have one available.]])
 
 ----------------------------------------------------------------------------
 -- THE NEGOTIATION
@@ -109,154 +103,135 @@ text("forge.talk.stranger.leave_npc", [[Come back any time, friend, any time. Wh
 --roll: Lands, Falls short, Backfires (a pitfall always Fails).
 --The motivations are Greed and Discovery; the pitfalls Brag and Flirt.
 --
---DRAFT: all of it.
 text("forge.negotiation.script", [[
 # Negotiation: Giddlebrick Thundlestrom
 
 Pronouns: he
 Attitude: Suspicious
-Want: A crafting station at the Great Forge.
-Opening: Stations, stations, everybody wants a station! Half of them are still in pieces, you know. So tell me, friend: why should one of them go to you?
+Want: A place at the Great Forge.
+Opening: We are still recovering from the attack and yet everyone wants a station! Do you think I have more of them go give out? Well I have one or two, but why should one go to you?
 
 ## Motivation: Greed
-Clue: He keeps a fat ledger tucked under one arm, and taps it whenever anyone mentions coin.
+Clue: The treasure chest in the corner rarely stays closed, hinting at the wealth he guards.
 
 ## Motivation: Discovery
-Clue: His pockets bulge with half-built gadgets, and he stops mid-sentence to fiddle with one.
+Clue: He is constantly examining new materials and tools, always eager to understand how they work.
 
 ## Pitfall: Brag
-Clue: A smith across the hall is boasting about his own handiwork. Giddlebrick's beard bristles.
+Clue: He often recounts his own achievements, clearly proud of his skills and past successes.
 
 ## Pitfall: Flirt
-Clue: A passing smith calls him handsome. He goes red to the ears and tells her to mind her bellows.
+Clue: He responds to compliments with a mix of embarrassment and charm, clearly aware of his own attractiveness.
 
-## Argument: Offer the Guild a cut
+## Argument: Just a little bribe...
 Appeals: Greed
-PC: Whatever I make here, the Guild gets a share of what it's worth. Call it rent.
+PC: I have a little something for you, to show my good faith.
 |Test: Presence (Persuade, Lead)
-Lands: A share, you say? Ha! Now you're speaking my language, my friend.
-Falls short: A share of what, though? A share of nothing is nothing.
-Backfires: Trying to buy your way to the front of the line? The Guild is not for sale!
+Lands: Well, well, well. A token of good faith, I see. That does make me more inclined to consider you.
+Falls short: A token, you say? Hmph. That hardly sways me.
+Backfires: Trying to bribe me? Hmph! That won't get you a place at my Forge.
 
-## Argument: Pay for the coal up front
+## Argument: Help fund the Forge repairs
 Appeals: Greed
-PC: I'll pay for the coal, the metal and your time, before I so much as pick up a hammer.
+PC: I want to help get the Forge back in working order. I can contribute to the repairs.
 |Test: Reason (Persuade, Society)
 |Edge: your Wealth is 2 or higher
-Lands: Up front! Well, well, well. That does make the ledger balance nicely.
-Falls short: Coal is cheap, my friend. Stations are not.
-Backfires: You think a place at my Forge can simply be bought? Hmph!
+Lands: Ah, a willing hand and a coin to match! That is the spirit I like to see.
+Falls short: A willing hand is good, but the Forge needs more than that.
+Backfires: You offer coin, but no real effort? Hmph! That won't fix the Forge.
 
-## Argument: Bring him a puzzle
+## Argument: Show him a curious find
 Appeals: Discovery
-PC: I found something on the road I can't make sense of. Something tells me you'd like a look at it.
+PC: I came across this curious object and thought you might find it interesting.
 |Test: Reason (Magic, Mechanics)
 |Edge: you can decipher writing
-Lands: Oh! Oh, now isn't that a curious thing. Let me see, let me see...
-Falls short: Hm. Seen one like it. Seen many like it, in fact.
-Backfires: That isn't a mystery, friend. That's a broken doorknob.
+Lands: Ah, now that's an intriguing piece! Let me examine it closely.
+Falls short: Hm. Interesting, but I can't make much of it without more context.
+Backfires: Hmph! You bring me trinkets and expect me to be impressed? I have no time for this.
 
 ## Argument: Ask how the Forge works
 Appeals: Discovery
-PC: How does it all run, the Forge? I've never seen anything like it.
+PC: I'm curious about how the Forge operates. Could you explain it to me?
 |Test: Intuition (Magic, Empathize)
-Lands: Ha! Nobody ever asks! Sit, sit, I'll draw it out for you.
-Falls short: It works very well, thank you very much.
-Backfires: Guild secrets, my friend. Guild secrets! Who sent you to ask?
+Lands: Ah, a curious mind! Very well, let me explain the workings of the Forge to you.
+Falls short: You do ask, you want to know, I see that. But I don't think you can grasp the complexity.
+Backfires: Hmph! You think the workings of my Forge are for anyone to know? I won't be explaining it to you.
 
-## Argument: Tell him of your great deeds
+## Argument: Brag about your deeds
 Appeals: Brag
-PC: Surely you've heard what I've done? Half the town is talking about it.
-Fails: Heroes, heroes! Everyone is a hero this week. My stations don't care.
+PC: Do you understand what a renowned hero I am? I can tell you of my deeds and my valor.
+Fails: Heroes? I don't need heroics. Good hard effort and engineering is what we need.
 
 ## Argument: Charm him
 Appeals: Flirt
-PC: Has anyone told you that you run the finest forge in all of Blackbottom? And you look the part, too.
-Fails: Flattery won't fix a cracked bellows! Next!
+PC: This forge of yours is truly impressive. The craftsmanship is remarkable. And you, quite a handsome fellow who runs it.
+Fails: I am quite immune to flattery, my friend. Unfortunately, for you.
 
-## Argument: Help with the repairs
+## Argument: Aid in the repairs
 Appeals: Nothing
-PC: Let me help get the broken stations running again, and I'll use one once it's fixed.
+PC: I would gladly lend my hands to aid in the repairs.
 |Test: Might (Blacksmithing, Mechanics)
 |Edge: you can lift great weights or you can shape stone
-Lands: Strong hands are always welcome, always! Grab that wrench.
-Falls short: My tinkerers are already tripping over one another.
-Backfires: The last helper put a hammer through a steam pipe. No, thank you.
+Lands: Excellent. Your help will make the repairs go much faster.
+Falls short: Help? We don't exactly have a need for more helpers. These things just take time.
+Backfires: Another blundering 'hero' around here trying to help? No thank you!
 
 ## Argument: Talk shop
 Appeals: Discovery
-PC: I've worked a forge or two myself. What's that valve on the big bellows for? I've never seen one like it.
+PC: I have worked at a forge or two myself before, but this is more impressive than anything I've seen. Can you walk me through it?
 |Test: Reason (Alchemy, Blacksmithing, Mechanics)
 |Allow: you were an Artisan or you are skilled in Alchemy, Blacksmithing, Carpentry, Jewelry or Mechanics
-Lands: A crafter! A real one! That valve is my own design, my friend. Come, come, let me show you.
-Falls short: It lets the air out. As valves do.
-Backfires: Worked a forge, have you? Then you ought to know better than to poke at a hot valve.
+Lands: Oh this I can appreciate. Let me show you the finer points of the setup.
+Falls short: It is a forge, my friend. A forge I am busy fixing, not explaining.
+Backfires: Worked a forge you say? Then you should know when one is too busy for us to stand around babbling about it.
 
-## Argument: Relight a cold furnace
+## Argument: Reinforce the forge against more attacks
 Appeals: Nothing
-PC: One of your furnaces has gone cold since the attack. Let me get it burning again.
-|Test: Reason (Magic, Mechanics)
-|Allow: you can make fire or you can deal fire damage
-Lands: Hot as the day we built it! Ha! A furnace like that needs someone to tend it, doesn't it?
-Falls short: Warm, I'll give you that. Warm is not hot, my friend.
-Backfires: Not so close! Not so... and there go my eyebrows.
-
-## Argument: Ward the Forge against demons
-Appeals: Nothing
-PC: The demons came once. Let me lay a ward on the Forge so they think twice about coming back.
+PC: Let us ward the forge so if the demons return it will be well protected.
 |Test: Intuition (Magic, Religion)
 |Allow: you can deal holy damage or you can perform a blessing or you can sense the supernatural
-Lands: A ward! Oh, the tinkerers will sleep easier for that. Easier, I say!
-Falls short: Pretty lights. Will they stop a demon? I wonder.
-Backfires: Was it meant to smell of brimstone? Because it does.
-
-## Argument: Ask nicely
-Appeals: Nothing
-PC: Please. I need this, and I'll treat the station like it was my own.
-|Test: Presence (Persuade, Empathize)
-Lands: Well... when you put it like that, how can I say no?
-Falls short: Everyone needs it, my friend. Everyone.
-Backfires: Begging, at my Forge? Out of the way, out of the way!
+Lands: A ward? That does sound prudent. Please let us get it in place just in case the demons return.
+Falls short: I doubt such a thing would prevent a demon, my friend.
+Backfires: You are an expert at setting wards now? My friend, we are taking care of that quite adequately ourselves.
 
 ## Offer: No, and
-Out! Out of my Forge, and don't come back until tomorrow!
+I have heard enough! Out of my forge, return tomorrow perhaps.
 
 ## Offer: No
-No station. Not today. Come back in a few hours, maybe I'll have forgotten all this.
+We have no station for you I am afraid. Return in a few hours and we shall see where we are at.
 
 ## Offer: No, but
-Not yet, my friend. Come back in an hour and we'll see.
+Nothing right now, friend. Come back in an hour.
 
 ## Offer: Yes, but
-Fine, fine, you'll have a station. The draughtiest one, mind!
+I have found a station for you. Right back there in the corner.
 
 ## Offer: Yes
-A station is yours, my friend, and I'll give your first piece a push myself. Mind the sparks!
+We have a station for you! The finest one with things set up to aid you on your first project.
 
 ## Offer: Yes, and
-A station is yours, and I'll get your first piece well under way myself!
+A hero like you will always have a station here! And I'll assign some gnomes to help you get started.
 ]])
 
 ----------------------------------------------------------------------------
 -- THE WORKSHOP: the Forge's page once the player has a station
 ----------------------------------------------------------------------------
---DRAFT: every line in this section.
 
 --The card on the Forge's page.
 text("great_forge.workshop.title", [[The Workshop]])
-text("great_forge.workshop.intro", [[Each hero crafts one treasure at a time. Every Downtime Activity spent here is a project roll toward finishing it.]])
+text("great_forge.workshop.intro", [[Craft treasures within the Forge]])
 text("great_forge.workshop.loading", [[Looking for Giddlebrick...]])
 --Before Giddlebrick has found the player a station.
-text("great_forge.workshop.no_access", [[Every station is spoken for. Giddlebrick decides who works here.]])
+text("great_forge.workshop.no_access", [[There is no room: every station is taken, with Giddlebrick deciding who works here.]])
 --The button that starts his greeting (or the negotiation). Short: a button.
 text("great_forge.workshop.talk_button", [[Talk to Giddlebrick]])
-text("great_forge.workshop.no_heroes_home", [[All your heroes are away with a party. Come back when one of them is in town.]])
+text("great_forge.workshop.no_heroes_home", [[Your heroes are all out on encounters]])
 --The talk went badly. {time} is the time left, e.g. 1:23:45.
-text("great_forge.workshop.locked", [[Giddlebrick has turned you away for now. Try again in {time}.]])
-text("great_forge.workshop.no_heroes", [[You have no heroes yet. Create one at the Hero's Guild.]])
+text("great_forge.workshop.locked", [[There is no space for you at the forge yet. Try again in {time}.]])
+text("great_forge.workshop.no_heroes", [[You have no heroes.]])
 --A "Yes" or "Yes, and" deal: the first treasure the player starts gets
 --{points} points (100 or 150).
-text("great_forge.workshop.bonus", [[Giddlebrick promised you a head start: your first treasure begins with {points} Project Points.]])
+text("great_forge.workshop.bonus", [[Giddlebrick's help: your first treasure has a bonus {points} Project Points.]])
 
 --Each hero's row. {item} is the treasure's name.
 text("great_forge.workshop.your_hero", [[Your hero]])

@@ -177,6 +177,37 @@ check(watch() == nil, "monster prompt alive while choosing")
 queue:Start("bob")
 check(watch() == 6, "monster prompt gets 6s once another turn starts")
 
+--promptEndsWithTurn (Subtle Relocation): ends with the turn that raised it.
+Reset()
+queue:Start("tjarra")
+watch = TA.PromptTurnWatch(shadow, false, nil, true)
+check(watch() == nil, "ends-with-turn prompt alive in its own turn")
+queue:Pass()
+left, reason = watch()
+check(left == 0 and reason == "the turn after it ended", "ends-with-turn prompt ends when that turn ends")
+
+Reset()
+queue:Start("tjarra")
+watch = TA.PromptTurnWatch(shadow, false, nil, true)
+queue:Start("bob")
+check(watch() == 0, "ends-with-turn prompt ends when a claim replaces its turn")
+
+Reset()
+watch = TA.PromptTurnWatch(shadow, false, nil, true)
+check(watch() == nil, "ends-with-turn prompt raised between turns stays while choosing")
+queue:Start("orcs")
+check(watch() == nil, "and through the turn that starts next")
+queue:Pass()
+check(watch() == 0, "and ends with it")
+
+Reset()
+queue:Start("tjarra")
+watch = TA.PromptTurnWatch(orc, false, nil, true)
+check(watch() == nil, "ends-with-turn monster prompt alive in its own turn")
+queue:Start("bob")
+left, reason = watch()
+check(left == 0 and reason == "turn changed", "ends-with-turn monster prompt gets no grace")
+
 -- Turn claims (Hesitation is Weakness) --------------------------------------
 
 local function Ability(fields)

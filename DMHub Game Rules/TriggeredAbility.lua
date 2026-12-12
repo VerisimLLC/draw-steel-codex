@@ -15,6 +15,7 @@ local mod = dmhub.GetModLoading()
 --- @field characterConditionRequired? string Condition id the subject must have for the trigger to fire ("none"/nil for no requirement); read with try_get.
 --- @field whenActive? string "always" (default) or "combat": when the trigger can fire; read with try_get.
 --- @field allowDuplicateTriggers? boolean If true, repeated prompts from this trigger are not deduplicated; read with try_get.
+--- @field promptEndsWithTurn? boolean If true, an unanswered prompt ends when the turn it was raised in ends, instead of lasting through the next turn (TriggeredAbility.PromptTurnWatch); read with try_get.
 --- @field abilityType? string Legacy ability type id from ActivatedAbility.StandardArgs ("none").
 TriggeredAbility = RegisterGameType("TriggeredAbility", "ActivatedAbility")
 
@@ -1098,19 +1099,26 @@ end
 --- A turn claim ends as soon as someone else starts a turn: accepted later it
 --- would take over a turn already under way.
 --- Everything else ends 6s after another turn starts.
+--- A trigger with promptEndsWithTurn (Subtle Relocation, which can prompt every
+--- turn) ends as soon as the turn it was raised in ends, with no grace.
 --- @param token CharacterToken
 --- @param claimsTurn boolean
 --- @param endedTurnToken CharacterToken|nil For a turn claim, the creature whose turn ended.
+--- @param endsWithTurn boolean|nil The trigger's promptEndsWithTurn.
 --- @return fun(): number|nil, string|nil
-function TriggeredAbility.PromptTurnWatch(token, claimsTurn, endedTurnToken)
+function TriggeredAbility.PromptTurnWatch(token, claimsTurn, endedTurnToken, endsWithTurn)
     local raisedKey, raisedQueue = CurrentTurnKey()
 
     if raisedQueue == nil or not IsHeroSide(token, raisedQueue) then
         local turnid = token.properties:GetResourceRefreshId("turn")
+        local grace, reason = PROMPT_TURN_GRACE_SECONDS, "turn changed; 6s grace elapsed"
+        if endsWithTurn then
+            grace, reason = 0, "turn changed"
+        end
         return function()
             if token.properties:GetResourceRefreshId("turn") ~= turnid
                 and (dmhub.initiativeQueue == nil or not dmhub.initiativeQueue:ChoosingTurn()) then
-                return PROMPT_TURN_GRACE_SECONDS, "turn changed; 6s grace elapsed"
+                return grace, reason
             end
             return nil
         end
@@ -1127,6 +1135,13 @@ function TriggeredAbility.PromptTurnWatch(token, claimsTurn, endedTurnToken)
     ---@type string|nil
     local nextKey = nil
     local nextNumber = 0
+
+    --Ending with the turn it was raised in: watch that turn as if it were the next
+    --one. Raised between turns (no key yet), the turn that starts next counts.
+    if endsWithTurn and type(raisedKey) == "string" then
+        nextKey = raisedKey
+        nextNumber = raisedQueue.turnNumber
+    end
 
     return function()
         local key, q = CurrentTurnKey()
@@ -2275,7 +2290,8 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
             trigger = triggers[guid]
 
             local claimsTurn = self:ClaimsTurnAtTurnEnd()
-            local turnWatch = TriggeredAbility.PromptTurnWatch(casterToken, claimsTurn, subjectToken)
+            local turnWatch = TriggeredAbility.PromptTurnWatch(casterToken, claimsTurn, subjectToken,
+                self:try_get("promptEndsWithTurn", false))
 
 			local sustain = true
 			local gameupdate = dmhub.ngameupdate

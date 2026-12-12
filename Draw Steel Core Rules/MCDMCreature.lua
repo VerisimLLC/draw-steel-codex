@@ -4755,6 +4755,23 @@ creature.RegisterSymbol {
     }
 }
 
+--Reads the game setting itself, not StrictActionEconomyEnforced(), which is false on the
+--Director's client: a modifier filter must give the same answer on every client, or a
+--trigger dispatched from the Director's machine would never fire.
+creature.RegisterSymbol {
+    symbol = "strictactioneconomy",
+    lookup = function(c)
+        return dmhub.GetSettingValue("strict:resources") == true
+    end,
+    help = {
+        name = "StrictActionEconomy",
+        type = "boolean",
+        desc = "True when the game's Strictly Enforce Action Economy and Resource Costs setting is on (always on in Encounter of the Week). Under it, players cannot use triggers by hand, so content can switch on automatic triggers that would otherwise prompt too often.",
+        seealso = {"AutomaticRuleAdjudication"},
+        examples = {"StrictActionEconomy"},
+    }
+}
+
 --True if the creature has concealment from a source other than darkness:
 --invisibility, the Concealment condition, a concealment aura or zone whose
 --Environmental Keyword is not Darkness, or terrain tiles flagged as concealing. Used by the Concealment

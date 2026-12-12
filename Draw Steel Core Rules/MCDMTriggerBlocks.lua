@@ -2885,7 +2885,7 @@ Block.RegisterHost{
 local TRIGGER_ONLY = {
     "trigger", "subject", "subjectRange", "conditionFormula", "mandatory", "triggerFilter",
     "characterConditionRequired", "characterConditionInflictedBySelf", "hostile", "whenActive",
-    "allowDuplicateTriggers", "waitForOtherCasts", "triggerAfterCasts", "despawnBehavior",
+    "allowDuplicateTriggers", "promptEndsWithTurn", "waitForOtherCasts", "triggerAfterCasts", "despawnBehavior",
     "auraBurstRadius", "triggerPrompt", "categorization", "modifierCustomTrigger",
     "customTriggerSubject", "save", "savedc",
 }

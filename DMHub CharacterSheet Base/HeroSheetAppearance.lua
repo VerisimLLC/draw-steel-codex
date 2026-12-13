@@ -3978,7 +3978,14 @@ local function UploadArt(path, popout, target, done)
         if mod.unloaded or failed or assetid == nil then
             return
         end
-        if assets.imagesTable[assetid] ~= nil then
+        local uploaded = assets.imagesTable[assetid]
+        if uploaded ~= nil then
+            --the engine leaves an image's owner empty; record the uploader so
+            --they can delete it from the library later (as Journal documents do).
+            if uploaded.ownerid ~= dmhub.loginUserid then
+                uploaded.ownerid = dmhub.loginUserid
+                uploaded:Upload()
+            end
             Remember(g_uploadedArt, assetid, UPLOADS_LIMIT)
             --only onto the Hero (and summon) it was uploaded for, if the
             --sheet has switched meanwhile.
@@ -4226,9 +4233,11 @@ local function ArtMenu(anchor, id, libraries, paste, deleted, fromUploads)
     end
     --on Your uploads every picture is yours to remove, even one a Director has
     --taken out of the library. Elsewhere the Director deletes any library
-    --picture; a player only one the image asset says they uploaded.
+    --picture; a player only one they uploaded. Pictures uploaded before
+    --owners were recorded have none, so Your uploads stands in for those.
     local asset = id ~= nil and assets.imagesTable[id] or nil
-    local isUploader = asset ~= nil and asset.ownerid == dmhub.loginUserid
+    local isUploader = asset ~= nil and (asset.ownerid == dmhub.loginUserid
+        or ((asset.ownerid == nil or asset.ownerid == "") and table.contains(ArtList(g_uploadedArt), id)))
     local canDelete = fromUploads or dmhub.isDM or isUploader
     local inLibrary = libraries ~= nil and #libraries > 0
     --deleting from a library removes the picture for everyone, so the

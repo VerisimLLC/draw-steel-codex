@@ -4208,7 +4208,7 @@ end
 --- @param paste nil|fun(id: string) uses a pasted picture
 --- @param deleted nil|fun()
 --- @param fromUploads nil|boolean opened on Your uploads: the entry is
---- "Remove from your uploads", offered even when no library holds the picture
+--- "Delete your upload", offered even when no library holds the picture
 local function ArtMenu(anchor, id, libraries, paste, deleted, fromUploads)
     local entries = {}
     if id ~= nil and id ~= "" then
@@ -4226,11 +4226,15 @@ local function ArtMenu(anchor, id, libraries, paste, deleted, fromUploads)
     end
     --on Your uploads every picture is yours to remove, even one a Director has
     --taken out of the library. Elsewhere the Director deletes any library
-    --picture; a player only one they uploaded (as with sounds).
-    local canDelete = fromUploads or dmhub.isDM or (id ~= nil and table.contains(ArtList(g_uploadedArt), id))
+    --picture; a player only one the image asset says they uploaded.
+    local asset = id ~= nil and assets.imagesTable[id] or nil
+    local isUploader = asset ~= nil and asset.ownerid == dmhub.loginUserid
+    local canDelete = fromUploads or dmhub.isDM or isUploader
     local inLibrary = libraries ~= nil and #libraries > 0
+    --deleting from a library removes the picture for everyone, so the
+    --Your uploads entry says delete, not remove.
     if id ~= nil and id ~= "" and canDelete and (fromUploads or inLibrary) then
-        entries[#entries+1] = {text = cond(fromUploads, "Remove from your uploads", "Delete from the library"), danger = true, click = function()
+        entries[#entries+1] = {text = cond(fromUploads, "Delete your upload", "Delete from the library"), danger = true, click = function()
             for _, library in ipairs(libraries or {}) do
                 dmhub.RemoveAndUploadImageFromLibrary(library, id)
             end
@@ -4238,7 +4242,7 @@ local function ArtMenu(anchor, id, libraries, paste, deleted, fromUploads)
             Forget(g_recentArt, id)
             Forget(g_uploadedArt, id)
             HeroSheetRefresh.Changed()
-            HeroSheetWindow.Toast(cond(fromUploads, "Removed from your uploads.", "Deleted from the library."))
+            HeroSheetWindow.Toast(cond(fromUploads, "Deleted your upload.", "Deleted from the library."))
             if deleted ~= nil then
                 deleted()
             end

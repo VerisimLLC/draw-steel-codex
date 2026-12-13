@@ -116,7 +116,6 @@ text("tablestudio.access.golive", [[This saves version {n} and sets it live.]])
 text("tablestudio.setlive.nobody", [[Nobody gets it until you change Who Gets It.]])
 
 ----------------------------------------------------------------------
---DRAFT (2026-11-19): written for the build, not yet signed off.
 
 text("tablestudio.tex.datamapuploaded", [[Data map, {size}, uploaded]])
 

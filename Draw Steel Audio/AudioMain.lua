@@ -887,7 +887,8 @@ audio.SoundEvent{
     name = "Attack.Shove",
     mixgroup = "gameplay",
     sounds = {"Atk_Shove_v1_01.wav"},
-    volume = 1.0,
+    volume = 0.5,
+    pitchRand = 0.2,
 }
 
 --Implemented: plays when a creature *takes damage* from any source/reason. (Should review if this is best)

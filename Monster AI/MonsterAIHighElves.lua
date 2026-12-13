@@ -528,7 +528,7 @@ local function SunForsookPlan(token, ability)
     local checked = {}
     for _,enemy in ipairs(LiveEnemiesOf(token)) do
         if MonsterAI.TargetDistance(token, enemy) <= range and not checked[enemy.loc.str]
-            and token:GetLineOfSight(enemy.loc, pierceWalls) > 0 then
+            and MonsterAI.HasLineOfEffectToSquare(token, enemy.loc, pierceWalls) then
             checked[enemy.loc.str] = true
             local area = BuildCubeArea(token, ability, enemy.loc)
             local targets = TokensInArea(token, ability, area, {})

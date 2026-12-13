@@ -694,7 +694,7 @@ local function FindSwampGasPlan(ai, token, ability)
         end
         local center = OffsetLoc(token.loc, candidate.dx, candidate.dy)
         if center.valid and center.isOnMap and token:Distance(center) <= range
-            and token:GetLineOfSight(center, pierceWalls) > 0 then
+            and MonsterAI.HasLineOfEffectToSquare(token, center, pierceWalls) then
             verified = verified + 1
             local area = BuildSwampGasArea(token, ability, center)
             local squares = {}

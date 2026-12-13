@@ -778,7 +778,7 @@ local function FindFloorToFleshPlan(ai, token, ability)
                             checks = checks + 1
                             local visible = false
                             ai:ExecuteWithTheoreticalMovementLoc(token, candidate.loc, function()
-                                visible = token:GetLineOfSight(center, pierceWalls) > 0
+                                visible = MonsterAI.HasLineOfEffectToSquare(token, center, pierceWalls)
                             end)
                             if visible then
                                 origin = candidate

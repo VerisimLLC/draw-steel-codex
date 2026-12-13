@@ -1080,7 +1080,7 @@ local function FindNoxiousBubblePlan(ai, token, ability)
                 checks = checks + 1
                 local visible = false
                 ai:ExecuteWithTheoreticalMovementLoc(token, origin.loc, function()
-                    visible = token:GetLineOfSight(candidate.center, pierceWalls) > 0
+                    visible = MonsterAI.HasLineOfEffectToSquare(token, candidate.center, pierceWalls)
                 end)
                 if visible then
                     candidate.loc = origin.loc

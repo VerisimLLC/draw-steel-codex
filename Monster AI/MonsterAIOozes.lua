@@ -192,7 +192,7 @@ local function FindCubePlan(ai, token, cubeAbility, symbols, minimumEnemies)
         ai:ExecuteWithTheoreticalMovementLoc(token, info.loc, function()
             for _,center in ipairs(centers) do
                 if token:Distance(center.loc) <= range
-                    and token:GetLineOfSight(center.loc, pierceWalls) > 0 then
+                    and MonsterAI.HasLineOfEffectToSquare(token, center.loc, pierceWalls) then
                     local value = center.numTargets - (info.cost or 0)*0.001
                     if best == nil or value > best.value then
                         best = {

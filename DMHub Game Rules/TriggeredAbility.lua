@@ -1087,6 +1087,22 @@ function TriggeredAbility:ClaimsTurnAtTurnEnd()
     return false
 end
 
+--- Prints a TRIGGERREJECT:: line saying why a start- or end-of-turn trigger did
+--- not fire, so a bug report's log shows which check stopped it. Other events
+--- fire too often to log every rejection, so they print nothing.
+--- @param creature creature The creature the trigger belongs to.
+--- @param ability TriggeredAbility
+--- @param reason string
+function TriggeredAbility.LogTurnTriggerRejected(creature, ability, reason)
+    local trigger = ability:try_get("trigger")
+    if trigger ~= "endturn" and trigger ~= "beginturn" then
+        return
+    end
+    local token = dmhub.LookupToken(creature)
+    printf("TRIGGERREJECT:: %s (%s) on %s: %s", tostring(ability.name), tostring(trigger),
+        tostring(token ~= nil and token.charid or "?"), reason)
+end
+
 --- Watches the turns go by for one prompt. Make it when the prompt is raised and
 --- call it as the prompt is watched: it returns nil while the prompt may stay up,
 --- else the seconds it has left and why.
@@ -1710,6 +1726,7 @@ function TriggeredAbility:TriggerUnguarded(characterModifier, creature, symbols,
 		local condition = ExecuteGoblinScript(self.conditionFormula, creature:LookupSymbol(symbols), 0, "Trigger condition")
 		if tonumber(condition) == 0 then
 			--we fail the trigger condition
+			TriggeredAbility.LogTurnTriggerRejected(creature, self, string.format("condition '%s' failed", tostring(self.conditionFormula)))
 
             if argOptions.debugLog then
                 argOptions.debugLog[#argOptions.debugLog+1] = {

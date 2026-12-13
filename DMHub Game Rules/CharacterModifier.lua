@@ -4101,20 +4101,25 @@ function CharacterModifier:HasTriggeredEvent(creature, eventName, targetsOther, 
             return false
         end
 
-        if self.triggeredAbility:try_get("whenActive", "always") == "combat" and (dmhub.initiativeQueue == nil or dmhub.initiativeQueue.hidden) then
+        local ability = self.triggeredAbility
+        if ability:try_get("whenActive", "always") == "combat" and (dmhub.initiativeQueue == nil or dmhub.initiativeQueue.hidden) then
+            TriggeredAbility.LogTurnTriggerRejected(creature, ability, "no combat running")
             return false
         end
 
         local token = dmhub.LookupToken(creature)
-        if token == nil or (self.triggeredAbility:try_get("whenActive", "always") == "combat" and (dmhub.initiativeQueue == nil or dmhub.initiativeQueue:HasInitiative(InitiativeQueue.GetInitiativeId(token)) == false)) then
+        if token == nil or (ability:try_get("whenActive", "always") == "combat" and (dmhub.initiativeQueue == nil or dmhub.initiativeQueue:HasInitiative(InitiativeQueue.GetInitiativeId(token)) == false)) then
+            TriggeredAbility.LogTurnTriggerRejected(creature, ability, cond(token == nil, "token not found", "not in initiative"))
             return false
         end
 
-        if not self.triggeredAbility:subjectHasRequiredCondition(creature, creature) and not targetsOther then
+        if not ability:subjectHasRequiredCondition(creature, creature) and not targetsOther then
+            TriggeredAbility.LogTurnTriggerRejected(creature, ability, "missing required condition")
             return false
         end
 
-		if self:HasResourcesAvailable(creature) == false or (not self.triggeredAbility:CanAfford(dmhub.LookupToken(creature))) then
+		if self:HasResourcesAvailable(creature) == false or (not ability:CanAfford(token)) then
+            TriggeredAbility.LogTurnTriggerRejected(creature, ability, "not enough resources")
 			return false
 		end
 		return true
@@ -4132,6 +4137,7 @@ end
 --- @return boolean
 function CharacterModifier:TriggerGatesPass(creature, debugLog)
     if self.triggeredAbility:try_get("whenActive", "always") == "combat" and (dmhub.initiativeQueue == nil or dmhub.initiativeQueue.hidden) then
+        TriggeredAbility.LogTurnTriggerRejected(creature, self.triggeredAbility, "no combat running")
         return false
     end
 
@@ -4144,6 +4150,7 @@ function CharacterModifier:TriggerGatesPass(creature, debugLog)
                 reason = "Token not found",
             }
         end
+        TriggeredAbility.LogTurnTriggerRejected(creature, self.triggeredAbility, "token not found")
         return false
     end
 
@@ -4155,6 +4162,7 @@ function CharacterModifier:TriggerGatesPass(creature, debugLog)
                 reason = "Not in combat",
             }
         end
+        TriggeredAbility.LogTurnTriggerRejected(creature, self.triggeredAbility, "not in initiative")
         return false
     end
 
@@ -4166,6 +4174,7 @@ function CharacterModifier:TriggerGatesPass(creature, debugLog)
                 reason = "Not enough resources",
             }
         end
+        TriggeredAbility.LogTurnTriggerRejected(creature, self.triggeredAbility, "not enough resources")
 		return false
 	end
 
@@ -4185,6 +4194,7 @@ function CharacterModifier:TriggerGatesPass(creature, debugLog)
                 reason = "Cannot use triggered actions",
             }
         end
+        TriggeredAbility.LogTurnTriggerRejected(creature, self.triggeredAbility, "cannot use triggered actions")
         return false
     end
 
@@ -4196,6 +4206,7 @@ function CharacterModifier:TriggerGatesPass(creature, debugLog)
                 reason = "Trigger disabled by user",
             }
         end
+        TriggeredAbility.LogTurnTriggerRejected(creature, self.triggeredAbility, "trigger disabled by user")
         return false
     end
 

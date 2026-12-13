@@ -1120,6 +1120,15 @@ function AnimalCompanion:GetResources()
     return result
 end
 
+--GetResources above caches the companion's own resources plus those shared
+--from its Beastheart. Clear that cache too, so a change this frame (such as
+--Rampage from a Ferocity spend) shows up right away, not at the next update.
+function AnimalCompanion:InvalidateResources()
+    monster.InvalidateResources(self)
+    self._tmp_companionresources = nil
+    self._tmp_companionresourcesUpdate = nil
+end
+
 function AnimalCompanion:GetHeroicOrMaliceResources()
     local summoner = self:SummonerToken()
     if summoner then

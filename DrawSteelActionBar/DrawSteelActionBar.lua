@@ -16071,10 +16071,23 @@ CreateAbilityController = function()
                 end
             end
             if not pathfinding then
+                --Enemies only in the partner burst are checked from the partner's burst: sight and
+                --line of effect run from the Beastheart, not from a companion that may not see them.
+                local partnerOnly = g_pointTargeting.partnerOnlyTokenIds
+                local partnerSymbols = nil
+                if partnerOnly ~= nil then
+                    partnerSymbols = table.shallow_copy(g_currentSymbols)
+                    partnerSymbols.targetArea = g_pointTargeting.partnerShape
+                    partnerSymbols.burstSightToken = g_pointTargeting.partnerCasterToken
+                end
                 for k, tok in pairs(targetTokens) do
+                    local filterSymbols = g_currentSymbols
+                    if partnerOnly ~= nil and partnerOnly[tok.charid] then
+                        filterSymbols = partnerSymbols or g_currentSymbols
+                    end
                     -- "Can Target Self" flag lets the caster appear among its own candidates
                     -- alongside others (self OR adjacent in one prompt); see ActivatedAbility:TargetPassesFilter.
-                    if (selfTarget or tok.charid ~= g_token.charid or g_token.properties:CalculateNamedCustomAttribute("Can Target Self") > 0) and g_currentAbility:TargetPassesFilter(g_token, tok, g_currentSymbols) then
+                    if (selfTarget or tok.charid ~= g_token.charid or g_token.properties:CalculateNamedCustomAttribute("Can Target Self") > 0) and g_currentAbility:TargetPassesFilter(g_token, tok, filterSymbols) then
                         filteredTargets[k] = tok
                     end
                 end

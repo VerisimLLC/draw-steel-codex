@@ -1703,7 +1703,7 @@ end
 
 --- @param casterToken CharacterToken
 --- @param targetToken CharacterToken
---- @param symbols table
+--- @param symbols table May carry burstSightToken: a burst then checks sight to the target from that creature instead of the caster.
 --- @param filterOverride nil|string
 --- @param rankReasons nil|boolean True when the caller shows the reason to the user (the action bar). A target with only a warning, such as Hidden, then still runs every other check, so a more important reason replaces the warning. Without it the warning is returned at once, which keeps yes/no callers like the Monster AI cheap.
 --- @return boolean, nil|string, nil|string The first value is true if the target passes the filter, false otherwise. The second value can be a reason why the target does not match the filter. The third is "hidden" when that reason is only the Hidden warning (see GameSystem.AllowTargeting).
@@ -1763,10 +1763,16 @@ function ActivatedAbility:TargetPassesFilter(casterToken, targetToken, symbols, 
 	end
 
     --A burst sees its targets from the caster, or from the creature whose space it is used from.
+    --symbols.burstSightToken does the same for one check: the action bar passes the Beastheart for
+    --enemies only in Bring the Thunder's second burst around them.
     local sightToken = casterToken
     if self.targetType == "all" then
         local actingFromId = self:try_get("actingFromTokenId")
-        local actingFrom = actingFromId ~= nil and dmhub.GetTokenById(actingFromId) or nil
+        --- @type nil|CharacterToken
+        local actingFrom = type(symbols) == "table" and rawget(symbols, "burstSightToken") or nil
+        if actingFrom == nil and actingFromId ~= nil then
+            actingFrom = dmhub.GetTokenById(actingFromId)
+        end
         if actingFrom ~= nil then
             sightToken = actingFrom
         end

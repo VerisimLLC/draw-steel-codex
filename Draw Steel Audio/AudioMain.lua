@@ -132,7 +132,7 @@ audio.SoundEvent{
     name = "Mouse.Hover",
     mixgroup = "ui",
     sounds = {"Mouse_Hover_Generic_v1_01.wav"},
-    volume = 0.2,
+    volume = 1.2,
     pitchRand = 0.2,
 }
 
@@ -895,7 +895,7 @@ audio.SoundEvent{
     name = "Attack.Hit",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Gnrc_v1_01.wav","Atk_Hit/Atk_Hit_Gnrc_v1_02.wav","Atk_Hit/Atk_Hit_Gnrc_v1_03.wav","Atk_Hit/Atk_Hit_Gnrc_v1_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -904,7 +904,7 @@ audio.SoundEvent{
     name = "Attack.Hit_Ranged",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Gnrc_Ranged_v1_01.wav","Atk_Hit/Atk_Hit_Gnrc_Ranged_v1_02.wav","Atk_Hit/Atk_Hit_Gnrc_Ranged_v1_03.wav","Atk_Hit/Atk_Hit_Gnrc_Ranged_v1_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -913,7 +913,7 @@ audio.SoundEvent{
     name = "Attack.Hit_acid",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Acid_v1_01.wav","Atk_Hit/Atk_Hit_Acid_v1_02.wav","Atk_Hit/Atk_Hit_Acid_v1_03.wav","Atk_Hit/Atk_Hit_Acid_v1_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -922,7 +922,7 @@ audio.SoundEvent{
     name = "Attack.Hit_cold",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Cold_v1_01.wav","Atk_Hit/Atk_Hit_Cold_v1_02.wav","Atk_Hit/Atk_Hit_Cold_v1_03.wav","Atk_Hit/Atk_Hit_Cold_v1_04.wav","Atk_Hit/Atk_Hit_Cold_v1_05.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -931,7 +931,7 @@ audio.SoundEvent{
     name = "Attack.Hit_corruption",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Corruption_v1_01.wav","Atk_Hit/Atk_Hit_Corruption_v1_02.wav","Atk_Hit/Atk_Hit_Corruption_v1_03.wav","Atk_Hit/Atk_Hit_Corruption_v1_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -940,7 +940,7 @@ audio.SoundEvent{
     name = "Attack.Hit_fire",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Fire_v1_01.wav","Atk_Hit/Atk_Hit_Fire_v1_02.wav","Atk_Hit/Atk_Hit_Fire_v1_03.wav","Atk_Hit/Atk_Hit_Fire_v1_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -949,7 +949,7 @@ audio.SoundEvent{
     name = "Attack.Hit_holy",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Holy_v2_01.wav","Atk_Hit/Atk_Hit_Holy_v2_02.wav","Atk_Hit/Atk_Hit_Holy_v2_03.wav","Atk_Hit/Atk_Hit_Holy_v2_04.wav"},
-    volume = 0.6,
+    volume = 0.4,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -958,7 +958,7 @@ audio.SoundEvent{
     name = "Attack.Hit_lightning",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Lightning_v1_01.wav","Atk_Hit/Atk_Hit_Lightning_v1_02.wav","Atk_Hit/Atk_Hit_Lightning_v1_03.wav","Atk_Hit/Atk_Hit_Lightning_v1_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -967,7 +967,7 @@ audio.SoundEvent{
     name = "Attack.Hit_poison",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Poison_v1_01.wav","Atk_Hit/Atk_Hit_Poison_v1_02.wav","Atk_Hit/Atk_Hit_Poison_v1_03.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -976,7 +976,7 @@ audio.SoundEvent{
     name = "Attack.Hit_psychic",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Psychic_v2_01.wav","Atk_Hit/Atk_Hit_Psychic_v2_02.wav","Atk_Hit/Atk_Hit_Psychic_v2_03.wav","Atk_Hit/Atk_Hit_Psychic_v2_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -985,7 +985,7 @@ audio.SoundEvent{
     name = "Attack.Hit_sonic",
     mixgroup = "damage",
     sounds = {"Atk_Hit/Atk_Hit_Sonic_v1_01.wav","Atk_Hit/Atk_Hit_Sonic_v1_02.wav","Atk_Hit/Atk_Hit_Sonic_v1_03.wav","Atk_Hit/Atk_Hit_Sonic_v1_04.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
     pitchRand = 0.2,
 }
@@ -996,7 +996,7 @@ audio.SoundEvent{
     name = "Attack.Enviro",
     mixgroup = "damage",
     sounds = {"Atk_Enviro_Gnrc_v1_01.wav"},
-    volume = 0.7,
+    volume = 0.5,
     ignoreDuplicates = 0.2,
 }
 

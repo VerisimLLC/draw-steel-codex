@@ -5420,7 +5420,24 @@ Block.RegisterBlock{
     sentence = { { slot = "condition" }, " ", { slot = "rider" }, " ", { slot = "duration" } },
     slots = {
         condition = { kind = "choice", default = "", options = LookupOptions("conditions") },
-        rider = { kind = "choice", default = "none", options = LookupOptions("riders", { id = "none", text = "" }), empty = "+ rider" },
+        rider = {
+            kind = "choice",
+            default = "none",
+            --only the chosen condition's riders: the game reads a rider only after its own condition.
+            options = function(value, values)
+                local condition = values ~= nil and values.condition or nil
+                local result = { { id = "none", text = "" } }
+                local ok, riders = pcall(Block.TierLookups.riders)
+                for _, rider in ipairs(ok and riders or {}) do
+                    if rider.condition == condition or rider.id == value then
+                        result[#result + 1] = { id = rider.id, text = string.lower(rider.words) }
+                    end
+                end
+                table.sort(result, function(first, second) return first.text < second.text end)
+                return result
+            end,
+            empty = "+ rider",
+        },
         duration = {
             kind = "choice",
             default = "save ends",

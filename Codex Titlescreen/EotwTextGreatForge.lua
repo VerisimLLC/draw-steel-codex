@@ -153,9 +153,6 @@ text("great_forge.intro.line7_npc", [[Well, we are still in the planning phase, 
 -- THE SIEGE: from half way, demons attack the Forge
 ----------------------------------------------------------------------------
 
---DRAFTS (2026-11-15) except where noted. The tagline and the banner's
---subtitle are David's words.
-
 text("eotw.locations.great_forge_siege.title", [[The Great Forge Under Siege]])
 text("eotw.locations.great_forge_siege.tagline", [[While building the forge a portal has opened to another realm and demons are attacking Blackbottom!]])
 

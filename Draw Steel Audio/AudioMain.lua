@@ -243,6 +243,7 @@ audio.SoundEvent{
     mixgroup = "ui",
     sounds = {"Notify_HeroicResource_Gain_v1_01.wav"},
     volume = 0.3,
+    ignoreDuplicates = 0.2, 
 
     --example of custom 'play' function. It can be used to customize the sound
     --dynamically. If you gain multiple resources at once the sound will play

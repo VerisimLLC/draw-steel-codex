@@ -646,7 +646,7 @@ audio.SoundEvent{
     name = "Ability.Reanimate_Start",
     mixgroup = "gameplay",
     sounds = {"Abl_RaiseDead_Start_01.wav","Abl_RaiseDead_Start_02.wav","Abl_RaiseDead_Start_03.wav"},
-    volume = 0.5,
+    volume = 0.25,
     pitchRand = 0.05,
 }
 

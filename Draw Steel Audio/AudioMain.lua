@@ -280,7 +280,7 @@ audio.SoundEvent{
     name = "Notify.TriggerUse",
     mixgroup = "ui",
     sounds = {"Notify_TriggerUse_v1_01.wav"},
-    volume = 0.3,
+    volume = 0.1,
     ignoreDuplicates = 0.2, --ignore duplicates for 0.2 seconds
 }
 

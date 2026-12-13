@@ -1266,6 +1266,7 @@ DiceImpactFamilies.families = {
     { id = "Leafy",      text = "Leafy",            suffix = "Leafy" },
     { id = "Squishy",      text = "Squishy",            suffix = "Squishy" },
     { id = "Cheesy",      text = "Cheesy",            suffix = "Cheesy" },
+    { id = "Sizzle",      text = "Sizzle",            suffix = "Sizzle" },
 }
 
 -- Look up a family by id. Returns the default (copper) family for a nil/unknown id so a stale
@@ -1486,7 +1487,92 @@ audio.SoundEvent{
 }
 
 
+--Duality Dice Impacts
 
+audio.SoundEvent{
+    name = "DiceImp.Hard_Sizzle",
+    mixgroup = "dice",
+        play = function(instance)
+        audio.FireSoundEvent("DiceImp.Hard_Duality_Hard_Char")
+        audio.FireSoundEvent("DiceImp.Hard_Duality_Hard_Trans_Wood")
+        end,      
+   }
+
+
+
+audio.SoundEvent{
+    name = "DiceImp.Mild_Sizzle",
+    mixgroup = "dice",
+     play = function(instance)
+        audio.FireSoundEvent("DiceImp.Mild_Duality_Hard_Char")
+        audio.FireSoundEvent("DiceImp.Mild_Duality_Hard_Trans_Wood")
+        end, 
+}
+
+audio.SoundEvent{
+    name = "DiceImp.Soft_Sizzle",
+    mixgroup = "dice",
+    play = function(instance)
+        audio.FireSoundEvent("DiceImp.Soft_Duality_Hard_Char")
+        audio.FireSoundEvent("DiceImp.Soft_Duality_Hard_Trans_Wood")
+        end, 
+}
+
+
+--Duality Dice Impact Layers
+
+
+audio.SoundEvent{
+    name = "DiceImp.Hard_Duality_Hard_Char",
+    mixgroup = "dice",
+    sounds = {"dice/Duality/DiceImp_Duality_Hard_Char_01.wav","dice/Duality/DiceImp_Duality_Hard_Char_02.wav","dice/Duality/DiceImp_Duality_Hard_Char_03.wav","dice/Duality/DiceImp_Duality_Hard_Char_04.wav","dice/Duality/DiceImp_Duality_Hard_Char_05.wav","dice/Duality/DiceImp_Duality_Hard_Char_06.wav"},
+    volume = 0.05,
+    pitchRand = 0.15,
+}
+
+
+audio.SoundEvent{
+    name = "DiceImp.Hard_Duality_Hard_Trans_Wood",
+    mixgroup = "dice",
+    sounds = {"dice/Duality/DiceImp_Duality_Hard_Trans_Wood_01.wav","dice/Duality/DiceImp_Duality_Hard_Trans_Wood_02.wav","dice/Duality/DiceImp_Duality_Hard_Trans_Wood_03.wav","dice/Duality/DiceImp_Duality_Hard_Trans_Wood_04.wav","dice/Duality/DiceImp_Duality_Hard_Trans_Wood_05.wav","dice/Duality/DiceImp_Duality_Hard_Trans_Wood_06.wav"},
+    volume = 0.2,
+    pitchRand = 0.1,
+}
+
+audio.SoundEvent{
+    name = "DiceImp.Mild_Duality_Hard_Char",
+    mixgroup = "dice",
+    sounds = {"dice/Duality/DiceImp_Duality_Mild_Char_01.wav","dice/Duality/DiceImp_Duality_Mild_Char_02.wav","dice/Duality/DiceImp_Duality_Mild_Char_03.wav","dice/Duality/DiceImp_Duality_Mild_Char_04.wav","dice/Duality/DiceImp_Duality_Mild_Char_05.wav","dice/Duality/DiceImp_Duality_Mild_Char_06.wav"},
+    volume = 0.01,
+    pitchRand = 0.2,
+}
+
+
+audio.SoundEvent{
+    name = "DiceImp.Mild_Duality_Hard_Trans_Wood",
+    mixgroup = "dice",
+    sounds = {"dice/Duality/DiceImp_Duality_Mild_Trans_Wood_01.wav","dice/Duality/DiceImp_Duality_Mild_Trans_Wood_02.wav","dice/Duality/DiceImp_Duality_Mild_Trans_Wood_03.wav","dice/Duality/DiceImp_Duality_Mild_Trans_Wood_04.wav","dice/Duality/DiceImp_Duality_Mild_Trans_Wood_05.wav","dice/Duality/DiceImp_Duality_Mild_Trans_Wood_06.wav"},
+    volume = 0.1,
+    pitchRand = 0.1,
+}
+
+
+audio.SoundEvent{
+    name = "DiceImp.Soft_Duality_Hard_Char",
+    mixgroup = "dice",
+    sounds = {"dice/Duality/DiceImp_Duality_Soft_Char_01.wav","dice/Duality/DiceImp_Duality_Soft_Char_02.wav","dice/Duality/DiceImp_Duality_Soft_Char_03.wav","dice/Duality/DiceImp_Duality_Soft_Char_04.wav","dice/Duality/DiceImp_Duality_Soft_Char_05.wav","dice/Duality/DiceImp_Duality_Soft_Char_06.wav"},
+    volume = 0.01,
+    pitchRand = 0.2,
+}
+
+
+audio.SoundEvent{
+    name = "DiceImp.Soft_Duality_Hard_Trans_Wood",
+    mixgroup = "dice",
+    sounds = {"dice/Duality/DiceImp_Duality_Soft_Trans_Wood_01.wav","dice/Duality/DiceImp_Duality_Soft_Trans_Wood_02.wav","dice/Duality/DiceImp_Duality_Soft_Trans_Wood_03.wav","dice/Duality/DiceImp_Duality_Soft_Trans_Wood_04.wav","dice/Duality/DiceImp_Duality_Soft_Trans_Wood_05.wav","dice/Duality/DiceImp_Duality_Soft_Trans_Wood_06.wav"},
+    volume = 0.1,
+    pitchRand = 0.1,
+}
 
 
 

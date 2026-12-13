@@ -1639,7 +1639,7 @@ text("author.script.narrative.everyone_no_roll", [[section '{section}' says ever
 text("author.script.narrative.everyone_extra_option", [[section '{section}': everyone makes the first option's test, so option '{option}' is ignored]])
 text("author.script.narrative.everyone_interrupted", [[section '{section}': a test everyone makes cannot be an interrupted roll; it is rolled normally]])
 text("author.script.narrative.everyone_secret", [[section '{section}': everyone makes this test, so its 'Allow' rider does nothing]])
-text("author.script.narrative.party_result_unknown", [['{result}' is not a party result this game knows (write 'Party result: median'); each hero's result applies to them]])
+text("author.script.narrative.party_result_unknown", [['{result}' is not a party result this game knows (write 'Party result: median' or 'Party result: best'); each hero's result applies to them]])
 text("author.script.narrative.party_result_not_group", [[section '{section}' has a 'Party result:' line but is not an 'Everyone rolls:' section; it is ignored]])
 text("author.script.narrative.option_gate_twice", [[option '{option}' already has a 'When ...:' line; only the first counts]])
 text("author.script.narrative.everyone_route", [[section '{section}': everyone makes this test, so the party always leaves by the section's own exit; the option's routes and 'go to' results are ignored]])

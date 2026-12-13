@@ -202,6 +202,12 @@ text("encounter.test.malice_end_note", [[End of the encounter test]])
 text("encounter.test.story_end_button", [[End Test]])
 text("encounter.test.story_ending", [[Ending...]])
 
+--The button on a directorless adventure's Conclusion or Defeat story screen
+--(AdventureRunner.lua), which goes back to the titlescreen, and what it says
+--while leaving. Short: a button.
+text("encounter.adventure.leave_button", [[Leave Adventure]])
+text("encounter.adventure.leaving", [[Leaving...]])
+
 --The game's map script, as listed in the Director's Map Scripts panel.
 text("encounter.map_script.name", [[Encounter of the Week]])
 text("encounter.map_script.description", [[Runs the weekly encounter: enters combat with the normal Draw Steel roll once every player has arrived, then keeps the Monster AI playing the monsters. Attached to the map automatically by the Encounter of the Week game mode.]])
@@ -1007,6 +1013,7 @@ text("stage.gauntlet.group_waiting", [[Waiting on: {heroes}]])
 text("stage.gauntlet.group_landed", [[{hero}: {tier}]])
 text("stage.gauntlet.group_auto", [[(rolled for them)]])
 text("stage.gauntlet.group_party_hint", [[The party shares the middle result.]])
+text("stage.gauntlet.group_party_best_hint", [[The party shares the best result.]])
 text("stage.gauntlet.group_party_result", [[Party result: {tier}]])
 --The big word across the stage when an interrupted roll fades mid-throw.
 text("stage.gauntlet.interrupted_banner", [[Interrupted!]])

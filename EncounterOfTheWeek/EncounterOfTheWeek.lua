@@ -246,6 +246,18 @@ function EncounterOfTheWeekGame.IsEotwGame()
     return EncounterOfTheWeekGame.IsTestPlayer()
 end
 
+--True in a directorless adventure's game (AdventureRunner.lua) once its run
+--has begun. It is an EotW game with no town: nothing is carried home, and
+--the end of the adventure goes back to the titlescreen.
+function EncounterOfTheWeekGame.IsAdventureGame()
+    local runner = rawget(_G, "AdventureRunner")
+    local result = false
+    if runner ~= nil then
+        pcall(function() result = runner.IsRun() end)
+    end
+    return result
+end
+
 --Settings > General > Encounter of the Week. Each player's own choice. Off,
 --nothing moves this machine's camera on its own during EotW: the Monster AI's
 --turn focus and end-of-turn recentre (published per machine in EotW games,
@@ -1280,6 +1292,12 @@ local MODULE_DOCUMENTS_TIMEOUT_SECONDS = 10
 local function WaitForMapDocuments(mapid)
     local waited = 0
     while waited < MODULE_DOCUMENTS_TIMEOUT_SECONDS do
+        --an adventure's documents are filed in its own folder, not under the
+        --map: its Start of Adventure arriving is the signal instead.
+        local runner = rawget(_G, "AdventureRunner")
+        if runner ~= nil and runner.FindStartDocument() ~= nil then
+            return
+        end
         for _, doc in unhidden_pairs(dmhub.GetTable("documents") or {}) do
             if doc.typeName == "MarkdownDocument" and CustomDocument.IsDocInAccessibleRoot(doc, { [mapid] = true }) then
                 if waited > 0 then
@@ -2799,8 +2817,15 @@ local function HeroWounds(tok)
     pcall(function()
         local props = tok.properties
         local id = CharacterResource.recoveryResourceId
+        --the town's copy has no Growth Potion: count the damage as it stands once
+        --such effects end (the end-of-fight sweep may not have run yet).
+        local okDamage, damage = pcall(props.DamageTakenAfterStaminaFloorEffects, props)
+        if not okDamage then
+            printf("EotW: could not settle Growth-style Stamina for the town: %s", tostring(damage))
+            damage = props.damage_taken
+        end
         wounds = {
-            damage = math.max(0, math.floor(tonumber(props.damage_taken) or 0)),
+            damage = math.max(0, math.floor(tonumber(damage) or 0)),
             recoveriesUsed = math.max(0, math.floor(tonumber(props:GetResourceUsage(id, "long")) or 0)),
         }
     end)
@@ -2961,6 +2986,10 @@ end
 
 --The encounter key this game plays, or nil (logged) when none was stamped.
 local function RecordedEncounter()
+    --an adventure has no town to tell.
+    if EncounterOfTheWeekGame.IsAdventureGame() then
+        return nil
+    end
     local encounter = nil
     pcall(function() encounter = mod:GetDocumentSnapshot(STATE_DOC_ID).data.encounterMap end)
     if type(encounter) ~= "string" or encounter == "" then
@@ -3487,6 +3516,7 @@ local m_analyticsWeek = nil
 
 local function AnalyticsActive()
     return EncounterOfTheWeekGame.IsEotwGame() and not EncounterOfTheWeekGame.IsTestPlayer()
+        and not EncounterOfTheWeekGame.IsAdventureGame()
 end
 
 --This player's heroes in this game: classes, ancestries and levels, as
@@ -3784,6 +3814,9 @@ local function UpdateEncounterConclusion()
     --an authoring test has no town to carry anything home to, and its
     --"leaving" is the end of the test, back to the Director.
     local testing = EncounterOfTheWeekGame.IsTestPlayer()
+    --nor has an adventure (AdventureRunner.lua): its chapters play on like a
+    --test's, and leaving goes back to the titlescreen.
+    local adventureRun = not testing and EncounterOfTheWeekGame.IsAdventureGame()
 
     local queue = dmhub.initiativeQueue
     if queue ~= nil and not queue.hidden then
@@ -3832,13 +3865,34 @@ local function UpdateEncounterConclusion()
         return
     end
 
-    if m_outcomeSeen and m_localProceeded and testing then
+    if m_outcomeSeen and m_localProceeded and (testing or adventureRun) then
         m_exitScheduled = true
-        printf("EotW test: encounter concluded; ending the test")
+        --what the story screen's own button does: end the test, or leave the
+        --adventure for the titlescreen.
+        local adventureRunner = rawget(_G, "AdventureRunner")
+        local finish = EncounterOfTheWeekGame.EndTest
+        if adventureRun then
+            printf("EotW: adventure chapter concluded (%s)", tostring(m_outcomeKind))
+            finish = adventureRunner.LeaveRun
+        else
+            printf("EotW test: encounter concluded; ending the test")
+        end
         local section, script = OutcomeStory(m_outcomeKind)
         local stage = rawget(_G, "EncounterMontageStage")
+        --an adventure's chapter with a next one: go on to it (AdventureRunner).
+        local choice = nil
+        if m_outcomeKind == "victory" and adventureRunner ~= nil then
+            local choiceOk, choiceErr = pcall(function() choice = adventureRunner.NextChapterChoice() end)
+            if not choiceOk then
+                printf("EotW: could not offer the next chapter: %s", tostring(choiceErr))
+            end
+        end
+        if section == nil and choice ~= nil then
+            --no Conclusion text: the screen is still where the choice is made.
+            section = { text = choice.storyText }
+        end
         if section == nil or stage == nil or stage.ShowStoryScreen == nil then
-            EncounterOfTheWeekGame.EndTest()
+            finish()
             return
         end
         dmhub.Schedule(0.8, function()
@@ -3849,18 +3903,21 @@ local function UpdateEncounterConclusion()
             pcall(function()
                 title = string.match(game.currentMap.description or "", "^[^:]+:%s*(.+)$")
             end)
-            local ok, err = pcall(stage.ShowStoryScreen, {
+            local ok, result = pcall(stage.ShowStoryScreen, {
                 outcome = m_outcomeKind,
                 title = title,
                 section = section,
                 script = script,
-                buttonText = UIText.T("encounter.test.story_end_button"),
-                busyText = UIText.T("encounter.test.story_ending"),
-                onContinue = EncounterOfTheWeekGame.EndTest,
+                choice = choice,
+                buttonText = UIText.T(cond(adventureRun, "encounter.adventure.leave_button", "encounter.test.story_end_button")),
+                busyText = UIText.T(cond(adventureRun, "encounter.adventure.leaving", "encounter.test.story_ending")),
+                onContinue = finish,
             })
-            if not ok then
-                printf("EotW test: could not show the %s story: %s", tostring(m_outcomeKind), tostring(err))
-                EncounterOfTheWeekGame.EndTest()
+            if ok then
+                Series.storyScreen = result
+            else
+                printf("EotW: could not show the %s story: %s", tostring(m_outcomeKind), tostring(result))
+                finish()
             end
         end)
         return
@@ -4906,7 +4963,9 @@ local function FindMapEncounter()
         m_findingMapEncounter = true
         pcall(function()
             local script = montage.FindMapScript()
-            if #(script.seriesParts or {}) > 0 then
+            --an adventure chapter (AdventureRunner.lua) fights only its own
+            --islands too: the map's journal is the Director's, not the chapter's.
+            if #(script.seriesParts or {}) > 0 or script.chapter ~= nil then
                 partDocs = montage.ScriptDocuments(script)
             end
             gatedEntry = Series.GatedIslandEntry(script)
@@ -9240,6 +9299,17 @@ function EncounterOfTheWeekGame.SetupOnArrival(args)
         --before any hero placement or Start-zone reads.
         local encounterKey, encounterMapId = EnsureOnEncounterMap(args.encounterMap)
         EotwProf("on encounter map")
+        --a directorless adventure (AdventureRunner.lua): the key installed its
+        --module and named its first chapter's map; the run starts there, before
+        --the region, the opening beat and the heroes, which all read the chapter.
+        if IsDMOrPlayerHost() and type(args.adventure) == "table" then
+            local runner = rawget(_G, "AdventureRunner")
+            if runner == nil or not runner.BeginRun(args.adventure) then
+                printf("EotW: the adventure %s could not begin; playing the map's own script", tostring(args.adventure.moduleid))
+            else
+                encounterMapId = game.currentMapId
+            end
+        end
         if IsDMOrPlayerHost() then
             --stamp it, so members arriving after the lobby record expires,
             --and every resume, land on the same map.
@@ -9274,7 +9344,10 @@ function EncounterOfTheWeekGame.SetupOnArrival(args)
             --than after this client's own hero placement and the game-wide
             --writes below, none of which a member waits on.
             RecordSetupReady()
-            SignalGameReady()
+            --an adventure's party has no record on the town's lobby server.
+            if type(args.adventure) ~= "table" then
+                SignalGameReady()
+            end
 
             --the map script's host tick opens the opening beat once the
             --whole party has arrived; have it running from now, not from the
@@ -10405,12 +10478,13 @@ end
 --                                zones = { [zoneid] = markup zone record } } }
 local SNAPSHOT_DOC_ID = "eotwtestsnapshot"
 
---Returns how many tokens were noted.
-local function SnapshotMap()
+--Returns how many tokens were noted. exclude = { [charid] = true } leaves
+--those tokens out (an adventure test's heroes, already on the map).
+local function SnapshotMap(exclude)
     local records = {}
     local n = 0
     local function Add(tok)
-        if tok == nil or tok.charid == nil or records[tok.charid] ~= nil then
+        if tok == nil or tok.charid == nil or records[tok.charid] ~= nil or (exclude ~= nil and exclude[tok.charid]) then
             return
         end
         local exported = dmhub.ExportCharacter(tok)
@@ -10504,6 +10578,87 @@ local function RestoreMap()
     return ntokens, nobjects, nzones
 end
 
+--Note what is on the current map into the test record's `saved`, so End Test
+--can put it back: the corpses, ability-made objects and ground auras already
+--there, and every token (SnapshotMap; exclude as there). Fields, not locals:
+--this file is at Lua's 200-local limit.
+function EncounterOfTheWeekGame.TestNoteMap(saved, exclude)
+    saved.corpses = {}
+    for objid, _ in pairs(ObjectsWithKeyword("corpse")) do
+        saved.corpses[objid] = true
+    end
+    saved.summoned = {}
+    for objid, _ in pairs(ObjectsWithKeyword("summonable")) do
+        saved.summoned[objid] = true
+    end
+    --auras left on the ground (an Angulotl Slink's Adhesive Sludge); the
+    --ones the author placed are noted so End Test keeps them.
+    saved.auras = {}
+    Aura.InvalidateMapAnchoredAuras()
+    for _, entry in ipairs(Aura.GetMapAnchoredAuras()) do
+        saved.auras[entry.guid] = true
+    end
+    saved.tokens = SnapshotMap(exclude)
+end
+
+--Put the current map back as TestNoteMap noted it (`saved` = the test
+--record's): remove the corpses, ability-made objects and ground auras the
+--test left, then restore the noted tokens, objects and zones. Run with host
+--permissions. The hero copies are the caller's.
+function EncounterOfTheWeekGame.TestPutMapBack(saved)
+    --the corpses and loot the test's deaths left (a record from before
+    --corpses were noted has no list, and then nothing is touched).
+    if type(saved) == "table" and type(saved.corpses) == "table" then
+        local n = 0
+        for objid, obj in pairs(ObjectsWithKeyword("corpse")) do
+            if not saved.corpses[objid] then
+                obj:Destroy()
+                n = n + 1
+            end
+        end
+        if n > 0 then
+            printf("EotW test: removed %d corpse/loot objects", n)
+        end
+    end
+    --the objects abilities made during the test (an older record has no
+    --list, and then nothing is touched).
+    if type(saved) == "table" and type(saved.summoned) == "table" then
+        local n = 0
+        for objid, obj in pairs(ObjectsWithKeyword("summonable")) do
+            if not saved.summoned[objid] then
+                obj:Destroy()
+                n = n + 1
+            end
+        end
+        if n > 0 then
+            printf("EotW test: removed %d ability-made objects", n)
+        end
+    end
+    --the map-anchored auras the fight left (before the casters are
+    --restored, so each goes through its caster's copy when it has one).
+    if type(saved) == "table" and type(saved.auras) == "table" then
+        Aura.InvalidateMapAnchoredAuras()
+        local leftover = {}
+        for _, entry in ipairs(Aura.GetMapAnchoredAuras()) do
+            if not saved.auras[entry.guid] then
+                leftover[#leftover + 1] = entry
+            end
+        end
+        for _, entry in ipairs(leftover) do
+            Aura.RemoveMapAnchoredAura(entry)
+        end
+        if #leftover > 0 then
+            printf("EotW test: removed %d map auras", #leftover)
+        end
+    end
+    --the tokens, objects and zones that were on the map before the test,
+    --exactly as they were.
+    local tokensRestored, objectsRestored, zonesRestored = RestoreMap()
+    if tokensRestored + objectsRestored + zonesRestored > 0 then
+        printf("EotW test: restored %d map tokens, %d map objects and %d zones", tokensRestored, objectsRestored, zonesRestored)
+    end
+end
+
 --The state-doc keys a real arrival and its combat write. A test starts and
 --ends with none of them (ResetTest clears the combat ones).
 local function ClearTestArrival(data)
@@ -10553,24 +10708,9 @@ local function TestArrival(pending)
         end
     end
     pcall(function() saved.heroTokens = CharacterResource.GetGlobalResource(CharacterResource.heroTokenId) end)
-    saved.corpses = {}
-    for objid, _ in pairs(ObjectsWithKeyword("corpse")) do
-        saved.corpses[objid] = true
-    end
-    saved.summoned = {}
-    for objid, _ in pairs(ObjectsWithKeyword("summonable")) do
-        saved.summoned[objid] = true
-    end
-    --auras left on the ground (an Angulotl Slink's Adhesive Sludge); the
-    --ones the author placed are noted so End Test keeps them.
-    saved.auras = {}
-    Aura.InvalidateMapAnchoredAuras()
-    for _, entry in ipairs(Aura.GetMapAnchoredAuras()) do
-        saved.auras[entry.guid] = true
-    end
     --after the clean-slate reset (so a previous run's leftovers are not
     --noted) and before the hero copies arrive.
-    saved.tokens = SnapshotMap()
+    EncounterOfTheWeekGame.TestNoteMap(saved, nil)
 
     WriteTest(function(data)
         ClearTestArrival(data)
@@ -10833,57 +10973,7 @@ local function TestTeardown()
             printf("EotW test: removed %d hero copies", #copies)
         end
         local saved = test ~= nil and test.saved or nil
-        --the corpses and loot the test's deaths left (a record from before
-        --corpses were noted has no list, and then nothing is touched).
-        if type(saved) == "table" and type(saved.corpses) == "table" then
-            local n = 0
-            for objid, obj in pairs(ObjectsWithKeyword("corpse")) do
-                if not saved.corpses[objid] then
-                    obj:Destroy()
-                    n = n + 1
-                end
-            end
-            if n > 0 then
-                printf("EotW test: removed %d corpse/loot objects", n)
-            end
-        end
-        --the objects abilities made during the test (an older record has no
-        --list, and then nothing is touched).
-        if type(saved) == "table" and type(saved.summoned) == "table" then
-            local n = 0
-            for objid, obj in pairs(ObjectsWithKeyword("summonable")) do
-                if not saved.summoned[objid] then
-                    obj:Destroy()
-                    n = n + 1
-                end
-            end
-            if n > 0 then
-                printf("EotW test: removed %d ability-made objects", n)
-            end
-        end
-        --the map-anchored auras the fight left (before the casters are
-        --restored, so each goes through its caster's copy when it has one).
-        if type(saved) == "table" and type(saved.auras) == "table" then
-            Aura.InvalidateMapAnchoredAuras()
-            local leftover = {}
-            for _, entry in ipairs(Aura.GetMapAnchoredAuras()) do
-                if not saved.auras[entry.guid] then
-                    leftover[#leftover + 1] = entry
-                end
-            end
-            for _, entry in ipairs(leftover) do
-                Aura.RemoveMapAnchoredAura(entry)
-            end
-            if #leftover > 0 then
-                printf("EotW test: removed %d map auras", #leftover)
-            end
-        end
-        --the tokens, objects and zones that were on the map before the test,
-        --exactly as they were.
-        local tokensRestored, objectsRestored, zonesRestored = RestoreMap()
-        if tokensRestored + objectsRestored + zonesRestored > 0 then
-            printf("EotW test: restored %d map tokens, %d map objects and %d zones", tokensRestored, objectsRestored, zonesRestored)
-        end
+        EncounterOfTheWeekGame.TestPutMapBack(saved)
         if type(saved) == "table" then
             for id, value in pairs(saved.settings or {}) do
                 if dmhub.GetSettingValue(id) ~= value then
@@ -10904,6 +10994,15 @@ local function TestTeardown()
         --the next test records a replay of its own (EncounterReplay).
         data.replay = nil
     end, "Encounter test: ended")
+
+    --an adventure test (AdventureRunner.lua): its chapter stops playing.
+    local adventureRunner = rawget(_G, "AdventureRunner")
+    if adventureRunner ~= nil then
+        local adventureOk, adventureErr = pcall(adventureRunner.OnTestEnded)
+        if not adventureOk then
+            printf("EotW test: could not clear the adventure chapter: %s", tostring(adventureErr))
+        end
+    end
 
     --this client's own end-of-encounter bookkeeping, in case no refresh
     --follows to reset it.
@@ -10937,6 +11036,256 @@ function EncounterOfTheWeekGame.EndTest()
         print("EotW test: ended; back to the Director")
         dmhub.playerHostModeForced = false
     end)
+end
+
+--An adventure going on to its next chapter (AdventureRunner.lua), which may
+--play on another map: an authoring test, or a real run's host. The chapter
+--just won is cleared (in a test, its map is also put back as the test found
+--it); the heroes still standing go on as they are (wounds, Victories, no
+--respite) to `map`'s Start zone; switchChapter() makes the next chapter the
+--active script once that map is up; and the chapter starts there as a
+--series' next part does. A test's record moves with the party, so End Test
+--puts the new map back. Inside a coroutine; errors are raised.
+---@param map table|nil the next chapter's map (nil: stay on this one)
+---@param switchChapter function
+---@param arrival {x: number, y: number, floor: integer}|nil where on that map the heroes land before they are placed (nil: its ground floor's origin)
+function EncounterOfTheWeekGame.ContinueChapterOnMap(map, switchChapter, arrival)
+    local test = EncounterOfTheWeekGame.GetTest()
+    local testing = test ~= nil and test.phase == "running"
+    --the test's record, read only when testing.
+    local testRecord = test or {}
+    if not testing and not (EncounterOfTheWeekGame.IsAdventureGame() and IsDMOrPlayerHost()) then
+        error("no test or adventure is running here")
+    end
+    local montage = EncounterMontage
+
+    m_arrangeBegin = nil
+    EnsureAIStopped()
+    if testing then
+        EncounterOfTheWeekGame.EndTestCombat()
+    end
+    for _ = 1, 25 do
+        local q = dmhub.initiativeQueue
+        if q == nil or q.hidden then
+            break
+        end
+        coroutine.yield(0.2)
+    end
+    local queue = dmhub.initiativeQueue
+    if queue ~= nil and not queue.hidden then
+        error("combat is still running")
+    end
+
+    local carried = Series.CarriedStory()
+
+    --who goes on: the heroes still standing (a test's hero copies, or every
+    --player's placed heroes), and their companions. The fallen stay where
+    --they are (End Test deletes a test's with the rest).
+    local placedIds = {}
+    if testing then
+        placedIds = testRecord.placed or {}
+    else
+        local placed = mod:GetDocumentSnapshot(STATE_DOC_ID).data.placedHeroes
+        for _, mine in pairs(type(placed) == "table" and placed or {}) do
+            for _, charid in pairs(type(mine) == "table" and mine or {}) do
+                placedIds[#placedIds + 1] = charid
+            end
+        end
+    end
+    local heroes, heroSet = {}, {}
+    for _, charid in ipairs(placedIds) do
+        local tok = dmhub.GetCharacterById(charid)
+        local dead = true
+        pcall(function() dead = tok == nil or tok.properties == nil or tok.properties:IsDead() end)
+        if not dead then
+            heroes[#heroes + 1] = charid
+            heroSet[charid] = true
+        end
+    end
+    if #heroes == 0 then
+        error("no hero is left standing")
+    end
+    local companions = {}
+    for _, tok in ipairs(dmhub.allTokens) do
+        local companion = false
+        pcall(function()
+            companion = tok.valid and heroSet[tok.summonerid] == true and tok.properties ~= nil
+                and tok.properties:IsCompanion() and not tok.properties:IsDead()
+        end)
+        if companion then
+            companions[#companions + 1] = tok
+            heroSet[tok.charid] = true
+        end
+    end
+
+    --the chapter just won: its spawns and script state, its region, and the
+    --map as the test found it (the heroes are not on the test's notes).
+    if not montage.ResetTest({ keepHeroes = true }) then
+        error("the finished chapter could not be cleared")
+    end
+    ElevateToHostPermissions()
+    local ok, err = pcall(function()
+        ReleasePlayRegion()
+        if testing then
+            EncounterOfTheWeekGame.TestPutMapBack(testRecord.saved)
+        end
+    end)
+    DropHostPermissions()
+    if not ok then
+        printf("EotW: could not release the finished chapter's map: %s", tostring(err))
+    end
+
+    --on to the next chapter's map. The heroes go first: a player-host client
+    --follows its own tokens, so changing map while they are still here
+    --sends this client straight back. They are placed properly below.
+    if map ~= nil and map.id ~= game.currentMapId then
+        local ids = {}
+        for charid, _ in pairs(heroSet) do
+            ids[#ids + 1] = charid
+        end
+        local point = arrival or { x = 0, y = 0, floor = tonumber(map.groundLevel) or 0 }
+        ElevateToHostPermissions()
+        ok, err = pcall(game.SendTokensToMap, ids, map.id, point.x, point.y, point.floor)
+        DropHostPermissions()
+        if not ok then
+            error(string.format("could not send the heroes to '%s': %s", tostring(map.description), tostring(err)))
+        end
+        game.ChangeMap(map)
+        for _ = 1, 150 do
+            if mod.unloaded then
+                error("the codemod unloaded")
+            end
+            local progress = dmhub.gameLoadingProgress
+            if game.currentMapId == map.id and game.currentMap ~= nil and (progress == nil or progress >= 1) then
+                break
+            end
+            coroutine.yield(0.2)
+        end
+        coroutine.yield(1)
+        if game.currentMapId ~= map.id then
+            error(string.format("could not move to the map '%s'", tostring(map.description)))
+        end
+    end
+
+    --the next chapter is now the script; a clean slate on its map, noted
+    --(without the heroes) so End Test can put it back.
+    switchChapter()
+    --the play area is cached by map and part only, and was just worked out
+    --here for the chapter that ended; the new chapter has its own encounter.
+    m_playArea = nil
+    if not montage.ResetTest({ keepHeroes = true }) then
+        error("the next chapter's map could not be cleared")
+    end
+    if testing then
+        local saved = testRecord.saved or {}
+        EncounterOfTheWeekGame.TestNoteMap(saved, heroSet)
+        WriteTest(function(data)
+            data.test.mapid = game.currentMapId
+            data.test.saved = saved
+            data.arrived = { [dmhub.loginUserid] = dmhub.serverTime }
+            data.arrange = nil
+            data.combatStarted = nil
+            data.proceedRequested = nil
+            data.abilityBusy = nil
+        end, "Encounter test: on to the next chapter")
+    else
+        --the game's per-fight flags start afresh; everyone who was here still
+        --is, and the fight just won is no longer the one a resume picks up.
+        local doc = mod:GetDocumentSnapshot(STATE_DOC_ID)
+        doc:BeginChange()
+        local arrived = {}
+        for userid, _ in pairs(type(doc.data.arrived) == "table" and doc.data.arrived or {}) do
+            arrived[userid] = dmhub.serverTime
+        end
+        arrived[dmhub.loginUserid] = dmhub.serverTime
+        doc.data.arrived = arrived
+        doc.data.arrange = nil
+        doc.data.combatStarted = nil
+        doc.data.proceedRequested = nil
+        doc.data.abilityBusy = nil
+        doc.data.decided = nil
+        doc:CompleteChange("Adventure: on to the next chapter", {undoable = false})
+    end
+
+    Series.SeedSeriesStory(carried)
+    ApplyPlayRegion()
+
+    --the heroes onto the Start zone, nearest its middle first; Teleport
+    --brings a token over from another map.
+    local anchor = StartZoneAnchor()
+    if anchor == nil then
+        error("the next chapter's map has no Start zone")
+    end
+    local tiles = StartZoneTilesByDistance(anchor)
+    local used = {}
+    local function FreeTile()
+        for _, loc in ipairs(tiles) do
+            local key = LocKey(loc)
+            if not used[key] and game.GetTokensAtLoc(loc) == nil then
+                used[key] = true
+                return loc
+            end
+        end
+        return anchor
+    end
+    ElevateToHostPermissions()
+    ok, err = pcall(function()
+        for _, charid in ipairs(heroes) do
+            local tok = dmhub.GetCharacterById(charid)
+            if tok ~= nil then
+                tok:Teleport(FreeTile().withGroundAltitude)
+            end
+        end
+        for _, tok in ipairs(companions) do
+            tok:Teleport(FreeTile().withGroundAltitude)
+        end
+    end)
+    DropHostPermissions()
+    if not ok then
+        printf("EotW: could not bring every hero to the next chapter: %s", tostring(err))
+    end
+    coroutine.yield(0.5)
+    MoveStrayHeroesIntoPlay()
+
+    local numHeroes = math.max(3, math.min(7, #heroes))
+    dmhub.SetSettingValue("numheroes", numHeroes)
+
+    --this client's end-of-encounter bookkeeping starts afresh (as
+    --Series.OnNewPart does), and the story screen goes.
+    m_outcomeSeen = false
+    m_outcomeKind = nil
+    m_outcomesRecorded = false
+    m_exitScheduled = false
+    m_localProceeded = false
+    m_victorySeenAt = nil
+    m_award.holdTicks = 0
+    m_award.metTime = nil
+    m_outcomeMetTime = nil
+    m_reportedBeat = nil
+    m_montageReported = {}
+    pcall(function() DSVictoryScreen.DismissHeld() end)
+    local screen = Series.storyScreen
+    Series.storyScreen = nil
+    if screen ~= nil and screen.valid then
+        pcall(function()
+            if gui.GetModal() == screen then
+                gui.CloseModal()
+            else
+                screen:DestroySelf()
+            end
+        end)
+    end
+
+    BeginOpeningMontage()
+    --the resets detached the map script; let that land before it attaches
+    --fresh, so the chapter starts from its first beat.
+    coroutine.yield(1.5)
+    AttachMapScript()
+    if MontageStageExpected() then
+        OpenOpeningBeatWhenPartyIn()
+    end
+    EncounterOfTheWeekGame.FrameHeroes(StartZoneAnchor())
+    printf("EotW: on to the next chapter on %s with %d heroes", tostring(game.currentMap and game.currentMap.description), #heroes)
 end
 
 --- the arrival handoff --------------------------------------------------

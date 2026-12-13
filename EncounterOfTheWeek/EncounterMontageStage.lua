@@ -7745,7 +7745,8 @@ function EncounterMontageStage.GauntletGroupChildren(beat, m, section)
     local option = section.options[1]
     children[#children + 1] = gui.Label{ classes = {"eotwNarrativePrompt"}, text = T("stage.gauntlet.group_hint"), halign = "center" }
     if section.partyResult ~= nil then
-        children[#children + 1] = gui.Label{ classes = {"eotwTurnHint"}, text = T("stage.gauntlet.group_party_hint"), halign = "center" }
+        local hintKey = section.partyResult == "best" and "stage.gauntlet.group_party_best_hint" or "stage.gauntlet.group_party_hint"
+        children[#children + 1] = gui.Label{ classes = {"eotwTurnHint"}, text = T(hintKey), halign = "center" }
     end
     if option ~= nil then
         children[#children + 1] = gui.Panel{

@@ -1295,9 +1295,10 @@ local function AutoRollFor(m, doc, section, heroes, charid)
     LandGroupRoll(m, doc, section, heroes, charid, tier, total, natural, true)
 end
 
---Host: an "Everyone rolls:" section with "Party result: median", once every
---hero has rolled. The middle tier of the rolls (the lower middle for an
---even party) applies once, as the hero who rolled the highest total.
+--Host: an "Everyone rolls:" section with "Party result: median" (or
+--"best"), once every hero has rolled. The middle tier of the rolls (the lower
+--middle for an even party; for "best", the highest total's tier) applies
+--once, as the hero who rolled the highest total.
 --Returns { tier, heroid, heroName, applied, tierText }, or nil.
 function EncounterGauntlet.ApplyPartyResult(m, doc, section, heroes, group)
     local tiers = {}
@@ -1317,6 +1318,10 @@ function EncounterGauntlet.ApplyPartyResult(m, doc, section, heroes, group)
     end
     table.sort(tiers)
     local tierIndex = tiers[math.floor((#tiers + 1) / 2)]
+    --"Party result: best": the highest total's tier.
+    if section.partyResult == "best" then
+        tierIndex = group.heroes[best].tier
+    end
     local version, option = GroupVersion(section, best)
     local rec = group.heroes[best]
     local hero = M().HeroByCharid(heroes, best)
@@ -1394,7 +1399,7 @@ local function TickGroup(m, doc, beat, section, heroes)
         applied = applied + #(rec.applied or {})
     end
     local party = nil
-    if section.partyResult == "median" then
+    if section.partyResult ~= nil then
         party = EncounterGauntlet.ApplyPartyResult(m, doc, section, heroes, group)
         applied = applied + #((party or {}).applied or {})
     end

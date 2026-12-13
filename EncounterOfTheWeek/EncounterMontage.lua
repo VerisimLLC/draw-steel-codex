@@ -1534,11 +1534,25 @@ end
 function EncounterMontage.FindMapScript(force)
     local mapid = game.currentMapId
     local docsTable = dmhub.GetTable("documents") or {}
-    local candidates = CachedMapScriptCandidates(mapid, force)
     local part = ActivePart()
 
+    --a directorless adventure's chapter (AdventureRunner.lua) plays its own
+    --document, wherever it is filed, instead of the map's journal script.
+    local chapterDocid = nil
+    local runner = rawget(_G, "AdventureRunner")
+    if runner ~= nil then
+        pcall(function() chapterDocid = runner.ActiveChapter() end)
+    end
+    local candidates
+    if chapterDocid ~= nil and docsTable[chapterDocid] ~= nil then
+        candidates = { { docid = chapterDocid, doc = docsTable[chapterDocid] } }
+    else
+        chapterDocid = nil
+        candidates = CachedMapScriptCandidates(mapid, force)
+    end
+
     if m_scriptCache ~= nil and not force and m_scriptCache.docid ~= nil and m_scriptCache.mapid == mapid
-        and m_scriptCache.part == part
+        and m_scriptCache.part == part and m_scriptCache.chapter == chapterDocid
         and m_scriptCache.signature == ScriptSignature(candidates, m_scriptCache.allIncluded) then
         if m_scriptCache.docid ~= nil then
             m_scriptCache.doc = docsTable[m_scriptCache.docid] or m_scriptCache.doc
@@ -1570,6 +1584,14 @@ function EncounterMontage.FindMapScript(force)
     end
     best.mapid = mapid
     best.part = part
+    --the adventure chapter's document id, or nil for a map's own script.
+    best.chapter = chapterDocid
+    if chapterDocid ~= nil and best.docid == chapterDocid and runner ~= nil then
+        local ok, err = pcall(runner.DecorateChapterScript, best)
+        if not ok then
+            printf("EotW: could not add the adventure's story to the chapter: %s", tostring(err))
+        end
+    end
     --{ {number, title}, ... } when the map is a series, else empty.
     best.seriesParts = PartSummaries(parts)
     best.allIncluded = allIncluded

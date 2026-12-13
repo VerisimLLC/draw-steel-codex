@@ -559,7 +559,8 @@ Arrows hiss from the trees. Draw steel!
   everyone has rolled, the middle tier of the rolls (for an even party, the
   lower of the two middle ones) applies once, as the hero with the highest
   total (so `You gain 1 Healing Potion` goes to them). Each hero's own roll
-  still shows, without its own effects.
+  still shows, without its own effects. `Party result: best` works the
+  same way, but the tier is the highest total's (a party noticing danger).
 - **Options the story offers.** `When <condition>:` with nothing after the
   colon, under a narrative option's `###` heading, offers that option only
   while a series story condition holds (`When the previous part had 1 or

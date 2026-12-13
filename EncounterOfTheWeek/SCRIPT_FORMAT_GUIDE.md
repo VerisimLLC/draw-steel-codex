@@ -354,7 +354,8 @@ Everyone rolls:
 ### Party result
 
 Add `Party result: median` to an "Everyone rolls" section to apply one shared
-result: the middle roll.
+result: the middle roll. `Party result: best` applies the highest roll's
+result instead (one sharp-eyed hero is enough).
 
 ```
 ## The Climb

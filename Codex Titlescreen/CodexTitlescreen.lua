@@ -10566,6 +10566,24 @@ function CreateTitlescreen(dialog, options)
     -- Fade the label when the user advances past the titlescreen.
     progressDice.data.pressAnyKeyLabel = pressAnyKeyLabel
 
+    --A slot for the Directorless Adventures button (CodexAdventuresScreen.lua),
+    --top-right below the Discord button. It comes before the Discord layer so
+    --the Discord friends panel, which opens over the same spot, draws on top.
+    --That file usually loads after this titlescreen is built, so it fills the
+    --slot itself when it loads; fill it here when it loaded first.
+    local adventuresSlot = gui.Panel{
+        id = "adventuresSlot",
+        floating = true,
+        width = "100%",
+        height = "100%",
+        flow = "none",
+    }
+    titlescreen:AddChild(adventuresSlot)
+    local adventuresScreen = rawget(_G, "AdventuresScreen")
+    if adventuresScreen ~= nil then
+        adventuresScreen.FillTitlescreenSlot(titlescreen)
+    end
+
     --The Discord friends button (DiscordFriends.lua) in the top-right corner of
     --the visible screen, past the press-any-key screen. The root is wider than
     --the screen, so the button and its panel sit in a screen-sized layer. When

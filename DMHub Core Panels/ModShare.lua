@@ -2279,6 +2279,108 @@ local function MissingCodeWarnings(ctx)
 	return warnings
 end
 
+--The "adventure" module type's check (a directorless adventure,
+--EncounterOfTheWeek/AdventureRunner.lua). Ticks what the adventure needs: its
+--Start of Adventure document and folder, every chapter document reached from
+--its first chapter through Next: lines, each chapter's map, and the content
+--the chapter scripts name. Returns { errors, warnings, summary }, where
+--summary is stored in the module record as publishingProperties.adventure.
+local CheckAdventureModule = function(ctx)
+	local result = { errors = {}, warnings = {}, summary = nil }
+	local errors, warnings = result.errors, result.warnings
+
+	local runner = rawget(_G, "AdventureRunner")
+	local montage = rawget(_G, "EncounterMontage")
+	if runner == nil or montage == nil then
+		errors[#errors+1] = "An adventure can only be checked in a game that runs the Encounter of the Week code (made with mcdm-encounteroftheweek or codex-eotwauthor)."
+		return result
+	end
+
+	for guid,_ in pairs(ctx.includedAssets) do
+		local info = ctx.assetInfo[guid]
+		if info ~= nil and info.type == "code" then
+			errors[#errors+1] = string.format("An adventure module cannot include code (%s): it runs on the Encounter of the Week module's code.", info.displayName)
+		elseif info ~= nil and info.type == "module" then
+			errors[#errors+1] = string.format("An adventure module cannot depend on another module (%s): the game it is played in already has the Encounter of the Week module.", info.displayName)
+		end
+	end
+
+	local adventure = runner.LoadAdventure(nil)
+	if adventure == nil then
+		errors[#errors+1] = "This game has no \"Start of Adventure\" document."
+		return result
+	end
+	ctx.include(adventure.docid)
+	if adventure.folder ~= nil then
+		ctx.include(adventure.folder)
+	end
+	for _,w in ipairs(adventure.start.warnings) do
+		warnings[#warnings+1] = "Start of Adventure, " .. w
+	end
+
+	local docid = runner.FirstChapter(adventure)
+	if docid == nil then
+		errors[#errors+1] = "The adventure has no first chapter: add a Begin: line to Start of Adventure."
+		return result
+	end
+	local seen = {}
+	local chapters = 0
+	local firstMap = nil
+	while docid ~= nil and not seen[docid] do
+		seen[docid] = true
+		ctx.include(docid)
+		chapters = chapters + 1
+		local script = montage.LoadScript(docid, nil)
+		local chapter = script ~= nil and script.parse.chapter or nil
+		if script == nil or chapter == nil then
+			errors[#errors+1] = string.format("%s is not a chapter: it needs a \"# Chapter\" heading.", tostring(docid))
+			break
+		end
+		local label = tostring(script.doc.description)
+		if chapter.map == nil then
+			errors[#errors+1] = string.format("%s: the chapter names no map. Add a Map: line.", label)
+		else
+			local map = runner.FindMap(chapter.map)
+			if map == nil then
+				errors[#errors+1] = string.format("%s: it plays on \"%s\", which is not a map in this game.", label, chapter.map)
+			else
+				ctx.include(map.id)
+				firstMap = firstMap or map.description
+			end
+		end
+		for id,_ in pairs(montage.ReferencedContentIds(script.parse)) do
+			ctx.include(id, true)
+		end
+		local scriptWarnings = script.parse.warnings or {}
+		for i=1,math.min(#scriptWarnings, 3) do
+			warnings[#warnings+1] = string.format("%s: %s", label, tostring(scriptWarnings[i]))
+		end
+		docid = nil
+		if chapter.next ~= nil then
+			docid = runner.FindChapterDocument(chapter.next, adventure)
+			if docid == nil then
+				errors[#errors+1] = string.format("%s: its next chapter \"%s\" is not a document in this game.", label, chapter.next)
+			end
+		end
+	end
+
+	local s = adventure.start
+	result.summary = {
+		title = s.title,
+		heroesMin = s.heroesMin,
+		heroesMax = s.heroesMax,
+		heroesRecommended = s.heroesRecommended,
+		playersMin = s.playersMin,
+		playersMax = s.playersMax,
+		level = s.level,
+		slowStart = s.slowStart,
+		aiHeroes = s.aiHeroes,
+		chapters = chapters,
+		firstMap = firstMap,
+	}
+	return result
+end
+
 --Module types. Each entry is an option in the Module Type dropdown at the top
 --of the publish dialog; the chosen id is stored on the module record as
 --moduleInstance.moduleType so the rest of the app can tell packs apart.
@@ -2408,6 +2510,26 @@ local g_moduleTypes = {
 		end,
 		stripAssets = function(ctx)
 			return CheckEncounterModule(ctx).strip
+		end,
+	},
+	{
+		--A directorless adventure (EncounterOfTheWeek/AdventureRunner.lua). A
+		--game for it is created from the Encounter of the Week module, which
+		--carries the code and the pregens, and installs this one on top.
+		--Developer-only while the mode is built (dev:adventures).
+		id = "adventure",
+		text = "Adventure (Directorless)",
+		description = "An adventure played with no Director: its \"Start of Adventure\" document, the chapter documents it leads through, and the maps they play on. They are included automatically.",
+		available = function()
+			return dmhub.GetSettingValue("dev:adventures") == true
+		end,
+		excludedDependencyTypes = { module = true, code = true },
+		validate = function(ctx)
+			local check = CheckAdventureModule(ctx)
+			return check.errors, check.warnings
+		end,
+		publishingProperties = function(ctx)
+			return { adventure = CheckAdventureModule(ctx).summary }
 		end,
 	},
 	{
@@ -7741,6 +7863,76 @@ Commands.Register{
 	--only in an authoring game: one with the EotW code loaded.
 	filtered = function()
 		return rawget(_G, "EncounterMontage") == nil
+	end,
+}
+
+--Publish Adventure (developer, dev:adventures): Publish Encounter Update for a
+--directorless adventure module. The first time, it opens the dialog with the
+--adventure's content ticked (the "adventure" type's check does that), Private,
+--and stops on the publishing page for the module id; after that it
+--republishes this game's adventure module in one step.
+Commands.publishadventure = function()
+	local FirstPublish = function()
+		showShareModuleDialog{
+			moduleType = "adventure",
+			listing = "unlisted",
+			autoPublish = { firstPublish = true },
+		}
+	end
+	local ids = {}
+	for _,info in ipairs(module.GetModulesPublishedFromThisGame()) do
+		if info.id ~= nil and info.id ~= "" then
+			ids[#ids+1] = info.id
+		end
+	end
+	if #ids == 0 then
+		FirstPublish()
+		return
+	end
+	local remaining = #ids
+	local found = nil
+	local Finish = function()
+		remaining = remaining - 1
+		if remaining > 0 then
+			return
+		end
+		if found == nil then
+			FirstPublish()
+			return
+		end
+		dmhub.SetSettingValue("module:lastpublished", found.fullid)
+		showShareModuleDialog{
+			moduleid = found.fullid,
+			moduleInfo = found,
+			autoPublish = {},
+		}
+	end
+	for _,id in ipairs(ids) do
+		module.DownloadModuleInfo{
+			moduleid = id,
+			success = function(info)
+				if info ~= nil and info.moduleType == "adventure" and not info.deleted and found == nil then
+					found = info
+				end
+				Finish()
+			end,
+			failure = function(msg)
+				printf("Publish Adventure: could not fetch module %s: %s", tostring(id), tostring(msg))
+				Finish()
+			end,
+		}
+	end
+end
+Commands.Register{
+	name = "Publish Adventure",
+	group = "share",
+	command = "publishadventure",
+	ord = 5,
+	dmonly = true,
+	--only in an authoring game with an adventure in it, in developer mode.
+	filtered = function()
+		local runner = rawget(_G, "AdventureRunner")
+		return dmhub.GetSettingValue("dev:adventures") ~= true or runner == nil or runner.FindStartDocument() == nil
 	end,
 }
 

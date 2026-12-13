@@ -5618,6 +5618,88 @@ function EncounterScript.ParsePartHeading(title)
     return tonumber(number), rest
 end
 
+--- adventure chapters ---------------------------------------------------
+--A directorless adventure (AdventureRunner.lua) is a "Start of Adventure"
+--document plus chapter documents. A chapter is an ordinary script with a
+--"# Chapter" or "# Chapter: Goblin Guards" heading, which is not a beat:
+--its lines say where the chapter plays and what follows it.
+--
+--  Map: Goblin Guardians      the map it plays on (default: the current one)
+--  Start: Start               the zone heroes start in (default: Start)
+--  Slow Start: 2              the slow-start step its fight is played at
+--  Next: [D1. Offering Room]  the chapter after a win (none: the adventure ends)
+--  No fight                   a story-only chapter
+--
+--Any other line under the heading is the author's notes.
+
+--"Chapter: Goblin Guards" -> "Goblin Guards"; "Chapter" -> "". nil when the
+--heading is not a chapter heading.
+function EncounterScript.ParseChapterHeading(title)
+    local s = trim(title or "")
+    if lower(s) == "chapter" then
+        return ""
+    end
+    local rest = string.match(s, "^[Cc][Hh][Aa][Pp][Tt][Ee][Rr]%s*:%s*(.-)%s*$")
+    return rest
+end
+
+--"[D1. Offering Room]" or "D1. Offering Room" -> "D1. Offering Room".
+function EncounterScript.ChapterLinkTarget(text)
+    local s = trim(text or "")
+    s = string.match(s, "^%[(.-)%]$") or s
+    s = string.match(s, "^[Dd]ocument:(.+)$") or s
+    s = trim(s)
+    if s == "" then
+        return nil
+    end
+    return s
+end
+
+--Read one paragraph under a "# Chapter" heading into `chapter` (the parse's
+--result.chapter). `Warn(line, fmt, ...)` reports a problem.
+function EncounterScript.ReadChapterParagraph(chapter, text, firstLine, Warn)
+    local lineIndex = firstLine - 1
+    for l in string.gmatch(text .. "\n", "(.-)\n") do
+        lineIndex = lineIndex + 1
+        local t = trim(l)
+        local key, value = string.match(t, "^([%a ]-)%s*:%s*(.-)%s*$")
+        key = key ~= nil and lower(trim(key)) or nil
+        if t == "" then
+            --blank
+        elseif lower(t) == "no fight" or lower(t) == "no fight." then
+            chapter.noFight = true
+        elseif key == "map" then
+            if value == "" then
+                Warn(lineIndex, "'Map:' needs the map's name (write 'Map: Goblin Guardians'); ignored")
+            else
+                chapter.map = value
+            end
+        elseif key == "start" then
+            if value == "" then
+                Warn(lineIndex, "'Start:' needs a zone (write 'Start: Start'); ignored")
+            else
+                chapter.start = value
+            end
+        elseif key == "slow start" then
+            local n = tonumber(value)
+            if n == nil or n < 1 or n ~= math.floor(n) then
+                Warn(lineIndex, "'Slow Start:' needs a step number (write 'Slow Start: 2'); ignored")
+            else
+                chapter.slowStart = n
+            end
+        elseif key == "next" then
+            local target = EncounterScript.ChapterLinkTarget(value)
+            if target == nil then
+                Warn(lineIndex, "'Next:' needs a chapter document (write 'Next: [D1. Offering Room]'); ignored")
+            else
+                chapter.next = target
+            end
+        else
+            chapter.notes = cond(chapter.notes == "", t, chapter.notes .. "\n" .. t)
+        end
+    end
+end
+
 --The story sections ("# Town Gate", "# Conclusion", "# Defeat"): lowered
 --heading -> the key they are stored under in parse.story.
 EncounterScript.STORY_SECTIONS = {
@@ -6164,6 +6246,12 @@ function EncounterScript.Parse(text, opts)
             beat.text = cond(beat.text == "", text, beat.text .. "\n\n" .. text)
             return
         end
+        if beat.kind == "chapter" then
+            if result.chapter ~= nil and result.chapter.line == beat.line then
+                EncounterScript.ReadChapterParagraph(result.chapter, text, spanFirst, Warn)
+            end
+            return
+        end
         if beat.kind == "negotiation" then
             EncounterScript.ReadNegotiationParagraph(beat, section, text, spanFirst, Warn)
             return
@@ -6649,6 +6737,8 @@ function EncounterScript.Parse(text, opts)
                 kind = "story"
             elseif partNumber ~= nil then
                 kind = "part"
+            elseif EncounterScript.ParseChapterHeading(title) ~= nil then
+                kind = "chapter"
             elseif kind == "results" then
                 kind = "results"
             elseif kind ~= "montage" and kind ~= "encounter" and kind ~= "narrative" and kind ~= "negotiation" then
@@ -6712,6 +6802,15 @@ function EncounterScript.Parse(text, opts)
                 else
                     result.part = { number = partNumber, title = partTitle, line = i, comingSoon = pendingComingSoon }
                     pendingComingSoon = nil
+                end
+            elseif kind == "chapter" then
+                --not a beat: it makes this script one chapter of a
+                --directorless adventure (AdventureRunner.lua). Its lines
+                --(Map:, Start:, Next:...) are read by ReadChapterParagraph.
+                if result.chapter ~= nil then
+                    Warn(i, "a second '# Chapter' heading; only the first is used")
+                else
+                    result.chapter = { title = EncounterScript.ParseChapterHeading(title), line = i, notes = "" }
                 end
             elseif kind == "results" then
                 --not a beat: what this part's outcome does to the story,

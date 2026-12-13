@@ -132,7 +132,8 @@ audio.SoundEvent{
     name = "Mouse.Hover",
     mixgroup = "ui",
     sounds = {"Mouse_Hover_Generic_v1_01.wav"},
-    volume = 0.5,
+    volume = 0.2,
+    pitchRand = 0.2,
 }
 
 --Director Pasume/Resume Game

@@ -5062,17 +5062,27 @@ local function AbilityHeading(args)
                         click = function()
                             element.popup = nil
 
-                            element.root:AddChild(innateAbility:ShowEditActivatedAbilityDialog{
+                            --The dialog edits a copy, which is swapped in on close. ModifyProperties only
+                            --uploads changes made inside execute, so edits made in place would never save.
+                            local editCopy = DeepCopy(innateAbility)
+                            element.root:AddChild(editCopy:ShowEditActivatedAbilityDialog{
                                 close = function()
-                                    --resolved at close time, as the original g_token read was.
-                                    local tok = CasterToken()
-                                    if tok == nil then
+                                    --The token is looked up when the dialog closes. If another creature
+                                    --is selected by then, nothing below matches and nothing is saved.
+                                    local token = CasterToken()
+                                    if token == nil then
                                         return
                                     end
-                                    tok:ModifyProperties{
+                                    token:ModifyProperties{
                                         description = "Edit Innate Ability",
                                         execute = function()
-                                            tok.properties.innateActivatedAbilities = tok.properties.innateActivatedAbilities
+                                            local abilities = token.properties.innateActivatedAbilities
+                                            for i, ability in ipairs(abilities) do
+                                                if ability.guid == editCopy.guid then
+                                                    abilities[i] = editCopy
+                                                    break
+                                                end
+                                            end
                                         end,
                                     }
                                 end,

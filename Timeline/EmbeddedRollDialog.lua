@@ -720,23 +720,130 @@ local function ModifierPanel(args)
     local m_readOnly = args.readOnly == true
     args.readOnly = nil
 
+    --Roller's choice: an option the rules never tick (Barbed Tail, a paid spend).
+    --It is drawn as a checkbox with a dashed outline while off, so it does not
+    --read like a rule that failed. usage is its cost or limit, shown in a pill.
+    local m_choice = args.choice == true and not m_readOnly
+    args.choice = nil
+
+    local m_usage = args.usage
+    args.usage = nil
+
+    --Colours for the choice badge's parts. "@tokens" only resolve through
+    --ThemeEngine, so the rules are resolved once here and shared by the parts.
+    local choiceStyles = nil
+    if m_choice then
+        choiceStyles = ThemeEngine.MergeTokens{
+            {
+                selectors = {"choiceBadge", "choiceOff"},
+                borderStyle = "dashed",
+                borderColor = "@fgMuted",
+                priority = 5,
+            },
+            {
+                selectors = {"choiceBox"},
+                bgcolor = "@bgAlt",
+                borderColor = "@fgMuted",
+                priority = 5,
+            },
+            --Ticked, the box takes the badge's outline colour.
+            {
+                selectors = {"choiceBox", "choiceOn"},
+                bgcolor = "@info",
+                borderColor = "@info",
+                priority = 6,
+            },
+            {
+                selectors = {"choiceBox", "choiceOn", "buff"},
+                bgcolor = "@success",
+                borderColor = "@success",
+                priority = 7,
+            },
+            {
+                selectors = {"choiceBox", "choiceOn", "debuff"},
+                bgcolor = "@danger",
+                borderColor = "@danger",
+                priority = 7,
+            },
+            {
+                selectors = {"choiceTick"},
+                bgcolor = "@bgAlt",
+                priority = 5,
+            },
+            {
+                selectors = {"choicePill"},
+                color = "@info",
+                bgcolor = "@bgRaised",
+                priority = 5,
+            },
+        }
+    end
+
     local classes = args.classes or {}
     classes[#classes+1] = "modifierPanel"
     classes[#classes+1] = "bgAlt"
     if not m_readOnly then
         classes[#classes+1] = "hoverable"
     end
+    if m_choice then
+        classes[#classes+1] = "choiceBadge"
+    end
     args.classes = nil
 
     local bonusIndicator = gui.Panel{
-        classes = {"bonusIndicator"},
+        classes = m_choice and {"bonusIndicator", "collapsed"} or {"bonusIndicator"},
         bgimage = "drawsteel/Icons_Nav_CollapseArrow.png",
         width = 18,
         height = 18,
-        collapsed = (not isBuff and not isDebuff) and 1 or 0,
+        collapsed = (m_choice or (not isBuff and not isDebuff)) and 1 or 0,
         uiscale = isBuff and {y=-1,x=1} or nil,
         y = isDebuff and 2 or 0,
     }
+
+    --The choice badge's checkbox: an empty box while off, filled with a tick when on.
+    local checkTick = nil
+    local checkBox = nil
+    if m_choice then
+        checkTick = gui.Panel{
+            classes = {"choiceTick"},
+            styles = choiceStyles,
+            bgimage = "icons/standard/Icon_App_Check.png",
+            width = 10,
+            height = 10,
+            halign = "center",
+            valign = "center",
+        }
+        checkBox = gui.Panel{
+            classes = {"choiceBox"},
+            styles = choiceStyles,
+            bgimage = true,
+            width = 13,
+            height = 13,
+            valign = "center",
+            rmargin = 5,
+            cornerRadius = 3,
+            borderWidth = 2,
+            checkTick,
+        }
+    end
+
+    local usagePill = nil
+    if m_choice and m_usage ~= nil and m_usage ~= "" then
+        usagePill = gui.Label{
+            classes = {"choicePill"},
+            styles = choiceStyles,
+            text = m_usage,
+            fontSize = 11,
+            width = "auto",
+            height = "auto",
+            valign = "center",
+            hpad = 6,
+            vpad = 1,
+            lmargin = 2,
+            bgimage = true,
+            cornerRadius = 7,
+        }
+    end
 
     local label = gui.Label{
         classes = {"sizeM"},
@@ -746,7 +853,38 @@ local function ModifierPanel(args)
         lmargin = 0,
         rmargin = 4,
         valign = "center",
+        textWrap = false,
+        textOverflow = "ellipsis",
     }
+
+    --A name too long for the row is cut short with "..." so the parts after
+    --it (the cost/limit pill, the eye) stay in view; the tooltip has the full
+    --name. A badge sizes to its content, so a % width can't do this: after
+    --layout it measures itself against its row and caps the name in pixels.
+    local m_naturalLabelWidth = nil
+    local m_labelCap = nil
+    local function FitToRow()
+        if resultPanel == nil or not resultPanel.valid or not label.valid then
+            return
+        end
+        local row = resultPanel.parent
+        if row == nil or row.renderedWidth <= 0 then
+            return
+        end
+        if m_labelCap == nil then
+            m_naturalLabelWidth = label.renderedWidth
+        end
+        local otherParts = resultPanel.renderedWidth - label.renderedWidth
+        local room = row.renderedWidth - otherParts - 2
+        local cap = nil
+        if m_naturalLabelWidth ~= nil and m_naturalLabelWidth > room then
+            cap = math.max(room, 24)
+        end
+        if cap ~= m_labelCap then
+            m_labelCap = cap
+            label.selfStyle.maxWidth = cap
+        end
+    end
 
     -- Color follows state via theme utility classes: border muted at rest,
     -- info (gold) when selected-neutral, success/danger for a selected
@@ -757,9 +895,17 @@ local function ModifierPanel(args)
         resultPanel:SetClass("borderSuccess", selected and isBuff)
         resultPanel:SetClass("borderDanger", selected and isDebuff)
 
+        --A choice that is off draws a dashed outline (see choiceOff in styles).
+        resultPanel:SetClass("choiceOff", m_choice and not selected)
+
         bonusIndicator:SetClass("bgSuccess", selected and isBuff)
         bonusIndicator:SetClass("bgDanger", selected and isDebuff)
         bonusIndicator:SetClass("bgDisabled", not (selected and (isBuff or isDebuff)))
+
+        if checkBox ~= nil and checkTick ~= nil then
+            checkBox:SetClass("choiceOn", selected)
+            checkTick:SetClass("hidden", not selected)
+        end
 
         label:SetClass("fg", selected)
         label:SetClass("fgMuted", not selected)
@@ -767,6 +913,7 @@ local function ModifierPanel(args)
 
     local params = {
         classes = classes,
+        styles = choiceStyles,
         width = "auto",
         height = 18,
         flow = "horizontal",
@@ -774,7 +921,11 @@ local function ModifierPanel(args)
         borderWidth = 2,
         pad = 4,
         bonusIndicator,
-        label,
+
+        --Fires on first layout and whenever the badge changes size.
+        rendered = function(element)
+            gui.AfterLayout(FitToRow)
+        end,
 
         press = function(element)
             resultPanel.value = not resultPanel.value
@@ -794,6 +945,16 @@ local function ModifierPanel(args)
 
     if m_readOnly then
         params.press = nil
+    end
+
+    if checkBox ~= nil then
+        params[#params+1] = checkBox
+    end
+
+    params[#params+1] = label
+
+    if usagePill ~= nil then
+        params[#params+1] = usagePill
     end
 
     if m_eye ~= nil then
@@ -4957,6 +5118,64 @@ function GameHud.CreateEmbeddedRollDialog()
             or (addTextChoices ~= nil and #addTextChoices > 1)
     end
 
+    --True when only the roller can turn this modifier on: the rules never tick it
+    --("Never" or an empty condition in the modifier editor), e.g. Barbed Tail's
+    --once per round, a paid spend, or "edge on tests to notice threats".
+    local function IsRollerChoiceModifier(mod)
+        if mod.rollerDecides == true or (mod.hint ~= nil and mod.hint.optIn == true) then
+            return true
+        end
+        if mod.modifier:try_get("force", false) then
+            return false
+        end
+        local activationCondition = mod.modifier:try_get("activationCondition", false)
+        return activationCondition == false or activationCondition == ""
+    end
+
+    --The roller's choices, under the rule badges: a divider (when rule badges
+    --are shown above), a "Your choice" caption, then the choice badges. The
+    --caption is a dark tag so it reads on any dice table.
+    local function ChoiceGroup(badges, withDivider)
+        local children = {}
+        if withDivider then
+            children[#children + 1] = gui.Panel {
+                classes = { "bgAlt" },
+                width = "100%",
+                height = 1,
+                vmargin = 4,
+                bgimage = true,
+                opacity = 0.6,
+            }
+        end
+        children[#children + 1] = gui.Label {
+            classes = { "fgMuted", "bgAlt" },
+            text = UIText.T("rolldialog.badges.your_choice"),
+            fontSize = 12,
+            bgimage = true,
+            cornerRadius = 4,
+            width = "auto",
+            height = "auto",
+            hpad = 6,
+            vpad = 1,
+            hmargin = 2,
+            bmargin = 2,
+            halign = "left",
+        }
+        children[#children + 1] = gui.Panel {
+            width = "100%",
+            height = "auto",
+            flow = "horizontal",
+            wrap = true,
+            children = badges,
+        }
+        return gui.Panel {
+            width = "100%",
+            height = "auto",
+            flow = "vertical",
+            children = children,
+        }
+    end
+
     local m_badgeKey = nil
     local m_badgePanels = nil
     local m_afterBadgeKey = nil
@@ -5019,6 +5238,8 @@ function GameHud.CreateEmbeddedRollDialog()
                 --run when the key differs from the last build.
                 local key = {}
                 local builders = {}
+                --true for builders whose badge goes in the "Your choice" row.
+                local builderIsChoice = {}
 
                 for modifierIndex, mod in ipairs(options.modifiers) do
                     if mod.isAfterRoll then
@@ -5060,6 +5281,9 @@ function GameHud.CreateEmbeddedRollDialog()
                             goto continue
                         end
 
+                        --Badges the rules never tick go in the "Your choice" row.
+                        local isChoice = (not strictChip) and IsRollerChoiceModifier(mod)
+
                         local rawName = mod.modifier.name or ""
                         local spoiler = PowerRollSpoilers.HasSpoiler(rawName)
                         local spoilerRevealed = false
@@ -5075,6 +5299,7 @@ function GameHud.CreateEmbeddedRollDialog()
                             text = string.format("Target is %s", text)
                         end
 
+                        local usage = nil
                         local triggeredModifier = mod.modifier:try_get("_tmp_trigger")
 
                         if triggeredModifier then
@@ -5091,10 +5316,13 @@ function GameHud.CreateEmbeddedRollDialog()
                                 end
                             end
                         else
-                            --resource usage gets an availability description.
+                            --resource usage gets an availability description:
+                            --in a pill on a choice badge, in brackets otherwise.
                             local availability = mod.modifier:DescribeResourceAvailability(creature,
                                 mod.context.charges or 1, options.expectedCostOfCurrentCast)
-                            if availability then
+                            if availability and isChoice then
+                                usage = availability
+                            elseif availability then
                                 text = string.format("%s (%s)", text, availability)
                             end
                         end
@@ -5110,11 +5338,14 @@ function GameHud.CreateEmbeddedRollDialog()
                         key[#key + 1] = strictChip
                         key[#key + 1] = spoilerRevealed
                         key[#key + 1] = text
+                        key[#key + 1] = isChoice
+                        key[#key + 1] = usage or false
                         key[#key + 1] = multicost and mod.context.charges or false
                         if HasChoiceContent(mod, ischecked) then
                             key[#key + 1] = {} --never equal: always rebuild
                         end
 
+                        builderIsChoice[#builders + 1] = isChoice
                         builders[#builders + 1] = function(children)
                             local spoilerEye = nil
                             if spoiler and dmhub.isDM then
@@ -5145,6 +5376,8 @@ function GameHud.CreateEmbeddedRollDialog()
                                 text = text,
                                 value = ischecked,
                                 readOnly = strictChip,
+                                choice = isChoice,
+                                usage = usage,
                                 hmargin = 2,
                                 mod = mod,
                                 eye = spoilerEye,
@@ -5354,10 +5587,23 @@ function GameHud.CreateEmbeddedRollDialog()
 
                 modifierChecks = {}
                 modifierDropdowns = {}
-                local children = {}
-                for _, build in ipairs(builders) do
-                    build(children)
+                local rulesChildren = {}
+                local choiceChildren = {}
+                for i, build in ipairs(builders) do
+                    if builderIsChoice[i] then
+                        build(choiceChildren)
+                    else
+                        build(rulesChildren)
+                    end
                 end
+
+                --The rule badges flow as before; the roller's choices, if any,
+                --follow on their own lines under a caption.
+                local children = rulesChildren
+                if #choiceChildren > 0 then
+                    children[#children + 1] = ChoiceGroup(choiceChildren, #rulesChildren > 0)
+                end
+
                 m_badgeKey = key
                 m_badgePanels = children
                 element.children = children

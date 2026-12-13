@@ -169,3 +169,11 @@ text("midmove.direct_ally.unnamed_target", [[the moving enemy]])
 
 --An ally's button when they can't reach the enemy from where they stand. {name} is the ally.
 text("midmove.direct_ally.out_of_reach", [[{name} (out of reach)]])
+
+----------------------------------------------------------------------------
+-- THE ROLL DIALOG: modifier badges
+-- (Timeline/EmbeddedRollDialog.lua)
+----------------------------------------------------------------------------
+
+--Caption above the options the roller may choose to take (Barbed Tail, a paid spend).
+text("rolldialog.badges.your_choice", [[Your choice]])

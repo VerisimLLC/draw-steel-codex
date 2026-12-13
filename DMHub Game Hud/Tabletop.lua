@@ -1613,9 +1613,15 @@ function g_chrome.FullScreenDialogOpen()
     end
     local w, h = layer.renderedWidth * 0.95, layer.renderedHeight * 0.95
     for _, child in ipairs(layer.children) do
-        if child:HasClass("framedPanel") and not child:HasClass("hidden") and not child:HasClass("collapsed")
-            and child.renderedWidth >= w and child.renderedHeight >= h then
-            return true
+        if not child:HasClass("hidden") and not child:HasClass("collapsed") then
+            --a maximized (or full-screen) Hero sheet window covers the
+            --screen below the title bar from this layer (HeroSheetWindow.lua).
+            if child:HasClass("heroSheetMaximized") then
+                return true
+            end
+            if child:HasClass("framedPanel") and child.renderedWidth >= w and child.renderedHeight >= h then
+                return true
+            end
         end
     end
     return false

@@ -654,6 +654,10 @@ local ShowPDFViewerDialogInternal = function(doc, starting_page, focus)
     local m_searchResults = nil
     local m_searchIndex = nil
     local m_searchLen = nil
+    --true while document:Search is still working on a query: the sidebar
+    --shows the search pane with a "Searching..." line in place of the
+    --contents until the results arrive.
+    local m_searchPending = false
 
     local RefreshPage
 
@@ -1122,7 +1126,21 @@ local ShowPDFViewerDialogInternal = function(doc, starting_page, focus)
             },
 
             page = function(element)
-                element:SetClass("collapsed", m_searchResults == nil or m_sidebarCollapsed)
+                element:SetClass("collapsed", (m_searchResults == nil and not m_searchPending) or m_sidebarCollapsed)
+            end,
+
+            searchPending = function(element)
+                if m_searchPending then
+                    element.children = {
+                        gui.Label {
+                            width = "100%",
+                            hmargin = 8,
+                            tmargin = 8,
+                            text = "Searching...",
+                        },
+                    }
+                end
+                element:FireEvent("page")
             end,
 
             executeSearch = function(element, results)
@@ -1469,7 +1487,11 @@ local ShowPDFViewerDialogInternal = function(doc, starting_page, focus)
             flow = "vertical",
 
             page = function(element)
-                element:SetClass("collapsed", m_searchResults ~= nil or m_sidebarCollapsed)
+                element:SetClass("collapsed", m_searchResults ~= nil or m_searchPending or m_sidebarCollapsed)
+            end,
+
+            searchPending = function(element)
+                element:FireEvent("page")
             end,
 
             m_importerPanel,
@@ -3981,6 +4003,7 @@ local ShowPDFViewerDialogInternal = function(doc, starting_page, focus)
                                 m_searchText = nil
                                 m_searchIndex = nil
                                 m_searchResults = nil
+                                m_searchPending = false
                                 RefreshPage()
                                 print("PDFSEARCH:: CLEAR")
                                 return
@@ -3992,10 +4015,20 @@ local ShowPDFViewerDialogInternal = function(doc, starting_page, focus)
                             if searchResults == nil or searchResults == "pending" then
                                 element:ScheduleEvent("repeatSearch", 0.1, element.data.searchid)
                                 print("PDFSEARCH:: results pending", searchResults)
+                                --the engine can take seconds on a big PDF: swap the
+                                --contents for "Searching..." so the box visibly reacts.
+                                if not m_searchPending then
+                                    m_searchPending = true
+                                    dialogPanel:FireEventTree("searchPending")
+                                end
                                 return
                             end
 
                             m_searchText = element.text
+                            if m_searchPending then
+                                m_searchPending = false
+                                dialogPanel:FireEventTree("searchPending")
+                            end
 
                             if searchResults == "toomany" then
                                 print("PDFSEARCH:: toomany")

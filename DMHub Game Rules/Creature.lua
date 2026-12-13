@@ -9550,9 +9550,26 @@ local function MeasureStaminaFloorBonuses(self)
     return {maxStamina = maxAll, bonuses = bonuses}
 end
 
---- After an EndingEffects change: if a measured instance is gone, the lost maximum comes
---- off current Stamina as usual, but it can't take it below 1, and Stamina already at 1 or
---- less loses nothing. 20/36 losing +18 becomes 2/18; 10/36 becomes 1/18; 0/36 stays 0/18.
+--- Damage taken once `lost` maximum Stamina is gone under the floor rule: the lost maximum
+--- comes off current Stamina as usual, but it can't take it below 1, and Stamina already at 1
+--- or less loses nothing. 20/36 losing +18 becomes 2/18; 10/36 becomes 1/18; 0/36 stays 0/18.
+--- @param maxStamina number Maximum Stamina with the lost bonus still counted.
+--- @param damageTaken number
+--- @param lost number
+--- @return number
+local function FlooredDamageTaken(maxStamina, damageTaken, lost)
+    --left alone, damage taken stays put and current Stamina drops by what was lost.
+    local before = maxStamina - damageTaken
+    local floor = math.min(before, 1)
+    local giveBack = floor - (before - lost)
+    if giveBack > 0 then
+        return math.max(0, damageTaken - giveBack)
+    end
+    return damageTaken
+end
+
+--- After an EndingEffects change: if a measured instance is gone, Stamina settles by the
+--- floor rule (FlooredDamageTaken).
 --- @param self creature
 --- @param measured {maxStamina: number, bonuses: {instance: CharacterOngoingEffectInstance, bonus: number}[]}
 local function ApplyStaminaFloor(self, measured)
@@ -9574,13 +9591,31 @@ local function ApplyStaminaFloor(self, measured)
     if lost == 0 then
         return
     end
-    --left alone, damage taken stays put and current Stamina drops by what was lost.
-    local before = measured.maxStamina - self.damage_taken
-    local floor = math.min(before, 1)
-    local giveBack = floor - (before - lost)
-    if giveBack > 0 then
-        self.damage_taken = math.max(0, self.damage_taken - giveBack)
+    local damageTaken = FlooredDamageTaken(measured.maxStamina, self.damage_taken or 0, lost)
+    if damageTaken ~= self.damage_taken then
+        self.damage_taken = damageTaken
     end
+end
+
+--- Damage taken as it would stand if every staminaFloorOnEnd effect on this creature ended
+--- now (Growth Potion), by the floor rule. Changes nothing. For copying a creature's wounds
+--- somewhere its effects don't go: Encounter of the Week sends this home to the town, where
+--- the hero has no Growth, so their wounds must not count the Growth bonus.
+--- @return number
+function creature:DamageTakenAfterStaminaFloorEffects()
+    local damageTaken = self.damage_taken or 0
+    local measured = MeasureStaminaFloorBonuses(self)
+    if measured == nil then
+        return damageTaken
+    end
+    local lost = 0
+    for _,entry in ipairs(measured.bonuses) do
+        lost = lost + entry.bonus
+    end
+    if lost == 0 then
+        return damageTaken
+    end
+    return FlooredDamageTaken(measured.maxStamina, damageTaken, lost)
 end
 
 --What is on a creature that can end, by a key that is the same before and after.

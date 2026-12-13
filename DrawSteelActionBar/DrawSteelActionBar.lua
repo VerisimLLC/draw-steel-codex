@@ -16044,7 +16044,10 @@ CreateAbilityController = function()
             if (g_currentAbility.targetType == "map" or g_currentAbility.targetType == "all") and dmhub.initiativeQueue ~= nil and (not dmhub.initiativeQueue.hidden) then
                 local casterFloorIndex = g_token.floorIndex
                 for tokenid,targetToken in pairs(targetTokens) do
-                    if not targetToken.isObject then
+                    --Creatures set to "treat as object" are usually not in
+                    --initiative, so they skip this check the same as real objects.
+                    local treatAsObject = targetToken.properties ~= nil and targetToken.properties:try_get("treatAsObject", false)
+                    if not targetToken.isObject and not treatAsObject then
                         local isOtherFloor = targetToken.floorIndex ~= casterFloorIndex
                         local requireInitiative = g_currentAbility.targetType == "map" or isOtherFloor
 

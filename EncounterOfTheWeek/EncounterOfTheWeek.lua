@@ -4841,6 +4841,35 @@ dmhub.Coroutine(function()
     end
 end)
 
+--Note the outcome this client's Proceed is leaving. The host's own press
+--tears combat down at once, and the 1s conclusion watcher only notes an
+--outcome while the queue is up: without this the host was never sent home
+--and the win never reached town (64ZUS6XT). The live queue is read first;
+--once combat is gone (a held screen) the shown screen's outcome stands in.
+function Series.NoteLocalProceedOutcome()
+    pcall(function()
+        local live = nil
+        local outcome = nil
+        local queue = dmhub.initiativeQueue
+        if queue ~= nil then
+            local l = queue:try_get("liveEncounter")
+            if type(l) == "table" then
+                live = l
+                outcome = l:GetAwardedOutcome()
+            end
+        end
+        if outcome == nil then
+            local snapshot = DSVictoryScreen.GetShownSnapshot()
+            if snapshot ~= nil then
+                outcome = cond(snapshot.outcome == "defeat", "defeat", "victory")
+            end
+        end
+        if outcome ~= nil then
+            Series.NoteOutcome(live, outcome)
+        end
+    end)
+end
+
 --Open the victory screen's Proceed button to every player in an EotW game.
 --The HOST pressing runs the normal Director teardown (battle log, role
 --history, analytics are Director-gated); a PLAYER pressing relays the
@@ -4872,6 +4901,7 @@ pcall(function()
             if alreadyEnded then
                 --combat was torn down while this screen was held; the
                 --driver below exits now that the local press has happened.
+                Series.NoteLocalProceedOutcome()
                 return true
             end
             --the HOST (a player host: real hosting status, presented as a
@@ -4885,6 +4915,8 @@ pcall(function()
                         AutoAwardVictories(live, true)
                     end
                 end)
+                --after the award, so the Victory is recorded for town too.
+                Series.NoteLocalProceedOutcome()
                 --a test fight is not a real one: end it without the
                 --default teardown's battle log and analytics.
                 if EncounterOfTheWeekGame.IsTestPlayer() then
@@ -4893,6 +4925,8 @@ pcall(function()
                 end
                 return false
             end
+            --the host may tear combat down before this client's watcher runs.
+            Series.NoteLocalProceedOutcome()
             local doc = mod:GetDocumentSnapshot(STATE_DOC_ID)
             doc:BeginChange()
             doc.data.proceedRequested = dmhub.serverTime

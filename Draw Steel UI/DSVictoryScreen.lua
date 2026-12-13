@@ -3165,7 +3165,10 @@ function DSVictoryScreen.Create(options)
     proceedButton = gui.Button{
         classes = {"sizeL", "victoryProceed"},
         text = cond(replay ~= nil, "Close", "Proceed"),
-        interactable = true,
+        --off until showProceed fades it in: the screen can appear under a
+        --player's cursor mid-click, and a press on the invisible button
+        --ended the fight unseen (64ZUS6XT).
+        interactable = false,
         width = 220,
         height = 56,
         halign = "center",
@@ -3186,11 +3189,13 @@ function DSVictoryScreen.Create(options)
         end,
 
         click = function(element)
-            element:FireEvent("press")
+            element:FireEvent("proceed")
         end,
 
-        -- The Proceed press itself, also fired by footer panels (RegisterFooterPanel).
-        press = function(element)
+        -- The Proceed itself, also fired by footer panels (RegisterFooterPanel).
+        -- Not named "press": the engine fires "press" on mouse-down, so that
+        -- name made a bare mouse-down (no release) count as Proceed.
+        proceed = function(element)
             --a replay just closes; there is no combat behind it.
             if replay ~= nil then
                 if rootPanel ~= nil and rootPanel.valid then
@@ -3305,7 +3310,9 @@ function DSVictoryScreen.Create(options)
 
     footerSection = gui.Panel{
         classes = {"victoryProceed", "collapsed"},
-        interactable = true,
+        --off until showProceed, like the Proceed button (a non-interactable
+        --parent blocks clicks on its whole subtree).
+        interactable = false,
         flow = "vertical",
         width = "auto",
         height = "auto",
@@ -3400,6 +3407,8 @@ function DSVictoryScreen.Create(options)
             rightSword:SetClass("rsw-closed", true)
             proceedButton:SetClass("shown", false)
             proceedButton:SetClass("collapsed", not (element.data.replay or CanLocalUserProceed()))
+            proceedButton.interactable = false
+            footerSection.interactable = false
             captionLabel:SetClass("shown", false)
 
             --panels other modules add above Proceed (RegisterFooterPanel); they
@@ -3408,7 +3417,7 @@ function DSVictoryScreen.Create(options)
             if not element.data.replay and CanLocalUserProceed() then
                 local pressProceed = function()
                     if proceedButton ~= nil and proceedButton.valid then
-                        proceedButton:FireEvent("press")
+                        proceedButton:FireEvent("proceed")
                     end
                 end
                 for id, fn in pairs(g_footerPanels) do
@@ -3586,6 +3595,8 @@ function DSVictoryScreen.Create(options)
             if g ~= element.data.generation then return end
             proceedButton:SetClass("shown", true)
             footerSection:SetClass("shown", true)
+            proceedButton.interactable = true
+            footerSection.interactable = true
             if element.data.replay then
                 return
             end
@@ -3612,6 +3623,8 @@ function DSVictoryScreen.Create(options)
             rightSword:SetClass("rsw-closed", true)
             proceedButton:SetClass("shown", false)
             footerSection:SetClass("shown", false)
+            proceedButton.interactable = false
+            footerSection.interactable = false
             victoriesSection:SetClass("collapsed", true)
             tabsPanel:SetClass("shown", false)
             defeatBackdrop:SetClass("shown", false)
@@ -3676,6 +3689,7 @@ function DSVictoryScreen.Create(options)
                     if proceedButton:HasClass("collapsed") then
                         proceedButton:SetClass("collapsed", false)
                         proceedButton:SetClass("shown", true)
+                        proceedButton.interactable = true
                     end
                 else
                     element.data.shown = false

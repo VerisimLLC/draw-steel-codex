@@ -229,7 +229,7 @@ audio.SoundEvent{
     name = "Notify.Diceroll",
     mixgroup = "dice",
     sounds = {"Notify_DiceRoll_v3_01.wav","Notify_DiceRoll_v3_02.wav","Notify_DiceRoll_v3_03.wav"},
-    volume = 0.20,
+    volume = 0.10,
     pitchRand = 0.2,
     ignoreDuplicates = 1,
 

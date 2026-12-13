@@ -1953,7 +1953,8 @@ audio.SoundEvent{
     name = "UI.FrontEnd_SlideIn",
     mixgroup = "ui",
     sounds = {"FrontEnd_SlideIn_v1_01.wav"},
-    volume = 0.3,
+    volume = 0.1,
+    pitchRand = 0.2,
 }
 
 

@@ -3744,6 +3744,81 @@ function RunCloneToStagingModal(root, game)
 end
 
 
+--The "Leave Game?" dialog: leaving takes the game off your list. Used by a Player card's X
+--and by CodexFrontPage.LeaveGame.
+local function ShowLeaveGameDialog(root, game)
+    local modal
+    modal = gui.Panel {
+        classes = { "framedPanel" },
+        floating = true,
+        width = 600,
+        height = 600,
+        halign = "center",
+        valign = "center",
+        flow = "none",
+        styles = ThemeEngine.GetStyles(),
+
+        create = function(element)
+            ThemeEngine.OnThemeChanged(mod, function()
+                if element.valid then
+                    element.styles = ThemeEngine.GetStyles()
+                end
+            end)
+        end,
+
+        gui.Label {
+            classes = { "modalTitle" },
+            text = "Leave Game?",
+            vmargin = 8,
+        },
+
+        gui.Label {
+            classes = { "modalMessage" },
+            text = "Do you really want to leave this game?",
+        },
+
+        gui.Panel {
+            valign = "bottom",
+            halign = "center",
+            flow = "horizontal",
+            width = "80%",
+            height = "auto",
+            vmargin = 8,
+            gui.Button {
+                width = "auto",
+                height = "auto",
+                fontSize = 18,
+                vpad = 6,
+                hpad = 8,
+                text = "Leave Game",
+                halign = "center",
+                click = function(element)
+                    game:Leave()
+                    element.root:FireEventTree("refreshLobby")
+                    modal:DestroySelf()
+                end,
+            },
+
+            gui.Button {
+                width = "auto",
+                height = "auto",
+                fontSize = 18,
+                vpad = 6,
+                hpad = 8,
+                text = "Cancel",
+                halign = "center",
+                escapeActivates = true,
+                click = function(element)
+                    modal:DestroySelf()
+                end,
+            },
+        },
+    }
+
+    root:AddChild(modal)
+end
+
+
 local function MakeGamePanel(gameIndex)
     --Typed non-optional: it is nil only while the card is hidden, when the card's
     --refreshGames halts propagation to its children and hidden panels take no
@@ -4309,75 +4384,7 @@ local function MakeGamePanel(gameIndex)
             vmargin = 4,
             floating = true,
             press = function(element)
-                local modal
-                modal = gui.Panel {
-                    classes = { "framedPanel" },
-                    floating = true,
-                    width = 600,
-                    height = 600,
-                    halign = "center",
-                    valign = "center",
-                    flow = "none",
-                    styles = ThemeEngine.GetStyles(),
-
-                    create = function(element)
-                        ThemeEngine.OnThemeChanged(mod, function()
-                            if element.valid then
-                                element.styles = ThemeEngine.GetStyles()
-                            end
-                        end)
-                    end,
-
-                    gui.Label {
-                        classes = { "modalTitle" },
-                        text = "Leave Game?",
-                        vmargin = 8,
-                    },
-
-                    gui.Label {
-                        classes = { "modalMessage" },
-                        text = "Do you really want to leave this game?",
-                    },
-
-                    gui.Panel {
-                        valign = "bottom",
-                        halign = "center",
-                        flow = "horizontal",
-                        width = "80%",
-                        height = "auto",
-                        vmargin = 8,
-                        gui.Button {
-                            width = "auto",
-                            height = "auto",
-                            fontSize = 18,
-                            vpad = 6,
-                            hpad = 8,
-                            text = "Leave Game",
-                            halign = "center",
-                            click = function(element)
-                                m_game:Leave()
-                                element.root:FireEventTree("refreshLobby")
-                                modal:DestroySelf()
-                            end,
-                        },
-
-                        gui.Button {
-                            width = "auto",
-                            height = "auto",
-                            fontSize = 18,
-                            vpad = 6,
-                            hpad = 8,
-                            text = "Cancel",
-                            halign = "center",
-                            escapeActivates = true,
-                            click = function(element)
-                                modal:DestroySelf()
-                            end,
-                        },
-                    },
-                }
-
-                element.root:AddChild(modal)
+                ShowLeaveGameDialog(element.root, m_game)
             end,
         },
 
@@ -10675,6 +10682,18 @@ function CreateTitlescreen(dialog, options)
             return
         end
         element.root:AddChild(CreateJoinGameModal(character))
+    end
+    --For a white label's own campaign page, drawn over the games screen: what a game
+    --card's gear (edit a game you run) and X (leave a game you play in) do, and the
+    --games screen's Back.
+    CodexFrontPage.EditGame = function(element, game)
+        element.root:AddChild(CreateGameEditor{game = game, mode = "edit"})
+    end
+    CodexFrontPage.LeaveGame = function(element, game)
+        ShowLeaveGameDialog(element.root, game)
+    end
+    CodexFrontPage.CloseGames = function()
+        SetTitlescreenState("selection-screen")
     end
 
     dialog.sheet = titlescreen

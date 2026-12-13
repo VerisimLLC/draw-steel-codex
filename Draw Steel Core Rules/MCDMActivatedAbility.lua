@@ -1411,7 +1411,8 @@ function ActivatedAbility.AdjacentAbilityBlockedReason(ability, creatureToken, o
     local rid = ability:try_get("actionResourceId")
     local turnBound = rid == CharacterResource.actionResourceId or rid == CharacterResource.maneuverResourceId or rid == CharacterResource.freeManeuverResourceId
     local q = dmhub.initiativeQueue
-    if turnBound and q ~= nil and not q.hidden and not creatureToken.properties:IsOurTurn() then
+    if turnBound and q ~= nil and not q.hidden and not creatureToken.properties:IsOurTurn()
+        and creatureToken.properties:GetImmediateActionGrant(rid) == nil then --an off-turn critical hit lets it act now.
         return "Not your turn"
     end
 
@@ -4944,6 +4945,22 @@ function creature:ClearImmediateActionGrant(resourceid, grantid)
         self.immediateActionGrants = nil
     end
 end
+
+--- True while any creature holds a live grant, being used or not.
+--- @return boolean
+function ActivatedAbility.AnyImmediateActionPending()
+    for _,token in ipairs(dmhub.allTokens) do
+        if token.valid and token.properties ~= nil and token.properties:try_get("immediateActionGrants") ~= nil
+            and #token.properties:GetImmediateActionGrants(true) > 0 then
+            return true
+        end
+    end
+    return false
+end
+
+--A crit that kills the last creature of the turn's entry must not end the turn
+--(and the grant with it) before the hero takes the action (EQ8KSCYK).
+ActivatedAbilityRemoveCreatureBehavior.HoldTurnEnd = ActivatedAbility.AnyImmediateActionPending
 
 --- Declines a live grant (the prompt's Decline button).
 --- @param token CharacterToken

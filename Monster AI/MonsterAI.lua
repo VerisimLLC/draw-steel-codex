@@ -5742,6 +5742,16 @@ function MonsterAI:PlayTurnCoroutine(initiativeid)
             turn = initiativeid,
             round = queue.round,
         })
+		--A hero's critical hit on this turn (an opportunity attack that killed the
+		--last monster) gives them a main action to take now. The grant lasts only
+		--until this turn ends, so the turn waits for it (EQ8KSCYK).
+		if self:try_get("_tmp_abortTurn") == nil and TurnStillCurrent(initiativeid)
+			and MonsterAI.PendingHeroImmediateAction() ~= nil then
+			local completed, reason = self:WaitForHeroCasts()
+			if not completed then
+				self._tmp_abortTurn = reason
+			end
+		end
 		if self:try_get("_tmp_abortTurn") == nil and not TurnStillCurrent(initiativeid) then
 			self._tmp_abortTurn = g_abortTurnTaken
 		end
@@ -6029,7 +6039,15 @@ function MonsterAI.PendingHeroImmediateAction()
             local grants = token.properties:GetImmediateActionGrants(true)
             if #grants > 0 then
                 local source = grants[1].source
-                return {casterToken = token, ability = {name = (source ~= nil and source ~= "") and source or "extra action"}}
+                if source == nil or source == "" then
+                    source = "extra action"
+                end
+                return {
+                    casterToken = token,
+                    ability = {name = source},
+                    --the banner: why the monsters have stopped.
+                    waitText = string.format("%s Waiting for %s to take a main action", source, token.name or "a hero"),
+                }
             end
         end
     end
@@ -6129,7 +6147,7 @@ function MonsterAI:WaitForHeroCasts(timeout, excludeCo, since)
                 break
             end
             local caster = info.casterToken
-            MonsterAI.SetWaiting("cast", string.format("Waiting for %s's %s",
+            MonsterAI.SetWaiting("cast", info.waitText or string.format("Waiting for %s's %s",
                 caster.name or "a hero", info.ability ~= nil and info.ability.name or "ability"),
                 {charid = caster.charid})
         end

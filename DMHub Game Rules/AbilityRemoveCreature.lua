@@ -455,12 +455,38 @@ end
 --the despawned/deleted tokens before the entry is re-resolved, and re-checked
 --against the live queue in case the turn already moved on (e.g. the Monster
 --AI advancing after its own monster fell).
-function ActivatedAbilityRemoveCreatureBehavior.EndTurnIfEntryEmptied(removedInitiativeIds)
+
+--- Game-system hook: true while something must happen before the emptied turn
+--- may end. Draw Steel sets it to "a hero still holds a critical hit's extra
+--- main action", which lasts only until this turn ends (EQ8KSCYK).
+--- @return boolean
+function ActivatedAbilityRemoveCreatureBehavior.HoldTurnEnd()
+    return false
+end
+
+--While HoldTurnEnd holds, the check repeats every HOLD_POLL_SECONDS, for at
+--most HOLD_LIMIT_SECONDS. Once it lets go, HOLD_RELEASE_SECONDS gives the
+--Monster AI (which waits on the same thing) the first chance to end the turn.
+local HOLD_POLL_SECONDS = 0.5
+local HOLD_LIMIT_SECONDS = 600
+local HOLD_RELEASE_SECONDS = 1.5
+
+--- @param removedInitiativeIds table<string, boolean>
+--- @param hold? {since: number, released: boolean} set when re-checking after a hold
+function ActivatedAbilityRemoveCreatureBehavior.EndTurnIfEntryEmptied(removedInitiativeIds, hold)
     if next(removedInitiativeIds) == nil then
         return
     end
 
-    dmhub.Schedule(0.2, function()
+    local delay = 0.2
+    if hold ~= nil then
+        delay = hold.released and HOLD_RELEASE_SECONDS or HOLD_POLL_SECONDS
+    end
+
+    dmhub.Schedule(delay, function()
+        if mod.unloaded then
+            return
+        end
         local q = dmhub.initiativeQueue
         if q == nil or q.hidden or q:ChoosingTurn() then
             return
@@ -480,6 +506,22 @@ function ActivatedAbilityRemoveCreatureBehavior.EndTurnIfEntryEmptied(removedIni
 
         if GameHud.instance == nil then
             return
+        end
+
+        if hold == nil or not hold.released then
+            local now = dmhub.Time()
+            local since = hold ~= nil and hold.since or now
+            if ActivatedAbilityRemoveCreatureBehavior.HoldTurnEnd() and now - since < HOLD_LIMIT_SECONDS then
+                if hold == nil then
+                    print("RemoveCreature: initiative entry", currentid, "emptied on its own turn; holding the turn end")
+                end
+                ActivatedAbilityRemoveCreatureBehavior.EndTurnIfEntryEmptied(removedInitiativeIds, {since = since, released = false})
+                return
+            end
+            if hold ~= nil then
+                ActivatedAbilityRemoveCreatureBehavior.EndTurnIfEntryEmptied(removedInitiativeIds, {since = since, released = true})
+                return
+            end
         end
 
         print("RemoveCreature: initiative entry", currentid, "emptied on its own turn; ending the turn")

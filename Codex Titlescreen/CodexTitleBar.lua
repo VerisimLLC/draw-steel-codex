@@ -933,6 +933,30 @@ local function TitlebarItemSuppressed(name)
     return GameHud.CustomInterfaceSuppressesTitlebarItem(name) == true
 end
 
+--The standalone (non-Steam) build signs in through Steam in the browser and
+--remembers that sign-in; these rows drop it. Empty in a Steam build.
+local function StandaloneAccountMenuItems()
+    if dmhub.isStandalone ~= true then
+        return {}
+    end
+    return {
+        {
+            text = "Sign In as Someone Else...",
+            icon = "phosphor/user-switch.png",
+            click = function()
+                dmhub.SignInAsSomeoneElse()
+            end,
+        },
+        {
+            text = "Log Out",
+            icon = "phosphor/sign-out.png",
+            click = function()
+                dmhub.LogOutAndQuit()
+            end,
+        },
+    }
+end
+
 --The app's own menu, named after the app. The Crows app borrows this title bar until it has
 --its own title screen.
 local g_appMenuName = "Codex"
@@ -8557,6 +8581,10 @@ local function CreateTopBar()
                     end
                 end
 
+                for _,accountItem in ipairs(StandaloneAccountMenuItems()) do
+                    items[#items+1] = accountItem
+                end
+
                 items[#items+1] = {
                     text = "Quit to Desktop",
                     icon = "game-icons/power-button.png",
@@ -8582,6 +8610,9 @@ local function CreateTopBar()
                 --inserted AFTER the store rows are prepended so Fullscreen
                 --lands at the very top, matching the main-menu Codex menu.
                 table.insert(items, 1, FullscreenMenuItem())
+                for _,accountItem in ipairs(StandaloneAccountMenuItems()) do
+                    items[#items+1] = accountItem
+                end
                 return items
             end,
         },

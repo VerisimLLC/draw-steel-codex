@@ -160,6 +160,7 @@
 --- @field playerHostModeForced boolean Testing switch: while true, THIS client plays as a player host (see dmhub.playerHostMode) even in a game that is not directorless -- the Director keeps real hosting authority (dmhub.isDMOrPlayerHost, the map-script election, host-permission elevation) but dmhub.isDM reads false, so they get player vision, player UI and rules enforcement. The Encounter of the Week authoring test uses it to play an encounter the way its players will. Client-only and session-scoped: it does not touch the game record, it survives the refresh it causes, and it resets when the game is left or the app restarts. Changing it forces the same full refresh as view-as-player when it changes dmhub.isDM (no refresh for a client without hosting status). dmhub.playerHostModeSuppressed still wins over it.
 --- @field directorlessPlay boolean (read-only) true when this client is playing with nobody in the Director's chair: a directorless game (dmhub.directorlessGame), or one this client forced into player-host mode (dmhub.playerHostModeForced). For automation that would otherwise wait on a Director.
 --- @field inGame boolean (read-only) true if we are currently in-game
+--- @field isStandalone boolean (read-only) true when the app runs outside Steam (standalone mode: --standalone, or standalone.txt next to the executable) and signs in through Steam in the browser.
 --- @field isLobbyGame boolean (read-only) true if in lobby
 --- @field currentUserStatusMessage nil|string (Undocumented: engine-internal, not part of the modding API.)
 --- @field gameid string (Read-only) The gameid of the current game.
@@ -1970,6 +1971,12 @@ function dmhub.Login(username, password, remember) end
 
 --- Logs the user out.
 function dmhub.Logout() end
+
+--- Forgets the saved sign-in and quits. The next launch asks the user to sign in. Used by the standalone (non-Steam) build; quitting goes through OnQuitRequested like @see QuitApplication.
+function dmhub.LogOutAndQuit() end
+
+--- Forgets the saved sign-in, quits, and starts the app again so the user can sign in with another account. Standalone (non-Steam) builds only; does nothing elsewhere. Quitting goes through OnQuitRequested like @see QuitApplication.
+function dmhub.SignInAsSomeoneElse() end
 
 --- Attempt to automatically login using saved credentials. Returns true if we have saved credentials to login with.
 --- @return boolean

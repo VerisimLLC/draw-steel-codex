@@ -20,8 +20,6 @@ local mod = dmhub.GetModLoading()
 --    special characters break the file.
 --  * Lines starting with -- are notes for you; the game ignores them.
 --
---EVERY LINE BELOW IS A PLACEHOLDER DRAFT (2026-11-10), waiting for real words.
---
 --Code: UIText (DMHub Utils/UIText.lua). Design: EncounterOfTheWeek/EncounterOfTheWeek.md,
 --"The Great Forge".
 
@@ -34,15 +32,15 @@ local text = UIText.Define("EotwTextGreatForge")
 --While the town is still building it. The label is the name on the map
 --marker (1-3 words); the title and tagline head the screen when it is opened.
 text("eotw.locations.great_forge_site.label", [[Great Forge Construction]])
-text("eotw.locations.great_forge_site.title", [[The Great Forge Construction]])
-text("eotw.locations.great_forge_site.tagline", [[The Tinkerer's Guild has agreed to help build the Great Forge. Lead them in building it so treasures may be forged.]])
+text("eotw.locations.great_forge_site.title", [[Construction of the Great Forge]])
+text("eotw.locations.great_forge_site.tagline", [[Work with the Tinkerer's Guild to construct the Great Forge, where treasures may be created.]])
 
 --Once it is built.
 text("eotw.locations.great_forge.label", [[Great Forge]])
 --The map label while demons besiege it.
 text("eotw.locations.great_forge_siege.label", [[Great Forge -- Under Siege!]])
 text("eotw.locations.great_forge.title", [[The Great Forge]])
-text("eotw.locations.great_forge.tagline", [[The Great Forge, a place to forge treasures of great value]])
+text("eotw.locations.great_forge.tagline", [[Forge treasures at the Great Forge.]])
 
 ----------------------------------------------------------------------------
 -- THE BUILDING SITE: the card above the project
@@ -158,21 +156,15 @@ text("great_forge.intro.line7_npc", [[Well, we are still in the planning phase, 
 --DRAFTS (2026-11-15) except where noted. The tagline and the banner's
 --subtitle are David's words.
 
---The location's heading during the siege.
 text("eotw.locations.great_forge_siege.title", [[The Great Forge Under Siege]])
 text("eotw.locations.great_forge_siege.tagline", [[While building the forge a portal has opened to another realm and demons are attacking Blackbottom!]])
 
---The moment the portal opens, played once to each player: to whoever is at
---the Forge when it happens, and to everyone else the first time they visit
---after. Their leading hero (the one whose roll opened it, else their first
---hero in town) speaks; a demon (a Ruinant) and Giddlebrick join in. The four
---spoken lines are David's words; the demon's name and title are DRAFTS.
---Said only by a hero who arrives to find it (the demons interrupt them):
 text("great_forge.siege_event.hero_arrive", [[Let's work on building this for...]])
 text("great_forge.siege_event.demon", [[Mortals, die!]])
 text("great_forge.siege_event.giddlebrick", [[Demons? We must have delved too close. A portal has opened to an abyssal realm!]])
 text("great_forge.siege_event.hero_defend", [[The Forge and Blackbottom must be defended!]])
---The demon's name plate over its lines (name, then title).
+
+--The demon's name plate over its lines
 text("great_forge.siege_event.demon_name", [[Ruinant]])
 text("great_forge.siege_event.demon_title", [[Demon]])
 
@@ -182,12 +174,13 @@ text("downtime.projects.build_great_forge.siege_subtitle", [[While building the 
 
 --The project's line during the siege, and why no one can roll on it.
 text("downtime.projects.build_great_forge.siege_blurb", [[Demons pour out of a portal at the Forge. Only defending it will finish the build.]])
-text("downtime.projects.build_great_forge.siege_rolls_closed", [[No work can be done while demons attack the Forge. Win the fight on the Forge's board to add Project Points.]])
+text("downtime.projects.build_great_forge.siege_rolls_closed", [[No work can be done while demons attack the Forge. Win the encounter at the Forge to add Project Points.]])
 
 --The fight's party board (the card on the right).
 text("eotw.forge.board_title", [[Defend the Forge]])
-text("eotw.forge.siege_note", [[Drive the demons back! Each difficulty you win adds its Project Points to the Forge once for each player.]])
+text("eotw.forge.siege_note", [[Drive the demons back! Doing so progresses building of the Forge.]])
 text("eotw.forge.defend_title", [[The Fight]])
+
 --Under each difficulty: what it is worth, {points} being "20 Project Points".
 text("eotw.forge.row_points", [[Worth {points}]])
 text("eotw.forge.row_normal", [[Win to unlock Challenge Mode.]])
@@ -196,9 +189,9 @@ text("eotw.forge.row_deadly", [[Challenge Mode with every monster a Level higher
 text("eotw.forge.row_earned", [[You have earned these points. You can still fight to help others earn theirs.]])
 text("eotw.forge.row_locked_challenge", [[Win on Normal to unlock.]])
 text("eotw.forge.row_locked_deadly", [[Win in Challenge Mode to unlock.]])
---The button on each unlocked difficulty. Short: a button.
+
 text("eotw.forge.form_party_button", [[Form a Party]])
-text("eotw.forge.no_parties", [[No one is defending the Forge right now. Form a party and others can join you!]])
+text("eotw.forge.no_parties", [[Form a party]])
 
 ----------------------------------------------------------------------------
 -- THE BUILT FORGE

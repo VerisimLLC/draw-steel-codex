@@ -427,7 +427,7 @@ audio.SoundEvent{
     name = "Condition.Frightened",
     mixgroup = "ui",
     sounds = {"status/Notify_Status_Start_Frightened_v1_01.wav"},
-    volume = 0.2,
+    volume = 0.1,
     pitchRand = 0.2,
     ignoreDuplicates = 0.02,
     delay = 0.5,

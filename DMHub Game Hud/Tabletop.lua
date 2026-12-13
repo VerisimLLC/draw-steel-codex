@@ -83,10 +83,13 @@ local TABLE_SURFACES = {
 --default. The default is this label's first table (the engine's
 --UICompositeCamera.DefaultTableSurface: leather in the Codex, stone in
 --DMHub), which is never locked or unpublished.
+--Crows has no tables of its own and uses the Codex's, as the engine's default
+--(leather) already assumes.
+local g_tableLabel = cond(dmhub.whiteLabel == "crows", "mcdm", dmhub.whiteLabel)
 TABLE_SURFACES.otherLabel = {}
 for i = #TABLE_SURFACES, 1, -1 do
     local surface = TABLE_SURFACES[i]
-    if surface.whiteLabel ~= nil and surface.whiteLabel ~= dmhub.whiteLabel then
+    if surface.whiteLabel ~= nil and surface.whiteLabel ~= g_tableLabel then
         TABLE_SURFACES.otherLabel[surface.id] = true
         table.remove(TABLE_SURFACES, i)
     end

@@ -646,11 +646,17 @@ function MonsterAI.AssessSupport(props)
         end
     end
 
+    --a band feature with a higher minLevel never reaches this monster
+    --(monster:FillMonsterActivatedAbilities), so it is not a gap here.
     local group = nil
     pcall(function() group = props:MonsterGroup() end)
+    local monsterLevel = nil
+    pcall(function() monsterLevel = props:Level() end)
     if group ~= nil then
         for _, malice in ipairs(group:try_get("maliceAbilities", {})) do
-            AddMalice(malice)
+            if monsterLevel == nil or monsterLevel >= malice:try_get("minLevel", 1) then
+                AddMalice(malice)
+            end
         end
     end
 

@@ -4,7 +4,8 @@ local mod = dmhub.GetModLoading()
 --Conscript, Sharpshooter and Tetherite minions, the Amalgamite, Crucibite,
 --Eviscerite, Neuronite, Pestilite, Phosphorite, Teletalite and Subcommander,
 --the Ground Commander leader, and the band's level 1+ Malice features
---(Reconstitute, Fire for Effect, Fodder Run).
+--(Reconstitute, Fire for Effect, Fodder Run). The higher-level Malice features
+--(Loyalty Unto Death, Alchemical Cloud, Cry Havoc) are at the end of the file.
 --
 --Minion signature strikes are coordinated by the shared squad logic. What
 --makes war dogs war dogs is the loyalty collar: every war dog explodes when it
@@ -2352,3 +2353,385 @@ MonsterAI:RegisterMaliceAbility{
     end,
 }
 
+
+--------------------------------------------------------------------------------
+-- Higher-level War Dog Malice. Loyalty Unto Death is a level 4 feature,
+-- Alchemical Cloud level 7 and Cry Havoc level 10, so a band only has them
+-- once its war dogs are that level (a higher stat block, or Encounter of the
+-- Week raising a band's level).
+--------------------------------------------------------------------------------
+
+--Loyalty Unto Death: what the Presence test is worth per adjacent enemy, in
+--the same damage units as the collar (push 2-4, often frightened).
+local loyaltyPresenceValue = 1.5
+--What the two detonations must gain over keeping both war dogs.
+local loyaltyMinimumGain = 4
+local loyaltyTargets = 2
+
+--The best square within its speed for one war dog to shift to and detonate,
+--and what that gains over keeping it. nil when it gains nothing.
+local function LoyaltyDetonationPlan(warDog, enemies, acting, reserved)
+    if not IsMinion(warDog) and StaminaFraction(warDog) > captainDetonationStaminaFraction then
+        return nil
+    end
+    local collarDamage = cond(IsMinion(warDog), minionCollarDamage, captainCollarDamage)
+    local speed = warDog.properties:CurrentMovementSpeed() or 0
+    local best = nil
+    for _,info in pairs(warDog:CalculatePathfindingArea(speed*10, {"shift"})) do
+        local loc = info.loc
+        if loc ~= nil and (LocKey(loc) == LocKey(warDog.loc) or LandingIsFree(warDog, loc, reserved)) then
+            local adjacent = AdjacentEnemiesAt(enemies, loc)
+            if adjacent > 0 then
+                local utility = adjacent*(collarDamage + loyaltyPresenceValue) - (info.cost or 0)*0.001
+                if best == nil or utility > best.utility then
+                    best = {loc = loc, adjacent = adjacent, utility = utility}
+                end
+            end
+        end
+    end
+    if best == nil then
+        return nil
+    end
+    --A war dog acting this turn would otherwise make its own strike now.
+    local keep = KeepValue(warDog, true) + cond(acting[warDog.charid], minionStrikeValue, 0)
+    local gain = best.utility - keep
+    if gain <= 0 then
+        return nil
+    end
+    return {token = warDog, loc = best.loc, adjacent = best.adjacent, gain = gain}
+end
+
+--Up to two collared war dogs within 10 of the caster (itself included) that
+--are worth more exploded beside enemies than alive. Picked one at a time so the
+--second does not plan to land on the first one's square.
+local function PlanLoyaltyUntoDeath(caster, ability, context)
+    local enemies = {}
+    for _,enemy in ipairs(context.enemyTokens or {}) do
+        if LiveCreature(enemy) and not MonsterAI.ActorIsHidden(enemy) then
+            enemies[#enemies+1] = enemy
+        end
+    end
+    if #enemies == 0 then
+        return nil
+    end
+    local acting = {}
+    for _,actor in ipairs(context.actingTokens or {}) do
+        acting[actor.charid] = true
+    end
+    local range = ability:GetRange(caster.properties)
+    local candidates = {}
+    for _,warDog in ipairs(FriendlyWarDogs(caster)) do
+        if MonsterAI.TargetDistance(caster, warDog) <= range
+            and ability:TargetPassesFilter(caster, warDog, {})
+            and (warDog.charid == caster.charid or CanSee(caster, warDog)) then
+            candidates[#candidates+1] = warDog
+        end
+    end
+
+    local reserved = {}
+    local picked = {}
+    local plans = {}
+    local total = 0
+    for _=1,loyaltyTargets do
+        local best = nil
+        for _,warDog in ipairs(candidates) do
+            if not picked[warDog.charid] then
+                local plan = LoyaltyDetonationPlan(warDog, enemies, acting, reserved)
+                if plan ~= nil and (best == nil or plan.gain > best.gain) then
+                    best = plan
+                end
+            end
+        end
+        if best == nil then
+            break
+        end
+        picked[best.token.charid] = true
+        plans[#plans+1] = best
+        ReserveLanding(best.token, best.loc, reserved)
+        total = total + best.gain
+    end
+    return {plans = plans, gain = total}
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "War Dog Malice: Loyalty Unto Death",
+    monsterGroups = warDogGroup,
+    abilities = {"Loyalty Unto Death"},
+    description = "Spend 5 Malice and an acting war dog's maneuver to send up to two war dogs worth more exploded than alive next to enemies and detonate them.",
+    score = function(self, ai, token, ability, context)
+        local best = nil
+        for _,actor in ipairs(context.actingTokens or {}) do
+            local actorAbility = IsWarDog(actor) and actor:IsFriend(token) and FindAbility(actor, "Loyalty Unto Death") or nil
+            if actorAbility ~= nil and actorAbility:CanAfford(actor) then
+                local plan = PlanLoyaltyUntoDeath(actor, actorAbility, context)
+                if plan ~= nil and #plan.plans > 0 and (best == nil or plan.gain > best.gain) then
+                    best = {actor = actor, gain = plan.gain, targets = #plan.plans}
+                end
+            end
+        end
+        if best == nil or best.gain < loyaltyMinimumGain then
+            return nil, string.format("detonations would gain only %.1f", best ~= nil and best.gain or 0)
+        end
+        return {
+            score = math.min(0.9, 0.66 + (best.gain - loyaltyMinimumGain)*0.03),
+            actor = best.actor,
+            gain = best.gain,
+            detonations = best.targets,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local actor = scoringInfo.actor
+        if not LiveCreature(actor) then
+            return
+        end
+        local actorAbility = FindAbility(actor, "Loyalty Unto Death")
+        local caster = actor
+        if actorAbility == nil then
+            actorAbility = ability
+            caster = token
+        end
+        --Planned again now, from the board as it is.
+        local plan = PlanLoyaltyUntoDeath(caster, actorAbility, context)
+        if plan == nil or #plan.plans == 0 then
+            return
+        end
+        --Each target's "Shift up to your speed" prompt takes its planned square.
+        local targets = {}
+        local victims = {}
+        for _,entry in ipairs(plan.plans) do
+            targets[#targets+1] = {token = entry.token}
+            victims[#victims+1] = entry.token
+            MonsterAI.plannedShiftDestinations[entry.token.charid] = entry.loc
+        end
+        local ok, err = ai:RunWithTokenControl(caster, function()
+            ExecuteDetonation(ai, caster, victims, function()
+                ai:ExecuteAbility(caster, actorAbility, targets, {sleep = abilityPause})
+            end)
+        end)
+        --A target that never got its Shift prompt must not keep its square.
+        for _,victim in ipairs(victims) do
+            MonsterAI.plannedShiftDestinations[victim.charid] = nil
+        end
+        if not ok then
+            error(err, 0)
+        end
+    end,
+}
+
+--Alchemical Cloud: every enemy in the encounter makes a Might test.
+local alchemicalCloudMinimumEnemies = 3
+
+--The enemies the cloud reaches. The feature's target filter is empty, so the
+--enemies are named here or the cast would also gas the war dogs.
+local function AlchemicalCloudTargets(token)
+    local result = {}
+    for _,enemy in ipairs(HostileCreatures(token)) do
+        result[#result+1] = enemy
+    end
+    return result
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "War Dog Malice: Alchemical Cloud",
+    monsterGroups = warDogGroup,
+    abilities = {"Alchemical Cloud"},
+    description = "Spend 7 Malice to gas every enemy in the encounter when there are at least three of them.",
+    score = function(self, ai, token, ability, context)
+        local enemies = AlchemicalCloudTargets(token)
+        if #enemies < alchemicalCloudMinimumEnemies then
+            return nil, string.format("only %d enemies in the encounter", #enemies)
+        end
+        return {
+            score = math.min(0.9, 0.68 + (#enemies - alchemicalCloudMinimumEnemies)*0.04),
+            enemies = #enemies,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local targets = {}
+        for _,enemy in ipairs(AlchemicalCloudTargets(token)) do
+            targets[#targets+1] = {token = enemy}
+        end
+        if #targets == 0 then
+            return
+        end
+        local area = dmhub.CalculateShape{shape = "map", token = token}
+        ai:ExecuteAbility(token, DeepCopy(ability), targets, {
+            sleep = abilityPause,
+            symbols = {targetArea = area},
+            targetArea = area,
+        })
+    end,
+}
+
+--Cry Havoc: what each part is worth. An enemy in the burst takes 7-14 damage;
+--a war dog in it that can shift to a free strike makes one with +15 damage; an
+--acting war dog in it also strikes this turn with the +15.
+local cryHavocEnemyValue = 1
+local cryHavocStrikerValue = 1
+local cryHavocActingValue = 0.5
+local cryHavocMinimumValue = 3
+
+--Where this war dog can shift (up to its speed) to make a free strike, or nil.
+--Squares already taken by earlier strikers are skipped.
+local function CryHavocStrike(ai, warDog, reserved)
+    local options = FreeStrikeOptions(warDog)
+    if #options == 0 then
+        return nil
+    end
+    local here = BestFreeStrikeFrom(ai, warDog, warDog.loc, options)
+    if here ~= nil then
+        return {loc = warDog.loc, strike = here}
+    end
+    local speed = warDog.properties:CurrentMovementSpeed() or 0
+    if speed <= 0 then
+        return nil
+    end
+    local reach = FreeStrikeReach(warDog)
+    local enemies = HostileCreatures(warDog)
+    local candidates = {}
+    for _,info in pairs(warDog:CalculatePathfindingArea(speed*10, {"shift"})) do
+        local loc = info.loc
+        if loc ~= nil and LandingIsFree(warDog, loc, reserved) then
+            local nearest = 999
+            for _,enemy in ipairs(enemies) do
+                nearest = math.min(nearest, enemy:Distance(loc))
+            end
+            if nearest <= reach then
+                candidates[#candidates+1] = {loc = loc, cost = info.cost or 0}
+            end
+        end
+    end
+    table.sort(candidates, function(a, b) return a.cost < b.cost end)
+    for i=1,math.min(8, #candidates) do
+        local strike = BestFreeStrikeFrom(ai, warDog, candidates[i].loc, options)
+        if strike ~= nil then
+            return {loc = candidates[i].loc, strike = strike}
+        end
+    end
+    return nil
+end
+
+--The war dogs (the caster too) and enemies inside the caster's 3 burst.
+local function CryHavocTargets(caster, ability)
+    local range = ability:GetRange(caster.properties)
+    local warDogs = {}
+    local enemies = {}
+    for _,other in ipairs(dmhub.allTokens) do
+        if LiveCreature(other) and InCombat(other)
+            and MonsterAI.TargetDistance(caster, other) <= range
+            and (other.charid == caster.charid or ability:TargetPassesFilter(caster, other, {})) then
+            if other.charid == caster.charid or other:IsFriend(caster) then
+                if IsWarDog(other) and not other.playerControlled then
+                    warDogs[#warDogs+1] = other
+                end
+            else
+                enemies[#enemies+1] = other
+            end
+        end
+    end
+    --Non-minions act first; their strikes matter more.
+    table.sort(warDogs, function(a, b)
+        return cond(IsMinion(a), 1, 0) < cond(IsMinion(b), 1, 0)
+    end)
+    return warDogs, enemies
+end
+
+local function PlanCryHavoc(ai, caster, ability, acting)
+    local warDogs, enemies = CryHavocTargets(caster, ability)
+    local reserved = {}
+    local strikers = 0
+    local actingInBurst = 0
+    for _,warDog in ipairs(warDogs) do
+        local plan = CryHavocStrike(ai, warDog, reserved)
+        if plan ~= nil then
+            strikers = strikers + 1
+            ReserveLanding(warDog, plan.loc, reserved)
+        end
+        if acting[warDog.charid] then
+            actingInBurst = actingInBurst + 1
+        end
+    end
+    return {
+        value = #enemies*cryHavocEnemyValue + strikers*cryHavocStrikerValue + actingInBurst*cryHavocActingValue,
+        enemies = #enemies,
+        strikers = strikers,
+    }
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "War Dog Malice: Cry Havoc",
+    monsterGroups = warDogGroup,
+    abilities = {"Cry Havoc"},
+    description = "Spend 7 Malice and an acting non-minion war dog's maneuver where its 3 burst catches the most enemies and war dogs who can shift into a free strike.",
+    score = function(self, ai, token, ability, context)
+        local acting = {}
+        for _,actor in ipairs(context.actingTokens or {}) do
+            acting[actor.charid] = true
+        end
+        local best = nil
+        for _,actor in ipairs(context.actingTokens or {}) do
+            local actorAbility = IsWarDog(actor) and not IsMinion(actor) and actor:IsFriend(token)
+                and FindAbility(actor, "Cry Havoc") or nil
+            if actorAbility ~= nil and actorAbility:CanAfford(actor)
+                and actorAbility:AbilityFilterFailureMessage(actor.properties) == nil then
+                local plan = PlanCryHavoc(ai, actor, actorAbility, acting)
+                if best == nil or plan.value > best.plan.value then
+                    best = {actor = actor, plan = plan}
+                end
+            end
+        end
+        if best == nil or best.plan.value < cryHavocMinimumValue then
+            return nil, "no acting war dog's burst is worth it"
+        end
+        return {
+            score = math.min(0.95, 0.7 + (best.plan.value - cryHavocMinimumValue)*0.04),
+            actor = best.actor,
+            enemies = best.plan.enemies,
+            strikers = best.plan.strikers,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local actor = scoringInfo.actor
+        if not LiveCreature(actor) then
+            return
+        end
+        local actorAbility = FindAbility(actor, "Cry Havoc")
+        local caster = actor
+        if actorAbility == nil then
+            actorAbility = ability
+            caster = token
+        end
+        local warDogs = CryHavocTargets(caster, actorAbility)
+        --The damage, the purge and the +15 come from the cast; each war dog's
+        --shift and free strike are driven below rather than through a chain of
+        --nested prompts. nil targets lets the burst pick its own.
+        local maliceBefore = CharacterResource.GetMalice()
+        ai:RunWithTokenControl(caster, function()
+            ActivateWithBehaviors(ai, caster, actorAbility, WithoutInvokes(actorAbility), nil, {sleep = abilityPause})
+        end)
+        --A cast that was refused or cancelled grants no shifts or strikes.
+        if CharacterResource.GetMalice() >= maliceBefore then
+            return
+        end
+        local reserved = {}
+        for _,warDog in ipairs(warDogs) do
+            if LiveCreature(warDog) then
+                local ok, err = ai:RunWithTokenControl(warDog, function()
+                    local plan = CryHavocStrike(ai, warDog, reserved)
+                    if plan == nil then
+                        return
+                    end
+                    ReserveLanding(warDog, plan.loc, reserved)
+                    ExecuteGrantedShift(ai, warDog, plan.loc, warDog.properties:CurrentMovementSpeed() or 0)
+                    if LiveCreature(warDog) then
+                        local strike = BestFreeStrikeFrom(ai, warDog, warDog.loc, FreeStrikeOptions(warDog))
+                        ExecuteFreeStrike(ai, warDog, strike)
+                    end
+                end)
+                if not ok then
+                    print(string.format("AI:: Cry Havoc strike failed for %s: %s", warDog.name or warDog.charid, tostring(err)))
+                end
+            end
+        end
+    end,
+}

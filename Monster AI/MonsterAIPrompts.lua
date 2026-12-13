@@ -1176,7 +1176,15 @@ MonsterAI:RegisterPrompt{
                 })
                 return {targets = {}}
             end
-            return nil
+            --No square in reach moves the target at all (it is already as close
+            --as the pull allows, or boxed in), so there is nothing for a
+            --Director to choose; asking one only holds the AI up.
+            ai:LogDecision("PULL DECLINED", {
+                ability = abilityClone.name,
+                targets = ai.TargetsLogName({{token = casterToken}}),
+                reason = "no square the pull reaches moves the target",
+            })
+            return {targets = {}}
         end
 
         --TODO: implement custom target shape for ai

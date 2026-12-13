@@ -996,8 +996,8 @@ MonsterAI:RegisterMove{
 }
 
 --------------------------------------------------------------------------------
--- Goblin Monarch villain actions and Meat Shield, Get in Here!, War Spider's
--- Trample and Worg's Sprint. Kept in one block so its locals do not count
+-- Goblin Monarch villain actions, Handaxe and Meat Shield, Get in Here!, War
+-- Spider's Trample and Worg's Sprint. Kept in one block so its locals do not count
 -- toward the file's local limit.
 --------------------------------------------------------------------------------
 
@@ -1681,6 +1681,107 @@ do
         end,
         execute = function(self, ai, token, scoringInfo, ability)
             ai:ExecuteAbility(token, ability, {{loc = scoringInfo.loc}}, {sleep = monarchMovementPause})
+        end,
+    }
+
+    ----------------------------------------------------------------------------
+    -- Handaxe: the monarch's signature strike, after which an ally within 10
+    -- makes a free strike. The ally is picked by the standard "Delegate Free
+    -- Strike", whose ally prompt and "Make Free Strike" chooser are answered
+    -- here; the generic AI plans the strike only through these handlers.
+    ----------------------------------------------------------------------------
+
+    MonsterAI:RegisterMove{
+        id = "Goblin Monarch: Handaxe",
+        category = "Main Actions",
+        monsters = {"Goblin Monarch"},
+        abilities = {"Handaxe"},
+        description = "Signature strike on two enemies, then the ally best placed to free strike does so.",
+        score = function(self, ai, token, ability)
+            local loc = ai:FindBestMoveToUseStrike(token, ability, function(target, edges)
+                if target.isObject or target.properties == nil then
+                    return 0.1
+                end
+                return TargetValue(target) + (edges or 0)*0.1
+            end)
+            if loc == nil then
+                return nil, "no enemy within reach of a move"
+            end
+            return {score = 1.0, loc = loc}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            if scoringInfo.loc ~= nil and not ai:MovementTokenIsAtLoc(token, scoringInfo.loc) then
+                ai:MoveToken(token, scoringInfo.loc, {maxCost = 10000, ignoreFalling = false})
+                ai.Sleep(monarchMovementPause)
+            end
+            local targets = ai:FindValidTargetsOfStrike(token, ability, ai:GetMovementToken(token).loc)
+            if #targets == 0 then
+                return false
+            end
+            table.sort(targets, function(a, b)
+                local av = a.token.isObject and 0 or TargetValue(a.token)
+                local bv = b.token.isObject and 0 or TargetValue(b.token)
+                return av > bv
+            end)
+            ai:ExecuteAbility(token, ability, targets, {sleep = monarchPause})
+        end,
+    }
+
+    -- The ally to delegate the free strike to: an AI-run ally within range with
+    -- an enemy in its free strike reach. A full monster beats a minion.
+    MonsterAI:RegisterPrompt{
+        id = "Goblin Monarch: Handaxe Delegate",
+        prompts = {"Goblin Monarch:Delegate Free Strike"},
+        handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+            if casterToken == nil or casterToken.playerControlled or not LiveCreature(casterToken) then
+                return nil
+            end
+            local range = abilityClone:GetRange(casterToken.properties)
+            local best = nil
+            for _,ally in ipairs(dmhub.allTokens) do
+                if LiveCreature(ally) and ally.charid ~= casterToken.charid and ally:IsFriend(casterToken)
+                    and not ally.playerControlled and InCombat(ally)
+                    and MonsterAI.TargetDistance(casterToken, ally) <= range
+                    and abilityClone:TargetPassesFilter(casterToken, ally, symbols or {}) then
+                    local reach = FreeStrikeReach(ally)
+                    for _,enemy in ipairs(Hostiles(ally)) do
+                        if MonsterAI.TargetDistance(ally, enemy) <= reach and CanSeeTarget(ally, enemy) then
+                            local value = TargetValue(enemy)
+                            if not (ally.properties.minion == true) then
+                                value = value + 0.5
+                            end
+                            if best == nil or value > best.value then
+                                best = {token = ally, value = value}
+                            end
+                        end
+                    end
+                end
+            end
+            if best == nil then
+                return {decline = true, reason = "no ally within 10 has an enemy in free strike reach"}
+            end
+            return {targets = {{token = best.token}}}
+        end,
+    }
+
+    -- The delegated ally's free strike arrives as the standard "Make Free
+    -- Strike" chooser; the shared free strike handler picks strike and target.
+    MonsterAI:RegisterPrompt{
+        id = "Goblin Monarch: Handaxe Free Strike",
+        prompts = {"Goblin Monarch:Make Free Strike"},
+        handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+            if casterToken == nil or casterToken.playerControlled then
+                return nil
+            end
+            local generic = MonsterAI.prompts["Free Strike"]
+            local result = nil
+            if generic ~= nil then
+                result = generic.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
+            end
+            if result == nil or (result.abilityOverride == nil and #(result.targets or {}) == 0) then
+                return {decline = true, reason = "no enemy in free strike reach"}
+            end
+            return result
         end,
     }
 end

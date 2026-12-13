@@ -2070,3 +2070,241 @@ MonsterAI:RegisterMove{
         ai:ExecuteAbility(token, jump, {{loc = scoringInfo.loc}}, {sleep = movementPause})
     end,
 }
+
+--------------------------------------------------------------------------------
+-- Soulwight / Armored Soulwight: Stolen Vitality (3 Malice, maneuver). One ally
+-- within 5 regains 10 Stamina. It can't be used again until the soulwight
+-- strikes a creature with its Soulstealer Longsword; the ability filter
+-- (the hidden "Stolen Vitality Expended" effect) enforces that.
+--------------------------------------------------------------------------------
+
+local stolenVitalityHealing = 10
+--3 Malice is only worth it when most of the 10 lands.
+local stolenVitalityMinimumHealed = 7
+local stolenVitalityCost = 3
+
+local function MissingStamina(token)
+    return math.max(0, token.properties:MaxHitpoints() - token.properties:CurrentHitpoints())
+end
+
+--The non-minion ally (not the soulwight itself: "one ally") within range who
+--gets the most from the healing; the more hurt, the better.
+local function StolenVitalityTarget(token, ability)
+    local range = ability:GetRange(token.properties)
+    local best = nil
+    for _,ally in ipairs(FriendlyCreatures(token)) do
+        if ally.charid ~= token.charid and not IsMinion(ally)
+            and MonsterAI.TargetDistance(token, ally) <= range
+            and ability:TargetPassesFilter(token, ally, {}) and CanSee(token, ally) then
+            local healed = math.min(stolenVitalityHealing, MissingStamina(ally))
+            if healed >= stolenVitalityMinimumHealed then
+                --clamped: temporary Stamina can push the fraction above 1.
+                local fraction = math.max(0, math.min(1, StaminaFraction(ally)))
+                local value = healed + (1 - fraction)*5
+                if best == nil or value > best.value then
+                    best = {target = ally, healed = healed, value = value, fraction = fraction}
+                end
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Soulwight: Stolen Vitality",
+    category = "Maneuvers",
+    monsters = {"Soulwight", "Armored Soulwight"},
+    abilities = {"Stolen Vitality"},
+    description = "Spend 3 Malice to heal the most hurt non-minion ally within 5, when it would use at least 7 of the 10 Stamina.",
+    score = function(self, ai, token, ability)
+        local blocked = ability:AbilityFilterFailureMessage(token.properties)
+        if blocked ~= nil then
+            return nil, tostring(blocked)
+        end
+        local plan = StolenVitalityTarget(token, ability)
+        if plan == nil then
+            return nil, "no ally within 5 is hurt enough"
+        end
+        if KeepingMaliceForCryx(stolenVitalityCost, {}) then
+            return nil, "keeping Malice for Captain Cryx"
+        end
+        local context = {enemyTokens = ai.enemyTokens, actingTokens = {token}}
+        if SavingForMarch(token, stolenVitalityCost, context) then
+            return nil, "saving Malice for Dread March"
+        end
+        --A maneuver: below the signature (1.0), so the soulwight strikes first
+        --and heals with what is left of its turn.
+        return {
+            score = math.min(0.9, 0.6 + plan.healed*0.02 + (1 - plan.fraction)*0.1),
+            target = plan.target,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local target = scoringInfo.target
+        if not LiveCreature(target) then
+            return
+        end
+        ai:ExecuteAbility(token, ability, {{token = target}}, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Higher-level undead Malice. Necrotic Rupture is a level 7 feature and Death
+-- Tax a level 10 one, so a band only has them once its monsters are that level
+-- (a higher stat block, or Encounter of the Week raising a band's level). Blood
+-- Hunger (level 4) has no automation and is left to the Director.
+--------------------------------------------------------------------------------
+
+local necroticRuptureCost = 5
+local necroticRuptureDamage = 8
+local necroticRuptureRange = 3
+--How likely each undead is to drop before the round ends: minions die fast,
+--and a non-minion only counts once it is down to a third of its Stamina.
+local ruptureMinionDropChance = 0.5
+local ruptureHurtDropChance = 0.5
+local ruptureHurtFraction = 1/3
+--Expected rupture damage the 5 Malice has to buy: about three 8-damage hits.
+local ruptureMinimumValue = 20
+
+local g_ruptureRoundByEncounter = {}
+
+--Expected corruption damage dealt to enemies if undead drop this round.
+local function NecroticRuptureValue(token, enemies)
+    local range = necroticRuptureRange
+    local value = 0
+    local carriers = 0
+    for _,undead in ipairs(FriendlyCreatures(token)) do
+        if undead.properties:Keywords()["Undead"] == true then
+            local chance = 0
+            if IsMinion(undead) then
+                chance = ruptureMinionDropChance
+            elseif StaminaFraction(undead) <= ruptureHurtFraction then
+                chance = ruptureHurtDropChance
+            end
+            if chance > 0 then
+                local near = 0
+                for _,enemy in ipairs(enemies) do
+                    if MonsterAI.TargetDistance(undead, enemy) <= range then
+                        near = near + 1
+                    end
+                end
+                if near > 0 then
+                    carriers = carriers + 1
+                    value = value + chance*near*necroticRuptureDamage
+                end
+            end
+        end
+    end
+    return value, carriers
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Undead Malice: Necrotic Rupture",
+    monsterGroups = undeadGroup,
+    abilities = {"Necrotic Rupture"},
+    description = "Spend 5 Malice once a round when undead likely to drop this round stand within 3 of enough enemies to deal about 20 rupture damage.",
+    score = function(self, ai, token, ability, context)
+        local queue = context.initiativeQueue
+        if queue ~= nil and g_ruptureRoundByEncounter[queue.guid] == (context.round or 0) then
+            return nil, "already active this round"
+        end
+        local enemies = {}
+        for _,enemy in ipairs(context.enemyTokens or {}) do
+            if LiveCreature(enemy) then
+                enemies[#enemies+1] = enemy
+            end
+        end
+        local value, carriers = NecroticRuptureValue(token, enemies)
+        if value < ruptureMinimumValue then
+            return nil, string.format("expected rupture damage only %.1f", value)
+        end
+        if KeepingMaliceForCryx(necroticRuptureCost, context) then
+            return nil, "keeping Malice for Captain Cryx"
+        end
+        if SavingForMarch(token, necroticRuptureCost, context) then
+            return nil, "saving Malice for Dread March"
+        end
+        return {
+            score = math.min(0.9, 0.66 + (value - ruptureMinimumValue)*0.006),
+            expectedDamage = value,
+            undead = carriers,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local maliceBefore = CharacterResource.GetMalice()
+        ExecuteMapAbility(ai, token, ability, {token})
+        --A cancelled cast does not count, so it can still be used this round.
+        local queue = context.initiativeQueue
+        if queue ~= nil and CharacterResource.GetMalice() < maliceBefore then
+            g_ruptureRoundByEncounter[queue.guid] = context.round or 0
+        end
+    end,
+}
+
+local deathTaxCost = 7
+local deathTaxMinimumEnemies = 2
+
+--The acting non-minion undead with the most enemies inside Death Tax's 5 burst.
+local function DeathTaxPlan(token, context)
+    local best = nil
+    for _,actor in ipairs(context.actingTokens or {}) do
+        if LiveCreature(actor) and not IsMinion(actor) and actor:IsFriend(token)
+            and actor.properties:Keywords()["Undead"] == true then
+            local actorAbility = FindAbility(actor, "Death Tax")
+            if actorAbility ~= nil and actorAbility:CanAfford(actor)
+                and actorAbility:AbilityFilterFailureMessage(actor.properties) == nil then
+                local range = actorAbility:GetRange(actor.properties)
+                local count = 0
+                for _,enemy in ipairs(context.enemyTokens or {}) do
+                    if LiveCreature(enemy) and MonsterAI.TargetDistance(actor, enemy) <= range
+                        and actorAbility:TargetPassesFilter(actor, enemy, {}) then
+                        count = count + 1
+                    end
+                end
+                if best == nil or count > best.enemies then
+                    best = {actor = actor, enemies = count}
+                end
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Undead Malice: Death Tax",
+    monsterGroups = undeadGroup,
+    abilities = {"Death Tax"},
+    description = "Spend 7 Malice from the acting non-minion undead with the most enemies within 5, when that is at least two.",
+    score = function(self, ai, token, ability, context)
+        local plan = DeathTaxPlan(token, context)
+        if plan == nil or plan.enemies < deathTaxMinimumEnemies then
+            return nil, "no acting non-minion undead has two enemies within 5"
+        end
+        if KeepingMaliceForCryx(deathTaxCost, context) then
+            return nil, "keeping Malice for Captain Cryx"
+        end
+        return {
+            score = math.min(0.92, 0.66 + (plan.enemies - deathTaxMinimumEnemies)*0.06),
+            actor = plan.actor,
+            enemies = plan.enemies,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local actor = scoringInfo.actor
+        if not LiveCreature(actor) then
+            return
+        end
+        --Cast from the undead with the most enemies around it, which may not be
+        --the scheduler's chosen caster. Without targets the burst takes every
+        --enemy within 5.
+        local actorAbility = FindAbility(actor, "Death Tax")
+        local caster = actor
+        if actorAbility == nil then
+            actorAbility = ability
+            caster = token
+        end
+        ai:RunWithTokenControl(caster, function()
+            ai:ExecuteAbility(caster, actorAbility, nil, {sleep = abilityPause})
+        end)
+    end,
+}

@@ -1,10 +1,9 @@
 local mod = dmhub.GetModLoading()
 
 --------------------------------------------------------------------------------
--- Lizardfolk band AI: the band's Malice (Net Trap, Flood the Shores), the
--- Lizardfolk Deathrex's villain actions, Trundle and Ripper Spear's grab, and
--- the band's Reptilian Escape and Swat the Fly triggers. Water Pit is not
--- registered (its data is only partly automated).
+-- Lizardfolk band AI: the band's Malice (Net Trap, Flood the Shores, Water
+-- Pit), the Lizardfolk Deathrex's villain actions, Trundle and Ripper Spear's
+-- grab, and the band's Reptilian Escape and Swat the Fly triggers.
 --------------------------------------------------------------------------------
 
 local lizardfolkGroup = {"Lizardfolk"}
@@ -227,6 +226,182 @@ MonsterAI:RegisterMaliceAbility{
     end,
     execute = function(self, ai, token, scoringInfo, ability, context)
         ai:ExecuteAbility(token, DeepCopy(ability), nil, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Malice: Water Pit (5). A size 2 pit, 2 squares deep and full of water. The
+-- data (implementation 2) makes the terrain and the pit object; the benefits
+-- for a lizardfolk who enters and leaves it, and draining it, are left to the
+-- Director. What the AI gets from it is that an open pit keeps Flood the
+-- Shores' water from draining at the end of the round. So it digs one while
+-- the map is flooded, or first when it has Malice to flood right after. The pit
+-- goes on clear ground the enemies would cross to reach the lizardfolk, never
+-- under or beside a creature.
+--------------------------------------------------------------------------------
+
+local waterPitObjectId = "485cc7eb-a052-44ce-bcf0-b983480a1e88"
+local waterPitCost = 5
+local floodCost = 7
+--No creature within this many squares of the pit's centre: the pit is size 2
+--and its elevation change reaches a little wider.
+local waterPitClearance = 2
+
+local function WaterPitOnMap()
+    local result = false
+    pcall(function()
+        result = ActivatedAbilityFloodMapBehavior.ObjectOnMap(waterPitObjectId) == true
+    end)
+    return result
+end
+
+--Flood the Shores' water is up in this combat (the "map:flood" record).
+local function MapFlooded(queue)
+    queue = queue or dmhub.initiativeQueue
+    local flood = dmhub.GetSettingValue("map:flood")
+    return queue ~= nil and type(flood) == "table" and flood.queueGuid == tostring(queue.guid)
+end
+
+local function PitSpotClear(loc)
+    for _,other in ipairs(dmhub.allTokensIncludingObjects) do
+        if other.valid then
+            local limit = cond(other.isObject, 1, waterPitClearance)
+            if other:Distance(loc) <= limit then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+local function LocKey(loc)
+    return string.format("%d,%d", loc.x, loc.y)
+end
+
+--PitSpotClear for every square at once: the squares too close to a creature
+--or object, as "x,y" keys.
+local function PitBlockedSquares()
+    local blocked = {}
+    for _,other in ipairs(dmhub.allTokensIncludingObjects) do
+        if other.valid then
+            local limit = cond(other.isObject, 1, waterPitClearance)
+            for _,occupied in ipairs(other:LocsOccupyingWhenAt(other.loc) or {}) do
+                for _,near in ipairs(occupied:LocsInRadius(limit)) do
+                    blocked[LocKey(near)] = true
+                end
+            end
+        end
+    end
+    return blocked
+end
+
+--The best clear square within the actor's range among those the enemies can
+--walk to this turn: first by how many enemies it stands between and their
+--nearest lizardfolk, then by how close it is to the lizardfolk.
+local function PlanWaterPit(actor, ability, enemies, lizardfolk)
+    local range = ability:GetRange(actor.properties)
+    local predicate = nil
+    pcall(function() predicate = ability:TargetLocPassesFilterPredicate(actor, {}) end)
+    local approaches = {}
+    for _,enemy in ipairs(enemies) do
+        if LiveCreature(enemy) then
+            local guard, guardDistance = NearestEnemy(enemy, lizardfolk)
+            if guard ~= nil then
+                approaches[#approaches+1] = {enemy = enemy, guard = guard, distance = guardDistance}
+            end
+        end
+    end
+    local blocked = PitBlockedSquares()
+    local seen = {}
+    local best = nil
+    for _,approach in ipairs(approaches) do
+        local enemy = approach.enemy
+        local speed = enemy.properties:CurrentMovementSpeed() or 0
+        for _,info in pairs(enemy:CalculatePathfindingArea(math.max(3, speed)*10, nil) or {}) do
+            local loc = info.loc
+            local key = loc ~= nil and LocKey(loc) or nil
+            if key ~= nil and not seen[key] then
+                seen[key] = true
+                if not blocked[key] and actor:Distance(loc) <= range and (predicate == nil or predicate(loc))
+                    and PitSpotClear(loc) then
+                    local between = 0
+                    local nearestGuard = nil
+                    for _,other in ipairs(approaches) do
+                        local toPit = other.enemy:Distance(loc)
+                        local guardToPit = other.guard:Distance(loc)
+                        if toPit <= 5 and toPit + guardToPit <= other.distance + 1 then
+                            between = between + 1
+                        end
+                        if nearestGuard == nil or guardToPit < nearestGuard then
+                            nearestGuard = guardToPit
+                        end
+                    end
+                    local value = between - (nearestGuard or 0)*0.01
+                    if best == nil or value > best.value then
+                        best = {loc = loc, value = value, between = between}
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Lizardfolk Malice: Water Pit",
+    monsterGroups = lizardfolkGroup,
+    abilities = {"Water Pit"},
+    description = "Spend 5 Malice to dig a water pit in the enemies' path so the flooded map stays flooded; dug first when there is Malice to flood right after.",
+    score = function(self, ai, token, ability, context)
+        if WaterPitOnMap() then
+            return nil, "a water pit is already open"
+        end
+        local lizardfolk = {}
+        local fighters = 0
+        for _,ally in ipairs(context.allyTokens or {}) do
+            if IsLizardfolk(ally) then
+                lizardfolk[#lizardfolk+1] = ally
+                fighters = fighters + cond(IsMinion(ally), 0.5, 1)
+            end
+        end
+        local flooded = MapFlooded(context.initiativeQueue)
+        if not flooded then
+            --the same bar Flood the Shores sets itself.
+            if fighters < 3 then
+                return nil, "the map is not flooded and too few lizardfolk to flood it"
+            end
+            local malice = tonumber(context.malice) or CurrentMalice()
+            if malice < waterPitCost + floodCost then
+                return nil, "the map is not flooded and there is not Malice to flood after"
+            end
+        end
+        local enemies = context.enemyTokens or {}
+        local best = nil
+        for _,actor in ipairs(context.actingTokens or {}) do
+            local actorAbility = IsLizardfolk(actor) and FindMaliceAbility(actor, "Water Pit") or nil
+            if actorAbility ~= nil and actorAbility:CanAfford(actor) then
+                local plan = PlanWaterPit(actor, actorAbility, enemies, lizardfolk)
+                if plan ~= nil and (best == nil or plan.value > best.value) then
+                    best = {actor = actor, loc = plan.loc, value = plan.value}
+                end
+            end
+        end
+        if best == nil then
+            return nil, "no clear ground for the pit"
+        end
+        --Flooded: it keeps the water past this round. Not yet: it goes first, so
+        --the flood that follows lasts (above Flood the Shores' own score).
+        return {score = cond(flooded, 0.8, 0.86), actor = best.actor, loc = best.loc}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local actor = scoringInfo.actor
+        if not LiveCreature(actor) or not PitSpotClear(scoringInfo.loc) then
+            return
+        end
+        local actorAbility = FindMaliceAbility(actor, "Water Pit") or ability
+        ai:RunWithTokenControl(actor, function()
+            ai:ExecuteAbility(actor, DeepCopy(actorAbility), {{loc = scoringInfo.loc}}, {sleep = abilityPause})
+        end)
     end,
 }
 

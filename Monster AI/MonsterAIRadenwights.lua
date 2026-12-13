@@ -3,8 +3,10 @@ local mod = dmhub.GetModLoading()
 --------------------------------------------------------------------------------
 -- Radenwight band AI: the band's Malice (Trouser Cut, Rat Race), the
 -- Radenwight Maestro's villain actions, the Ratcrobat's En Garde wrapper and
--- the Piper's Musical Suggestion slide. Ready Rodent, Piercing Trill's heal and
--- the Piper's end-of-turn trigger are left to the generic monster fallbacks.
+-- the Piper's Musical Suggestion slide, and the Ratcrobat's Over Here, Thanks.
+-- Ready Rodent, Piercing Trill's heal and the Piper's end-of-turn trigger are
+-- left to the generic monster fallbacks. Rally the Rodents (Malice) has no AI:
+-- it is implementation 2 (its wall blocks the radenwights too).
 --------------------------------------------------------------------------------
 
 local radenwightGroup = {"Radenwight"}
@@ -705,5 +707,109 @@ MonsterAI:RegisterPrompt{
         if generic ~= nil then
             return generic.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
         end
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Radenwight Ratcrobat: Over Here, Thanks (maneuver) slides an adjacent enemy
+-- 3, then lets the ratcrobat shift into a square the enemy left. Used before En
+-- Garde, while an enemy is still adjacent, and only when the slide can hurt it
+-- (a collision); a slide that only moves the enemy is not worth breaking the
+-- ratcrobat's own reach for.
+--------------------------------------------------------------------------------
+
+local overHereScore = 1.15
+local overHereSlide = 3
+
+--Over Here plans by ratcrobat charid while the cast runs: the squares the
+--target stood on before the slide.
+local overHerePlans = {}
+
+local function OverHereTarget(token, ability)
+    local best = nil
+    for _,enemy in ipairs(EnemiesOf(token)) do
+        if MonsterAI.TargetDistance(token, enemy) <= ability:GetRange(token.properties)
+            and ability:TargetPassesFilter(token, enemy, {}) then
+            local damage = MonsterAI.BestForcedMoveDamage(token, enemy, "slide", overHereSlide) or 0
+            if damage >= 1 and (best == nil or damage > best.damage) then
+                best = {target = enemy, damage = damage}
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Radenwight Ratcrobat: Over Here, Thanks",
+    category = "Maneuvers",
+    monsters = ratcrobatMonster,
+    abilities = {"Over Here, Thanks"},
+    description = "Slide an adjacent enemy 3 into something that hurts it, then step into its square if that puts the ratcrobat next to more enemies.",
+    score = function(self, ai, token, ability)
+        local plan = OverHereTarget(token, ability)
+        if plan == nil then
+            return nil, "no adjacent enemy the slide can hurt"
+        end
+        return {score = overHereScore, target = plan.target, damage = plan.damage}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local target = scoringInfo.target
+        if not LiveCreature(target) or MonsterAI.TargetDistance(token, target) > ability:GetRange(token.properties) then
+            return false
+        end
+        local vacated = {}
+        for _,loc in ipairs(target.locsOccupying or {}) do
+            vacated[#vacated+1] = loc
+        end
+        overHerePlans[token.charid] = {vacated = vacated}
+        local ok, err = ai:RunYieldingFunction(function()
+            ai:ExecuteAbility(token, ability, {{token = target}}, {sleep = abilityPause})
+            ai:WaitForAbilityIdle(30)
+        end)
+        overHerePlans[token.charid] = nil
+        if not ok then
+            error(err, 0)
+        end
+    end,
+}
+
+--The slide is a Draw Steel command, so its prompt is not the generic "Slide!";
+--hand it to that chooser (it picks the landing that hurts most).
+MonsterAI:RegisterPrompt{
+    id = "Radenwight Ratcrobat: Over Here Slide",
+    prompts = {"Radenwight Ratcrobat:Forced Movement: Slide"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local generic = MonsterAI.prompts["Slide!"]
+        if generic ~= nil then
+            return generic.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        end
+    end,
+}
+
+--The shift into a vacated square: taken only when that square is next to more
+--enemies than where the ratcrobat stands; otherwise it stays put.
+MonsterAI:RegisterPrompt{
+    id = "Radenwight Ratcrobat: Over Here Shift",
+    prompts = {"Radenwight Ratcrobat:Invoked Ability"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local plan = overHerePlans[casterToken.charid]
+        if plan == nil then
+            return nil
+        end
+        local enemies = EnemiesOf(casterToken)
+        local here = AdjacentEnemiesAt(ai, casterToken, casterToken.loc, enemies)
+        local best = nil
+        for _,loc in ipairs(plan.vacated) do
+            if not ai:MovementLocOverlapsCreature(casterToken, loc) then
+                local count = AdjacentEnemiesAt(ai, casterToken, loc, enemies)
+                if count > here and (best == nil or count > best.count) then
+                    best = {loc = loc, count = count}
+                end
+            end
+        end
+        if best == nil then
+            return {targets = {}}
+        end
+        return {targets = {{loc = best.loc}}}
     end,
 }

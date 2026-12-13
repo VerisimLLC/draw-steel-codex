@@ -3,8 +3,9 @@ local mod = dmhub.GetModLoading()
 --------------------------------------------------------------------------------
 -- Kobold band AI: the band's Malice (Maniple Tactics, Set the Initiative,
 -- Shield Wall), the Kobold Centurion's villain actions, the Signifer's and
--- Princeps' ally shifts, the Legionary's Gladius wrapper and the Shieldscale
--- Drangolin's Drangolin Plume.
+-- Princeps' ally shifts, the Legionary's Gladius wrapper, the Shieldscale
+-- Drangolin's Drangolin Plume, Fiery Claws and Erupt, the Centurion's Pilum and
+-- Concentrate All Fire, and the Trained Gummy Brick's Engulf and its trigger.
 --------------------------------------------------------------------------------
 
 local koboldGroup = {"Kobold"}
@@ -405,9 +406,10 @@ MonsterAI:RegisterMaliceAbility{
 }
 
 --------------------------------------------------------------------------------
--- Kobold Centurion villain actions. Firetail Pilum (1) is not registered: see
--- the band report (its move cannot pass through enemies, and its empty
--- vicinity filter would strike allies it passes).
+-- Kobold Centurion villain actions. Firetail Pilum (1) is not registered: its
+-- move cannot pass through enemies and its empty vicinity filter strikes the
+-- allies it passes, so it could never be used well; and a registered villain
+-- action 1 that never scores would stop Boom Pilum! being tried before round 3.
 --------------------------------------------------------------------------------
 
 local centurionMonster = {"Kobold Centurion"}
@@ -772,5 +774,487 @@ MonsterAI:RegisterMove{
     end,
     execute = function(self, ai, token, scoringInfo, ability)
         ai:ExecuteAbility(token, ability, {{loc = scoringInfo.loc}}, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Round 2: hand-written strikes the generic AI will not plan.
+--------------------------------------------------------------------------------
+
+local function MoveIfNeeded(ai, token, loc)
+    if loc ~= nil and not ai:MovementTokenIsAtLoc(token, loc) then
+        ai:MoveToken(token, loc, {maxCost = 10000, ignoreFalling = false})
+        ai.Sleep(movementPause)
+    end
+end
+
+--Strike targets from where the token now stands, best first.
+local function RankedStrikeTargets(ai, token, ability, scorefn)
+    local targets = ai:FindValidTargetsOfStrike(token, ability, ai:GetMovementToken(token).loc)
+    table.sort(targets, function(a, b)
+        return scorefn(a.token, a.edges) > scorefn(b.token, b.edges)
+    end)
+    return targets
+end
+
+--A plain strike move: walk to the best square and strike the best targets.
+local function StrikeMove(scorefn)
+    return {
+        score = function(self, ai, token, ability)
+            local loc = ai:FindBestMoveToUseStrike(token, ability, scorefn)
+            if loc == nil then
+                return nil, "no enemy within reach of a move"
+            end
+            return {score = 1.0, loc = loc}
+        end,
+        execute = function(self, ai, token, scoringInfo, ability)
+            MoveIfNeeded(ai, token, scoringInfo.loc)
+            local targets = RankedStrikeTargets(ai, token, ability, scorefn)
+            if #targets == 0 then
+                return false
+            end
+            ai:ExecuteAbility(token, ability, targets, {sleep = abilityPause})
+        end,
+    }
+end
+
+--The kobold's melee free strikes, as copies outside its action economy that
+--never charge (a granted free strike).
+local function MeleeFreeStrikes(ally)
+    local result = {}
+    for _,strike in ipairs(GrantedFreeStrikes(ally)) do
+        if strike:HasKeyword("Melee") or strike.name == "Melee Free Strike" then
+            local copy = DeepCopy(strike)
+            copy.actionResourceId = "none"
+            if copy.keywords ~= nil then
+                copy.keywords.Charge = nil
+            end
+            result[#result+1] = copy
+        end
+    end
+    return result
+end
+
+--The first melee free strike that reaches victim from where ally stands.
+local function MeleeFreeStrikeAt(ally, victim)
+    local pierceWalls = ally.properties:GetPierceWalls()
+    for _,strike in ipairs(MeleeFreeStrikes(ally)) do
+        if MonsterAI.TargetDistance(ally, victim) <= strike:GetRange(ally.properties)
+            and ally:GetLineOfSight(victim, pierceWalls) > 0 then
+            return strike
+        end
+    end
+    return nil
+end
+
+--AI-run kobolds (not exclude) next to victim that could free strike it.
+local function AdjacentFreeStrikers(victim, exclude)
+    local result = {}
+    for _,ally in ipairs(dmhub.allTokens) do
+        if LiveCreature(ally) and not ally.playerControlled and ally.charid ~= exclude.charid
+            and not IsHostile(exclude, ally) and IsHostile(victim, ally)
+            and MonsterAI.TargetDistance(victim, ally) <= 1
+            and MeleeFreeStrikeAt(ally, victim) ~= nil then
+            result[#result+1] = ally
+        end
+    end
+    return result
+end
+
+--------------------------------------------------------------------------------
+-- Kobold Centurion: Pilum and Concentrate All Fire on That Hero!
+--------------------------------------------------------------------------------
+
+--Pilum lets each ally next to a target free strike it. The generic AI will not
+--plan it: the free strikes come from the standard "All Adjacent Enemies Free
+--Strike Me", which the struck hero casts and which picks "Melee Free Strike"
+--by name. Prefers targets with more kobolds next to them. The 3 Malice
+--Restrain option is never bought.
+local concentrateEffectId = "7dc2b390-365b-41c5-a924-0d886056e94e"
+
+local function PilumTargetScore(centurion)
+    return function(target, edges)
+        local score = DefaultTargetScore(target, edges)
+        if target.isObject or target.properties == nil then
+            return score
+        end
+        local strikers = #AdjacentFreeStrikers(target, centurion)
+        return score + math.min(0.75, strikers*0.25)
+    end
+end
+
+MonsterAI:RegisterMove{
+    id = "Kobold Centurion: Pilum",
+    category = "Main Actions",
+    monsters = centurionMonster,
+    abilities = {"Pilum"},
+    description = "Signature strike on two enemies, preferring those with kobolds next to them, who then free strike.",
+    score = function(self, ai, token, ability)
+        return StrikeMove(PilumTargetScore(token)).score(self, ai, token, ability)
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        return StrikeMove(PilumTargetScore(token)).execute(self, ai, token, scoringInfo, ability)
+    end,
+}
+
+--Pilum's (and Firetail Pilum's) free strikes: the struck hero casts the
+--standard "All Adjacent Enemies Free Strike Me" and would own each kobold's
+--"Melee Free Strike" prompt, which the AI can never answer. Instead every
+--AI-run kobold next to the hero free strikes it here, and the rest of the
+--chain is skipped (as the generic "Adjacent Enemy Free Strike Me" does).
+MonsterAI:RegisterPrompt{
+    id = "Kobold Centurion: Pilum Free Strikes",
+    prompts = {"Kobold Centurion:All Adjacent Enemies Free Strike Me"},
+    resolvesInvokedAbility = true,
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local victim = casterToken
+        if not LiveCreature(victim) or invokerToken == nil or not invokerToken.valid then
+            return {targets = {}}
+        end
+        local expected = ai:try_get("_tmp_expectedPromptTarget")
+        for _,ally in ipairs(AdjacentFreeStrikers(victim, invokerToken)) do
+            if not LiveCreature(victim) then
+                break
+            end
+            local strike = MeleeFreeStrikeAt(ally, victim)
+            if strike ~= nil and abilityClone:TargetPassesFilter(victim, ally, symbols or {}) then
+                local ok, err = ai:RunWithTokenControl(ally, function()
+                    ai:ExecuteAbility(ally, strike, {{token = victim}}, {sleep = 0.5})
+                end)
+                if not ok then
+                    ai:LogDecision("PROMPT ERROR", {
+                        ability = abilityClone.name,
+                        reason = "granted free strike failed: " .. tostring(err),
+                    })
+                end
+            end
+        end
+        --RunWithTokenControl clears the expected prompt; keep the outer move's.
+        ai._tmp_expectedPromptTarget = expected
+        return {targets = {}}
+    end,
+}
+
+--Concentrate All Fire (maneuver): the centurion and allies gain an edge
+--against one enemy until the centurion's next turn. Marks the enemy within 10
+--that most kobolds still to act this round can strike (minions count half),
+--when that is two or more. Goes before Pilum when the centurion can strike it too.
+local concentrateMinimumStrikers = 2
+
+local function ConcentratePlan(ai, token, ability)
+    local range = ability:GetRange(token.properties)
+    local pierceWalls = token.properties:GetPierceWalls()
+    local enemies = EnemiesOf(token)
+    local pilum = FindAbility(token, "Pilum")
+    local centurionStrikes = pilum ~= nil and pilum:CanAfford(token)
+    local best = nil
+    for _,enemy in ipairs(enemies) do
+        if MonsterAI.TargetDistance(token, enemy) <= range
+            and token:GetLineOfSight(enemy, pierceWalls) > 0
+            and ability:TargetPassesFilter(token, enemy, {})
+            and not HasOngoingEffect(enemy, concentrateEffectId) then
+            local value = 0
+            local selfStrikes = false
+            for _,ally in ipairs(dmhub.allTokens) do
+                if LiveCreature(ally) and not ally.playerControlled and not IsHostile(token, ally)
+                    and StillToAct(ally) then
+                    local speed = ally.properties:CurrentMovementSpeed() or 0
+                    local reach = speed + StrikeReach(ally)
+                    if ally.charid == token.charid then
+                        reach = cond(centurionStrikes, speed + 10, -1)
+                    end
+                    if MonsterAI.TargetDistance(ally, enemy) <= reach then
+                        value = value + cond(IsMinion(ally), 0.5, 1)
+                        if ally.charid == token.charid then
+                            selfStrikes = true
+                        end
+                    end
+                end
+            end
+            if best == nil or value > best.value then
+                best = {enemy = enemy, value = value, selfStrikes = selfStrikes}
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Kobold Centurion: Concentrate All Fire on That Hero!",
+    category = "Maneuvers",
+    monsters = centurionMonster,
+    abilities = {"Concentrate All Fire on That Hero!"},
+    description = "Mark the enemy within 10 that the most kobolds still to act this round can strike, when two or more can.",
+    score = function(self, ai, token, ability)
+        local plan = ConcentratePlan(ai, token, ability)
+        if plan == nil or plan.value < concentrateMinimumStrikers then
+            return nil, "fewer than two kobolds still to act can strike any one enemy"
+        end
+        local score = math.min(0.75, 0.6 + (plan.value - concentrateMinimumStrikers)*0.05)
+        if plan.selfStrikes then
+            score = 1.05
+        end
+        return {score = score, target = plan.enemy}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local plan = ConcentratePlan(ai, token, ability)
+        if plan == nil or plan.value < concentrateMinimumStrikers then
+            return false
+        end
+        ai:ExecuteAbility(token, ability, {{token = plan.enemy}}, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Shieldscale Drangolin: Fiery Claws and Erupt.
+--------------------------------------------------------------------------------
+
+--Fiery Claws is an ordinary two-target strike, but its data carries
+--"multipleModes: variations" with an empty mode list, so the generic AI thinks
+--it needs a choice made while casting. Cast as mode 1.
+MonsterAI:RegisterMove{
+    id = "Shieldscale Drangolin: Fiery Claws",
+    category = "Main Actions",
+    monsters = {"Shieldscale Drangolin"},
+    abilities = {"Fiery Claws"},
+    description = "Signature strike on the two best enemies in reach.",
+    score = function(self, ai, token, ability)
+        return StrikeMove(DefaultTargetScore).score(self, ai, token, ability)
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        return StrikeMove(DefaultTargetScore).execute(self, ai, token, scoringInfo, ability)
+    end,
+}
+
+--Erupt (3 Malice): Dig to breach the surface, then a burst 2 that pushes and
+--knocks prone everyone in it, allies included. The named "Dig" opens a choice
+--the AI cannot answer, and on the surface it moves nothing, so the AI only
+--erupts from the surface and casts a copy without the Dig. Used when the
+--burst hits three or more enemies more than allies (allies count heavily).
+local eruptMinimumValue = 3
+
+local function EruptBurst(ability)
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityInvokeAbilityBehavior" then
+            local custom = behavior:try_get("customAbility")
+            if custom ~= nil and custom.targetType == "all" then
+                return custom
+            end
+        end
+    end
+    return nil
+end
+
+local function WithoutDig(ability)
+    local copy = DeepCopy(ability)
+    local behaviors = {}
+    for _,behavior in ipairs(copy:try_get("behaviors", {})) do
+        local isDig = behavior.typeName == "ActivatedAbilityInvokeAbilityBehavior"
+            and behavior:try_get("abilityType") == "named"
+            and behavior:try_get("namedAbility") == "Dig"
+        if not isDig then
+            behaviors[#behaviors+1] = behavior
+        end
+    end
+    copy.behaviors = behaviors
+    return copy
+end
+
+local function EruptTargetScore(drangolin)
+    return function(target)
+        if target.charid == drangolin.charid or target.isObject or not LiveCreature(target) then
+            return 0
+        end
+        if IsHostile(drangolin, target) then
+            return 1
+        end
+        return -1.5
+    end
+end
+
+MonsterAI:RegisterMove{
+    id = "Shieldscale Drangolin: Erupt",
+    category = "Main Actions",
+    monsters = {"Shieldscale Drangolin"},
+    abilities = {"Erupt"},
+    description = "Spend 3 Malice to erupt where the burst catches three or more enemies, counting allies caught against it.",
+    score = function(self, ai, token, ability)
+        local below = 0
+        pcall(function() below = token.distanceBelowGround or 0 end)
+        if below > 0 then
+            return nil, "underground: Dig needs a Director's choice"
+        end
+        local burst = EruptBurst(ability)
+        if burst == nil then
+            return nil, "no Erupt burst in the ability"
+        end
+        local loc, value = ai:FindBestMoveToUseBurst(token, burst, EruptTargetScore(token))
+        if loc == nil or (value or 0) < eruptMinimumValue then
+            return nil, "the burst would catch fewer than three enemies net of allies"
+        end
+        return {score = math.min(1.4, 1.05 + (value - eruptMinimumValue)*0.1), loc = loc}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        MoveIfNeeded(ai, token, scoringInfo.loc)
+        ai:ExecuteAbility(token, WithoutDig(ability), {{token = token}}, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Trained Gummy Brick: Engulf and You Didn't Pay Attention!
+--------------------------------------------------------------------------------
+
+--Engulf is marked implementation 3 (the engulf is simplified), so the generic
+--AI skips it; the strike itself works. Size 2 or smaller targets can be
+--engulfed at tier 3, so they are preferred. The 2 Malice extra target is
+--bought only when a second enemy is in reach and 5 or more Malice is banked.
+local engulfMaxSize = 5
+local engulfMaliceCost = 2
+local engulfMaliceReserve = 3
+
+local function EngulfTargetScore(target, edges)
+    local score = DefaultTargetScore(target, edges)
+    if target.isObject or target.properties == nil then
+        return score
+    end
+    local size = nil
+    pcall(function() size = target.properties:GetCalculatedCreatureSizeAsNumber() end)
+    if size ~= nil and size <= engulfMaxSize then
+        score = score + 0.3
+    end
+    return score
+end
+
+local function CreatureTargets(targets)
+    local result = {}
+    for _,target in ipairs(targets) do
+        if LiveCreature(target.token) then
+            result[#result+1] = target
+        end
+    end
+    return result
+end
+
+--The channel plan, when the extra target is worth buying from loc.
+local function EngulfChannel(ai, token, ability)
+    if (CharacterResource.GetMalice() or 0) < engulfMaliceCost + engulfMaliceReserve then
+        return nil, nil
+    end
+    local channel = MonsterAI.ChannelTargetPlan(token, ability)
+    if channel == nil then
+        return nil, nil
+    end
+    local loc = ai:FindBestMoveToUseStrike(token, channel.planAbility, EngulfTargetScore)
+    if loc == nil then
+        return nil, nil
+    end
+    local targets = CreatureTargets(ai:FindValidTargetsOfStrike(token, channel.planAbility, loc))
+    if #targets < 2 then
+        return nil, nil
+    end
+    return channel, loc
+end
+
+MonsterAI:RegisterMove{
+    id = "Trained Gummy Brick: Engulf",
+    category = "Main Actions",
+    monsters = {"Trained Gummy Brick"},
+    abilities = {"Engulf"},
+    description = "Signature strike, preferring targets of size 2 or smaller; spends 2 Malice on a second enemy when 5 or more Malice is banked.",
+    score = function(self, ai, token, ability)
+        local channel, loc = EngulfChannel(ai, token, ability)
+        if channel == nil then
+            loc = ai:FindBestMoveToUseStrike(token, ability, EngulfTargetScore)
+        end
+        if loc == nil then
+            return nil, "no enemy within reach of a move"
+        end
+        return {score = 1.0, loc = loc, channel = channel}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        MoveIfNeeded(ai, token, scoringInfo.loc)
+        local channel = scoringInfo.channel
+        local planAbility = ability
+        if channel ~= nil then
+            planAbility = channel.planAbility
+        end
+        local targets = RankedStrikeTargets(ai, token, planAbility, EngulfTargetScore)
+        if #targets == 0 then
+            return false
+        end
+        local charges = nil
+        if channel ~= nil then
+            --one extra target (2 Malice), and only a creature, never an object.
+            local creatures = CreatureTargets(targets)
+            if #creatures >= 2 then
+                targets = {creatures[1], creatures[2]}
+                charges = channel.ChargesFor(2)
+            end
+        end
+        if charges == nil or charges == 0 then
+            targets = {targets[1]}
+            charges = nil
+        end
+        ai:ExecuteAbility(token, ability, targets, {
+            sleep = abilityPause,
+            channelCharges = charges,
+        })
+    end,
+}
+
+--You Didn't Pay Attention! is a free trigger when a creature ends a move next
+--to the brick; it fires for allies too ("subject: other"), and the trigger
+--fallback would accept that and Engulf an ally. Used only on an enemy.
+local payAttentionGuid = "bd95c310-b465-434a-b7f9-b510af130f43"
+
+local function TriggerSubjects(triggerInfo)
+    local result = {}
+    for _,charid in ipairs(triggerInfo ~= nil and triggerInfo.targets or {}) do
+        local tok = dmhub.GetTokenById(charid)
+        if LiveCreature(tok) then
+            result[#result+1] = tok
+        end
+    end
+    return result
+end
+
+MonsterAI:RegisterTrigger{
+    id = "Trained Gummy Brick: You Didn't Pay Attention!",
+    monsters = {"Trained Gummy Brick"},
+    abilityGuids = {payAttentionGuid},
+    abilities = {"You Didn\u{2019}t Pay Attention!", "You Didn't Pay Attention!"},
+    description = "Engulf an enemy that ends its move next to the brick; never an ally.",
+    handler = function(ai, token, triggerInfo)
+        local subjects = TriggerSubjects(triggerInfo)
+        if #subjects == 0 then
+            return {activate = true}
+        end
+        for _,subject in ipairs(subjects) do
+            if IsHostile(token, subject) then
+                return {activate = true}
+            end
+        end
+        return {dismiss = true}
+    end,
+}
+
+--The triggered Engulf offers only the creature that triggered it
+--(symbols.allowedtargets); the monster fallback ignores that list, so it is
+--answered here. Outside the trigger (no list) the prompt passes on.
+MonsterAI:RegisterPrompt{
+    id = "Trained Gummy Brick: Triggered Engulf",
+    prompts = {"Trained Gummy Brick:Engulf"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local allowed = symbols ~= nil and symbols.allowedtargets or nil
+        if type(allowed) ~= "table" or casterToken.playerControlled then
+            return nil
+        end
+        for charid,_ in pairs(allowed) do
+            local tok = dmhub.GetTokenById(charid)
+            if LiveCreature(tok) and IsHostile(casterToken, tok) then
+                return {targets = {{token = tok}}}
+            end
+        end
+        return {decline = true, reason = "the triggering creature is not an enemy"}
     end,
 }

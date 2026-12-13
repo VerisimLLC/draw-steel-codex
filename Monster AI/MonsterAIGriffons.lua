@@ -2,9 +2,10 @@ local mod = dmhub.GetModLoading()
 
 --------------------------------------------------------------------------------
 -- Griffon band AI: the band's Malice (Swoop, Piercing Cry, Wildwinds), the
--- forced pushes of Violent Thrashing and the Wing Buffets, and the Striped
--- Condor Griffon's Bound Ahead. Banded Predator and Circle and Strike cost no
--- Malice, so the monster trigger fallback takes them.
+-- forced pushes of Violent Thrashing and the Wing Buffets, the Griffon's Wing
+-- Buffet and Crack the Earth maneuvers, and the Striped Condor Griffon's Bound
+-- Ahead. Banded Predator and Circle and Strike cost no Malice, so the monster
+-- trigger fallback takes them.
 --------------------------------------------------------------------------------
 
 local griffonGroup = {"Griffon"}
@@ -328,5 +329,337 @@ MonsterAI:RegisterMove{
     end,
     execute = function(self, ai, token, scoringInfo, ability)
         ai:ExecuteAbility(token, ability, {{loc = scoringInfo.loc}}, {sleep = abilityPause, symbols = {mode = 1}})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Griffon: Wing Buffet (3 Malice, maneuver). Pushes 3/4/5 by tier; against a
+-- target whose Agility is under 0/1/2 the push is vertical (thrown up, then
+-- falls). It deals no damage itself, so it is only worth the Malice when the
+-- push is expected to: slamming a hero into a wall or another creature, off a
+-- ledge, or up into the air to fall.
+--------------------------------------------------------------------------------
+
+local wingBuffetPushes = {3, 4, 5}
+--A target with Agility below this is pushed vertically, per tier.
+local wingBuffetVerticalBelow = {0, 1, 2}
+--Expected damage (all targets together) the 3 Malice has to buy.
+local wingBuffetMinimumDamage = 4
+--Allies caught in a line count against it.
+local wingBuffetAllyPenalty = 3
+
+local characteristicIds = {"mgt", "agl", "rea", "inu", "prs"}
+
+local function Characteristic(token, attrid)
+    local value = 0
+    pcall(function() value = token.properties:GetAttribute(attrid):Modifier() end)
+    return tonumber(value) or 0
+end
+
+--The roll is 2d10 + Highest Characteristic.
+local function HighestCharacteristic(token)
+    local best = nil
+    for _,attrid in ipairs(characteristicIds) do
+        local value = Characteristic(token, attrid)
+        if best == nil or value > best then
+            best = value
+        end
+    end
+    return best or 0
+end
+
+--Chance of each tier on 2d10 + bonus (tier 1 at 11 or less, tier 3 at 17+).
+local function TierChances(bonus)
+    local chances = {0, 0, 0}
+    for a=1,10 do
+        for b=1,10 do
+            local total = a + b + bonus
+            local tier = 1
+            if total >= 17 then
+                tier = 3
+            elseif total >= 12 then
+                tier = 2
+            end
+            chances[tier] = chances[tier] + 0.01
+        end
+    end
+    return chances
+end
+
+--How far a push of this many squares really moves the target: less its
+--Stability, plus its Forced Movement Increase and the griffon's push bonus.
+local function PushDistanceAgainst(token, target, distance)
+    local props = target.properties
+    return math.max(0, distance - props:Stability()
+        + props:CalculateNamedCustomAttribute("Forced Movement Increase")
+        + token.properties:ForcedMovementBonus("push"))
+end
+
+--The damage one target is expected to take from the buffet, weighted by the
+--chance of each tier. A vertical push is counted as a fall from that height.
+local function ExpectedBuffetDamage(token, target, chances)
+    if target.properties:CannotBeForceMoved() then
+        return 0
+    end
+    local agility = Characteristic(target, "agl")
+    local expected = 0
+    --each landing check draws movement arrows, so ask once per distance.
+    local pushDamage = {}
+    for tier=1,3 do
+        local distance = PushDistanceAgainst(token, target, wingBuffetPushes[tier])
+        if distance > 0 then
+            local damage
+            if agility < wingBuffetVerticalBelow[tier] then
+                damage = target.properties:PredictedFallDamage(distance)
+            else
+                damage = pushDamage[distance]
+                if damage == nil then
+                    damage = MonsterAI.BestForcedMoveDamage(token, target, "push", distance, token.loc) or 0
+                    pushDamage[distance] = damage
+                end
+            end
+            expected = expected + chances[tier]*damage
+        end
+    end
+    return expected
+end
+
+local function BuildLineArea(token, ability, targetLoc)
+    return dmhub.CalculateShape{
+        shape = "line",
+        targetPoint = token:PosAtLoc(targetLoc),
+        token = token,
+        range = ability:GetRange(token.properties),
+        radius = ability:GetRadius(token.properties),
+        checklos = true,
+        altitude = token.loc.altitude * dmhub.unitsPerSquare,
+    }
+end
+
+--From where the griffon stands now (a maneuver after its strike). The data
+--gives Wing Buffet one target within 4; the book's 4 x 2 line is planned too
+--in case the data changes.
+local function PlanWingBuffet(ai, token, ability)
+    local chances = TierChances(HighestCharacteristic(token))
+    local enemies = {}
+    for _,enemy in ipairs(EnemiesOf(token)) do
+        enemies[#enemies+1] = enemy
+    end
+    if ability.targetType == "line" then
+        local plan = ai:FindBestLinePlan(token, ability, {
+            candidates = enemies,
+            scorefn = function(target)
+                if not LiveCreature(target) then
+                    return 0
+                end
+                if not IsHostile(token, target) then
+                    return -wingBuffetAllyPenalty
+                end
+                return ExpectedBuffetDamage(token, target, chances)
+            end,
+        })
+        if plan == nil then
+            return nil
+        end
+        return {damage = plan.score, targetLoc = plan.targetLoc}
+    end
+
+    local range = ability:GetRange(token.properties)
+    local best = nil
+    for _,enemy in ipairs(enemies) do
+        if MonsterAI.TargetDistance(token, enemy) <= range
+            and ability:TargetPassesFilter(token, enemy, {})
+            and token:GetLineOfSight(enemy, token.properties:GetPierceWalls()) > 0 then
+            local damage = ExpectedBuffetDamage(token, enemy, chances)
+            if best == nil or damage > best.damage then
+                best = {damage = damage, target = enemy}
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Griffon: Wing Buffet",
+    category = "Maneuvers",
+    monsters = {"Griffon"},
+    abilities = {"Wing Buffet"},
+    description = "Spend 3 Malice to push an enemy into a wall, another creature or a fall, when the push should deal at least 4 damage.",
+    score = function(self, ai, token, ability)
+        local plan = PlanWingBuffet(ai, token, ability)
+        if plan == nil or plan.damage < wingBuffetMinimumDamage then
+            return nil, string.format("the push would deal only %.1f damage", plan ~= nil and plan.damage or 0)
+        end
+        --Under the signature (1.0): strike first, then buffet the target away.
+        plan.score = math.min(0.85, 0.55 + plan.damage*0.04)
+        return plan
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        if scoringInfo.targetLoc ~= nil then
+            local area = BuildLineArea(token, ability, scoringInfo.targetLoc)
+            local targets = {}
+            for _,target in pairs(dmhub.tokenInfo.TokensInShape(area)) do
+                if LiveCreature(target) and ability:TargetPassesFilter(token, target, {targetArea = area}) then
+                    targets[#targets+1] = {token = target}
+                end
+            end
+            ai:ExecuteAbility(token, ability, targets, {
+                sleep = abilityPause,
+                symbols = {targetArea = area},
+                targetArea = area,
+            })
+            return
+        end
+        if LiveCreature(scoringInfo.target) then
+            ai:ExecuteAbility(token, ability, {{token = scoringInfo.target}}, {sleep = abilityPause})
+        end
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Griffon: Crack the Earth (maneuver). Only while flying with a creature
+-- grabbed (its mode condition): the griffon may fly down up to half its speed,
+-- then hurls the grabbed creature into a 3 cube within 8, where it falls from
+-- the griffon's height (2 per square, can't be reduced) and every enemy in the
+-- cube is hit. The descent only shortens the fall, so the AI stays aloft.
+--------------------------------------------------------------------------------
+
+local grabbedConditionId = "70504ebe-3899-41d3-9f60-74b52ce35e39"
+
+--Griffons in the middle of Crack the Earth, so the descent prompt is declined
+--only for that cast (Swoop's flight also moves the griffon).
+local g_crackingTheEarth = {}
+
+local function GrabbedCreature(token)
+    local grabbed = nil
+    pcall(function()
+        token.properties:VisitConditionCasterSource(function(conditionid, tok)
+            if conditionid == grabbedConditionId and grabbed == nil and LiveCreature(tok) then
+                grabbed = tok
+            end
+        end)
+    end)
+    return grabbed
+end
+
+local function BuildCubeArea(token, ability, center)
+    local area = nil
+    pcall(function()
+        area = dmhub.CalculateShape{
+            shape = "cube",
+            targetPoint = token:PosAtLoc(center),
+            token = token,
+            range = ability:GetRange(token.properties),
+            radius = ability:GetRadius(token.properties),
+            checklos = false,
+            altitude = center.altitude * dmhub.unitsPerSquare,
+        }
+    end)
+    return area
+end
+
+--True when some square of the area has no creature on it: the thrown
+--creature needs somewhere to land.
+local function AreaHasFreeSquare(area, grabbed)
+    for _,loc in ipairs(area.locations or {}) do
+        local free = true
+        for _,other in ipairs(dmhub.GetTokensAtLoc(loc) or {}) do
+            if other.valid and other.charid ~= grabbed.charid and not other.isObject then
+                free = false
+                break
+            end
+        end
+        if free then
+            return true
+        end
+    end
+    return false
+end
+
+local function PlanCrackTheEarth(token, ability, grabbed)
+    local range = ability:GetRange(token.properties)
+    local height = math.max(grabbed.altitude, token.altitude)
+    local best = nil
+    for _,enemy in ipairs(EnemiesOf(token)) do
+        if MonsterAI.TargetDistance(token, enemy) <= range then
+            local center = enemy.loc
+            local area = BuildCubeArea(token, ability, center)
+            if area ~= nil and AreaHasFreeSquare(area, grabbed) then
+                local targets = {}
+                for _,target in pairs(dmhub.tokenInfo.TokensInShape(area)) do
+                    if LiveCreature(target) and ability:TargetPassesFilter(token, target, {targetArea = area}) then
+                        targets[#targets+1] = {token = target}
+                    end
+                end
+                local fall = height - center.withGroundAltitude.altitude
+                local fallDamage = 0
+                if fall >= 2 then
+                    fallDamage = math.min(50, fall*2)
+                end
+                local value = #targets + fallDamage*0.1
+                if best == nil or value > best.value then
+                    best = {center = center, targets = targets, fallDamage = fallDamage, value = value}
+                end
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Griffon: Crack the Earth",
+    category = "Maneuvers",
+    monsters = {"Griffon"},
+    abilities = {"Crack the Earth"},
+    description = "While flying with a creature grabbed, hurl it into the 3 cube within 8 that catches the most enemies, without flying lower first.",
+    score = function(self, ai, token, ability)
+        if not ability:ModeAvailableForTarget(token, nil, 1) then
+            return nil, "not flying with a creature grabbed"
+        end
+        local grabbed = GrabbedCreature(token)
+        if grabbed == nil then
+            return nil, "no grabbed creature to throw"
+        end
+        local plan = PlanCrackTheEarth(token, ability, grabbed)
+        if plan == nil or (#plan.targets == 0 and plan.fallDamage < 4) then
+            return nil, "no cube within 8 has an enemy and room to land"
+        end
+        plan.score = math.min(0.95, 0.7 + #plan.targets*0.08 + plan.fallDamage*0.01)
+        return plan
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local area = BuildCubeArea(token, ability, scoringInfo.center)
+        if area == nil then
+            return
+        end
+        local targets = {}
+        for _,target in pairs(dmhub.tokenInfo.TokensInShape(area)) do
+            if LiveCreature(target) and ability:TargetPassesFilter(token, target, {targetArea = area}) then
+                targets[#targets+1] = {token = target}
+            end
+        end
+        g_crackingTheEarth[token.charid] = true
+        local ok, err = ai:RunYieldingFunction(function()
+            ai:ExecuteAbility(token, ability, targets, {
+                sleep = abilityPause,
+                symbols = {mode = 1, targetArea = area},
+                targetArea = area,
+            })
+        end)
+        g_crackingTheEarth[token.charid] = nil
+        if not ok then
+            error(err, 0)
+        end
+    end,
+}
+
+MonsterAI:RegisterPrompt{
+    id = "Griffon: Crack the Earth Descent",
+    prompts = {"Griffon:Move"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        if not g_crackingTheEarth[casterToken.charid] then
+            return nil
+        end
+        return {decline = true, reason = "staying aloft keeps the thrown creature's fall at its longest"}
     end,
 }

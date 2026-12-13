@@ -730,7 +730,12 @@ hit drops the target (Temporary Stamina counted), otherwise only while the
 puller stays above half its Stamina. When the only pull left is into the
 puller and it is not worth it, the handler answers with no movement
 (`PULL DECLINED` in the log) instead of asking a Director. A pull by an object
-(a trap) is left as before.
+(a trap) never takes a standing pull. Whoever pulls, when no square in reach
+moves the target at all, the handler also answers with no movement
+(`PULL DECLINED`, "no square the pull reaches moves the target"): a Director
+could only Skip, and in directorless play the prompt stalled the AI. Gravity
+Well's end-of-turn pull on a creature with no open square closer to the well
+is the usual case (2026-12-10).
 
 #### 4. Tactics (`MonsterAI:RegisterTactic{}`)
 

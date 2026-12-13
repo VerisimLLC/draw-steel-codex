@@ -386,4 +386,23 @@ local trapViews = MonsterAI.ModeViews(fakeToken, trap) --[[@as table]]
 check(trapViews[1].implementation == 4, "an unrated variation takes its parent's rating")
 check(trapViews[2].implementation == 3, "a variation's own rating is kept")
 
+--band Malice above the monster's level never reaches it, so it is not assessed.
+local highGroup = {
+    try_get = try_get,
+    maliceAbilities = {
+        Ability{ name = "Low Malice", categorization = "Malice" },
+        Ability{ name = "High Malice", categorization = "Malice", minLevel = 4 },
+    },
+}
+local lowMonster = Monster{ type = "Level One", group = highGroup,
+    abilities = { Ability{ name = "Bite", categorization = "Signature Ability", synth = true } } }
+function lowMonster:Level() return 1 end
+local lowResult = MonsterAI.AssessSupport(lowMonster)
+check(EntryNamed(lowResult, "Low Malice") ~= nil and EntryNamed(lowResult, "High Malice") == nil,
+    "Malice with a higher minLevel is left out")
+local highMonster = Monster{ type = "Level Four", group = highGroup,
+    abilities = { Ability{ name = "Bite", categorization = "Signature Ability", synth = true } } }
+function highMonster:Level() return 4 end
+check(EntryNamed(MonsterAI.AssessSupport(highMonster), "High Malice") ~= nil, "Malice at the monster's level is assessed")
+
 print(string.format("ai_support_assessment_test: %d checks passed", checks))

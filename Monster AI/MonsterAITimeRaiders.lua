@@ -3,7 +3,8 @@ local mod = dmhub.GetModLoading()
 --Monster AI for the Time Raider band: its Malice, the Tyrannis's villain
 --actions and the band's prompts and Malice-costing trigger. The free triggers
 --(Precog Reflexes, Kuran'zoi Heraldry) go to the generic monster trigger
---fallback, which takes them.
+--fallback, which takes them. Also the hijack's Golden Sickles and Psi-Sickle,
+--and the vertex's Invigorated March and Split Space.
 
 local raiderGroup = {"Time Raider"}
 local tyrannisMonsters = {"Time Raider Tyrannis"}
@@ -370,6 +371,9 @@ MonsterAI:RegisterTrigger{
     end,
 }
 
+--Hijack charid -> the enemy its Psi-Sickle is aimed at, while the move casts it.
+local g_psiSickleTargets = {}
+
 --Psi-Sickle against a larger target moves the hijack next to it. The fallback
 --would pick any square next to any enemy, so this picks one next to the larger
 --enemy within the sickle's reach, the cheapest to walk to.
@@ -383,9 +387,13 @@ MonsterAI:RegisterPrompt{
         pcall(function()
             ownSize = tonumber(casterToken.properties:GetCalculatedCreatureSizeAsNumber()) or 1
         end)
-        local target = nil
+        --the enemy the hijack's Psi-Sickle move chose, when it planned one.
+        local target = g_psiSickleTargets[casterToken.charid]
         local bestDistance = nil
-        for _,enemy in ipairs(EnemyTokens(casterToken)) do
+        if target ~= nil and not LiveCreature(target) then
+            target = nil
+        end
+        for _,enemy in ipairs(target == nil and EnemyTokens(casterToken) or {}) do
             local size = 1
             pcall(function()
                 size = tonumber(enemy.properties:GetCalculatedCreatureSizeAsNumber()) or 1
@@ -521,6 +529,458 @@ MonsterAI:RegisterMove{
     end,
     execute = function(self, ai, token, scoringInfo, ability)
         ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Shared helpers for the hijack and the vertex.
+--------------------------------------------------------------------------------
+
+local movementPause = 0.6
+
+local function StrikeTargetScore(target, edges)
+    if target.isObject or target.properties == nil then
+        return 0.1
+    end
+    return 1 + (edges or 0)*0.1 + MonsterAI.TargetStaminaBias(target)
+end
+
+--Strike targets from loc, best first, without charges.
+local function RankedTargets(ai, token, ability, loc)
+    local result = {}
+    for _,info in ipairs(ai:FindValidTargetsOfStrike(token, ability, loc)) do
+        if info.charge == nil then
+            result[#result+1] = info
+        end
+    end
+    table.sort(result, function(a, b)
+        return StrikeTargetScore(a.token, a.edges) > StrikeTargetScore(b.token, b.edges)
+    end)
+    return result
+end
+
+local function MoveIfNeeded(ai, token, loc)
+    if loc ~= nil and not ai:MovementTokenIsAtLoc(token, loc) then
+        ai:MoveToken(token, loc, {maxCost = 10000, ignoreFalling = false})
+        ai.Sleep(movementPause)
+    end
+end
+
+local function CanSee(token, other)
+    return token:GetLineOfSight(other, token.properties:GetPierceWalls()) > 0
+end
+
+local function FindAbility(token, name)
+    for _,ability in ipairs(token.properties:GetActivatedAbilities()) do
+        if ability.name == name then
+            return ability
+        end
+    end
+    return nil
+end
+
+local function SizeOf(token)
+    local size = 1
+    pcall(function()
+        size = tonumber(token.properties:GetCalculatedCreatureSizeAsNumber()) or 1
+    end)
+    return size
+end
+
+--Runs fn while the AI also answers prompts for each of these creatures.
+local function WithControlOf(ai, tokens, fn)
+    local controls = {}
+    for _,tok in ipairs(tokens) do
+        if LiveCreature(tok) then
+            controls[#controls+1] = {token = tok, info = ai:BeginTokenControl(tok)}
+        end
+    end
+    local ok, err = ai:RunYieldingFunction(fn)
+    for _,control in ipairs(controls) do
+        pcall(function()
+            ai:EndTokenControl(control.token, control.info)
+        end)
+    end
+    if not ok then
+        error(err, 0)
+    end
+end
+
+--------------------------------------------------------------------------------
+-- Time Raider Hijack: Golden Sickles and Psi-Sickle.
+--------------------------------------------------------------------------------
+
+local hijackMonster = {"Time Raider Hijack"}
+
+--Golden Sickles is implementation 3 (its "hidden from the bleeding target"
+--clause is not automated), and the generic AI only plans implementation 4,
+--so this hand-written move uses it. Its damage and bleeding work.
+MonsterAI:RegisterMove{
+    id = "Time Raider Hijack: Golden Sickles",
+    category = "Main Actions",
+    monsters = hijackMonster,
+    abilities = {"Golden Sickles"},
+    description = "The hijack's signature melee strike against the best enemy it can reach.",
+    score = function(self, ai, token, ability)
+        local loc = ai:FindBestMoveToUseStrike(token, ability, StrikeTargetScore)
+        if loc == nil then
+            return nil, "no enemy is within reach of a move"
+        end
+        return {score = 1.0, loc = loc}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        MoveIfNeeded(ai, token, scoringInfo.loc)
+        local targets = RankedTargets(ai, token, ability, ai:GetMovementToken(token).loc)
+        if #targets == 0 then
+            return false
+        end
+        ai:ExecuteAbility(token, ability, {{token = targets[1].token}}, {sleep = abilityPause})
+    end,
+}
+
+--Psi-Sickle brings an enemy within 5 next to the hijack: a larger one by
+--moving the hijack to it, any other by pulling it 4. Used before Golden
+--Sickles when that sets up a strike the hijack could not otherwise make this
+--turn, or on a clearly better target (worth 0.25 more) than it can walk to.
+local psiSickleBetterTarget = 0.25
+
+local function PsiSicklePlan(ai, token, psi, sickles)
+    local range = psi:GetRange(token.properties)
+    local ownSize = SizeOf(token)
+    local best = nil
+    local largerReach = nil
+    for _,enemy in ipairs(EnemyTokens(token)) do
+        local distance = MonsterAI.TargetDistance(token, enemy)
+        if distance > 1 and distance <= range and CanSee(token, enemy)
+            and psi:TargetPassesFilter(token, enemy, {}) then
+            local ok = true
+            if SizeOf(enemy) > ownSize then
+                --the hijack must find a free square next to it within the sickle's move.
+                if largerReach == nil then
+                    largerReach = token:CalculatePathfindingArea(10*10, {}) or {}
+                end
+                ok = false
+                for _,info in pairs(largerReach) do
+                    if info.loc ~= nil and not ai:MovementLocOverlapsCreature(token, info.loc)
+                        and ai:TargetDistanceFromLoc(token, enemy, info.loc) <= 1 then
+                        ok = true
+                        break
+                    end
+                end
+            end
+            if ok and sickles:TargetPassesFilter(token, enemy, {}) then
+                local value = StrikeTargetScore(enemy, 0)
+                if best == nil or value > best.value then
+                    best = {target = enemy, value = value}
+                end
+            end
+        end
+    end
+    if best == nil then
+        return nil, "no enemy within 5 that Psi-Sickle can bring next to the hijack"
+    end
+    local loc, walkValue = ai:FindBestMoveToUseStrike(token, sickles, StrikeTargetScore)
+    if loc ~= nil and best.value < (walkValue or 0) + psiSickleBetterTarget then
+        return nil, "Golden Sickles reaches as good a target by walking"
+    end
+    return best
+end
+
+--Delegates to the shared Pull! chooser (Draw Steel command prompts are named
+--"Forced Movement: Pull", which it does not catch on its own).
+MonsterAI:RegisterPrompt{
+    id = "Time Raider Hijack: Psi-Sickle Pull",
+    prompts = {"Time Raider Hijack:Forced Movement: Pull"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local generic = MonsterAI.prompts["Pull!"]
+        if generic ~= nil then
+            return generic.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        end
+    end,
+}
+
+MonsterAI:RegisterMove{
+    id = "Time Raider Hijack: Psi-Sickle and Golden Sickles",
+    category = "Main Actions",
+    monsters = hijackMonster,
+    abilities = {"Psi-Sickle", "Golden Sickles"},
+    description = "Hook an enemy within 5 with Psi-Sickle, then strike it with Golden Sickles, when walking reaches no enemy or a worse one.",
+    score = function(self, ai, token, psi, sickles)
+        local plan, reason = PsiSicklePlan(ai, token, psi, sickles)
+        if plan == nil then
+            return nil, reason
+        end
+        --above the plain strike, so the hook comes first.
+        return {score = 1.05, target = plan.target}
+    end,
+    execute = function(self, ai, token, scoringInfo, psi, sickles)
+        local target = scoringInfo.target
+        if not LiveCreature(target) then
+            return false
+        end
+        g_psiSickleTargets[token.charid] = target
+        local ok, err = pcall(function()
+            ai:ExecuteAbility(token, psi, {{token = target}}, {sleep = abilityPause})
+            ai:WaitForAbilityIdle(30)
+        end)
+        g_psiSickleTargets[token.charid] = nil
+        if not ok then
+            error(err, 0)
+        end
+        if not sickles:CanAfford(token) then
+            return
+        end
+        --Strike the hooked enemy; if the pull left it out of reach, any enemy in reach.
+        local here = ai:GetMovementToken(token).loc
+        local targets = RankedTargets(ai, token, sickles, here)
+        local pick = nil
+        for _,info in ipairs(targets) do
+            if info.token.charid == target.charid then
+                pick = info.token
+            end
+        end
+        if pick == nil and #targets > 0 then
+            pick = targets[1].token
+        end
+        if pick ~= nil then
+            MonsterAI.Sleep(movementPause)
+            ai:ExecuteAbility(token, sickles, {{token = pick}}, {sleep = abilityPause})
+        end
+        --else the turn goes on, and the plain Golden Sickles move can still walk to strike.
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Time Raider Vertex: Invigorated March and Split Space.
+--------------------------------------------------------------------------------
+
+local vertexMonster = {"Time Raider Vertex"}
+local marchScore = 1.1
+local marchMinimumGain = 1.5
+local splitSpaceScore = 1.05
+local splitSpaceCost = 5
+
+--The creature still has its turn to come this round (or is taking it now).
+local function StillToAct(token)
+    local queue = dmhub.initiativeQueue
+    if queue == nil or queue.hidden then
+        return true
+    end
+    local initiativeid = InitiativeQueue.GetInitiativeId(token)
+    if initiativeid == nil or queue.entries[initiativeid] == nil then
+        return false
+    end
+    if initiativeid == queue:CurrentInitiativeId() then
+        return true
+    end
+    return (tonumber(queue.entries[initiativeid].round) or 0) <= queue.round
+end
+
+local function MeleeReach(token)
+    local reach = 1
+    for _,ability in ipairs(token.properties:GetActivatedAbilities()) do
+        if ability.name == "Melee Free Strike" then
+            reach = math.max(reach, ability:GetRange(token.properties))
+        end
+    end
+    return reach
+end
+
+--How far each target of Invigorated March shifts: the data's distance, or half
+--the target's speed when the data gives none.
+local function MarchShiftDistance(ability, ally)
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        local params = behavior:try_get("standardAbilityParams")
+        local distance = type(params) == "table" and tonumber(params.distance) or nil
+        if distance ~= nil then
+            return distance
+        end
+    end
+    return math.floor((ally.properties:CurrentMovementSpeed() or 0)/2)
+end
+
+--Each ally in the burst: a melee ally not yet in reach of an enemy shifts to
+--the cheapest free square in reach of one; a ranged ally next to an enemy
+--shifts to the cheapest square next to none from which it still sees one.
+--Allies still to act this round count 1, the rest 0.5 (their gain waits).
+local function MarchPlan(ai, token, ability)
+    local range = ability:GetRange(token.properties)
+    local enemies = EnemyTokens(token)
+    local reserved = {}
+    local moves = {}
+    local allies = {}
+    local gain = 0
+    for _,ally in ipairs(dmhub.allTokens) do
+        if LiveCreature(ally) and ally.charid ~= token.charid and ally:IsFriend(token)
+            and not ally.playerControlled and MonsterAI.TargetDistance(token, ally) <= range
+            and ability:TargetPassesFilter(token, ally, {}) then
+            allies[#allies+1] = ally
+            local ranged = MonsterAI.SignatureReach(ally) == "ranged"
+            local reach = MeleeReach(ally)
+            local adjacent, inReach = 0, false
+            for _,enemy in ipairs(enemies) do
+                local distance = MonsterAI.TargetDistance(ally, enemy)
+                if distance <= 1 then
+                    adjacent = adjacent + 1
+                end
+                if distance <= reach then
+                    inReach = true
+                end
+            end
+            local wantsMove = (ranged and adjacent > 0) or (not ranged and not inReach)
+            if wantsMove then
+                local best = nil
+                local distance = MarchShiftDistance(ability, ally)
+                for _,info in pairs(ally:CalculatePathfindingArea(distance*10, {"shift"}) or {}) do
+                    local loc = info.loc
+                    local key = loc ~= nil and loc.xyfloorOnly.str or nil
+                    if loc ~= nil and not reserved[key] and not ai:MovementLocOverlapsCreature(ally, loc) then
+                        local nearAny, nextTo = false, 0
+                        for _,enemy in ipairs(enemies) do
+                            local d = ai:TargetDistanceFromLoc(ally, enemy, loc)
+                            if d ~= nil then
+                                if d <= 1 then
+                                    nextTo = nextTo + 1
+                                end
+                                if (ranged and d <= 5) or (not ranged and d <= reach) then
+                                    nearAny = true
+                                end
+                            end
+                        end
+                        local fits = nearAny and (not ranged or nextTo == 0)
+                        if fits and (best == nil or (info.cost or 0) < best.cost) then
+                            best = {loc = loc, cost = info.cost or 0}
+                        end
+                    end
+                end
+                if best ~= nil then
+                    reserved[best.loc.xyfloorOnly.str] = true
+                    moves[ally.charid] = best
+                    gain = gain + cond(StillToAct(ally), 1, 0.5)
+                end
+            end
+        end
+    end
+    return {allies = allies, moves = moves, gain = gain}
+end
+
+MonsterAI:RegisterMove{
+    id = "Time Raider Vertex: Invigorated March",
+    category = "Maneuvers",
+    monsters = vertexMonster,
+    abilities = {"Invigorated March"},
+    description = "Shift allies within 4: melee allies into reach of an enemy, ranged allies out of melee; used when it helps two or more (counting allies who already acted as half).",
+    score = function(self, ai, token, ability)
+        local plan = MarchPlan(ai, token, ability)
+        if plan.gain < marchMinimumGain then
+            return nil, string.format("only %.1f allies gain from the march", plan.gain)
+        end
+        return {score = marchScore, gain = plan.gain}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local plan = MarchPlan(ai, token, ability)
+        --Shortest moves first so they do not block the others; allies with no
+        --plan get their own square, which the shared Shift prompt treats as no move.
+        local order = {}
+        for _,ally in ipairs(plan.allies) do
+            local move = plan.moves[ally.charid]
+            order[#order+1] = {token = ally, cost = move ~= nil and move.cost or 1000}
+            MonsterAI.plannedShiftDestinations[ally.charid] = move ~= nil and move.loc or ally.loc
+        end
+        table.sort(order, function(a, b) return a.cost < b.cost end)
+        local targets = {}
+        local marchers = {}
+        for _,entry in ipairs(order) do
+            targets[#targets+1] = {token = entry.token}
+            marchers[#marchers+1] = entry.token
+        end
+        local area = dmhub.CalculateShape{
+            shape = "RadiusFromCreature",
+            token = token,
+            radius = ability:GetRange(token.properties),
+            checklos = false,
+        }
+        local ok, err = pcall(WithControlOf, ai, marchers, function()
+            ai:ExecuteAbility(token, DeepCopy(ability), targets, {
+                sleep = abilityPause,
+                symbols = {targetArea = area},
+                targetArea = area,
+            })
+            ai:WaitForAbilityIdle(60)
+        end)
+        for _,ally in ipairs(marchers) do
+            MonsterAI.plannedShiftDestinations[ally.charid] = nil
+        end
+        if not ok then
+            error(err, 0)
+        end
+    end,
+}
+
+--Split Space: a 2 cube portal within 10. A creature starting its turn in it
+--is sent to the destination the vertex picks (next to the raiders, far from
+--the heroes, see the prompt above). Opened over two or more enemies and no
+--ally, while no portal of the vertex's is open and the Malice is not being
+--saved for Psi-Cage.
+local function FindSplitSpacePlan(token, ability)
+    local range = ability:GetRange(token.properties)
+    local radius = math.max(1, tonumber(ability:GetRadius(token.properties)) or 2)
+    local best = nil
+    local checked = {}
+    for _,enemy in ipairs(EnemyTokens(token)) do
+        for dx = 1 - radius, 0 do
+            for dy = 1 - radius, 0 do
+                local anchor = enemy.loc:dir(dx, dy)
+                local key = string.format("%d,%d", anchor.x, anchor.y)
+                if not checked[key] and token:Distance(anchor) <= range then
+                    checked[key] = true
+                    local area = BuildCubeArea(token, ability, anchor, radius)
+                    local enemies, allies = 0, 0
+                    for _,target in pairs(dmhub.tokenInfo.TokensInShape(area)) do
+                        if LiveCreature(target) then
+                            if target:IsFriend(token) then
+                                allies = allies + 1
+                            else
+                                enemies = enemies + 1
+                            end
+                        end
+                    end
+                    if allies == 0 and enemies > 0 and (best == nil or enemies > best.enemies) then
+                        best = {anchor = anchor, enemies = enemies}
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMove{
+    id = "Time Raider Vertex: Split Space",
+    category = "Main Actions",
+    monsters = vertexMonster,
+    abilities = {"Split Space"},
+    description = "Spend 5 Malice to open a portal under two or more enemies and no ally while no portal is open.",
+    score = function(self, ai, token, ability)
+        if #AurasNamed("Split Space", token) > 0 then
+            return nil, "a portal is already open"
+        end
+        if SavingForPsiCage(token, splitSpaceCost) then
+            return nil, "saving Malice for Psi-Cage"
+        end
+        local plan = FindSplitSpacePlan(token, ability)
+        if plan == nil or plan.enemies < 2 then
+            return nil, "no cube within 10 holds two enemies and no ally"
+        end
+        return {score = splitSpaceScore, anchor = plan.anchor, enemies = plan.enemies}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local area = BuildCubeArea(token, ability, scoringInfo.anchor)
+        ai:ExecuteAbility(token, ability, TokensInArea(token, ability, area), {
+            sleep = abilityPause,
+            symbols = {targetArea = area},
+            targetArea = area,
+        })
     end,
 }
 

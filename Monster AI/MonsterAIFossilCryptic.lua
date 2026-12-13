@@ -1,8 +1,7 @@
 local mod = dmhub.GetModLoading()
 
 --Monster AI for the Fossil Cryptic (level 2 solo): its Malice features, its
---villain actions and the Dissipate trigger. Stone Pillars is left to the
---Director (see the note at its place below).
+--villain actions and the Dissipate trigger.
 
 local fossilMonsters = {"Fossil Cryptic"}
 local fossilGroup = {"Fossil Cryptic"}
@@ -223,8 +222,107 @@ MonsterAI:RegisterMaliceAbility{
     end,
 }
 
---Stone Pillars has no registration: its data is implementation 2 and places
---each pillar through a mode chain (direction, then height) the AI has no plan for.
+--------------------------------------------------------------------------------
+-- Stone Pillars (5 Malice): two 1-square pillars rise anywhere on the map, up
+-- to 5 squares high, and a creature standing where one rises ends up on top of
+-- it, prone. The data (implementation 2) asks in turn for each pillar's square
+-- and height, then for one creature to knock prone, then for one that hit the
+-- ceiling (restrained if M<2). The cryptic lifts the enemies fighting it up
+-- close 5 squares up, so they must climb or drop down to rejoin the fight, and
+-- always leaves at least one enemy on the ground.
+--------------------------------------------------------------------------------
+
+local pillarUpMode = 1 --"Pillar: Up out of the ground"; the ceiling mode places no pillar.
+local pillarHeightMode = 5 --"Pillar Height: 5"
+local pillarEngagedRange = 2 --Sand Slam's reach: the enemies fighting the cryptic up close.
+local proneEffectId = "c885a4ba-bb51-4676-977d-95df9aa19d85"
+local pillarRestrainedEffectId = "edf8e3e7-a511-48af-a78a-9e38fb7fe385"
+
+--Caster charid -> the pillar plan being cast: {picks = {token, ...}, placed = n, proneDone = bool}.
+local g_pillarPlans = {}
+
+--A pillar is one square wide: it lifts only a creature that fills one square
+--and stands alone in it.
+local function LiftableByPillar(enemy)
+    if not LiveCreature(enemy) or not OnGround(enemy) then
+        return false
+    end
+    local locs = enemy:LocsOccupyingWhenAt(enemy.loc)
+    if locs == nil or #locs ~= 1 then
+        return false
+    end
+    for _,other in ipairs(dmhub.GetTokensAtLoc(enemy.loc) or {}) do
+        if other.valid and other.charid ~= enemy.charid then
+            return false
+        end
+    end
+    return true
+end
+
+--Up to two enemies to lift, best first, leaving at least one enemy on the ground.
+local function PillarPicks(token)
+    local enemies = EnemyTokens(token)
+    local picks = {}
+    for _,enemy in ipairs(enemies) do
+        if LiftableByPillar(enemy) then
+            local engaged = MonsterAI.TargetDistance(token, enemy) <= pillarEngagedRange
+            picks[#picks+1] = {
+                token = enemy,
+                engaged = engaged,
+                value = cond(engaged, 1, 0.3) + cond(HasCondition(enemy, "Prone"), 0, 0.2),
+            }
+        end
+    end
+    table.sort(picks, function(a, b) return a.value > b.value end)
+    local count = math.min(2, #enemies - 1)
+    local result = {}
+    for i=1,math.min(count, #picks) do
+        result[#result+1] = picks[i]
+    end
+    return result
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Fossil Cryptic Malice: Stone Pillars",
+    monsterGroups = fossilGroup,
+    abilities = {"Stone Pillars"},
+    description = "Spend 5 Malice to lift the enemies fighting the cryptic up close onto 5-square pillars, always leaving one enemy on the ground.",
+    score = function(self, ai, token, ability, context)
+        if SavingForChokingDust(token, 5, context.initiativeQueue) then
+            return nil, "saving Malice for Choking Dust"
+        end
+        local picks = PillarPicks(token)
+        if #picks == 0 or not picks[1].engaged then
+            return nil, "no enemy fighting the cryptic up close can be lifted"
+        end
+        local total = 0
+        local targets = {}
+        for _,pick in ipairs(picks) do
+            total = total + pick.value
+            targets[#targets+1] = pick.token
+        end
+        return {score = math.min(0.84, 0.62 + total*0.1), picks = targets}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local picks = {}
+        for _,enemy in ipairs(scoringInfo.picks or {}) do
+            if LiftableByPillar(enemy) then
+                picks[#picks+1] = enemy
+            end
+        end
+        if #picks == 0 then
+            return
+        end
+        --The invokes run once per target that has a token, so the cryptic
+        --itself is the target; each pillar's square is answered by the prompt below.
+        g_pillarPlans[token.charid] = {picks = picks, placed = 0, proneDone = false}
+        ai:ExecuteAbility(token, DeepCopy(ability), {{token = token, loc = token.loc}}, {
+            sleep = abilityPause,
+            symbols = {mode = pillarUpMode},
+        })
+        g_pillarPlans[token.charid] = nil
+    end,
+}
 
 --------------------------------------------------------------------------------
 -- Dissipate: halve the damage and shift 3, for 1 Malice.
@@ -349,5 +447,72 @@ MonsterAI:RegisterPrompt{
         if generic ~= nil then
             return generic.handler(ai, invokerToken, casterToken, abilityClone, symbols, options)
         end
+    end,
+}
+
+--Stone Pillars' steps all arrive as "Invoked Ability", like several of the
+--cryptic's other abilities, so this answers only while a pillar plan is being
+--cast and only the step shapes it knows; anything else falls through.
+local function DirectEffectIds(ability)
+    local result = {}
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityApplyOngoingEffectBehavior" then
+            result[behavior:try_get("ongoingEffect", "")] = true
+        end
+    end
+    return result
+end
+
+local function PlacesPillar(ability)
+    if ability.targetType ~= "anyspace" then
+        return false
+    end
+    for _,behavior in ipairs(ability:try_get("behaviors", {})) do
+        if behavior.typeName == "ActivatedAbilityChangeElevationBehavior" then
+            return true
+        end
+    end
+    return false
+end
+
+MonsterAI:RegisterPrompt{
+    id = "Fossil Cryptic: Stone Pillars",
+    prompts = {"Fossil Cryptic:Invoked Ability"},
+    handler = function(ai, invokerToken, casterToken, abilityClone, symbols, options)
+        local plan = g_pillarPlans[invokerToken.charid]
+        if plan == nil then
+            return nil
+        end
+        if PlacesPillar(abilityClone) then
+            plan.placed = plan.placed + 1
+            local pick = plan.picks[plan.placed]
+            if pick == nil or not LiveCreature(pick) then
+                return {decline = true, reason = "no other enemy to lift"}
+            end
+            if symbols ~= nil and abilityClone:try_get("multipleModes", false) then
+                symbols.mode = pillarHeightMode
+            end
+            MonsterAI.Sleep(0.5)
+            return {targets = {{loc = pick.loc}}}
+        end
+        if abilityClone.targetType ~= "target" then
+            return nil
+        end
+        local effects = DirectEffectIds(abilityClone)
+        if effects[proneEffectId] and not plan.proneDone then
+            --The data knocks one creature prone: the best lifted enemy not prone already.
+            plan.proneDone = true
+            for i=1,math.min(plan.placed, #plan.picks) do
+                local pick = plan.picks[i]
+                if LiveCreature(pick) and not HasCondition(pick, "Prone") then
+                    return {targets = {{token = pick}}}
+                end
+            end
+            return {decline = true, reason = "no lifted enemy to knock prone"}
+        end
+        if effects[pillarRestrainedEffectId] then
+            return {decline = true, reason = "the AI cannot tell whether the pillar reached a ceiling"}
+        end
+        return nil
     end,
 }

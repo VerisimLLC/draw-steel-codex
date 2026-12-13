@@ -1,9 +1,10 @@
 local mod = dmhub.GetModLoading()
 
 --------------------------------------------------------------------------------
--- Orc band: Malice (Overwhelming March, Mohler Cavity), the Orc Warleader's
--- villain actions, Hrraaaaaagh!, the rampart's No. and Castling, and the
--- garotter's Chroma Cloak.
+-- Orc band: Malice (Overwhelming March, Mohler Cavity, Mohler Trench), the
+-- Orc Warleader's villain actions, Hrraaaaaagh!, the rampart's No. and
+-- Castling, the garotter's Chroma Cloak, and the godcaller's Cadenza and
+-- Rallying Ostinato.
 --------------------------------------------------------------------------------
 
 local orcGroup = {"Orc"}
@@ -559,6 +560,326 @@ MonsterAI:RegisterMaliceAbility{
 }
 
 --------------------------------------------------------------------------------
+-- Mohler Trench: a 10 x 1 trench, 2 squares deep and difficult terrain, that
+-- starts within 10 squares, plus 2 mohlers. The AI digs it between the enemies
+-- and the orcs who fight from range or support (the ones the band wants kept
+-- out of melee), never under a creature (the data leaves that to whoever
+-- places it, which is why it is implementation 3) and never across the path
+-- of melee orcs still closing in. Once per encounter.
+--------------------------------------------------------------------------------
+
+local trenchCandidatesToVerify = 4
+local trenchMeleeBlockPenalty = 0.5
+local trenchMinimumScreened = 2
+
+--Initiative queue guid -> true once the band has dug its trench.
+local g_trenchDug = {}
+
+--Orcs the trench should shield: ranged or support orcs not already in melee.
+local function TrenchProtectedOrcs(token, enemies)
+    local result = {}
+    for _,orc in ipairs(dmhub.allTokens) do
+        if IsOrc(orc) and orc:IsFriend(token) and InCombat(orc) then
+            local role = string.lower(tostring(orc.properties:try_get("role", "")))
+            local backline = IsRanged(orc) or string.find(role, "support", 1, true) ~= nil
+                or string.find(role, "artillery", 1, true) ~= nil
+            if backline then
+                local engaged = false
+                for _,enemy in ipairs(enemies) do
+                    if MonsterAI.TargetDistance(orc, enemy) <= 1 then
+                        engaged = true
+                        break
+                    end
+                end
+                if not engaged then
+                    result[#result+1] = orc
+                end
+            end
+        end
+    end
+    return result
+end
+
+--True when the straight line between the two creatures crosses one of the squares.
+local function SegmentCrosses(a, b, squares)
+    local ax, ay = a.loc.x, a.loc.y
+    local bx, by = b.loc.x, b.loc.y
+    local steps = math.max(1, math.max(math.abs(bx - ax), math.abs(by - ay))*4)
+    for i=1,steps-1 do
+        local t = i/steps
+        local x = math.floor(ax + (bx - ax)*t + 0.5)
+        local y = math.floor(ay + (by - ay)*t + 0.5)
+        if squares[string.format("%d:%d", x, y)] then
+            return true
+        end
+    end
+    return false
+end
+
+local function NearestOf(token, others)
+    local best, bestDistance = nil, nil
+    for _,other in ipairs(others) do
+        local distance = MonsterAI.TargetDistance(token, other)
+        if bestDistance == nil or distance < bestDistance then
+            best, bestDistance = other, distance
+        end
+    end
+    return best, bestDistance
+end
+
+--How well a trench over these squares works: enemies cut off from their
+--nearest shielded orc, less melee orcs cut off from their nearest enemy.
+local function ScoreTrenchSquares(token, squares, enemies, protected)
+    local screened = 0
+    for _,enemy in ipairs(enemies) do
+        local orc, distance = NearestOf(enemy, protected)
+        if orc ~= nil and distance > 1 and SegmentCrosses(enemy, orc, squares) then
+            screened = screened + 1
+        end
+    end
+    local blocked = 0
+    local shielded = {}
+    for _,orc in ipairs(protected) do
+        shielded[orc.charid] = true
+    end
+    for _,orc in ipairs(dmhub.allTokens) do
+        if IsOrc(orc) and orc:IsFriend(token) and InCombat(orc) and not shielded[orc.charid] then
+            local enemy, distance = NearestOf(orc, enemies)
+            if enemy ~= nil and distance > 1 and SegmentCrosses(orc, enemy, squares) then
+                blocked = blocked + 1
+            end
+        end
+    end
+    return screened, blocked
+end
+
+--A square the trench may cover: on the map and with no creature on it.
+local function TrenchSquareFree(loc)
+    if loc == nil or not loc.valid or not loc.isOnMap then
+        return false
+    end
+    for _,other in ipairs(dmhub.GetTokensAtLoc(loc) or {}) do
+        if other.valid and not other.isObject then
+            return false
+        end
+    end
+    return true
+end
+
+local function BuildTrenchArea(token, ability, startLoc, endLoc)
+    return dmhub.CalculateShape{
+        shape = "line",
+        targetPoint = token:PosAtLoc(endLoc),
+        token = token,
+        range = ability:GetRange(token.properties),
+        radius = ability:GetRadius(token.properties),
+        locOverride = startLoc,
+        checklos = false,
+        altitude = startLoc.withGroundAltitude.altitude * dmhub.unitsPerSquare,
+    }
+end
+
+local function FindTrenchPlan(token, ability)
+    local queue = dmhub.initiativeQueue
+    if queue ~= nil and g_trenchDug[queue.guid] then
+        return nil, "the band has already dug its trench this encounter"
+    end
+    local enemies = {}
+    for _,enemy in ipairs(HostileCreatures(token)) do
+        if not IsOrc(enemy) then
+            enemies[#enemies+1] = enemy
+        end
+    end
+    if #enemies < trenchMinimumScreened then
+        return nil, "fewer than two non-orc enemies"
+    end
+    local protected = TrenchProtectedOrcs(token, enemies)
+    if #protected == 0 then
+        return nil, "no ranged or support orc to shield"
+    end
+
+    local length = math.max(1, math.floor(tonumber(ability:GetRange(token.properties)) or 10))
+    local within = 10
+    pcall(function()
+        within = tonumber(ability:GetLineDistance(token.properties)) or within
+    end)
+
+    --Candidate lines cross the gap between a shielded orc and an enemy, square
+    --to it, shifted along their length to dodge creatures. Scored first on
+    --the squares worked out here, then the best are checked on the real shape.
+    local candidates = {}
+    local seen = {}
+    for _,orc in ipairs(protected) do
+        for _,enemy in ipairs(enemies) do
+            local dx, dy = enemy.loc.x - orc.loc.x, enemy.loc.y - orc.loc.y
+            local gap = math.max(math.abs(dx), math.abs(dy))
+            if gap >= 3 and gap <= 15 then
+                local mid = orc.loc:dir(math.floor(dx/2 + 0.5), math.floor(dy/2 + 0.5))
+                local stepx, stepy = 0, 1
+                if math.abs(dx) < math.abs(dy) then
+                    stepx, stepy = 1, 0
+                end
+                for shift = -3,3 do
+                    local first = -math.floor((length - 1)/2) + shift
+                    local key = string.format("%d:%d:%d:%d", mid.x + stepx*first, mid.y + stepy*first, stepx, stepy)
+                    if not seen[key] then
+                        seen[key] = true
+                        local squares = {}
+                        local startLoc = mid:dir(stepx*first, stepy*first)
+                        local endLoc = mid:dir(stepx*(first + length - 1), stepy*(first + length - 1))
+                        local ok = token:Distance(startLoc) <= within
+                        for i=0,length-1 do
+                            if not ok then
+                                break
+                            end
+                            local loc = mid:dir(stepx*(first + i), stepy*(first + i))
+                            if TrenchSquareFree(loc) then
+                                squares[string.format("%d:%d", loc.x, loc.y)] = true
+                            else
+                                ok = false
+                            end
+                        end
+                        if ok then
+                            local screened, blocked = ScoreTrenchSquares(token, squares, enemies, protected)
+                            local value = screened - blocked*trenchMeleeBlockPenalty
+                            if screened >= trenchMinimumScreened and value >= trenchMinimumScreened then
+                                candidates[#candidates+1] = {startLoc = startLoc, endLoc = endLoc, value = value}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if #candidates == 0 then
+        return nil, "no clear line screens two enemies from the ranged or support orcs"
+    end
+    table.sort(candidates, function(a, b) return a.value > b.value end)
+
+    local best = nil
+    for i=1,math.min(trenchCandidatesToVerify, #candidates) do
+        local candidate = candidates[i]
+        local area = BuildTrenchArea(token, ability, candidate.startLoc, candidate.endLoc)
+        local squares = {}
+        local count = 0
+        local clear = true
+        for _,loc in ipairs(area.locations or {}) do
+            if not TrenchSquareFree(loc) then
+                clear = false
+                break
+            end
+            squares[string.format("%d:%d", loc.x, loc.y)] = true
+            count = count + 1
+        end
+        if clear and count > 0 then
+            local screened, blocked = ScoreTrenchSquares(token, squares, enemies, protected)
+            local value = screened - blocked*trenchMeleeBlockPenalty
+            if screened >= trenchMinimumScreened and value >= trenchMinimumScreened
+                and (best == nil or value > best.value) then
+                best = {startLoc = candidate.startLoc, endLoc = candidate.endLoc, value = value,
+                    screened = screened, blocked = blocked, squares = squares}
+            end
+        end
+    end
+    if best == nil then
+        return nil, "no checked line is clear of creatures and screens two enemies"
+    end
+    return best
+end
+
+--Two free squares for the mohlers within the summon's range, next to enemies
+--where possible (outside the trench), else next to the caster.
+local function MohlerSquares(token, trenchSquares, range)
+    local reserved = {}
+    for key,_ in pairs(trenchSquares or {}) do
+        reserved[key] = true
+    end
+    local function Usable(loc)
+        return SquareIsFree(loc, nil) and not reserved[string.format("%d:%d", loc.x, loc.y)]
+            and token:Distance(loc) <= range
+    end
+    local options = {}
+    for _,enemy in ipairs(HostileCreatures(token)) do
+        for _,loc in ipairs(SquaresAround(enemy)) do
+            if Usable(loc) then
+                options[#options+1] = {loc = loc, value = TargetValue(enemy) - token:Distance(loc)*0.01}
+            end
+        end
+    end
+    table.sort(options, function(a, b) return a.value > b.value end)
+    local result = {}
+    local function Take(loc)
+        local key = string.format("%d:%d", loc.x, loc.y)
+        if #result < 2 and not reserved[key] then
+            reserved[key] = true
+            result[#result+1] = {loc = loc}
+        end
+    end
+    for _,option in ipairs(options) do
+        Take(option.loc)
+    end
+    if #result < 2 then
+        for _,loc in ipairs(SquaresAround(token)) do
+            if Usable(loc) then
+                Take(loc)
+            end
+        end
+    end
+    return result
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Orc Malice: Mohler Trench",
+    monsterGroups = orcGroup,
+    abilities = {"Mohler Trench"},
+    description = "Spend 5 Malice once per encounter on a trench that cuts two or more enemies off from the ranged or support orcs, clear of creatures and of melee orcs' paths.",
+    score = function(self, ai, token, ability, context)
+        local plan, reason = FindTrenchPlan(token, ability)
+        if plan == nil then
+            return nil, reason
+        end
+        return {
+            score = math.min(0.85, 0.66 + (plan.value - trenchMinimumScreened)*0.06),
+            startLoc = plan.startLoc,
+            endLoc = plan.endLoc,
+            screened = plan.screened,
+            blocked = plan.blocked,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        local area = BuildTrenchArea(token, ability, scoringInfo.startLoc, scoringInfo.endLoc)
+        local squares = {}
+        for _,loc in ipairs(area.locations or {}) do
+            if not TrenchSquareFree(loc) then
+                --someone moved in since the plan: the trench may not go under them.
+                return
+            end
+            squares[string.format("%d:%d", loc.x, loc.y)] = true
+        end
+        local queue = context.initiativeQueue
+        if queue ~= nil then
+            g_trenchDug[queue.guid] = true
+        end
+        --The summon inside the cast asks for the mohlers' squares.
+        local mohlers = MohlerSquares(token, squares, 10)
+        if #mohlers > 0 then
+            ai:SetTargetsForExpectedPrompt{
+                casterid = token.charid,
+                targets = mohlers,
+                sleep = movementPause,
+                abilityName = "Invoked Ability",
+            }
+        end
+        ai:ExecuteAbility(token, DeepCopy(ability), {}, {
+            sleep = abilityPause,
+            symbols = {targetArea = area},
+            targetArea = area,
+        })
+        ai:WaitForAbilityIdle(30)
+    end,
+}
+
+--------------------------------------------------------------------------------
 -- Hrraaaaaagh! (Orc Juggernaut): when hurt, spend 1 Malice to move up to
 -- speed and free strike.
 --------------------------------------------------------------------------------
@@ -759,6 +1080,329 @@ MonsterAI:RegisterMove{
     end,
     execute = function(self, ai, token, scoringInfo, ability)
         ai:ExecuteAbility(token, ability, {{token = token}}, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Orc Godcaller: Cadenza (an ally moves up to its speed and takes a main
+-- action; 3 Malice for a second ally) and Rallying Ostinato (heal self and up
+-- to 3 allies 15). Neither harms an enemy itself, so the generic AI never plans
+-- them.
+--------------------------------------------------------------------------------
+
+local godcallerMonster = {"Orc Godcaller"}
+local cadenzaOneMode = 1
+local cadenzaTwoMode = 2
+--Above a signature strike (1.0): an ally's main action is worth more than Power Chord.
+local cadenzaScore = 1.05
+--Healing worth a maneuver and 2 Malice, and its score (before the main action).
+local ostinatoMinimumHeal = 20
+local ostinatoScore = 1.2
+
+--Malice an ability costs to cast.
+local function MaliceCostOf(token, ability)
+    local total = 0
+    pcall(function()
+        for _,detail in ipairs(ability:GetCost(token).details or {}) do
+            if detail.cost == CharacterResource.maliceResourceId then
+                total = total + (tonumber(detail.quantity) or 0)
+            end
+        end
+    end)
+    return total
+end
+
+--A single-target strike the AI can aim on its own: no modes to pick, no Malice.
+local function IsPlainStrike(token, ability)
+    return ability.targetType == "target" and ability:HasKeyword("Strike")
+        and not MonsterAI.HasCastModes(ability) and MaliceCostOf(token, ability) == 0
+end
+
+--The reach of the creature's best main-action strike, and whether it is ranged.
+local function MainStrikeReach(token)
+    local reach, ranged = nil, false
+    for _,ability in ipairs(token.properties:GetActivatedAbilities()) do
+        if ability:ActionResource() == CharacterResource.actionResourceId and IsPlainStrike(token, ability) then
+            local range = ability:GetRange(token.properties)
+            if ability.meleeAndRanged then
+                range = math.max(range, ability.rangedVariation:GetRange(token.properties))
+            end
+            if reach == nil or range > reach then
+                reach, ranged = range, ability:HasKeyword("Ranged") and range > 1
+            end
+        end
+    end
+    return reach, ranged
+end
+
+local function CanSee(token, enemy)
+    return token:GetLineOfSight(enemy, token.properties:GetPierceWalls()) > 0
+end
+
+--The best targets for a strike from where the creature stands now.
+local function StrikeTargetsNow(token, ability, enemies, symbols)
+    local range = ability:GetRange(token.properties)
+    local source = ability:GetRangeSource(token)
+    local inReach = {}
+    for _,enemy in ipairs(enemies) do
+        if MonsterAI.TargetDistance(source, enemy) <= range and CanSee(token, enemy)
+            and ability:TargetPassesFilter(token, enemy, symbols or {}) then
+            inReach[#inReach+1] = enemy
+        end
+    end
+    table.sort(inReach, function(a, b) return TargetValue(a) > TargetValue(b) end)
+    local count = math.max(1, tonumber(ability:GetNumTargets(token)) or 1)
+    local targets, value = {}, 0
+    for i=1,math.min(count, #inReach) do
+        targets[#targets+1] = {token = inReach[i]}
+        value = value + TargetValue(inReach[i])
+    end
+    return targets, value
+end
+
+--Creatures Cadenza is moving and acting for: charid -> true while it is cast.
+local g_cadenzaActors = {}
+
+--Cadenza's move: the cheapest square from which the ally's best strike reaches
+--the best enemy. Standing still when it already can; nil (the generic
+--relocation answer, which closes in) when no square is in reach.
+local function CadenzaMovePrompt(ai, invokerToken, casterToken, abilityClone, symbols, options)
+    if not g_cadenzaActors[casterToken.charid] or abilityClone.targetType ~= "emptyspace" then
+        return nil
+    end
+    local reach, ranged = MainStrikeReach(casterToken)
+    if reach == nil then
+        return nil
+    end
+    local enemies = HostileCreatures(casterToken)
+    local here = AdjacentEnemiesAt(ai, casterToken, casterToken.loc, enemies)
+    for _,enemy in ipairs(enemies) do
+        if MonsterAI.TargetDistance(casterToken, enemy) <= reach and CanSee(casterToken, enemy)
+            and not (ranged and here > 0) then
+            return {targets = {}}
+        end
+    end
+    local range = tonumber(abilityClone:GetRange(casterToken.properties, symbols)) or 0
+    local candidates = {}
+    for _,info in pairs(casterToken:CalculatePathfindingArea(range*10, {}) or {}) do
+        local loc = info.loc
+        if loc ~= nil and not ai:MovementLocOverlapsCreature(casterToken, loc) then
+            local best, adjacent = nil, 0
+            for _,enemy in ipairs(enemies) do
+                local distance = ai:TargetDistanceFromLoc(casterToken, enemy, loc)
+                if distance ~= nil then
+                    if distance <= 1 then
+                        adjacent = adjacent + 1
+                    end
+                    if distance <= reach and (best == nil or TargetValue(enemy) > best) then
+                        best = TargetValue(enemy)
+                    end
+                end
+            end
+            if best ~= nil then
+                local value = best - (info.cost or 0)*0.002
+                if ranged then
+                    value = value - adjacent*0.5
+                end
+                candidates[#candidates+1] = {loc = loc, value = value}
+            end
+        end
+    end
+    table.sort(candidates, function(a, b) return a.value > b.value end)
+    for i=1,math.min(6, #candidates) do
+        local loc = candidates[i].loc
+        local sees = not ranged
+        if ranged then
+            ai:ExecuteWithTheoreticalMovementLoc(casterToken, loc, function()
+                for _,enemy in ipairs(enemies) do
+                    if not sees and MonsterAI.TargetDistance(casterToken, enemy) <= reach and CanSee(casterToken, enemy) then
+                        sees = true
+                    end
+                end
+            end)
+        end
+        if sees then
+            casterToken:MarkMovementArrow(loc, {straightline = false, ignorecreatures = false})
+            MonsterAI.Sleep(movementPause)
+            casterToken:ClearMovementArrow()
+            return {targets = {{loc = loc}}}
+        end
+    end
+    return nil
+end
+
+--Cadenza's main action: the ally's best plain strike from where it now
+--stands (signatures preferred), declined when nothing is in reach.
+local function CadenzaActionPrompt(ai, invokerToken, casterToken, abilityClone, symbols, options)
+    if not g_cadenzaActors[casterToken.charid] then
+        return nil
+    end
+    local enemies = HostileCreatures(casterToken)
+    local best = nil
+    for _,choice in ipairs(abilityClone:SynthesizeAbilities(casterToken.properties) or {}) do
+        if IsPlainStrike(casterToken, choice) then
+            local targets, value = StrikeTargetsNow(casterToken, choice, enemies, symbols)
+            if #targets > 0 then
+                if choice.categorization == "Signature Ability" then
+                    value = value + 0.5
+                end
+                if best == nil or value > best.value then
+                    best = {ability = choice, targets = targets, value = value}
+                end
+            end
+        end
+    end
+    if best == nil then
+        return {decline = true, reason = "no strike reaches an enemy"}
+    end
+    return {abilityOverride = best.ability, targets = best.targets}
+end
+
+--How much an ally gets from Cadenza: a non-minion AI-run ally whose strike
+--reaches an enemy after a move counts 1; anyone else is not worth the action.
+local function CadenzaAllyValue(token, ability, ally, mode, enemies)
+    if not LiveCreature(ally) or ally.charid == token.charid or not ally:IsFriend(token)
+        or ally.playerControlled or IsMinion(ally) or not InCombat(ally)
+        or MonsterAI.TargetDistance(token, ally) > ability:GetRange(token.properties)
+        or not ability:ModeAvailableForTarget(token, ally, mode) then
+        return 0
+    end
+    local reach = MainStrikeReach(ally)
+    if reach == nil then
+        return 0
+    end
+    local speed = ally.properties:CurrentMovementSpeed() or 0
+    for _,enemy in ipairs(enemies) do
+        if MonsterAI.TargetDistance(ally, enemy) <= speed + reach then
+            return 1 + TargetValue(enemy)*0.01
+        end
+    end
+    return 0
+end
+
+local function CadenzaPlan(token, ability)
+    local enemies = HostileCreatures(token)
+    local ranked = {}
+    for _,ally in ipairs(dmhub.allTokens) do
+        local value = CadenzaAllyValue(token, ability, ally, cadenzaOneMode, enemies)
+        if value > 0 then
+            ranked[#ranked+1] = {token = ally, value = value}
+        end
+    end
+    if #ranked == 0 then
+        return nil
+    end
+    table.sort(ranked, function(a, b) return a.value > b.value end)
+    local mode = cadenzaOneMode
+    local allies = {ranked[1].token}
+    if #ranked >= 2 and ability:CanAfford(token, {mode = cadenzaTwoMode})
+        and CadenzaAllyValue(token, ability, ranked[1].token, cadenzaTwoMode, enemies) > 0
+        and CadenzaAllyValue(token, ability, ranked[2].token, cadenzaTwoMode, enemies) > 0 then
+        mode = cadenzaTwoMode
+        allies[2] = ranked[2].token
+    end
+    return {mode = mode, allies = allies}
+end
+
+MonsterAI:RegisterMove{
+    id = "Orc Godcaller: Cadenza",
+    category = "Main Actions",
+    monsters = godcallerMonster,
+    abilities = {"Cadenza"},
+    description = "Give a non-minion ally that can reach an enemy a move and a strike; spend 3 Malice for a second such ally.",
+    score = function(self, ai, token, ability)
+        local plan = CadenzaPlan(token, ability)
+        if plan == nil then
+            return nil, "no non-minion ally within 10 can reach an enemy"
+        end
+        return {score = cadenzaScore, mode = plan.mode, allies = #plan.allies}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local plan = CadenzaPlan(token, ability)
+        if plan == nil then
+            return false
+        end
+        local targets = {}
+        local tokens = {token}
+        for _,ally in ipairs(plan.allies) do
+            targets[#targets+1] = {token = ally}
+            tokens[#tokens+1] = ally
+            g_cadenzaActors[ally.charid] = true
+        end
+        --The prompts may name the godcaller or the ally as invoker.
+        InstallChainedPrompt("Move Speed", "orcCadenza", CadenzaMovePrompt)
+        InstallChainedPrompt("Cadenza Main Action", "orcCadenza", CadenzaActionPrompt)
+        for _,tok in ipairs(tokens) do
+            for _,monsterType in ipairs(MonsterAI.AIMonsterTypes(tok.properties)) do
+                if monsterType ~= "" then
+                    InstallChainedPrompt(monsterType .. ":Move Speed", "orcCadenza", CadenzaMovePrompt)
+                    InstallChainedPrompt(monsterType .. ":Cadenza Main Action", "orcCadenza", CadenzaActionPrompt)
+                end
+            end
+        end
+        local ok, err = pcall(WithControlOf, ai, plan.allies, function()
+            ai:ExecuteAbility(token, ability, targets, {sleep = abilityPause, symbols = {mode = plan.mode}})
+            ai:WaitForAbilityIdle(90)
+        end)
+        for _,ally in ipairs(plan.allies) do
+            g_cadenzaActors[ally.charid] = nil
+        end
+        if not ok then
+            error(err)
+        end
+    end,
+}
+
+--Rallying Ostinato: the godcaller and the three non-minion allies within 10
+--missing the most Stamina (up to 15 each), when that heals 20 or more.
+local function OstinatoPlan(token, ability)
+    local range = ability:GetRange(token.properties)
+    local function Missing(tok)
+        return math.min(15, math.max(0, tok.properties:MaxHitpoints() - tok.properties:CurrentHitpoints()))
+    end
+    local allies = {}
+    for _,ally in ipairs(dmhub.allTokens) do
+        if LiveCreature(ally) and ally.charid ~= token.charid and ally:IsFriend(token)
+            and not IsMinion(ally) and InCombat(ally)
+            and MonsterAI.TargetDistance(token, ally) <= range
+            and ability:TargetPassesFilter(token, ally, {}) then
+            local missing = Missing(ally)
+            if missing > 0 then
+                allies[#allies+1] = {token = ally, missing = missing}
+            end
+        end
+    end
+    table.sort(allies, function(a, b) return a.missing > b.missing end)
+    local count = math.max(1, tonumber(ability:GetNumTargets(token)) or 3)
+    local total = Missing(token)
+    local targets = {}
+    for i=1,math.min(count, #allies) do
+        targets[#targets+1] = {token = allies[i].token}
+        total = total + allies[i].missing
+    end
+    if #targets == 0 then
+        --the godcaller is always a target; name it when no ally needs healing.
+        targets[1] = {token = token}
+    end
+    return {targets = targets, heal = total}
+end
+
+MonsterAI:RegisterMove{
+    id = "Orc Godcaller: Rallying Ostinato",
+    category = "Maneuvers",
+    monsters = godcallerMonster,
+    abilities = {"Rallying Ostinato"},
+    description = "Spend 2 Malice to heal the godcaller and the three most hurt non-minion allies within 10 when that restores 20 Stamina or more.",
+    score = function(self, ai, token, ability)
+        local plan = OstinatoPlan(token, ability)
+        if plan.heal < ostinatoMinimumHeal then
+            return nil, string.format("it would heal only %d Stamina", plan.heal)
+        end
+        return {score = ostinatoScore, heal = plan.heal}
+    end,
+    execute = function(self, ai, token, scoringInfo, ability)
+        local plan = OstinatoPlan(token, ability)
+        ai:ExecuteAbility(token, ability, plan.targets, {sleep = abilityPause})
     end,
 }
 

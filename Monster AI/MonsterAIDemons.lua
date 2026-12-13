@@ -7,7 +7,8 @@ local H = MonsterAI.ToHeroes
 --Monster AI for the echelon 1 demons: the Ensnarer, Frenzied and Pitling
 --minions, the Ruinant, Torlas, Bendrak, Remasch and Muceron horde demons, the
 --Chorogaunt leader (and the Lesser Demon Chorogaunt variant), and the level 1+
---Demon Malice features (Soulburn, Abyssal Evolution, Abyssal Rift).
+--Demon Malice features (Soulburn, Abyssal Evolution, Abyssal Rift). The level 7
+--Seeping Blight is at the end of the file.
 --
 --Demons are hungry, not clever, so most of this is about using each stat
 --block's tools in the right order:
@@ -2839,5 +2840,93 @@ MonsterAI:RegisterMaliceAbility{
         end
         Speak(ai, token, "rift")
         ai:ExecuteAbility(token, ability, squares, {sleep = abilityPause})
+    end,
+}
+
+--------------------------------------------------------------------------------
+-- Higher-level Demon Malice. Seeping Blight is a level 7 feature, so a band
+-- only has it once its demons are that level (a higher stat block, or
+-- Encounter of the Week raising a band's level). Abyssal Jaunt (level 4) and
+-- Soul Flense (level 10) are not fully automated and are left to the Director.
+--------------------------------------------------------------------------------
+
+--Seeping Blight lies where the demon stands when the turn starts, so it is
+--only worth it around a demon that already has enemies close by.
+local seepingBlightMinimumEnemies = 2
+
+--The acting demon with the most enemies inside its burst: they take the
+--blight's damage and double bane when their turns start there.
+local function SeepingBlightPlan(token, context)
+    local best = nil
+    for _,actor in ipairs(context.actingTokens or {}) do
+        local actorAbility = IsDemon(actor) and actor:IsFriend(token) and FindAbility(actor, "Seeping Blight") or nil
+        if actorAbility ~= nil and actorAbility:CanAfford(actor) then
+            local range = actorAbility:GetRange(actor.properties)
+            local enemies = {}
+            for _,enemy in ipairs(HostileCreatures(actor)) do
+                if MonsterAI.TargetDistance(actor, enemy) <= range then
+                    enemies[#enemies+1] = enemy
+                end
+            end
+            --A melee demon stays put to fight in its own blight; a ranged one
+            --may walk away from it, which does not matter to the blight.
+            local value = #enemies + cond(StrikeProfile(actor).melee, 0.1, 0)
+            if best == nil or value > best.value then
+                best = {actor = actor, ability = actorAbility, enemies = enemies, value = value}
+            end
+        end
+    end
+    return best
+end
+
+MonsterAI:RegisterMaliceAbility{
+    id = "Demon Malice: Seeping Blight",
+    monsterGroups = demonGroup,
+    abilities = {"Seeping Blight"},
+    description = "Spend 5 Malice to spill blight around the acting demon with the most enemies within 3, when that is at least two.",
+    score = function(self, ai, token, ability, context)
+        local plan = SeepingBlightPlan(token, context)
+        if plan == nil or #plan.enemies < seepingBlightMinimumEnemies then
+            return nil, "no acting demon has two enemies within 3"
+        end
+        return {
+            score = math.min(0.9, 0.66 + (#plan.enemies - seepingBlightMinimumEnemies)*0.06),
+            actor = plan.actor,
+            enemies = #plan.enemies,
+        }
+    end,
+    execute = function(self, ai, token, scoringInfo, ability, context)
+        --Cast by the demon with the most enemies around it, which may not be
+        --the scheduler's chosen caster.
+        local caster = scoringInfo.actor
+        if not LiveCreature(caster) then
+            return
+        end
+        local castAbility = FindAbility(caster, "Seeping Blight")
+        if castAbility == nil then
+            caster = token
+            castAbility = ability
+        end
+        --The blight is an aura over the burst, so it needs the burst's area;
+        --without one each target would get its own one-square blight.
+        local range = castAbility:GetRange(caster.properties)
+        local area = dmhub.CalculateShape{
+            shape = "RadiusFromCreature",
+            token = caster,
+            radius = range,
+        }
+        local targets = {}
+        for _,enemy in ipairs(HostileCreatures(caster)) do
+            if MonsterAI.TargetDistance(caster, enemy) <= range then
+                targets[#targets+1] = {token = enemy}
+            end
+        end
+        ai:RunWithTokenControl(caster, function()
+            ai:ExecuteAbility(caster, castAbility, targets, {
+                sleep = abilityPause,
+                symbols = {targetArea = area},
+                targetArea = area,
+            })
+        end)
     end,
 }

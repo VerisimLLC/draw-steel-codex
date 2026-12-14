@@ -4728,6 +4728,12 @@ local function ShowFilterSightlineRays(ownerElement)
             break
         end
 
+        --no arrow from an enemy this viewer can't see: it would show where a hidden one is.
+        --The Hide gate still counts it as watching; only the arrow is left out.
+        if (enemyTok.invisibleToPlayers and not dmhub.isDM) or enemyTok.hiddenFromLocalViewer or not enemyTok.canSee then
+            goto continue
+        end
+
         local pierce = 0
         if enemyTok.properties ~= nil then
             pierce = enemyTok.properties:GetPierceWalls()
@@ -4740,6 +4746,8 @@ local function ShowFilterSightlineRays(ownerElement)
         if coverInfo == nil then
             g_filterSightlines.rays[#g_filterSightlines.rays+1] = dmhub.MarkLineOfSight(enemyTok, token, pierce, "red")
         end
+
+        ::continue::
     end
 
     g_filterSightlines.owner = ownerElement

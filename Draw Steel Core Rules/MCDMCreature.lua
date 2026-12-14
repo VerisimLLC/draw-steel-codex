@@ -1275,6 +1275,12 @@ function creature:RefreshInitiativeInfo(token)
         else
             self._tmp_initiativeStatus = "Active"
         end
+
+        --the engine rings an OurTurn token in white and puts claim swords on an
+        --ActiveAndReady one, even while hiding it: a viewer it is hidden from sees neither.
+        if token.hiddenFromLocalViewer and (self._tmp_initiativeStatus == "OurTurn" or self._tmp_initiativeStatus == "ActiveAndReady") then
+            self._tmp_initiativeStatus = "Active"
+        end
     end
 end
 

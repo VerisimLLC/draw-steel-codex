@@ -829,6 +829,34 @@ function RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
         conditional.cost, conditional.discountedCost, table.concat(phrases, " or "))
 end
 
+--What each edge requirement reads as in the action bar's "Needs ..." line.
+local g_rollRequirementNeeds = {
+    edge = "an edge",
+    doubleedge = "a double edge",
+}
+
+--- The action bar's line, in place of the keywords, for an ability the caster can only
+--- afford once its roll earns a conditional discount, e.g. "Needs an edge" for a Shadow
+--- short of Insight. Kept short so the line fits the chip at full size. A requirement other
+--- than an edge falls back to the discount modifier's name.
+--- @param conditional {names: string[], requirements: string[]} GetCost's conditionalDiscount
+--- @return string
+function RollUtils.ConditionalDiscountNeedText(conditional)
+    local needs = {}
+    local seen = {}
+    for i,requirement in ipairs(conditional.requirements or {}) do
+        local need = g_rollRequirementNeeds[requirement] or (conditional.names or {})[i] or "a discount"
+        if not seen[need] then
+            seen[need] = true
+            needs[#needs+1] = need
+        end
+    end
+    if #needs == 0 then
+        needs[1] = "a discount"
+    end
+    return string.format("Needs %s", table.concat(needs, " or "))
+end
+
 --Discount requirements a trigger's edge can meet, with the most banes the roll may have for
 --that edge to count: two or more banes rule out an edge, and any bane a double edge.
 local g_edgeRequirements = { edge = 1, doubleedge = 0 }
@@ -842,10 +870,13 @@ local g_baneTurningModTypes = { bane_edge = true, bane_double_edge = true }
 --- The second value is the most banes a target's roll can have for that edge to still
 --- count (see CharacterModifier:CheckRollRequirement): 1 for "an edge", 0 for "a double
 --- edge". It is nil when a trigger turns banes into edges, as banes don't stop that one.
+--- The third value lists who could give the edge and with which trigger, so the roll card
+--- can say why the dice may be thrown.
 --- @param multitargets table[] the roll's target rows, with the triggers TriggerModsPowerRoll found
 --- @param conditional {requirements: string[], guids: string[]} GetCost's conditionalDiscount
 --- @return boolean couldHelp
 --- @return integer|nil maxBanes
+--- @return {name: string, trigger: string}[] helpers the trigger owners' names and the triggers' names, one entry per owner and trigger
 function RollUtils.TriggerCouldGiveDiscountEdge(multitargets, conditional)
     local maxBanes = nil
     for _,requirement in ipairs(conditional.requirements or {}) do
@@ -854,13 +885,16 @@ function RollUtils.TriggerCouldGiveDiscountEdge(multitargets, conditional)
             maxBanes = allowed
         end
     end
+    local helpers = {}
     --A trigger can only help a discount that needs an edge, and the hold ends only once one
     --of the discount's own modifiers (guids) is on the roll. With none listed, waiting for a
     --trigger can't help.
     if maxBanes == nil or #(conditional.guids or {}) == 0 then
-        return false, nil
+        return false, nil, helpers
     end
-    local couldHelp = false
+    --A trigger offered on several targets (one row per target) is listed once.
+    local listed = {}
+    local turnsBanes = false
     for _,target in ipairs(multitargets or {}) do
         for _,row in ipairs(target.triggers or {}) do
             local effect = row.modifier ~= nil and row.modifier:try_get("powerRollModifier") or nil
@@ -882,16 +916,23 @@ function RollUtils.TriggerCouldGiveDiscountEdge(multitargets, conditional)
                 for _,powerMod in ipairs(powerMods) do
                     local modtype = powerMod:try_get("modtype", "none")
                     if g_edgeModTypes[modtype] then
-                        couldHelp = true
+                        local key = tostring(row.charid) .. row.modifier:try_get("guid", "")
+                        if not listed[key] then
+                            listed[key] = true
+                            helpers[#helpers+1] = { name = creature.GetTokenDescription(owner), trigger = row.modifier.name }
+                        end
                         if g_baneTurningModTypes[modtype] then
-                            return true, nil
+                            turnsBanes = true
                         end
                     end
                 end
             end
         end
     end
-    return couldHelp, couldHelp and maxBanes or nil
+    if #helpers == 0 then
+        return false, nil, helpers
+    end
+    return true, (not turnsBanes) and maxBanes or nil, helpers
 end
 
 --- @class creature
@@ -2632,11 +2673,16 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
         if conditional ~= nil then
             local explanation = RollUtils.ConditionalDiscountExplanation(ability, caster, conditional)
             if StrictActionEconomyEnforced() then
-                local couldHelp, maxBanes = RollUtils.TriggerCouldGiveDiscountEdge(multitargets, conditional)
+                local couldHelp, maxBanes, helpers = RollUtils.TriggerCouldGiveDiscountEdge(multitargets, conditional)
                 if couldHelp then
                     --An ally's triggered action could give the edge once the dice are thrown,
-                    --so the roll goes ahead and Accept Result is held instead.
-                    requireCostDiscountAfterRoll = explanation
+                    --so the roll goes ahead and Accept Result is held instead. The card names
+                    --who could give it, which is why the dice may be thrown at all.
+                    local sources = {}
+                    for _,helper in ipairs(helpers) do
+                        sources[#sources+1] = string.format("from %s with %s", helper.name, helper.trigger)
+                    end
+                    requireCostDiscountAfterRoll = string.format("%s\nYou can gain an edge %s.", explanation, table.concat(sources, ", or "))
                     requireCostDiscountMaxBanes = maxBanes
                 else
                     requireCostDiscount = explanation

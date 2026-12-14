@@ -13648,6 +13648,16 @@ function creature:CountPendingAIActivityReactions(activityId)
     return result
 end
 
+--When this client first saw each turn-claim marker in its current state, by
+--reaction id: {state = ..., at = dmhub.Time()}. TurnClaimResolving ages a
+--marker by the larger of its server age and this local age, because the server
+--age can stay below the limit for good (YEYM2H54): the writer's own copy keeps
+--the ServerTimestamp() placeholder (age 0) when the completion is written
+--before the first write's echo, and a client whose server clock has fallen
+--behind (a Mac that slept) reads fresh server stamps as minutes in the future.
+--- @type table<string, {state: any, at: number}>
+local g_turnClaimSeen = {}
+
 --The name of this hero's accepted trigger whose cast may still claim the turn,
 --or nil. The prompt card goes the moment it is accepted, but Hesitation Is
 --Weakness only moves initiative once its cast runs, so TriggeredAbility.lua
@@ -13660,12 +13670,21 @@ function creature:TurnClaimResolving()
     --transit from holding the table for good.
     local waitSeconds = 60
     local settleSeconds = 2
-    for _,entry in pairs(self:try_get("pendingAIActivityReactions", {})) do
+    local now = dmhub.Time()
+    for id,entry in pairs(self:try_get("pendingAIActivityReactions", {})) do
         if type(entry) == "table" and entry.activityId == "turn-claim" then
             local age = EventTimestampAge(entry.timestamp)
-            local limit = entry.state == "completed" and settleSeconds or waitSeconds
-            if age ~= nil and age < limit then
-                return type(entry.ability) == "string" and entry.ability or "trigger"
+            if age ~= nil then
+                local seen = g_turnClaimSeen[id]
+                if seen == nil or seen.state ~= entry.state then
+                    seen = {state = entry.state, at = now}
+                    g_turnClaimSeen[id] = seen
+                end
+                age = math.max(age, now - seen.at)
+                local limit = entry.state == "completed" and settleSeconds or waitSeconds
+                if age < limit then
+                    return type(entry.ability) == "string" and entry.ability or "trigger"
+                end
             end
         end
     end

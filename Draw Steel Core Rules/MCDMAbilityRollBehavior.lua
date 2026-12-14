@@ -1847,8 +1847,8 @@ function ActivatedAbilityPowerRollBehavior:Cast(ability, casterToken, targets, o
 
     if #targets == 0 then
         --don't roll if there are no targets. Nothing is paid, so unless another part of
-        --the ability pays, the cast doesn't count as used (no Bleeding).
-        options.rollSkippedNoTargets = true
+        --the ability pays, the cast doesn't count as used (see ActivatedAbility.FoundNoTargetsUnpaid).
+        options.noTargets = true
         return
     end
 

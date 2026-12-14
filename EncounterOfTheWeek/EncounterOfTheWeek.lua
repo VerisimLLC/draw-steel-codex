@@ -2799,8 +2799,15 @@ local function HeroWounds(tok)
     pcall(function()
         local props = tok.properties
         local id = CharacterResource.recoveryResourceId
+        --the town's copy has no Growth Potion: count the damage as it stands once
+        --such effects end (the end-of-fight sweep has not run yet).
+        local okDamage, damage = pcall(props.DamageTakenAfterStaminaFloorEffects, props)
+        if not okDamage then
+            printf("EotW: could not settle Growth-style Stamina for the town: %s", tostring(damage))
+            damage = props.damage_taken
+        end
         wounds = {
-            damage = math.max(0, math.floor(tonumber(props.damage_taken) or 0)),
+            damage = math.max(0, math.floor(tonumber(damage) or 0)),
             recoveriesUsed = math.max(0, math.floor(tonumber(props:GetResourceUsage(id, "long")) or 0)),
         }
     end)

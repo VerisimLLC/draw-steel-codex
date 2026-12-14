@@ -9490,6 +9490,28 @@ local function ApplyStaminaFloor(self, measured)
     end
 end
 
+--- Damage taken as it would stand if every staminaFloorOnEnd effect on this creature ended
+--- now (Growth Potion), by the same floor rule as ApplyStaminaFloor. Changes nothing.
+--- Encounter of the Week sends this home to the town, where the hero has no Growth.
+--- @return number
+function creature:DamageTakenAfterStaminaFloorEffects()
+    local damageTaken = self.damage_taken or 0
+    local measured = MeasureStaminaFloorBonuses(self)
+    if measured == nil then
+        return damageTaken
+    end
+    local lost = 0
+    for _,entry in ipairs(measured.bonuses) do
+        lost = lost + entry.bonus
+    end
+    local before = measured.maxStamina - damageTaken
+    local giveBack = math.min(before, 1) - (before - lost)
+    if lost > 0 and giveBack > 0 then
+        return math.max(0, damageTaken - giveBack)
+    end
+    return damageTaken
+end
+
 --What is on a creature that can end, by a key that is the same before and after.
 local function EffectsOn(self)
     local result = {}

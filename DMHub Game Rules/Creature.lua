@@ -2395,7 +2395,13 @@ function creature:OnEnemyMove(enemyToken, distances)
 end
 
 local g_seenSpeech = {}
-function creature:GetAndRemoveSpeech()
+
+--- Returns the speech lines under 10 seconds old that `seen` doesn't have yet, and adds them to it.
+--- The token's speech balloons use one shared record; anything else that shows speech (a hero
+--- card) passes its own, so the two don't take lines from each other.
+--- @param seen? table<string, boolean> guid -> true
+function creature:GetAndRemoveSpeech(seen)
+    seen = seen or g_seenSpeech
     local speech = self:try_get("speech")
     if speech == nil then
         return nil
@@ -2404,8 +2410,8 @@ function creature:GetAndRemoveSpeech()
     local result = nil
 
     for _,entry in ipairs(speech) do
-        if not g_seenSpeech[entry.guid] and TimestampAgeInSeconds(entry.timestamp) < 10 then
-            g_seenSpeech[entry.guid] = true
+        if not seen[entry.guid] and TimestampAgeInSeconds(entry.timestamp) < 10 then
+            seen[entry.guid] = true
             result = result or {}
             result[#result+1] = entry
         end

@@ -2414,16 +2414,10 @@ local function CreateSpeechBubble(charid, onLeft)
             --lines said before the card was built are not replayed.
             local firstLook = element.data.seenLines == nil
             element.data.seenLines = element.data.seenLines or {}
-            local speech = tok.properties:try_get("speech")
-            if speech == nil then
-                return
-            end
-            for _, entry in ipairs(speech) do
-                if not element.data.seenLines[entry.guid] then
-                    element.data.seenLines[entry.guid] = true
-                    if not firstLook and TimestampAgeInSeconds(entry.timestamp) < 10 then
-                        element:FireEvent("speech", entry)
-                    end
+            local lines = tok.properties:GetAndRemoveSpeech(element.data.seenLines)
+            if lines ~= nil and not firstLook then
+                for _, entry in ipairs(lines) do
+                    element:FireEvent("speech", entry)
                 end
             end
         end,

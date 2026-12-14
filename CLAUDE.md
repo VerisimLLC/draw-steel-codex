@@ -263,6 +263,22 @@ name is a variable, cast the row where it comes out:
 
 **ASCII only.** The DMHub Lua runtime does not handle non-ASCII characters in source files. All Lua files — including comments and EmmyLua annotations — must contain only ASCII characters (bytes 0-127). Never use em dashes, curly quotes, ellipses, or any other Unicode punctuation. Use plain ASCII equivalents instead: `-` or `:` instead of em dashes, `"` instead of curly quotes, `...` instead of ellipses.
 
+**Player-facing text: write tokens, never words.** No LLM-written text ships in the app. Claude does not write the words of any new string that players, Directors or authors see in the app: labels, buttons, tooltips, dialog text, story and narration, chat lines the game posts, errors shown to players. It writes a token, and a person fills in the words.
+
+* Every new string is an entry in the area's UIText file (`DMHub Utils/UIText.lua`; the `*Text.lua` files), read by code with `UIText.T("id", {...})`. Never a literal in `gui.Label{ text = ... }`.
+* The entry's text is an UPPER_SNAKE_CASE token of at least two words naming what the text is (`CONTINUE_BUTTON`, never `CONTINUE`: one-word capitals like `[[NARRATION]]` are real headings), unique in its file. The app shows the token as written, so unfilled text is obvious on screen. Above it, a `--WRITE:` note for the writer: where it appears, roughly how long it should be, and every `{placeholder}` the code passes. The note is never shown in the app.
+
+  ```lua
+  --WRITE: the guildmaster's answer when a hero asks for work. 1-2 sentences. {hero} = the hero's name.
+  text("eotw.guild.reply", [[GUILDMASTER_RESPONSE]])
+  ```
+* If the area has no text file, create one (copy the header of an existing `*Text.lua`), register it with the running app before the code that uses it (`register_lua_file`, `after:` an earlier file), and say the app needs a restart.
+* Existing words get mechanical edits only: add or rename a `{placeholder}`, fix a typo or a non-ASCII character. If a change needs new wording, replace the words with a token and keep the old words in the note (`--WRITE: ... Was: "<old words>"`).
+* Words the user gives in chat go in exactly as given; that is not writing.
+* When you finish, list every token you added and every entry you changed as a table: a clickable `file:line` link, the id, the token, the note. Over ~15 rows, write the table to a file and link it. Sessions and agents you start must do the same in their reports.
+* `grep -rnE '\[\[[A-Z][A-Z0-9]*_[A-Z0-9_]+\]\]' --include='*Text*.lua' .` (from the codex root) lists every unfilled token; `tests/uitext_check.lua` lists the ones in the files it checks.
+* This covers text in the app only. Bug-report reply drafts, Discord posts and release notes are drafts a developer edits before sending, as their skills say. Compendium rules text copied from the books is not covered.
+
 **Forward-declare self-referencing locals.** In Lua, `local x = expr` does not bring `x` into scope until `expr` finishes evaluating. If a closure inside the initializer needs to reference the variable (common with gui panel event handlers like `click`, `change`, `think`), you must split declaration and assignment:
 ```lua
 -- WRONG: panelVar is not in scope inside the click handler

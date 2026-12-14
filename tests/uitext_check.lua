@@ -13,6 +13,8 @@
 --text, a non-ASCII character (the Lua runtime cannot read them).
 --Warnings: an id nobody uses, a value the code passes that the text never
 --shows, a call whose id or values cannot be read statically.
+--Unfilled: entries whose text is still a token waiting for words, such as
+--GUILDMASTER_RESPONSE (CLAUDE.md, "Player-facing text"). Listed, not errors.
 
 local DEFAULT_TEXT = {
     "Codex Titlescreen/EotwTextTown.lua",
@@ -129,6 +131,12 @@ local function ReadFile(path)
     local s = f:read("a")
     f:close()
     return s
+end
+
+--True if a text is a token waiting for words: two or more UPPER_SNAKE_CASE
+--words. One capital word ("NARRATION", "OK") is real text.
+local function IsToken(text)
+    return string.match(text, "^%s*[A-Z][A-Z0-9]*_[A-Z0-9_]+%s*$") ~= nil
 end
 
 --Placeholders in a text, as a set.
@@ -481,6 +489,12 @@ local function CheckCall(path, src, pos, isPlural, openPos)
             Err(where, string.format("'%s' needs {%s} but the call does not give it", id, k))
         end
     end
+    --a token has no {placeholders} yet; its note lists the values for the writer.
+    for _, t in ipairs(texts) do
+        if IsToken(t) then
+            return
+        end
+    end
     for k in pairs(given) do
         if not wanted[k] and not (isPlural and k == "count") then
             Warn(where, string.format("'%s' is given '%s' but its text never shows it", id, k))
@@ -528,9 +542,32 @@ for id, d in pairs(defs) do
     end
 end
 
+local unfilled = {}
+for id, d in pairs(defs) do
+    if IsToken(d.text) then
+        unfilled[#unfilled + 1] = { id = id, d = d }
+    end
+end
+--by file, then by line number
+local function SortKey(where)
+    local file, line = string.match(where, "^(.*):(%d+)$")
+    return file or where, tonumber(line) or 0
+end
+table.sort(unfilled, function(a, b)
+    local fa, la = SortKey(a.d.where)
+    local fb, lb = SortKey(b.d.where)
+    if fa ~= fb then
+        return fa < fb
+    end
+    return la < lb
+end)
+for _, u in ipairs(unfilled) do
+    print("UNFILLED " .. u.d.where .. ": '" .. u.id .. "' = " .. string.match(u.d.text, "^%s*(.-)%s*$"))
+end
+
 local ndefs = 0
 for _ in pairs(defs) do ndefs = ndefs + 1 end
-print(string.format("uitext_check: %d entries, %d errors, %d warnings", ndefs, nerrors, nwarnings))
+print(string.format("uitext_check: %d entries, %d errors, %d warnings, %d unfilled", ndefs, nerrors, nwarnings, #unfilled))
 if nerrors > 0 then
     os.exit(1)
 end

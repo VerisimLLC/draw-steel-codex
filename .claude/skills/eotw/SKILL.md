@@ -39,8 +39,13 @@ Source of truth if something here looks wrong: the parser
   positions, scene images) -- see the toolkit. Ask before each write, never
   write a document the author has open in the editor, and never drop or
   reorder an existing `[[tag]]` line.
-- **Ask, don't invent the story.** Offer drafts and options, but the premise,
-  names, tone and rewards are the author's. Keep their wording when you tidy.
+- **Ask, don't invent the story.** Never write story words: the premise,
+  names, tone, rewards and every line players read are the author's. Ask
+  questions that help them decide; don't offer drafts or suggested wording.
+  Where the script needs words the author hasn't given yet, put an
+  UPPER_SNAKE_CASE token in their place (`TOWN_GATE_BACKSTORY`) and list the
+  tokens at the end of the phase. Keep the author's wording exactly when you
+  tidy.
 - **No restarts or reloads on your own.** If something needs a restart, say so
   and let the author do it.
 - Write in plain language. The author may not know any of the internals below.

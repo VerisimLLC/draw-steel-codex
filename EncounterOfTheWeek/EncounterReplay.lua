@@ -1168,6 +1168,14 @@ local function CaptureMap()
         floors = {},
         zones = {},
     }
+    --Just after entering the game (a Reload) the map can list floors whose details
+    --have not arrived, and floorsWithoutLayers logs an engine error on those.
+    --nil: the recorder tries again next tick.
+    for _, floor in ipairs(map.floors or {}) do
+        if not floor.valid then
+            return nil
+        end
+    end
     local keywords = dmhub.GetTable("environmentalKeywords") or {}
 
     for _, floor in ipairs(map.floorsWithoutLayers or {}) do

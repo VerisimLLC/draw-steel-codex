@@ -1380,6 +1380,21 @@ local function buildSetupSection(ability, refreshSection, fireChange, editorOpti
             })
     end
 
+    -- Log Reason: a short "why" the action log shows after the trigger's name.
+    -- Kept apart from Description, which often holds long rules text.
+    children[#children + 1] = fieldRow("Log Reason",
+        gui.Input{
+            classes = {"formInput"},
+            width = "100%",
+            characterLimit = 120,
+            placeholderText = "Why it fired, shown in the action log...",
+            text = ability:try_get("logReason", ""),
+            change = function(element)
+                local text = trim(element.text)
+                ability.logReason = cond(text == "", nil, text)
+            end,
+        })
+
     -- Action Used
     local actionOptions = CharacterResource.GetActionOptions()
     actionOptions[#actionOptions + 1] = {id = "none", text = "None"}

@@ -3978,7 +3978,14 @@ local function UploadArt(path, popout, target, done)
         if mod.unloaded or failed or assetid == nil then
             return
         end
-        if assets.imagesTable[assetid] ~= nil then
+        local uploaded = assets.imagesTable[assetid]
+        if uploaded ~= nil then
+            --the engine leaves an image's owner empty; record the uploader so
+            --they can delete it from the library later (as Journal documents do).
+            if uploaded.ownerid ~= dmhub.loginUserid then
+                uploaded.ownerid = dmhub.loginUserid
+                uploaded:Upload()
+            end
             Remember(g_uploadedArt, assetid, UPLOADS_LIMIT)
             --only onto the Hero (and summon) it was uploaded for, if the
             --sheet has switched meanwhile.
@@ -4200,14 +4207,16 @@ local function CoverRect(id, aspect)
     return {x1 = 0, y1 = 1 - share, x2 = 1, y2 = 1}
 end
 
---- The right-click menu on a picture: copy it, paste one, and
---- for the Director, delete it from a library; two developer extras.
+--- The right-click menu on a picture: copy it, paste one, and for the
+--- Director or its uploader, delete it from a library; two developer extras.
 --- @param anchor Panel
 --- @param id nil|string the picture under the pointer, if any
---- @param library nil|string the library it shows from, for Delete
+--- @param libraries nil|string[] every library that holds it, for Delete
 --- @param paste nil|fun(id: string) uses a pasted picture
 --- @param deleted nil|fun()
-local function ArtMenu(anchor, id, library, paste, deleted)
+--- @param fromUploads nil|boolean opened on Your uploads: the entry is
+--- "Delete your upload", offered even when no library holds the picture
+local function ArtMenu(anchor, id, libraries, paste, deleted, fromUploads)
     local entries = {}
     if id ~= nil and id ~= "" then
         entries[#entries+1] = {text = "Copy image", click = function()
@@ -4222,14 +4231,27 @@ local function ArtMenu(anchor, id, library, paste, deleted)
             HeroSheetWindow.Toast("Pasted the image.")
         end}
     end
-    if id ~= nil and id ~= "" and library ~= nil and dmhub.isDM then
-        entries[#entries+1] = {text = "Delete from the library", danger = true, click = function()
-            dmhub.RemoveAndUploadImageFromLibrary(library, id)
+    --on Your uploads every picture is yours to remove, even one a Director has
+    --taken out of the library. Elsewhere the Director deletes any library
+    --picture; a player only one they uploaded. Pictures uploaded before
+    --owners were recorded have none, so Your uploads stands in for those.
+    local asset = id ~= nil and assets.imagesTable[id] or nil
+    local isUploader = asset ~= nil and (asset.ownerid == dmhub.loginUserid
+        or ((asset.ownerid == nil or asset.ownerid == "") and table.contains(ArtList(g_uploadedArt), id)))
+    local canDelete = fromUploads or dmhub.isDM or isUploader
+    local inLibrary = libraries ~= nil and #libraries > 0
+    --deleting from a library removes the picture for everyone, so the
+    --Your uploads entry says delete, not remove.
+    if id ~= nil and id ~= "" and canDelete and (fromUploads or inLibrary) then
+        entries[#entries+1] = {text = cond(fromUploads, "Delete your upload", "Delete from the library"), danger = true, click = function()
+            for _, library in ipairs(libraries or {}) do
+                dmhub.RemoveAndUploadImageFromLibrary(library, id)
+            end
             --the picture stays in the game's images, so the lists must drop it.
             Forget(g_recentArt, id)
             Forget(g_uploadedArt, id)
             HeroSheetRefresh.Changed()
-            HeroSheetWindow.Toast("Deleted from the library.")
+            HeroSheetWindow.Toast(cond(fromUploads, "Deleted your upload.", "Deleted from the library."))
             if deleted ~= nil then
                 deleted()
             end
@@ -4321,9 +4343,6 @@ local function ArtWindow(target)
     local holder, content, poolColumn, empty
     --- @type fun()
     local Refill
-    --the open tab's library, as a set: Delete is offered only for its own pictures.
-    --- @type table<string, boolean>
-    local inLibrary = {}
 
     --- The picture this window sets, now.
     --- @return nil|string
@@ -4392,12 +4411,6 @@ local function ArtWindow(target)
         local live = Token()
         rows = {}
         total = 0
-        inLibrary = {}
-        if tab.library ~= nil then
-            for _, id in ipairs(dmhub.SearchImages("", tab.library)) do
-                inLibrary[id] = true
-            end
-        end
         --- @param text string
         local function Header(text)
             rows[#rows+1] = {header = text, top = total, height = ART_HEADER_H}
@@ -4557,14 +4570,31 @@ local function ArtWindow(target)
             end,
             rightClick = function(element)
                 local id = element.data.id
-                if id ~= nil and id ~= "" then
-                    ArtMenu(element, id, cond(inLibrary[id] == true, tab.library, nil), function(pasted)
-                        UseArt(pasted, target)
-                    end, function()
-                        Build()
-                        first = -1
-                    end)
+                if id == nil or id == "" then
+                    return
                 end
+                --Recent and Your uploads are lists on your account, not libraries, so
+                --look the picture up in the two libraries an upload can go into.
+                local candidates = {}
+                if tab.library ~= nil then
+                    candidates = {tab.library}
+                elseif tab.id == "recent" or tab.id == "uploads" then
+                    candidates = {"Avatar", "popoutavatars"}
+                end
+                --looked up only when the menu opens: each search walks the game's pictures.
+                --- @type string[]
+                local holding = {}
+                for _, library in ipairs(candidates) do
+                    if table.contains(dmhub.SearchImages("", library), id) then
+                        holding[#holding+1] = library
+                    end
+                end
+                ArtMenu(element, id, holding, function(pasted)
+                    UseArt(pasted, target)
+                end, function()
+                    Build()
+                    first = -1
+                end, tab.id == "uploads")
             end,
             image,
             uploadWords,

@@ -523,24 +523,60 @@ local function CollisionIsWithObject(collideWith)
     return false
 end
 
+--A live creature on the invoker's side, the invoker itself included.
+local function IsFriendlyCreature(invokerToken, token)
+    if invokerToken == nil or token == nil or token.isObject or token.properties == nil or token.properties:IsDead() then
+        return false
+    end
+    return token.charid == invokerToken.charid or token:IsFriend(invokerToken)
+end
+
+--- True when a forced move would slam the moved creature into a creature on the
+--- invoker's side (the invoker included: a pull into the puller), at the end of
+--- the move or in a rebound bounce. A creature it passes through ("Passthrough")
+--- is not hit. The AI never makes a forced move like that (David 2026-12-13).
+--- @param invokerToken CharacterToken the creature forcing the move
+--- @param movementInfo table the result of MarkMovementArrow for the move
+--- @return boolean
+function MonsterAI.ForcedMoveHitsFriend(invokerToken, movementInfo)
+    for _,tok in ipairs(movementInfo.collideWith or {}) do
+        if IsFriendlyCreature(invokerToken, tok)
+            and tok.properties:CalculateNamedCustomAttribute("Passthrough") == 0 then
+            return true
+        end
+    end
+    for _,bounce in ipairs(movementInfo.bounceCollisions or {}) do
+        for _,tok in ipairs(bounce.collideWith or {}) do
+            if IsFriendlyCreature(invokerToken, tok) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 --The damage a forced move would deal, read from its preview arrow (movementInfo,
 --aimed at targetLoc) the way the cast reads it (AbilityRelocateCreature): the
 --collision at the end, creatures passed through, rebound bounces, and a fall.
---Returns net damage (to the invoker's enemies, minus to its friends) and the total.
---The AI picks forced moves by net damage first, so it shoves heroes into walls,
---into each other and off ledges, and avoids slamming them into its own allies.
+--Returns net damage (to the invoker's enemies, minus to its friends), the total,
+--and whether the move hits or hurts the invoker's side (MonsterAI.ForcedMoveHitsFriend,
+--or any damage to a friend, a friendly mover included). Every AI picker throws out
+--a move that hurts its side, then takes the most net damage, so it shoves heroes
+--into walls, into each other and off ledges, and never into its own creatures.
 local function PredictForcedMoveDamage(invokerToken, moverToken, abilityClone, targetLoc, movementInfo, range, forcedMovement)
     local path = movementInfo.path
     local isPush = forcedMovement == "push"
     local net = 0
     local total = 0
+    local hurtsFriend = MonsterAI.ForcedMoveHitsFriend(invokerToken, movementInfo)
     local function Deal(token, amount)
         if amount <= 0 or token == nil or token.isObject or token.properties == nil or token.properties:IsDead() then
             return
         end
         total = total + amount
-        if token:IsFriend(invokerToken) then
+        if IsFriendlyCreature(invokerToken, token) then
             net = net - amount
+            hurtsFriend = true
         else
             net = net + amount
         end
@@ -621,7 +657,7 @@ local function PredictForcedMoveDamage(invokerToken, moverToken, abilityClone, t
         Deal(moverToken, moverToken.properties:PredictedFallDamage(fallDist, path.landsInWater))
     end
 
-    return net, total
+    return net, total, hurtsFriend
 end
 
 local function PreferForcedMovementCandidate(candidateAltitude, candidateScore, bestAltitude, bestScore, higherScoreIsBetter)
@@ -646,108 +682,39 @@ end
 --that move it and pulls that leave it in place.
 local pullCollideEnemyValue = 3
 local pullCollideObjectValue = 4
-local pullCollideAllyPenalty = 4
 
---Collision damage a creature takes when force moved into something with
---`speed` squares left, per the Collision global rule (speed, less Forced
---Movement Damage Reduction; none with No Damage From Forced Movement).
---- @param token CharacterToken the creature taking the hit
---- @param speed number squares of forced movement left at the collision
---- @return number
-local function ExpectedCollisionDamage(token, speed)
-    local props = token.properties
-    if props:CalculateNamedCustomAttribute("No Damage From Forced Movement") >= 1 then
-        return 0
-    end
-    return math.max(0, speed - props:CalculateNamedCustomAttribute("Forced Movement Damage Reduction"))
-end
-
---Whether pulling an enemy into the puller is worth it: both take the squares
---left as damage. Never for minions (the hit comes off the squad's Stamina and
---can kill members) or when the puller would drop. Yes when the puller takes
---nothing or the hit drops the target; otherwise only while the puller stays
---above half its Stamina. Returns the decision and the target's damage.
---- @param pullerToken CharacterToken
---- @param movedToken CharacterToken the enemy being pulled
---- @param speed number squares of pull left at the collision
---- @return boolean worthIt
---- @return number dealt damage the target would take
-local function SelfCollisionWorthIt(pullerToken, movedToken, speed)
-    if pullerToken.isObject or movedToken.isObject then
-        return false, 0
-    end
-    local puller = pullerToken.properties
-    if puller.minion then
-        return false, 0
-    end
-    local dealt = ExpectedCollisionDamage(movedToken, speed)
-    if dealt <= 0 then
-        return false, 0
-    end
-    local taken = ExpectedCollisionDamage(pullerToken, speed)
-    local staminaAfter = puller:CurrentHitpoints() - taken
-    if staminaAfter <= 0 then
-        return false, dealt
-    end
-    --Temporary Stamina soaks the hit first. A hero already dying has 0 or
-    --less Stamina, so hitting them drops nobody.
-    local targetStamina = movedToken.properties:CurrentHitpoints()
-    if targetStamina > 0 then
-        targetStamina = targetStamina + movedToken.properties:TemporaryHitpoints()
-    end
-    if taken == 0 or (targetStamina > 0 and dealt >= targetStamina) then
-        return true, dealt
-    end
-    return staminaAfter > puller:MaxHitpoints()/2, dealt
-end
-
---Value of a pull that leaves the target where it is (it is next to the puller,
---or blocked at once): only the collision counts. nil when it is not worth
---doing; the second result is true when a pull into the puller was turned down.
---- @param invokerToken CharacterToken the puller
---- @param casterToken CharacterToken the enemy being pulled
+--Value of a pull that leaves the target where it is (it is blocked at once):
+--only the collision counts. nil when it is not worth doing. The caller has
+--already thrown out pulls into the puller or its allies.
 --- @param movementInfo table the result of MarkMovementArrow for this pull
---- @param range number squares the pull moves at most
 --- @return number|nil value
---- @return boolean declinedSelfCollision
-local function StandingPullCollisionValue(invokerToken, casterToken, movementInfo, range)
-    local path = movementInfo.path
+local function StandingPullCollisionValue(movementInfo)
     local value = 0
     for _,collideToken in ipairs(movementInfo.collideWith or {}) do
-        if collideToken.charid == invokerToken.charid then
-            --Squares of pull left when the target hits the puller. When the engine
-            --does not report it, the real pull counts every square, so do the same.
-            local speed = path.collisionForce
-            if speed == nil or speed < 0 then
-                speed = cond(path.hasCollision, range, 0)
-            end
-            local worth, dealt = SelfCollisionWorthIt(invokerToken, casterToken, speed)
-            if not worth then
-                return nil, true
-            end
-            value = value + pullCollideEnemyValue + dealt
-        elseif collideToken.isObject then
+        if collideToken.isObject then
             value = value + pullCollideObjectValue
-        elseif collideToken:IsFriend(invokerToken) then
-            value = value - pullCollideAllyPenalty
         else
             value = value + pullCollideEnemyValue
         end
     end
     if value <= 0 then
-        return nil, false
+        return nil
     end
-    return value, false
+    return value
 end
 
---Most net damage wins; equal damage falls back to altitude, then the caller's
---positioning score. best is nil or {damage, altitude, score}.
-local function BetterForcedMoveCandidate(damage, altitude, score, best, higherScoreIsBetter)
+--Most net damage wins; equal damage prefers a move at its full distance over a
+--shortened one (shortened is nil for pulls), then altitude, then the caller's
+--positioning score. best is nil or {damage, shortened, altitude, score}.
+local function BetterForcedMoveCandidate(damage, altitude, score, best, higherScoreIsBetter, shortened)
     if best == nil then
         return true
     end
     if damage ~= best.damage then
         return damage > best.damage
+    end
+    if (shortened == true) ~= (best.shortened == true) then
+        return not shortened
     end
     return PreferForcedMovementCandidate(altitude, score, best.altitude, best.score, higherScoreIsBetter)
 end
@@ -776,8 +743,9 @@ end
 --- The most net damage (see PredictForcedMoveDamage) a horizontal push, pull or
 --- slide of moverToken by `distance` squares could deal, with invokerToken
 --- standing at originLoc (where it stands now when nil). For planning: which
---- target to knock back, and from which square. Returns damage, landing loc;
---- 0 when no line moves the target at all.
+--- target to knock back, and from which square. Moves that hit or hurt the
+--- invoker's side are left out, as the Push!/Pull!/Slide! prompt leaves them out.
+--- Returns damage, landing loc; 0 when no line moves the target without that.
 --- @param invokerToken CharacterToken
 --- @param moverToken CharacterToken
 --- @param forcedMovement string "push", "pull" or "slide"
@@ -802,29 +770,49 @@ function MonsterAI.BestForcedMoveDamage(invokerToken, moverToken, forcedMovement
     local filter = abilityClone:TargetLocPassesFilterPredicate(moverToken, symbols)
         or function() return true end
 
-    --aim at the ring `distance` away (every square within it for a pull, which
-    --stops short of the puller); the arrow stops where the move really ends.
     local origin = moverToken.loc
     local best = nil
     local bestLoc = nil
+    local hitFriend = false
+    local function Consider(dx, dy)
+        local testLoc = origin:dir(dx, dy):WithAltitude(0)
+        if not filter(testLoc) then
+            return
+        end
+        local movementInfo = moverToken:MarkMovementArrow(testLoc,
+            ForcedMovementArrowOptions(forcedMovement, distance, moverToken, abilityClone))
+        --a bump against something already adjacent still counts.
+        if movementInfo ~= nil and (movementInfo.path.destination:DistanceInTiles(origin) > 0
+            or movementInfo.path.hasCollision) then
+            local damage, _, hurtsFriend = PredictForcedMoveDamage(invokerToken, moverToken, abilityClone,
+                testLoc, movementInfo, distance, forcedMovement)
+            if hurtsFriend then
+                hitFriend = true
+            elseif best == nil or damage > best then
+                best = damage
+                bestLoc = testLoc
+            end
+        end
+    end
+
+    --aim at the ring `distance` away (every square within it for a pull, which
+    --stops short of the puller); the arrow stops where the move really ends.
     for dx = -distance,distance do
         for dy = -distance,distance do
-            local onRing = math.max(math.abs(dx), math.abs(dy)) == distance
-            if (dx ~= 0 or dy ~= 0) and (onRing or forcedMovement == "pull") then
-                local testLoc = origin:dir(dx, dy):WithAltitude(0)
-                if filter(testLoc) then
-                    local movementInfo = moverToken:MarkMovementArrow(testLoc,
-                        ForcedMovementArrowOptions(forcedMovement, distance, moverToken, abilityClone))
-                    --a bump against something already adjacent still counts.
-                    if movementInfo ~= nil and (movementInfo.path.destination:DistanceInTiles(origin) > 0
-                        or movementInfo.path.hasCollision) then
-                        local damage = PredictForcedMoveDamage(invokerToken, moverToken, abilityClone,
-                            testLoc, movementInfo, distance, forcedMovement)
-                        if best == nil or damage > best then
-                            best = damage
-                            bestLoc = testLoc
-                        end
-                    end
+            local ring = math.max(math.abs(dx), math.abs(dy))
+            if ring > 0 and (ring == distance or forcedMovement == "pull") then
+                Consider(dx, dy)
+            end
+        end
+    end
+    --A push may stop short of a friend it would otherwise hit. Slides are never
+    --shortened: one that stops short asks the slid creature to "Continue sliding".
+    if hitFriend and forcedMovement == "push" then
+        for dx = -distance,distance do
+            for dy = -distance,distance do
+                local ring = math.max(math.abs(dx), math.abs(dy))
+                if ring > 0 and ring < distance then
+                    Consider(dx, dy)
                 end
             end
         end
@@ -835,8 +823,8 @@ end
 
 --Returns the best target square (nil when none), the net damage a pull that
 --moves the target deals there (nil for a pull that leaves it in place), and
---true when no pull works and a pull into the puller was turned down as not
---worth the damage.
+--true when some pull was ruled out because it would hit or hurt the puller's
+--side (the puller included).
 local function FindBestPullLocation(invokerToken, casterToken, abilityClone, symbols, range, forcedMovement, preferAltitude)
     ---@type fun(loc: Loc): boolean
     local filterTargetPredicate = abilityClone:TargetLocPassesFilterPredicate(casterToken, symbols)
@@ -855,7 +843,7 @@ local function FindBestPullLocation(invokerToken, casterToken, abilityClone, sym
         and not casterToken:IsFriend(invokerToken)
     local bestStandingLoc = nil
     local bestStandingValue = nil
-    local declinedSelfCollision = false
+    local hitFriend = false
 
     for _,testLoc in ipairs(shape.locations) do
         if filterTargetPredicate(testLoc) then
@@ -865,25 +853,24 @@ local function FindBestPullLocation(invokerToken, casterToken, abilityClone, sym
             if movementInfo ~= nil then
                 local path = movementInfo.path
                 local dist = path.destination:DistanceInTiles(path.origin)
-                if dist == 0 and pullingAnEnemy then
-                    local value, declined = StandingPullCollisionValue(invokerToken, casterToken, movementInfo, range)
-                    if declined then
-                        declinedSelfCollision = true
+                local damage, _, hurtsFriend = PredictForcedMoveDamage(invokerToken, casterToken, abilityClone,
+                    testLoc, movementInfo, range, forcedMovement)
+                if hurtsFriend then
+                    hitFriend = true
+                elseif dist == 0 then
+                    if pullingAnEnemy then
+                        local value = StandingPullCollisionValue(movementInfo)
+                        if value ~= nil and (bestStandingValue == nil or value > bestStandingValue) then
+                            bestStandingValue = value
+                            bestStandingLoc = testLoc
+                        end
                     end
-                    if value ~= nil and (bestStandingValue == nil or value > bestStandingValue) then
-                        bestStandingValue = value
-                        bestStandingLoc = testLoc
-                    end
-                end
-                if dist > 0 then
-                    local collideWithAllies = 0
+                else
                     local collideWithEnemies = 0
                     local collideWithObject = false
                     for _,collideToken in ipairs(movementInfo.collideWith or {}) do
                         if collideToken.isObject then
                             collideWithObject = true
-                        elseif collideToken:IsFriend(invokerToken) then
-                            collideWithAllies = collideWithAllies + 1
                         else
                             collideWithEnemies = collideWithEnemies + 1
                         end
@@ -909,15 +896,12 @@ local function FindBestPullLocation(invokerToken, casterToken, abilityClone, sym
                     -- Damage decides first (PredictForcedMoveDamage). Among equal
                     -- damage, prefer using as much of the pull as the board
                     -- permits, then an end position threatened by the puller's
-                    -- allies. Avoid colliding with those allies.
-                    local damage = PredictForcedMoveDamage(invokerToken, casterToken, abilityClone,
-                        testLoc, movementInfo, range, forcedMovement)
+                    -- allies.
                     local score = dist*10
                         + collideWithEnemies*pullCollideEnemyValue
                         + cond(collideWithObject, pullCollideObjectValue, 0)
                         + fallDistance*2
                         + adjacentAllies
-                        - collideWithAllies*pullCollideAllyPenalty
                         - invokerToken:Distance(path.destination)*0.01
                     local altitude = cond(verticalForcedMovementTypes[forcedMovement], testLoc.altitude, nil)
                     if BetterForcedMoveCandidate(damage, altitude, score, best, true) then
@@ -930,12 +914,12 @@ local function FindBestPullLocation(invokerToken, casterToken, abilityClone, sym
 
     casterToken:ClearMovementArrow()
     if best ~= nil then
-        return best.loc, best.damage, false
+        return best.loc, best.damage, hitFriend
     end
     if bestStandingLoc ~= nil then
-        return bestStandingLoc, nil, false
+        return bestStandingLoc, nil, hitFriend
     end
-    return nil, nil, declinedSelfCollision
+    return nil, nil, hitFriend
 end
 
 --Zone directive "Force Into": when an enemy can be moved so it ends inside a
@@ -967,7 +951,13 @@ local function FindForceIntoLocation(invokerToken, casterToken, abilityClone, sy
                 local movementInfo = casterToken:MarkMovementArrow(testLoc,
                     ForcedMovementArrowOptions(forcedMovement, range))
                 local destination = movementInfo ~= nil and movementInfo.path.destination or nil
-                if destination ~= nil and destination:DistanceInTiles(origin) > 0
+                local hurtsFriend = false
+                if destination ~= nil then
+                    local _, _, hurts = PredictForcedMoveDamage(invokerToken, casterToken, abilityClone,
+                        testLoc, movementInfo, range, forcedMovement)
+                    hurtsFriend = hurts
+                end
+                if destination ~= nil and not hurtsFriend and destination:DistanceInTiles(origin) > 0
                     and MonsterAI.InDirectiveZone("forceInto", casterToken, destination, invokerToken) then
                     local depth = 0
                     for ny = -1,1 do
@@ -977,13 +967,7 @@ local function FindForceIntoLocation(invokerToken, casterToken, abilityClone, sy
                             end
                         end
                     end
-                    local collideWithAllies = 0
-                    for _,collideToken in ipairs(movementInfo.collideWith or {}) do
-                        if not collideToken.isObject and collideToken:IsFriend(invokerToken) then
-                            collideWithAllies = collideWithAllies + 1
-                        end
-                    end
-                    local score = depth - collideWithAllies*4
+                    local score = depth
                     if bestScore == nil or score > bestScore then
                         bestScore = score
                         bestLoc = testLoc
@@ -995,6 +979,36 @@ local function FindForceIntoLocation(invokerToken, casterToken, abilityClone, sy
 
     casterToken:ClearMovementArrow()
     return bestLoc
+end
+
+--The squares exactly `radius` squares from center (a square ring), clockwise
+--from its north-west corner.
+--- @param center Loc
+--- @param radius number
+--- @return Loc[]
+local function SquareRing(center, radius)
+    local result = {}
+    local loc = center
+    for _ = 1,radius do
+        loc = loc.north.west
+    end
+    for _ = 1,radius*2 do
+        result[#result+1] = loc
+        loc = loc.east
+    end
+    for _ = 1,radius*2 do
+        result[#result+1] = loc
+        loc = loc.south
+    end
+    for _ = 1,radius*2 do
+        result[#result+1] = loc
+        loc = loc.west
+    end
+    for _ = 1,radius*2 do
+        result[#result+1] = loc
+        loc = loc.north
+    end
+    return result
 end
 
 --Answer a forced-move prompt with loc, showing the AI's arrow for a moment first.
@@ -1103,6 +1117,7 @@ MonsterAI:RegisterPrompt{
         local movementSymbols = CopyForcedMovementSymbols(symbols, invokerToken, range)
         local forcedMovement = movementSymbols.forcedmovement or abilityClone:try_get("forcedMovement", "slide")
         local isVertical = verticalForcedMovementTypes[forcedMovement] == true
+        local isSlide = forcedMovement == "slide" or forcedMovement == "vertical_slide"
         local altitudeCalculator = nil
         if isVertical then
             altitudeCalculator = abilityClone:TargetLocMaxElevationChangeFunction(casterToken, movementSymbols)
@@ -1154,7 +1169,7 @@ MonsterAI:RegisterPrompt{
         end
 
         if forcedMovement == "pull" or forcedMovement == "vertical_pull" then
-            local bestLoc, bestDamage, declinedSelfCollision = FindBestPullLocation(invokerToken, casterToken, abilityClone,
+            local bestLoc, bestDamage, hitFriend = FindBestPullLocation(invokerToken, casterToken, abilityClone,
                 movementSymbols, range, forcedMovement, preferAltitude)
             if bestLoc ~= nil then
                 ai:LogDecision("FORCED MOVE", {
@@ -1165,14 +1180,13 @@ MonsterAI:RegisterPrompt{
                 })
                 return AnswerForcedMoveLoc(casterToken, bestLoc, forcedMovement, range, abilityClone)
             end
-            --Every pull left would slam the target into the puller, and that
-            --trade is not worth it: leave the target where it is rather than
-            --ask a Director.
-            if declinedSelfCollision then
+            --Every pull left would hit or hurt the puller's side (the puller
+            --included): leave the target where it is rather than ask a Director.
+            if hitFriend then
                 ai:LogDecision("PULL DECLINED", {
                     ability = abilityClone.name,
                     targets = ai.TargetsLogName({{token = casterToken}}),
-                    reason = "only a pull into the puller remained, and the collision is not worth taking",
+                    reason = "every pull left would hit or hurt the puller's side",
                 })
                 return {targets = {}}
             end
@@ -1191,85 +1205,73 @@ MonsterAI:RegisterPrompt{
         --local customLocs = abilityClone:CustomTargetShape(casterToken, range, symbols, {})
 
 
-        local loc = casterToken.loc
-        for i=1,range do
-            loc = loc.north.west
-        end
-
-        local possibleLocs = {}
-        if isVertical and filterTargetPredicate(casterToken.loc) then
-            possibleLocs[#possibleLocs+1] = casterToken.loc
-        end
-        for i=1,range*2 do
-            if filterTargetPredicate(loc) then
-                possibleLocs[#possibleLocs+1] = loc
-            end
-            loc = loc.east
-        end
-
-        for i=1,range*2 do
-            if filterTargetPredicate(loc) then
-                possibleLocs[#possibleLocs+1] = loc
-            end
-            loc = loc.south
-        end
-
-        for i=1,range*2 do
-            if filterTargetPredicate(loc) then
-                possibleLocs[#possibleLocs+1] = loc
-            end
-            loc = loc.west
-        end
-
-        for i=1,range*2 do
-            if filterTargetPredicate(loc) then
-                possibleLocs[#possibleLocs+1] = loc
-            end
-            loc = loc.north
-        end
-
         local best = nil
-        for _,testLoc in ipairs(possibleLocs) do
+        local hitFriend = false
+        local function Consider(testLoc, shortened)
             testLoc = preferAltitude(testLoc)
             local movementInfo = casterToken:MarkMovementArrow(ArrowLoc(casterToken, forcedMovement, testLoc),
                 ForcedMovementArrowOptions(forcedMovement, range, casterToken, abilityClone))
-            if movementInfo ~= nil then
-                local path = movementInfo.path
-                local dist = path.destination:DistanceInTiles(path.origin)
+            if movementInfo == nil then
+                return
+            end
+            local damage, _, hurtsFriend = PredictForcedMoveDamage(invokerToken, casterToken, abilityClone,
+                testLoc, movementInfo, range, forcedMovement)
+            if hurtsFriend then
+                hitFriend = true
+                return
+            end
+            local path = movementInfo.path
+            local dist = path.destination:DistanceInTiles(path.origin)
 
-                local collideWith = movementInfo.collideWith
+            local collideWith = movementInfo.collideWith
 
-                local fallDistance = path.destination.altitude - game.currentFloor:GetAltitudeAtLoc(path.destination)
-                if fallDistance <= 1 then
-                    --only consider a decent size fall.
-                    fallDistance = 0
+            local fallDistance = path.destination.altitude - game.currentFloor:GetAltitudeAtLoc(path.destination)
+            if fallDistance <= 1 then
+                --only consider a decent size fall.
+                fallDistance = 0
+            end
+
+            local collideWithEnemies = 0
+            local collideWithObjects = collideWith ~= nil and #collideWith == 0
+            for _,collideToken in ipairs(collideWith or {}) do
+                if collideToken.isObject then
+                    collideWithObjects = true
+                else
+                    collideWithEnemies = collideWithEnemies + 1
                 end
+            end
 
-                local collideWithAllies = 0
-                local collideWithEnemies = 0
-                local collideWithObjects = collideWith ~= nil and #collideWith == 0
-                for _,collideToken in ipairs(collideWith or {}) do
-                    if collideToken.isObject then
-                        collideWithObjects = true
-                    elseif collideToken:IsFriend(invokerToken) then
-                        collideWithAllies = collideWithAllies + 1
-                    else
-                        collideWithEnemies = collideWithEnemies + 1
+            --Damage decides first; this positioning score only breaks ties.
+            --lower score is better.
+            local score = dist - 2*collideWithEnemies - 2*fallDistance
+            if collideWithObjects then
+                score = score - 4
+            end
+
+            local altitude = cond(isVertical, testLoc.altitude, nil)
+            if BetterForcedMoveCandidate(damage, altitude, score, best, false, shortened) then
+                best = {damage = damage, shortened = shortened, altitude = altitude, score = score, loc = testLoc}
+            end
+        end
+
+        if isVertical and filterTargetPredicate(casterToken.loc) then
+            Consider(casterToken.loc, false)
+        end
+        for _,testLoc in ipairs(SquareRing(casterToken.loc, range)) do
+            if filterTargetPredicate(testLoc) then
+                Consider(testLoc, false)
+            end
+        end
+        --When some full-length move would hit the invoker's side, a shorter push
+        --may stop before it (the rules allow moving a target fewer squares).
+        --Slides are never shortened: one that stops short asks the slid
+        --creature whether to "Continue sliding".
+        if hitFriend and not isSlide then
+            for radius = range - 1,1,-1 do
+                for _,testLoc in ipairs(SquareRing(casterToken.loc, radius)) do
+                    if filterTargetPredicate(testLoc) then
+                        Consider(testLoc, true)
                     end
-                end
-
-                --Damage decides first; this positioning score only breaks ties.
-                --lower score is better.
-                local damage = PredictForcedMoveDamage(invokerToken, casterToken, abilityClone,
-                    testLoc, movementInfo, range, forcedMovement)
-                local score = dist + 2*collideWithAllies - 2*collideWithEnemies - 2*fallDistance
-                if collideWithObjects then
-                    score = score - 4
-                end
-
-                local altitude = cond(isVertical, testLoc.altitude, nil)
-                if BetterForcedMoveCandidate(damage, altitude, score, best, false) then
-                    best = {damage = damage, altitude = altitude, score = score, loc = testLoc}
                 end
             end
         end
@@ -1283,6 +1285,12 @@ MonsterAI:RegisterPrompt{
                 damage = best.damage,
             })
             return AnswerForcedMoveLoc(casterToken, best.loc, forcedMovement, range, abilityClone)
+        end
+        --Every move left would hit or hurt the invoker's side: turn the move
+        --down rather than ask a Director. Declined, not answered with no square:
+        --a slide given no square still asks the slid creature to "Continue sliding".
+        if hitFriend then
+            return {decline = true, reason = "every move left would hit or hurt the invoker's side"}
         end
     end,
 }

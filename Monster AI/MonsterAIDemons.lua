@@ -868,8 +868,9 @@ end
 --A slide that stops short of its full distance asks the slid creature (not
 --the demon) whether to "Continue sliding", a prompt no AI can answer; so a
 --slide only stops short when it collides, and the furthest one is used when
---nothing else is possible.
-local function BestForcedMoveDestination(casterToken, abilityClone, symbols, range, forcedMovement, scorefn)
+--nothing else is possible. A move that slams the creature into the invoker or
+--one of its allies is never used (MonsterAI.ForcedMoveHitsFriend).
+local function BestForcedMoveDestination(invokerToken, casterToken, abilityClone, symbols, range, forcedMovement, scorefn)
     local predicate = abilityClone:TargetLocPassesFilterPredicate(casterToken, symbols)
         or function(_) return true end
     local shape = dmhub.CalculateShape{
@@ -889,7 +890,7 @@ local function BestForcedMoveDestination(casterToken, abilityClone, symbols, ran
                 ignorecreatures = false,
                 forcedMovementDistance = range,
             })
-            if info ~= nil and info.path ~= nil then
+            if info ~= nil and info.path ~= nil and not MonsterAI.ForcedMoveHitsFriend(invokerToken, info) then
                 local path = info.path
                 local dist = path.destination:DistanceInTiles(path.origin)
                 if dist > 0 then
@@ -910,13 +911,12 @@ local function BestForcedMoveDestination(casterToken, abilityClone, symbols, ran
 end
 
 --What a collision or fall at the end of a forced move is worth to the demons.
-local function CollisionValue(invoker, info, path)
+--Collisions with their own side never get here (BestForcedMoveDestination).
+local function CollisionValue(info, path)
     local value = 0
     for _,other in ipairs(info.collideWith or {}) do
         if other.isObject then
             value = value + 2
-        elseif other:IsFriend(invoker) then
-            value = value - 4
         else
             value = value + 1.5
         end
@@ -947,11 +947,11 @@ local function TorlasForcedMovePrompt(ai, invokerToken, casterToken, abilityClon
     end
     local range = abilityClone:GetRange(casterToken.properties)
     local flesh = AllFleshSquares()
-    local best = BestForcedMoveDestination(casterToken, abilityClone, symbols, range, nil, function(path, info, destination, dist)
+    local best = BestForcedMoveDestination(invokerToken, casterToken, abilityClone, symbols, range, nil, function(path, info, destination, dist)
         local score = StepsInSquares(path, flesh)*1.5
             + cond(flesh[LocKey(destination)] == true, 1, 0)
             + math.min(2, DemonsBeside(invokerToken, destination, invokerToken))
-            + CollisionValue(invokerToken, info, path)
+            + CollisionValue(info, path)
             + dist*0.1
         if invokerToken:Distance(destination) <= 1 then
             score = score - 3
@@ -959,7 +959,9 @@ local function TorlasForcedMovePrompt(ai, invokerToken, casterToken, abilityClon
         return score
     end)
     if best == nil then
-        return {targets = {}}
+        --Declined, not answered with no square: a slide given no square still
+        --asks the slid creature to "Continue sliding".
+        return {decline = true, reason = "no move that spares the demons' side"}
     end
     casterToken:MarkMovementArrow(best.loc, {straightline = true, ignorecreatures = false, forcedMovementDistance = range})
     MonsterAI.Sleep(movementPause)
@@ -2066,19 +2068,24 @@ local function EntrancingSlidePrompt(ai, invokerToken, casterToken, abilityClone
     local harmonyRange = harmony ~= nil and harmony:GetRange(invokerToken.properties) or 0
     local harmonyNext = g_harmonyPending[invokerToken.charid] == true
     local reserved = MoveReservations()
-    local best = BestForcedMoveDestination(casterToken, abilityClone, symbols, range, nil, function(path, info, destination, dist)
+    local best = BestForcedMoveDestination(invokerToken, casterToken, abilityClone, symbols, range, nil, function(path, info, destination, dist)
         if reserved[LocKey(destination)] then
             return -100
         end
         local score = math.min(2, DemonsBeside(invokerToken, destination, nil))
-            + CollisionValue(invokerToken, info, path)
+            + CollisionValue(info, path)
             + dist*0.05
         if harmonyNext and invokerToken:Distance(destination) <= harmonyRange then
             score = score + 3
         end
         return score
     end)
-    if best == nil or best.score <= 0 then
+    if best == nil then
+        --Declined, not answered with no square: a slide given no square still
+        --asks the slid creature to "Continue sliding".
+        return {decline = true, reason = "no slide that spares the demons' side"}
+    end
+    if best.score <= 0 then
         return {targets = {}}
     end
     reserved[LocKey(best.loc)] = true

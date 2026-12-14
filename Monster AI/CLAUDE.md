@@ -696,12 +696,31 @@ the pusher's `BonusPushDamageIntoObjects` on a push, less `Forced Movement Damag
 Reduction`, the no-damage attributes and "No Collision Damage" objects), counts
 the creature hit as well as the mover, 1 each for creatures passed through,
 every rebound bounce, and a fall (`creature:PredictedFallDamage`). So it shoves
-heroes into walls, into each other and off ledges, and avoids slamming them into
-its own allies. Only equal damage falls to the older tie-breaks: altitude for
-`vertical_push`/`vertical_pull`/`vertical_slide` (from the ability's altitude
+heroes into walls, into each other and off ledges. Only equal damage falls to
+the older tie-breaks: a move at its full distance over a shortened one, altitude
+for `vertical_push`/`vertical_pull`/`vertical_slide` (from the ability's altitude
 calculator), then the positioning heuristics. A Force Into zone and a slid
 object aimed as a missile still come first. Each choice logs `FORCED MOVE` with
 its `damage`.
+
+**Forced movement never hits the AI's own side** (David 2026-12-13). Before
+damage is weighed, every picker throws out a landing that slams the moved
+creature into the invoker or one of its allies (at the end of the move or in a
+rebound bounce: `MonsterAI.ForcedMoveHitsFriend`), or that deals any damage to
+one of them, a friendly mover included (`PredictForcedMoveDamage`'s third
+result). It is a ban, not a penalty: an ally immune to collision damage, which
+made such a hit look profitable, is still not hit. When a full-length push
+would hit the invoker's side, the handler also tries shorter pushes (the rules
+let you move a target fewer squares), preferring the longest. Slides are never
+shortened, because a slide that stops short asks the slid creature to "Continue
+sliding". With nothing left, a push or slide is declined (`PROMPT DECLINED`,
+`{decline = true}`, so no "Continue sliding" follows) and a pull answers with no
+movement (`PULL DECLINED`). The same ban applies in
+`MonsterAI.BestForcedMoveDamage`, Force Into, and the demons' own picker
+(`BestForcedMoveDestination` in `MonsterAIDemons.lua`). Thrown objects already
+never hit an ally. Hero AI uses the same code, so AI-played heroes never shove
+an enemy into their party either. Test:
+`../dependencies/lua/bin/lua.exe tests/ai_forced_move_friend_test.lua`.
 
 Planning can ask the same question ahead of time:
 `MonsterAI.BestForcedMoveDamage(invoker, mover, "push"|"pull"|"slide",
@@ -712,25 +731,22 @@ generic **Knockback** move (`PlanKnockback` in `MonsterAIMonsters.lua`) uses it:
 for each reachable square and adjacent target it reads the push distance of
 each power roll tier from the ability ("Push 1/2/3"), adjusts it as the rules do
 (Stability, Big Versus Little, Forced Movement Increase, the pusher's bonus),
-weights each by its chance on 2d10 + Might, and adds
+weights each by its chance on 2d10 + Might (a push that would hit the
+monster's side counts only as far as it can go without that), and adds
 `MonsterAI.knockbackDamageWeight` (0.05) per point of expected damage to the old
 preference score. The total is capped at `MonsterAI.knockbackMaxScore` (0.9),
 under a signature strike, so the main action still goes first and the push
 cannot shove its target out of reach. The plan logs `TARGET PLAN` with
 `expected-push-damage`, and the execute strikes the planned target first.
 
-A pull that moves the target always wins. When none does (an adjacent enemy
-can move no closer), the handler considers pulls that leave the target in
-place for the collision alone (`StandingPullCollisionValue`), only when a
-creature pulls an enemy creature. For an adjacent enemy that means a pull into
-the puller itself: both take the squares left as damage. `SelfCollisionWorthIt`
-takes it only when the puller is not a minion, the target would take damage,
-and the puller survives the hit: then always when the puller takes none or the
-hit drops the target (Temporary Stamina counted), otherwise only while the
-puller stays above half its Stamina. When the only pull left is into the
-puller and it is not worth it, the handler answers with no movement
-(`PULL DECLINED` in the log) instead of asking a Director. A pull by an object
-(a trap) never takes a standing pull. Whoever pulls, when no square in reach
+A pull that moves the target always wins. When none does (the target is
+blocked at once), the handler considers pulls that leave the target in place
+for the collision alone (`StandingPullCollisionValue`): into an enemy creature
+or an object, only when a creature pulls an enemy creature. It never pulls a
+target into the puller itself (until 2026-12-13 it did when the puller could
+afford the hit). When every pull left would hit the puller's side, the handler
+answers with no movement (`PULL DECLINED` in the log) instead of asking a
+Director. A pull by an object (a trap) never takes a standing pull. Whoever pulls, when no square in reach
 moves the target at all, the handler also answers with no movement
 (`PULL DECLINED`, "no square the pull reaches moves the target"): a Director
 could only Skip, and in directorless play the prompt stalled the AI. Gravity

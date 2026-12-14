@@ -2978,6 +2978,11 @@ local OVERVIEW_FOOTER_RULES = {
         selectors = { "abilityInfoLabel", "needsReducer" },
         color = "#E9B86F",
     },
+    --The same gold for "Needs an edge" (a conditional roll discount).
+    {
+        selectors = { "abilityInfoLabel", "needsDiscount" },
+        color = "#E9B86F",
+    },
     {
         selectors = { "overviewActionType", "acted" },
         color = "#8a8a8a",
@@ -5415,6 +5420,14 @@ local function AbilityHeading(args)
                     end
                     element:SetClass("needsReducer", reducerText ~= nil)
 
+                    --Affordable only if the roll earns a conditional discount (the Shadow's Insight
+                    --discount with an edge): the card says what the roll needs, in place of keywords.
+                    local discountText = nil
+                    if costInfo.conditionalDiscount ~= nil then
+                        discountText = RollUtils.ConditionalDiscountNeedText(costInfo.conditionalDiscount)
+                    end
+                    element:SetClass("needsDiscount", discountText ~= nil)
+
                     SetCannotAfford(cannotAfford, not costInfo.canAfford and not m_needsReducer)
 
                     --offTurn is its own class (styled like expended in
@@ -5429,6 +5442,11 @@ local function AbilityHeading(args)
 
                     if reducerText ~= nil then
                         element.text = reducerText
+                        return
+                    end
+
+                    if discountText ~= nil then
+                        element.text = discountText
                         return
                     end
 

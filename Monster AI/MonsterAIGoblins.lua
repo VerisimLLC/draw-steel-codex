@@ -968,7 +968,7 @@ local function FindRecklessPlan(ai, token, ability)
         loc = best.loc,
         mode = mode,
         value = best.value,
-        targets = best.targets,
+        allies = best.targets,
     }
 end
 

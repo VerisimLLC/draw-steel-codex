@@ -3071,7 +3071,7 @@ setting{
 setting{
     id = "strict:rolls",
     description = "Strictly Enforce Rolls",
-    help = "When enabled, a roll's result stands: players (and a GM viewing as a player) cannot re-roll, edit the dice expression, click a tier row to override the outcome, or change which modifiers and edges/banes were applied -- and only the modifiers that actually apply are listed. Backing out of an ability with the card's close button is also refused once its cost has been paid. The Director is never restricted.",
+    help = "When enabled, a roll's result stands: players (and a GM viewing as a player) cannot re-roll, edit the dice expression, click a tier row to override the outcome, or change which modifiers and edges/banes were applied -- and only the modifiers that actually apply are listed. Once a roll's dice are thrown, the card's close button and ESC no longer cancel it, and an ability can't be backed out of once its cost has been paid. A roll held because its cost needs an edge can still be cancelled, but its dice are kept for the caster's next power roll that turn. The Director is never restricted.",
     storage = "game",
     editor = "check",
     default = false,

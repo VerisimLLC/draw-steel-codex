@@ -3201,6 +3201,8 @@ function GameHud.CreateEmbeddedRollDialog()
                         m_info.augmentations[index] = not m_info.augmentations[index]
                         DuplicateTriggerToMultiTargets(m_info)
                         RecalculateMultiTargets()
+                        --push the pick to the trigger record: the roll waits on it.
+                        resultPanel:FireEventTree("dispatchTriggerUpdates")
                     end
                 end,
                 rightClick = function(element)
@@ -3226,6 +3228,8 @@ function GameHud.CreateEmbeddedRollDialog()
                                     m_info.augmentations[index] = not m_info.augmentations[index]
                                     DuplicateTriggerToMultiTargets(m_info)
                                     RecalculateMultiTargets()
+                                    --push the pick to the trigger record: the roll waits on it.
+                                    resultPanel:FireEventTree("dispatchTriggerUpdates")
                                 end,
                             }
                         }
@@ -3433,6 +3437,8 @@ function GameHud.CreateEmbeddedRollDialog()
                     m_info.augmentations = {}
                     DuplicateTriggerToMultiTargets(m_info)
                     RecalculateMultiTargets()
+                    --push the pick to the trigger record: the roll waits on it.
+                    resultPanel:FireEventTree("dispatchTriggerUpdates")
                 else
                     local text = "Pinging trigger controller."
                     local token = info.charid and dmhub.GetTokenById(info.charid)
@@ -3486,6 +3492,8 @@ function GameHud.CreateEmbeddedRollDialog()
                                 m_info.augmentations = {}
                                 DuplicateTriggerToMultiTargets(m_info)
                                 RecalculateMultiTargets()
+                                --push the pick to the trigger record: the roll waits on it.
+                                resultPanel:FireEventTree("dispatchTriggerUpdates")
                             end,
                         }
                     }

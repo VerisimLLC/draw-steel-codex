@@ -131,6 +131,34 @@ local function TriggeredActionsLeft(modifier, creature)
     return total - creature:GetResourceUsage(g_triggerResourceId, "round")
 end
 
+--- Tooltip for a trigger card's Bleeding icon: nil unless the creature is bleeding
+--- (and doesn't ignore it). Callers decide whether the trigger itself would bleed.
+--- @param creature Creature the creature that would use the trigger
+--- @return string|nil text the tooltip, or nil when the creature would not bleed
+function ActiveTrigger.BleedingWarningText(creature)
+    if creature == nil or not creature:HasNamedCondition("Bleeding") then
+        return nil
+    end
+
+    local ignores = CustomAttribute.attributeInfoByLookupSymbol["ignoresbleeding"]
+    if ignores ~= nil and (tonumber(creature:GetCustomAttribute(ignores)) or 0) > 0 then
+        return nil
+    end
+
+    local level = tonumber(creature:CharacterLevel()) or 0
+    return string.format("Bleeding: Using this trigger will incur 1d6 + %d bleeding damage", level)
+end
+
+--- The Bleeding condition's icon, for trigger cards' Bleeding badge.
+--- @return string|nil iconid
+function ActiveTrigger.BleedingIconId()
+    local bleeding = CharacterCondition.conditionsByName["bleeding"]
+    if bleeding == nil then
+        return nil
+    end
+    return bleeding.iconid
+end
+
 --Apply the controlling creature's Modify Abilities modifiers to the trigger's
 --effective range. Only the "range" attribute flows through (other Modify
 --Abilities aspects don't apply to triggers, by design).

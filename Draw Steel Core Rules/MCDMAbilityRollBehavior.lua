@@ -3201,11 +3201,14 @@ ActivatedAbilityPowerRollBehavior.s_modificationTypes = {
 {text = "Bane becomes Edge", id = "bane_edge", mod = "1 edge", value = 2, remove_bane = true, final_result = true, lateness = 200},
 --Replaces one source's bane (Soft Underbelly: the prone bane becomes a double edge), so it
 --goes after the other edges and banes are on the roll, and before Remove and Ignore.
-{text = "Bane becomes Double Edge", id = "bane_double_edge", mod = "2 edges", value = 4, remove_bane = true, lateness = 50},
-{text = "Remove Edge", id = "remove_edge", mod = "", value = -1, remove_edge = true, lateness = 100},
-{text = "Remove Bane", id = "remove_bane", mod = "", value = 1, remove_bane = true, lateness = 100},
-{text = "Ignore Edges", id = "ignore_edges", mod = "", value = -2, ignore_edges = true, lateness = 100},
-{text = "Ignore Banes", id = "ignore_banes", mod = "", value = 2, ignore_banes = true, lateness = 100},
+--take is how the entry takes edges (or banes) off the roll: "ignore" takes them all, "remove"
+--takes one (a double bane becomes a bane), "convert" takes one source's for the entry's mod to
+--replace. Its remove_ or ignore_ flag says which side; without take or a flag, none come off.
+{text = "Bane becomes Double Edge", id = "bane_double_edge", mod = "2 edges", value = 4, remove_bane = true, take = "convert", lateness = 50},
+{text = "Remove Edge", id = "remove_edge", mod = "", value = -1, remove_edge = true, take = "remove", lateness = 100},
+{text = "Remove Bane", id = "remove_bane", mod = "", value = 1, remove_bane = true, take = "remove", lateness = 100},
+{text = "Ignore Edges", id = "ignore_edges", mod = "", value = -2, ignore_edges = true, take = "ignore", lateness = 100},
+{text = "Ignore Banes", id = "ignore_banes", mod = "", value = 2, ignore_banes = true, take = "ignore", lateness = 100},
 {text = "Tier 3", id = "tier3", mod = "autosuccess", value = 0},
 --Forces tier 2: with both flags DiceResultToTier can only land on 2, crits
 --included. An autosuccess/autofailure on the same roll still wins.

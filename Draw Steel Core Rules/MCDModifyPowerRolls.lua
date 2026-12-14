@@ -1063,24 +1063,21 @@ CharacterModifier.TypeInfo.power = {
         if modType == nil then
             return roll
         end
-        if modType.final_result then
-            local word = "bane"
-            if modType.remove_edge then
-                word = "edge"
-            end
+        --Which side the entry works on, from its flags. An entry with no flag takes no edges or
+        --banes off, rather than guessing a side.
+        local word = nil
+        if modType.remove_edge or modType.ignore_edges then
+            word = "edge"
+        elseif modType.remove_bane or modType.ignore_banes then
+            word = "bane"
+        end
+        if modType.final_result and word ~= nil then
             --With no edge (or bane) in the final result, the roll stays as it was.
             return TurnFinalResult(roll, word, modType.mod) or roll
         end
-        local how = "convert"
-        if modType.ignore_edges or modType.ignore_banes then
-            how = "ignore"
-        elseif modtype == "remove_edge" or modtype == "remove_bane" then
-            how = "remove"
-        end
-        if modType.remove_edge or modType.ignore_edges then
-            roll = TakeEdgesOrBanes(roll, "edge", how)
-        elseif modType.remove_bane or modType.ignore_banes then
-            roll = TakeEdgesOrBanes(roll, "bane", how)
+        --Only an entry that sets take takes edges or banes off here, so a new entry can't by accident.
+        if modType.take ~= nil and word ~= nil then
+            roll = TakeEdgesOrBanes(roll, word, modType.take)
         end
 
         return roll .. " " .. modType.mod

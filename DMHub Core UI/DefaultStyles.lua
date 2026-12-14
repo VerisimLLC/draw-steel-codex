@@ -584,6 +584,10 @@ ThemeEngine.RegisterTheme{
             fontWeight = "light",
         },
         {
+            selectors = {"label", "button", "hover", "~disabled"},
+            soundEvent = "Mouse.Hover",
+        },
+        {
             selectors = {"label", "button", "press"},
             transitionTime = 0.1,
             brightness = 0.7,
@@ -835,6 +839,14 @@ ThemeEngine.RegisterTheme{
             --parchment text color as a large fill read as aged paper
             --over warm map art (Venla 2026-08-19; see menuItem hover).
             bgcolor = "@accentHover",
+        },
+        {
+            selectors = {"dropdown", "hover", "~disabled"},
+            soundEvent = "Mouse.Hover",
+        },
+        {
+            selectors = {"dropdown", "press", "~disabled"},
+            soundEvent = "Mouse.Click",
         },
         -- The search field inside an open dropdown popup. It is a
         -- {searchInput}, so it picks up the base {input} rule's border = 2 --
@@ -1173,6 +1185,11 @@ ThemeEngine.RegisterTheme{
             selectors = {"checkbox", "hover", "~disabled"},
             borderWidth = 1,
             borderColor = "@fg",
+            soundEvent = "Mouse.Hover",
+        },
+        {
+            selectors = {"checkbox", "press", "~disabled"},
+            soundEvent = "Mouse.Click",
         },
         {
             selectors = {"checkBackground"},

@@ -282,6 +282,15 @@ Styles = {
 			selectors = {"dropdown", "hover", "~search"},
 			bgcolor = textColor,
 		},
+		--same hover/press sounds as buttons (the button rules are below).
+		gui.Style{
+			selectors = {"dropdown", "hover", "~disabled"},
+			soundEvent = "Mouse.Hover",
+		},
+		gui.Style{
+			selectors = {"dropdown", "press", "~disabled"},
+			soundEvent = "Mouse.Click",
+		},
 		gui.Style{
 			selectors = {"label", "dropdownLabel"},
 			fontSize = 18,
@@ -818,6 +827,12 @@ Styles = {
 			bgcolor = '#ffffff44',
 			borderWidth = 1,
 			borderColor = 'white',
+			soundEvent = "Mouse.Hover",
+		},
+
+		gui.Style{
+			classes = {'checkbox', 'press', '~disabled'},
+			soundEvent = "Mouse.Click",
 		},
 
 		gui.Style{

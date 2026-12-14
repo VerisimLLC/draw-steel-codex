@@ -169,3 +169,12 @@ text("midmove.direct_ally.unnamed_target", [[the moving enemy]])
 
 --An ally's button when they can't reach the enemy from where they stand. {name} is the ally.
 text("midmove.direct_ally.out_of_reach", [[{name} (out of reach)]])
+
+----------------------------------------------------------------------------
+-- THE VICTORY SCREEN
+-- (Draw Steel UI/DSVictoryScreen.lua)
+----------------------------------------------------------------------------
+
+--A player's victory or defeat screen, where the Director's Proceed button would be: the
+--screen closes when the Director presses Proceed. {username} is the Director's display name.
+text("victory.waiting_for_director", [[Waiting for {username} to Proceed...]])

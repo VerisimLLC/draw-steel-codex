@@ -242,7 +242,8 @@ local function CreateHeroRosterPanel()
             local seenOther = false
             local height = 0
             for _, entry in ipairs(heroes) do
-                local card = CreateHeroCard(entry)
+                --the cards stack with no room above them, so speech shows to their left.
+                local card = CreateHeroCard(entry, { speechOnLeft = true })
                 if entry.mine then
                     card.selfStyle.vmargin = 2
                     height = height + CARD_HEIGHT + 4

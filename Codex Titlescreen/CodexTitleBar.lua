@@ -934,7 +934,8 @@ local function TitlebarItemSuppressed(name)
 end
 
 --The standalone (non-Steam) build signs in through Steam in the browser and
---remembers that sign-in; these rows drop it. Empty in a Steam build.
+--remembers that sign-in; these rows drop it. Empty in a Steam build. Shown on
+--the titlescreen's app menu only, never in a game.
 local function StandaloneAccountMenuItems()
     if dmhub.isStandalone ~= true then
         return {}
@@ -5153,7 +5154,35 @@ local function CreateAudioIndicator()
     --mute. Used for glyph/toggle display state; which layer the TOGGLE writes is
     --role-branched at the press site.
     local function IsClientMuted()
+        --audio.muted is unsafe before the game's audio mods load (see ComputeState).
+        if rawget(_G, "g_drawSteelAudioBar") == nil then
+            return IsLocalMuted()
+        end
         return audio.muted or IsLocalMuted()
+    end
+
+    --Personal master volume slider for when the game's audio module is not
+    --loaded (the titlescreen). Same "volume" setting as Settings > Audio.
+    local function MakeFallbackMasterFader()
+        return gui.Slider{
+            style = {
+                width = 170,
+                height = 16,
+                valign = "center",
+            },
+            sliderWidth = 150,
+            labelWidth = 30,
+            labelFormat = "percent",
+            minValue = 0,
+            maxValue = 1,
+            value = (dmhub.GetSettingValue("volume") or 100) / 100,
+            preview = function(element)
+                dmhub.SetSettingValue("volume", element.value * 100)
+            end,
+            confirm = function(element)
+                dmhub.SetSettingValue("volume", element.value * 100)
+            end,
+        }
     end
 
     --The mixer popover (redesign 2026-10-23): a now-playing card, "Your mix"
@@ -5162,17 +5191,22 @@ local function CreateAudioIndicator()
     --mute), and a footer with Stop all audio / Audio Studio. Sliders keep
     --the app's diamond handle, quieted to the muted tokens.
     local function BuildPopover()
+        --nil if the game's audio module is not loaded (e.g. mid-reload).
         local bar = rawget(_G, "g_drawSteelAudioBar")
-        if bar == nil then
-            return nil
-        end
 
-        local canControl = bar.CanControlAudio ~= nil and bar.CanControlAudio()
+        --Outside a real game (the titlescreen runs in the lobby game, where you
+        --count as Director) there is no table, so only "Your mix" is shown.
+        local tableAudio = bar ~= nil and dmhub.inGame and not dmhub.isLobbyGame
+
+        local canControl = tableAudio and bar.CanControlAudio ~= nil and bar.CanControlAudio()
 
         -- Now-playing line is a snapshot at open time -- this is a transient
         -- popover (same accepted pattern as the Studio's bindings popover),
         -- not a live-refreshing panel.
-        local nowPlayingName = bar.PrimaryPlayingName()
+        local nowPlayingName = nil
+        if tableAudio then
+            nowPlayingName = bar.PrimaryPlayingName()
+        end
 
         --A small round icon button (mute toggles, stop).
         local function IconButton(args)
@@ -5236,7 +5270,7 @@ local function CreateAudioIndicator()
             mutedCauseLabel,
         }
         local function RefreshMutedCause()
-            if audio.muted then
+            if bar ~= nil and audio.muted then
                 mutedCauseLabel.text = "The table is muted for everyone"
                 mutedCause:SetClass("collapsed", false)
             elseif IsLocalMuted() then
@@ -5328,91 +5362,102 @@ local function CreateAudioIndicator()
         end
 
         --Now playing: an icon tile, the track, and (Director/DJ) a stop button.
-        local nowPlayingCard = gui.Panel{
-            classes = {"apCard"},
-            flow = "horizontal",
-            width = "100%-16",
-            height = 56,
-            halign = "center",
-            hpad = 10,
-            borderBox = true,
-            gui.Panel{
-                classes = {"apTile"},
-                width = 36,
-                height = 36,
-                valign = "center",
-                rmargin = 10,
+        local nowPlayingCard = nil
+        if tableAudio then
+            nowPlayingCard = gui.Panel{
+                classes = {"apCard"},
+                flow = "horizontal",
+                width = "100%-16",
+                height = 56,
+                halign = "center",
+                hpad = 10,
+                borderBox = true,
                 gui.Panel{
-                    width = 18,
-                    height = 18,
-                    halign = "center",
+                    classes = {"apTile"},
+                    width = 36,
+                    height = 36,
                     valign = "center",
-                    classes = {"apTileIcon", cond(nowPlayingName ~= nil, "playing", nil)},
-                    bgimage = "phosphor/music-notes.png",
+                    rmargin = 10,
+                    gui.Panel{
+                        width = 18,
+                        height = 18,
+                        halign = "center",
+                        valign = "center",
+                        classes = {"apTileIcon", cond(nowPlayingName ~= nil, "playing", nil)},
+                        bgimage = "phosphor/music-notes.png",
+                    },
                 },
-            },
-            gui.Panel{
-                flow = "vertical",
-                width = cond(canControl, "100%-78", "100%-46"),
-                height = "auto",
-                valign = "center",
-                gui.Label{
-                    classes = {"sizeS", cond(nowPlayingName == nil, "fgMuted", nil)},
-                    width = "100%",
+                gui.Panel{
+                    flow = "vertical",
+                    width = cond(canControl, "100%-78", "100%-46"),
                     height = "auto",
-                    textWrap = false,
-                    textOverflow = "ellipsis",
-                    text = nowPlayingName or "Nothing playing",
+                    valign = "center",
+                    gui.Label{
+                        classes = {"sizeS", cond(nowPlayingName == nil, "fgMuted", nil)},
+                        width = "100%",
+                        height = "auto",
+                        textWrap = false,
+                        textOverflow = "ellipsis",
+                        text = nowPlayingName or "Nothing playing",
+                    },
+                    gui.Label{
+                        classes = {"sizeXxs", "fgMuted"},
+                        width = "100%",
+                        height = "auto",
+                        textWrap = false,
+                        textOverflow = "ellipsis",
+                        text = cond(nowPlayingName == nil,
+                            cond(canControl, "Pick something in the Audio Studio", "The Director picks the music"),
+                            "Playing for the table"),
+                    },
                 },
-                gui.Label{
-                    classes = {"sizeXxs", "fgMuted"},
-                    width = "100%",
-                    height = "auto",
-                    textWrap = false,
-                    textOverflow = "ellipsis",
-                    text = cond(nowPlayingName == nil,
-                        cond(canControl, "Pick something in the Audio Studio", "The Director picks the music"),
-                        "Playing for the table"),
-                },
-            },
-            stopButton,
-        }
+                stopButton,
+            }
+        end
 
         --Personal tier (DJ delegation decision 4): EVERY role, including the
         --Director, gets the personal master + personal mute here - reflex
         --control keeps reflex semantics for every human.
-        local muteToggle = IconButton{
-            icon = "phosphor/speaker-high-fill.png",
-            press = function(element)
-                dmhub.SetSettingValue("localmuted", not IsLocalMuted())
-                -- The bar glyph self-heals on its 0.5s think, but this copy
-                -- lives in a snapshot popover -- swap it now or it reads
-                -- stale until the popover is reopened.
-                SetMuteGlyph(element, IsClientMuted())
-                RefreshMutedCause()
-            end,
-            linger = function(element)
-                gui.Tooltip("Mute (only you)")(element)
-            end,
-        }
-        SetMuteGlyph(muteToggle, IsClientMuted())
+        --The personal mute setting is registered by the game's audio mod, so
+        --it may not exist on the titlescreen; the toggle is left out then.
+        local muteToggle = nil
+        if dmhub.HasSetting("localmuted") then
+            muteToggle = IconButton{
+                icon = "phosphor/speaker-high-fill.png",
+                press = function(element)
+                    dmhub.SetSettingValue("localmuted", not IsLocalMuted())
+                    -- The bar glyph self-heals on its 0.5s think, but this copy
+                    -- lives in a snapshot popover -- swap it now or it reads
+                    -- stale until the popover is reopened.
+                    SetMuteGlyph(element, IsClientMuted())
+                    RefreshMutedCause()
+                end,
+                linger = function(element)
+                    gui.Tooltip("Mute (only you)")(element)
+                end,
+            }
+            SetMuteGlyph(muteToggle, IsClientMuted())
+        end
 
         --Personal per-user master for every role - the same "volume" setting
         --as Settings->Audio's Master Volume. (The game-wide master lives in
         --the dock/Studio/Settings; it is not in this popover.)
         local masterSlider
-        if bar.MakePersonalFader == nil then
+        if bar == nil then
+            masterSlider = MakeFallbackMasterFader()
+        elseif bar.MakePersonalFader == nil then
             --Fallback for a stale export during partial reloads.
             masterSlider = bar.MakeMasterFader()
         else
             masterSlider = bar.MakePersonalFader("volume")
         end
 
-        local children = {
-            nowPlayingCard,
-            SectionHeader("Your mix", "only you hear this"),
-            MixRow("Master", masterSlider, muteToggle),
-        }
+        local children = {}
+        if tableAudio then
+            children[#children+1] = nowPlayingCard
+        end
+        children[#children+1] = SectionHeader("Your mix", "only you hear this")
+        children[#children+1] = MixRow("Master", masterSlider, muteToggle)
 
         --Broadcast tier: Director or DJ only (DJ delegation decision 4).
         if canControl then
@@ -8610,9 +8655,7 @@ local function CreateTopBar()
                 --inserted AFTER the store rows are prepended so Fullscreen
                 --lands at the very top, matching the main-menu Codex menu.
                 table.insert(items, 1, FullscreenMenuItem())
-                for _,accountItem in ipairs(StandaloneAccountMenuItems()) do
-                    items[#items+1] = accountItem
-                end
+                --No Log Out / Sign In as Someone Else here: those are titlescreen-only.
                 return items
             end,
         },
@@ -9173,15 +9216,6 @@ local function CreateTopBar()
         -- Control Zoo decision 2026-08-20.)
         {
             selectors = {"searchInput", "~ingame", "~searchoverride"},
-            hidden = 1,
-        },
-
-        -- Audio indicator glyph (H-BAR): same in-game-only visibility as the
-        -- search box, driven by the same "ingame" class SetClassTree'd onto
-        -- an ancestor (menuBar's think, below). No searchoverride exemption
-        -- -- the glyph has no main-menu equivalent to preserve.
-        {
-            selectors = {"audioIndicator", "~ingame"},
             hidden = 1,
         },
 

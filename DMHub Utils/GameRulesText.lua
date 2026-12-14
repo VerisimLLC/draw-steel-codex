@@ -177,3 +177,12 @@ text("midmove.direct_ally.out_of_reach", [[{name} (out of reach)]])
 
 --Caption above the options the roller may choose to take (Barbed Tail, a paid spend).
 text("rolldialog.badges.your_choice", [[Your choice]])
+
+----------------------------------------------------------------------------
+-- THE VICTORY SCREEN
+-- (Draw Steel UI/DSVictoryScreen.lua)
+----------------------------------------------------------------------------
+
+--A player's victory or defeat screen, where the Director's Proceed button would be: the
+--screen closes when the Director presses Proceed. {username} is the Director's display name.
+text("victory.waiting_for_director", [[Waiting for {username} to Proceed...]])

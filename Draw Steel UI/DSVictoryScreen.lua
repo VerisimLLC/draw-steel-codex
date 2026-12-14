@@ -114,6 +114,22 @@ local function CanLocalUserProceed()
     return false
 end
 
+-- Display name of a Director in this game who is still logged in, or nil.
+-- Names the person the players' victory screen is waiting on.
+--- @return string|nil
+local function DirectorDisplayName()
+    for _,userid in ipairs(dmhub.users or {}) do
+        local info = dmhub.GetSessionInfo(userid)
+        if info ~= nil and info.dm and not info.loggedOut then
+            local name = dmhub.GetDisplayName(userid)
+            if type(name) == "string" and name ~= "" then
+                return name
+            end
+        end
+    end
+    return nil
+end
+
 -- Seconds between each hero fading in.
 local g_heroStagger = 0.28
 
@@ -3229,6 +3245,31 @@ function DSVictoryScreen.Create(options)
     }
 
     ------------------------------------------------------------------
+    -- Where Proceed sits, for a client that cannot press it (a player in
+    -- a Director game): says the screen is waiting on the Director
+    -- (METVVEDA). Never on a replay, a held screen or for the Director.
+    ------------------------------------------------------------------
+    local waitingLabel = gui.Label{
+        classes = {"victoryWaiting", "collapsed"},
+        interactable = false,
+        text = "",
+        width = "auto",
+        height = "auto",
+        maxWidth = 900,
+        halign = "center",
+        valign = "bottom",
+        y = -84,
+        textAlignment = "center",
+        fontFace = "Book",
+        fontSize = 20,
+        italics = true,
+        styles = {
+            { selectors = {"victoryWaiting"}, opacity = 0, transitionTime = 0.5 },
+            { selectors = {"victoryWaiting", "shown"}, opacity = 1, transitionTime = 0.5 },
+        },
+    }
+
+    ------------------------------------------------------------------
     -- Director-only "Victories" controls, sitting just above Proceed.
     -- An editable count of how many Victories to grant each hero, plus
     -- an Award button that grants them and triggers the icon-drop
@@ -3341,7 +3382,7 @@ function DSVictoryScreen.Create(options)
         -- with interactable=false would block its whole subtree from raycasts).
         interactable = true,
 
-        children = { dimPanel, defeatBackdrop, titleGroup, captionLabel, tabsPanel, heroRow, monsterRow, victoriesSection, footerSection, proceedButton },
+        children = { dimPanel, defeatBackdrop, titleGroup, captionLabel, tabsPanel, heroRow, monsterRow, victoriesSection, footerSection, waitingLabel, proceedButton },
 
         data = {
             -- A replay of a saved screen (see options.replay above).
@@ -3407,6 +3448,13 @@ function DSVictoryScreen.Create(options)
             rightSword:SetClass("rsw-closed", true)
             proceedButton:SetClass("shown", false)
             proceedButton:SetClass("collapsed", not (element.data.replay or CanLocalUserProceed()))
+            waitingLabel:SetClass("shown", false)
+            --no Director in the game to name: show nothing, as before.
+            local directorName = DirectorDisplayName()
+            if directorName ~= nil then
+                waitingLabel.text = UIText.T("victory.waiting_for_director", { username = directorName })
+            end
+            waitingLabel:SetClass("collapsed", directorName == nil or element.data.replay or CanLocalUserProceed() or HoldUntilLocalProceed())
             proceedButton.interactable = false
             footerSection.interactable = false
             captionLabel:SetClass("shown", false)
@@ -3595,6 +3643,7 @@ function DSVictoryScreen.Create(options)
             if g ~= element.data.generation then return end
             proceedButton:SetClass("shown", true)
             footerSection:SetClass("shown", true)
+            waitingLabel:SetClass("shown", true)
             proceedButton.interactable = true
             footerSection.interactable = true
             if element.data.replay then
@@ -3623,6 +3672,7 @@ function DSVictoryScreen.Create(options)
             rightSword:SetClass("rsw-closed", true)
             proceedButton:SetClass("shown", false)
             footerSection:SetClass("shown", false)
+            waitingLabel:SetClass("shown", false)
             proceedButton.interactable = false
             footerSection.interactable = false
             victoriesSection:SetClass("collapsed", true)
@@ -3686,6 +3736,7 @@ function DSVictoryScreen.Create(options)
                     element.data.held = true
                     --someone who could not end the combat (see canProceed)
                     --still needs the button to close the screen.
+                    waitingLabel:SetClass("collapsed", true)
                     if proceedButton:HasClass("collapsed") then
                         proceedButton:SetClass("collapsed", false)
                         proceedButton:SetClass("shown", true)

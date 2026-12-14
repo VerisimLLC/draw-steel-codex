@@ -461,6 +461,9 @@ Commands.RegisterMacro{
 --rendered position back to the logical position. A well-behaved animation ends with the
 --visual already at targetLoc (via anim:Tween{translate=targetLoc, duration=...}) so the
 --handoff is smooth.
+--
+--A creature hidden from this viewer (Hidden Creatures are Invisible) must teleport unseen
+--and unheard, so each animation below returns at once for token.hiddenFromLocalViewer.
 
 --Default: classic teleport.webm at source + delayed teleport.webm at destination, with a
 --purple light burst at each end and a short hold before the visual snaps to the destination.
@@ -468,6 +471,9 @@ dmhub.tokenAnimations:RegisterTeleport{
     id = "default",
     name = "Default",
     animation = function(token, targetLoc, opts)
+        if token.hiddenFromLocalViewer then
+            return
+        end
         audio.FireSoundEvent("Ability.Teleport_Generic")
         local anim = token.animation
 
@@ -500,6 +506,9 @@ dmhub.tokenAnimations:RegisterTeleport{
     name = "Stairwell",
     hidden = true,
     animation = function(token, targetLoc, opts)
+        if token.hiddenFromLocalViewer then
+            return
+        end
         audio.FireSoundEvent("Foot.Stairwell")
     end,
 }
@@ -510,6 +519,9 @@ dmhub.tokenAnimations:RegisterTeleport{
     id = "ashteleport",
     name = "Ash Teleport",
     animation = function(token, targetLoc, opts)
+        if token.hiddenFromLocalViewer then
+            return
+        end
         audio.FireSoundEvent("Dice.Teleport_BlackAsh")
         local anim = token.animation
 
@@ -539,6 +551,9 @@ dmhub.tokenAnimations:RegisterTeleport{
     id = "testteleport",
     name = "Test Teleport",
     animation = function(token, targetLoc, opts)
+        if token.hiddenFromLocalViewer then
+            return
+        end
         audio.FireSoundEvent("Dice.Teleport_BlackAsh")
         local anim = token.animation
 

@@ -2140,6 +2140,22 @@ local g_communityModuleOptions = {
     },
 }
 
+-- The Crows white label (dmhub.whiteLabel == "crows") has its own campaign
+-- setup: Crows is the only game mode, and its adventures are listed here, never
+-- the Draw Steel ones above or the user's Codex favorites. Entries take the
+-- same fields as g_adventureOptions. While it is empty the Create New Campaign
+-- dialog is just its Create Campaign button.
+local g_crowsAdventureOptions = {}
+
+-- What a Crows campaign starts from when no adventure is selected: the Crows
+-- game system module on its own, with no Draw Steel system module under it.
+-- No cover art, so the Crows Campaigns page gives it one of its paintings.
+local g_crowsCampaignOption = {
+    id = "codex-crowdex",
+    text = "Crows",
+    noSystemModule = true,
+}
+
 local function CreateGameEditor(options)
     local mode = options.mode or "create"
     local resultPanel
@@ -4795,11 +4811,21 @@ function CreateGameDialog()
 
     local resultPanel
 
+    -- The Crows white label offers only Crows, with its own adventure list.
+    local m_crows = dmhub.whiteLabel == "crows"
+    local m_adventureOptions = g_adventureOptions
+    local m_defaultOption = g_customCampaignOption
+    if m_crows then
+        m_adventureOptions = g_crowsAdventureOptions
+        m_defaultOption = g_crowsCampaignOption
+    end
+
     ---------------------------------------------------------------------------
     -- Game modes. "Draw Steel" is the only mode most users have, in which case
     -- the selector is not shown at all: they just pick adventures. Community
     -- game types (Crows) appear when the user has opted in, and the admin-only
-    -- "No Module" mode for admin accounts.
+    -- "No Module" mode for admin accounts. None of these are offered in the
+    -- Crows white label.
     ---------------------------------------------------------------------------
     local m_modes = {
         {
@@ -4807,7 +4833,14 @@ function CreateGameDialog()
             text = "Draw Steel",
         },
     }
-    if g_allowCommunityGameTypes:Get() then
+    if m_crows then
+        m_modes = {
+            {
+                id = "crows",
+                text = "Crows",
+            },
+        }
+    elseif g_allowCommunityGameTypes:Get() then
         for _, option in ipairs(g_communityModuleOptions) do
             m_modes[#m_modes + 1] = {
                 id = option.id,
@@ -4816,7 +4849,7 @@ function CreateGameDialog()
             }
         end
     end
-    if dmhub.isAdminAccount then
+    if dmhub.isAdminAccount and not m_crows then
         m_modes[#m_modes + 1] = {
             id = "__nomodule__",
             text = "No Module (Admin)",
@@ -4851,7 +4884,7 @@ function CreateGameDialog()
     -- Selection state: adventure id -> true. Only owned adventures can be
     -- selected; the default is The Delian Tomb.
     local m_selected = {}
-    for _, option in ipairs(g_adventureOptions) do
+    for _, option in ipairs(m_adventureOptions) do
         if option.default then
             m_selected[option.id] = true
         end
@@ -4988,7 +5021,7 @@ function CreateGameDialog()
         local cards = {}
         local seen = {}
 
-        for _, option in ipairs(g_adventureOptions) do
+        for _, option in ipairs(m_adventureOptions) do
             local card = BuildCard(option, false)
             if card ~= nil then
                 cards[#cards + 1] = card
@@ -4998,9 +5031,9 @@ function CreateGameDialog()
 
         -- Favorites starred in the module browser. A favorite whose module
         -- record is not cached locally is downloaded and the cards rebuilt
-        -- when it lands.
+        -- when it lands. Not in Crows: favorites are Codex modules.
         local favorites = rawget(_G, "ModuleFavorites")
-        if favorites ~= nil then
+        if favorites ~= nil and not m_crows then
             for _, moduleid in ipairs(favorites.List()) do
                 if not seen[moduleid] then
                     if module.GetModule(moduleid) == nil then
@@ -5526,19 +5559,28 @@ function CreateGameDialog()
         local result
         if primary == nil then
             result = {}
-            for k, v in pairs(g_customCampaignOption) do
+            for k, v in pairs(m_defaultOption) do
                 result[k] = v
+            end
+            if m_crows then
+                result.descriptionDetails = UIText.T("titlescreen.crows.newCampaignDescription")
             end
         else
             result = {
                 id = primary.id,
                 text = primary.text,
                 descriptionDetails = primary.description,
-                coverart = primary.cover or g_customCampaignOption.coverart,
+                coverart = primary.cover or m_defaultOption.coverart,
             }
         end
 
         local extras = {}
+        -- A Crows adventure is installed on the Crows system module rather
+        -- than on the Draw Steel one.
+        if m_crows and primary ~= nil then
+            result.noSystemModule = true
+            extras[#extras + 1] = g_crowsCampaignOption.id
+        end
         for _, card in ipairs(chosen) do
             if card ~= primary then
                 extras[#extras + 1] = card.id
@@ -5561,6 +5603,10 @@ function CreateGameDialog()
     ---------------------------------------------------------------------------
     -- Layout.
     ---------------------------------------------------------------------------
+
+    -- Nothing to choose (Crows before it has adventures): the dialog shrinks to
+    -- its title and the Create Campaign button.
+    local m_plain = #m_modes <= 1 and #m_adventureOptions == 0
 
     local modeButtons = {}
     for _, mode in ipairs(m_modes) do
@@ -5798,8 +5844,8 @@ function CreateGameDialog()
         gui.Panel{
             styles = ThemeEngine.MergeStyles(cardStyles),
             classes = { "framedPanel" },
-            width = 1400,
-            height = 880,
+            width = cond(m_plain, 640, 1400),
+            height = cond(m_plain, "auto", 880),
             halign = "center",
             valign = "center",
             flow = "vertical",
@@ -5838,6 +5884,7 @@ function CreateGameDialog()
             -- height leaves room for the title, divider, mode selector, the
             -- dev backend row and the Create button around it.
             gui.Panel{
+                classes = { cond(m_plain, "collapsed") },
                 width = "100%",
                 height = "100%-270",
                 flow = "vertical",

@@ -15993,6 +15993,17 @@ CreateAbilityController = function()
             local selfTarget = g_currentAbility.selfTarget
             local targetTokens = dmhub.tokenInfo.TokensInShape(g_pointTargeting.shape)
 
+            --Areas hit Hidden creatures, but the engine's list can leave out one that "Hidden
+            --Creatures are Invisible" hides from this player. Add back any the area covers.
+            if g_pointTargeting.shape ~= nil then
+                for _, tok in ipairs(dmhub.allTokens) do
+                    if tok.valid and tok.hiddenFromLocalViewer and targetTokens[tok.charid] == nil
+                        and g_pointTargeting.shape:ContainsToken(tok) then
+                        targetTokens[tok.charid] = tok
+                    end
+                end
+            end
+
             --The engine's line-of-sight shape drops sight-blocking objects (they hide their own
             --square). Re-add objects in range; TargetPassesFilter then checks where the line to them stops.
             --Only for a burst centred on the caster: a casterLocOverride moves the burst elsewhere.

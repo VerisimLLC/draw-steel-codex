@@ -486,6 +486,15 @@ function HeroSheetWindow.Create(args)
                 end,
                 onResized = function(dialog)
                     EndSkeleton()
+                    --a top-edge resize can carry the title bar off the table;
+                    --keep it where the drag handler would.
+                    local lw, lh = Tabletop.LayerSize()
+                    local w = window.selfStyle.width
+                    if type(w) ~= "number" then
+                        w = window.renderedWidth
+                    end
+                    window.x = math.max(120 - w, math.min(window.x, lw - 120))
+                    window.y = math.max(0, math.min(window.y, lh - TITLE_HEIGHT))
                     Reflow()
                     --what changed while the content was collapsed shows now.
                     HeroSheetRefresh.CatchUpShown()

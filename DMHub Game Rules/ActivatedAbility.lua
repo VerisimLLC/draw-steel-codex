@@ -3264,13 +3264,36 @@ function ActivatedAbility:FinishCast(casterToken, options)
 
 	GameSystem.OnEndCastActivatedAbility(casterToken, self, options)
 
-	--A cast cancelled before it paid was never used, so it must not set off "when you
-	--use an ability" triggers such as Bleeding. A cast that paid and then stopped still counts.
+	--Two kinds of cast that never paid don't count as used, so they must not set off
+	--"when you use an ability" triggers such as Bleeding: one cancelled before paying, and
+	--one that found no targets. A cast that paid and then stopped still counts.
 	local cancelledUnpaid = options ~= nil and options.abort and not options.pay
 	if self:CountsAsRegularAbilityCast() and not cancelledUnpaid and casterToken ~= nil and casterToken.valid and casterToken.properties ~= nil then
-        local partOfAnother, outerAbility = self:GetAbilityEventNesting(casterToken, options)
-        casterToken.properties:DispatchEvent("finishability", {usedability = self, cast = options.symbols and options.symbols.cast, partofanotherability = partOfAnother, outerability = outerAbility})
-    end
+		if ActivatedAbility.FoundNoTargetsUnpaid(options) then
+			--Nothing happened and nothing was spent, which looks like a lost click: say why.
+			casterToken:ModifyProperties{
+				description = "No eligible targets",
+				undoable = false,
+				execute = function()
+					casterToken.properties:FloatLabel("No eligible targets", "#ff0000")
+				end,
+			}
+		else
+			local partOfAnother, outerAbility = self:GetAbilityEventNesting(casterToken, options)
+			casterToken.properties:DispatchEvent("finishability", {usedability = self, cast = options.symbols and options.symbols.cast, partofanotherability = partOfAnother, outerability = outerAbility})
+		end
+	end
+end
+
+--- True for a cast that found nobody to act on and spent nothing: it began with no
+--- targets, or its power roll was skipped because none were left. Such a cast doesn't
+--- count as using the ability, so Bleeding and "use an ability" triggers don't fire.
+--- alreadyPaid as well as pay: a Replenish step (such as spending Malice or Ferocity)
+--- charges the cost when the cast ends without setting pay.
+--- @param options nil|table The cast's options.
+--- @return boolean
+function ActivatedAbility.FoundNoTargetsUnpaid(options)
+	return options ~= nil and options.noTargets == true and not (options.pay or options.alreadyPaid)
 end
 
 
@@ -3721,6 +3744,12 @@ function ActivatedAbility:Cast(casterToken, targets, options)
 					self:FinishCast(casterToken, options)
 				end
 				return
+			end
+
+			--Nobody to act on. Unless a behavior pays anyway (an aura placed on the
+			--empty area), FinishCast treats the cast as not used.
+			if #targets == 0 then
+				options.noTargets = true
 			end
 
 			local haveNonInstant = self:CastInstantPortion(casterToken, targets, options)

@@ -1614,7 +1614,9 @@ GameSystem.OnEndCastActivatedAbility = function(casterToken, ability, options)
         return
     end
 
-    if options.abort then
+    --A cast that found no targets and paid nothing doesn't count as used, the same as
+    --a cancelled one.
+    if options.abort or ActivatedAbility.FoundNoTargetsUnpaid(options) then
         return
     end
 

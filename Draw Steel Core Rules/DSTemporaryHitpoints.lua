@@ -182,6 +182,8 @@ function ActivatedAbilityGrantTemporaryStaminaBehavior:Cast(ability, casterToken
             roll = result --[[@as number]] --non-nil: a nil total broke out above.
         end
 
+        roll = math.floor(tonumber(roll) --[[@as number]])
+
         if logMessage ~= nil then
             --roll is numeric here: a non-numeric roll was replaced by the dialog's total or broke out above.
             logMessage.amount = tonumber(roll) --[[@as number]]

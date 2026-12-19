@@ -35,8 +35,7 @@ local LAYOUT = {
 -- discoverTestInputs / runTriggerTest only on Run-click, so an open-but-
 -- unused popout costs zero per-frame work. Multiple popouts are O(N) only
 -- in the click path. Do NOT add a thinkTime poll or monitorGame here --
--- that's the trap the [PERFORMANCE_PREVIEW_REBUILD] note in
--- TRIGGERED_ABILITY_EDITOR_DESIGN.md warns about.
+-- constant rebuilds slow the app down over long sessions.
 local g_openTestPopouts = {}
 local g_popoutSpawnCount = 0
 
@@ -1858,7 +1857,7 @@ local function getTitleBarColor(cardType)
 end
 
 -- Render the ability's behaviour list as a chained prose sentence using the
--- behaviour prose engine (opt-in #5; see BEHAVIOUR_PROSE.md). Falls back to
+-- behaviour prose engine. Falls back to
 -- per-behaviour SummarizeBehavior comma-join if the engine is unavailable.
 local function behaviorsFallbackText(ability)
     local GSP = rawget(_G, "GoblinScriptProse")
@@ -2572,8 +2571,8 @@ local function multiWordBareRhsIssues(formula)
     return results
 end
 
--- Collapse the behaviour list using the behaviour prose engine (opt-in #5;
--- BEHAVIOUR_PROSE.md). Falls back to per-behaviour SummarizeBehavior +
+-- Collapse the behaviour list using the behaviour prose engine.
+-- Falls back to per-behaviour SummarizeBehavior +
 -- type-label comma join if the engine is unavailable. Returns (text, isEmpty).
 local function summariseBehaviours(ability)
     local GSP = rawget(_G, "GoblinScriptProse")
@@ -6218,8 +6217,7 @@ local function buildTestTriggerCard(ability, opts)
     -- PERF: think handler is editor-mode-only. The popout deliberately
     -- has no idle subscription -- it refreshes inputs on Run-click only.
     -- Multiple popouts open simultaneously thus cost zero per-frame work
-    -- when idle. See [PERFORMANCE_PREVIEW_REBUILD] in
-    -- TRIGGERED_ABILITY_EDITOR_DESIGN.md for the perf design rationale.
+    -- when idle.
     if not isPopout then
         panelArgs.thinkTime = 0.25
         panelArgs.think = function(element)
@@ -6590,7 +6588,6 @@ end
 -- listens for refreshPreview and rebuilds its single child on demand.
 --
 -- PERFORMANCE-CRITICAL: read this before changing the think handler.
--- See [PERFORMANCE_PREVIEW_REBUILD] in TRIGGERED_ABILITY_EDITOR_DESIGN.md.
 --
 -- The slot polls every 0.25s but uses a *fingerprint check* to gate the
 -- actual rebuild. The previous implementation called schedulePreviewRefresh

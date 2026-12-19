@@ -7,7 +7,7 @@ local mod = dmhub.GetModLoading()
 -- condition formulas ("Damage >= 5 and Path.Forced") into readable sentences
 -- ("the damage is at least 5 and the movement was forced").
 --
--- Launch scope (per TRIGGERED_ABILITY_EDITOR_DESIGN.md opt-in #4, Option A):
+-- Launch scope:
 -- 8 pattern shapes -- bare boolean, negated boolean, numeric comparison,
 -- string equality, set membership, AND chain, OR chain, function call.
 -- Raw-formula fallback for anything that does not match.
@@ -60,7 +60,6 @@ function GoblinScriptProse.RegisterRoleProse(name, prose)
 end
 
 -- Dynamic-prose tables. Render-time lookups keyed on ability context.
--- Values come from TRIGGER_SYMBOL_PROSE.md (locked 2026-04-24 rev 2).
 --
 -- Each subject entry has two forms:
 --   role       -- noun phrase used in event templates ("you take damage")
@@ -957,8 +956,8 @@ function Render.atomBoolNode(atom, ctx, src, negated)
         end
         local frag = lookupSymbol(atom.parts, ctx)
         if frag == nil then return rawSpan(src, atom.start, atom.stop) end
-        -- Check for a boolean-specific phrasing. Convention in
-        -- TRIGGER_SYMBOL_PROSE.md: boolean prose fragments are written as
+        -- Check for a boolean-specific phrasing. Convention:
+        -- boolean prose fragments are written as
         -- noun-verb clauses already ("the movement was forced", "has an
         -- attacker"). Negation adds "not" before the final verb.
         if negated then
@@ -1129,8 +1128,7 @@ function GoblinScriptProse.Render(formula, ctx)
     return result
 end
 
--- Event prose templates, keyed by trigger id. Locked 2026-04-24 rev 2 via
--- TRIGGER_EVENT_PROSE.md. Placeholders:
+-- Event prose templates, keyed by trigger id. Placeholders:
 --   {subject}             -- subject role prose (you / any enemy / ...)
 --   {subject-possessive}  -- subject possessive form (your / that enemy's / ...)
 --   {s}                   -- -s agreement suffix (empty when subject == "you")
@@ -1990,7 +1988,7 @@ end
 -- Launch-tier vocabulary
 --------------------------------------------------------------------------
 -- Symbol / function / role prose for the triggered ability condition
--- engine. Sourced verbatim from TRIGGER_SYMBOL_PROSE.md (locked 2026-04-24).
+-- engine.
 -- DEFER-tagged entries are intentionally omitted -- they fall back to raw
 -- formula in real authoring until real-world usage pulls them into scope.
 -- The three dynamic-prose symbols (Subject, Speed, Quantity) are declared
@@ -2003,8 +2001,7 @@ do
     local R = GoblinScriptProse.RegisterRoleProse
 
     -- Ambient role tokens. `Self` always renders as second-person ("you" /
-    -- "your") to match Draw Steel's player-facing card voice (see
-    -- TRIGGER_SYMBOL_PROSE.md voice decision 2026-04-24). `Subject` is
+    -- "your") to match Draw Steel's player-facing card voice. `Subject` is
     -- per-trigger dynamic (renders "any enemy" / "any ally" / "you" etc.
     -- depending on ability.subject filter id). When ability.subject="self",
     -- Subject also renders as "you" -- which makes Self and Subject naturally
@@ -2156,10 +2153,9 @@ end
 --------------------------------------------------------------------------
 -- Behaviour prose
 --------------------------------------------------------------------------
--- Per-behaviour-type templates wired in from BEHAVIOUR_PROSE.md (locked
--- 2026-04-24). Renders an ActivatedAbilityBehavior instance as a single
+-- Per-behaviour-type templates. Renders an ActivatedAbilityBehavior instance as a single
 -- prose phrase, or a list of behaviours as a comma-joined sentence with
--- ", then " before the last item per the worksheet's chaining convention.
+-- ", then " before the last item.
 --
 -- Dispatch is keyed by class name (the typeName field set on every
 -- behaviour instance), not the Type.id, since typeName is reliably
@@ -2602,9 +2598,7 @@ BP.ActivatedAbilityRevertLocBehavior = function(b, ability, depth)
     return "reverts targets to their prior location"
 end
 
--- ADDITIONAL DS-ACTIVE TYPES (beyond BEHAVIOUR_PROSE.md, surfaced by the
--- 2026-04-24 real-bestiary sweep -- all heavily used in compendium content
--- but absent from the locked worksheet).
+-- ADDITIONAL DS-ACTIVE TYPES, all heavily used in compendium content.
 
 BP.ActivatedAbilityInvokeAbilityBehavior = function(b, ability, depth)
     local custom = tryGet(b, "customAbility", nil)

@@ -5,8 +5,7 @@ local T = UIText.T
 
 --History: the record of what changed the table, which replaces the Action Log.
 --This file is the store: one shared document per map, written at the source of
---each event and read by the tray. It never reads chat. The design behind these
---choices is in docs/action-log-design.
+--each event and read by the tray. It never reads chat.
 --
 --The document holds:
 --  entries:    {[key] = json string}, one per event. The key starts with the time,
